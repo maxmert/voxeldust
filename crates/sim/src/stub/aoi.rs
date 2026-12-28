@@ -403,7 +403,7 @@ fn aoi_decide(
     let tick = clock.universe_tick;
     let horizon_s = f64::from(config.boot_ticks_p99) * config.tick_dt_s; // F7 predictive horizon
     // The hand-off budget, read once — every `speaks_for` below asks the same question of the same clock.
-    let hold_ttl = config.handoff_hold_ttl_ticks;
+    let hold_ttl = crate::stub::source_hold_ticks(config);
     let local = clock.local_tick;
     // The cell size the AoI arithmetic subtracts in. Observers and child placements are BOTH measured in
     // this shard's own ambient frame (H-1), so one tier serves every distance below.
@@ -707,11 +707,15 @@ fn aoi_decide(
     // gateway to reach it. Only dots receive render deltas; held transients keep realms warm (lifecycle) but
     // have no client to draw. Each dot's LEVEL set is accumulated below and diffed into one delta per dot.
     // ★ F8-13 (the step 1 plan's §3.114 part (b)): a paused copy keeps its route, as it keeps its place among the
-    // observers (`speaks_for`), so a resume takes no realm out of its window.
+    // observers (`speaks_for`), so a resume takes no realm out of its window. ★ SO DOES A COPY THAT GOES ON (F8-16a, ruling
+    // PH83; the step 1 plan's §3.124 item 3a, rule 3): the client draws this realm until the next computer's picture takes
+    // its place, so what is in the player's range stays in range until the copy's end. Example: two friends are in the
+    // galaxy, one at the edge of System 7 and one 60 km out. The first one flies in. Before, the galaxy judged the far one
+    // alone from then on, and System 7 with its ships left the first one's picture for some ticks.
     let render_routes: BTreeMap<ObserverId, (AccountId, NodeId)> = dots
         .0
         .iter()
-        .filter(|(_, d)| d.authority.holds())
+        .filter(|(_, d)| speaks_for(holds, d, local, hold_ttl))
         .map(|(s, d)| (ObserverId::Dot(*s), (d.account, d.gateway)))
         .collect();
     // THE WINDOW LANE (§2.9 step 5) — the per-observer `next_in` transitions, accumulated as IDS

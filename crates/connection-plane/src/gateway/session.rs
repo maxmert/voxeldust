@@ -10,7 +10,7 @@
 
 use super::{
     Chain, GatewayConfig, GatewayStats, Parents, WindowBook, publish_subs, push_control,
-    session_target, store_cut,
+    session_target,
 };
 use crate::look::LookTable;
 use crate::scene::SentScene;
@@ -28,9 +28,9 @@ use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId}
 use vd_sim::io::LifeDraw;
 use vd_sim::runtime::OutboundBox;
 use vd_wire::channels::{ServerControlMsg, SubId};
-use vd_wire::seams::directory::OwnerRecord;
+use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 use vd_wire::seams::transfer_control::TransferControlAck;
-use vd_wire::session_flow::CopyStatement;
+use vd_wire::session_flow::{CopyStatement, GatewayToShard, peek_input_seq};
 
 /// The WRITE-plane route a session's input follows (authority + the transfer cut).
 ///
@@ -147,13 +147,33 @@ pub(crate) struct TransferProgress {
     /// frame is strictly increasing). Bounded by `TransportTuning.max_buffered_inputs` —
     /// over cap the OLDEST is dropped + counted (latest-wins input). COLD/single-threaded
     /// state (never on `Arc<SessionHot>` — HR1; the 20 Hz forwarder must never race it);
-    /// dropped whole on the in-flight terminal (`apply_abort` / `Bye`). RAM-only soft-state:
+    /// ★ it goes where the stick goes on each other way in which the cut leaves ([`Waited`], F8-16a), and it is dropped
+    /// with the session alone. RAM-only soft-state:
     /// a gateway crash mid-cut — OR a dest that drops `OpenInputSlot` (realm lease late at
     /// commit) — PERMANENTLY loses this take-drained buffer. **1c.5 has NO re-drive producer**
     /// (`OpenInputSlot` is emitted once at `apply_commit`; the saga is forward-only past
     /// `Committed`). The durable seq-range interval-map backstop + the re-drive are owed 1d/P3
     /// (D-8 + the 1c.7 cross-crate conservation gate).
     pub(crate) dest_buffer: VecDeque<Vec<u8>>,
+    /// ★ WHAT THE PLAYER'S RECORD MAY LACK (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18): a copy of each
+    /// input that went to the computer that has the player, from this hand-over's prepare to its commit, in their order. The
+    /// record leaves that computer in a tick that nobody here knows, and the last inputs can come there behind it. Where
+    /// the orchestrator says so, they go to the destination ([`super::transfer`], the cut goes back to the record). Bounded
+    /// as [`Self::dest_buffer`] is; RAM alone.
+    ///
+    /// **Example.** A player flies out of System 7 and turns the mouse. The gateway gives System 7's computer the input 149 in the
+    /// tick in which the player's record leaves with the 148. The 149 stands here, and the galaxy's computer gets it.
+    pub(crate) given: VecDeque<Vec<u8>>,
+}
+
+/// An input waits behind the others of `inputs`, which holds `most`: past it the oldest goes (latest wins). How many went.
+pub(crate) fn waits_behind(inputs: &mut VecDeque<Vec<u8>>, input: Vec<u8>, most: usize) -> u64 {
+    let is_full = inputs.len() >= most;
+    if is_full {
+        inputs.pop_front();
+    }
+    inputs.push_back(input);
+    u64::from(is_full)
 }
 
 /// RLM 5f-4 — the DEFERRED runtime-roster edits ONE `TransferControl` command produced, applied only after
@@ -176,7 +196,28 @@ pub(crate) struct RosterEdits {
     pub(crate) release: Vec<Option<NodeId>>,
 }
 
+/// ★ WHAT WAITED FOR THE COMMIT OF A HAND-OVER, handed on when the hand-over's cut leaves without it: at the thaw, at the
+/// abort, at a release whose commit never came here, and where the next hand-over takes the place of this one.
+///
+/// **Example.** A player runs to the edge of System 7 and turns back at it, 100° in a second. The hand-over begins, and
+/// four ticks later it is given up. The player's look of those four ticks waited here.
+#[derive(Debug, Default)]
+pub(crate) struct Waited {
+    /// The head of the player that told of a commit which never came here (F8-15e part (f)).
+    pub(crate) head: Option<OwnerRecord>,
+    /// The inputs behind the cut, in their order (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18).
+    pub(crate) inputs: VecDeque<Vec<u8>>,
+}
+
 impl TransferProgress {
+    /// The hand-over ends, or it is displaced: what waited for its commit.
+    pub(crate) fn waited(self) -> Waited {
+        Waited {
+            head: self.head,
+            inputs: self.dest_buffer,
+        }
+    }
+
     /// The recorded outcome for this transfer's `step`, or `None` if not yet applied — the
     /// ONE dedup READ (the redelivery gate + the cut-marker observer both call it). Keyed by
     /// `(self.transfer, step)` = the wire's `IdempotencyKey::TransferStep`.
@@ -188,6 +229,19 @@ impl TransferProgress {
     /// is re-sent verbatim on a redelivery. Keyed by `(self.transfer, step)`.
     pub(crate) fn journal(&mut self, step: u32, ack: TransferControlAck) {
         self.applied.insert((self.transfer, step), ack);
+    }
+
+    /// ★ THE CUT GOES BACK TO THE INPUT `held` (F8-16a, rule 18): the inputs behind it that the source got wait for the
+    /// destination too, before those that waited already, `most` in all. How many went past that bound.
+    pub(crate) fn goes_back_to(&mut self, held: u64, most: usize) -> u64 {
+        let given = std::mem::take(&mut self.given).into_iter();
+        let lacks = given.filter(|input| peek_input_seq(input).is_ok_and(|seq| seq > held));
+        let mut waits: VecDeque<Vec<u8>> = lacks.collect();
+        waits.append(&mut self.dest_buffer);
+        let past = waits.len().saturating_sub(most);
+        waits.drain(..past);
+        self.dest_buffer = waits;
+        past as u64
     }
 
     /// Whether this hand-over's `CommitAuthority` ran here: since then the route follows its destination (F4).
@@ -235,13 +289,58 @@ impl Session {
     }
 
     /// End the open hand-over `transfer` (the newest or an earlier one). ★ THE CUT LEAVES WITH ITS HAND-OVER (F8-15e part
-    /// (f)): the newest one's cut is the session's, and after a commit there is none. Gives the head that waited for a
-    /// commit which never came here ([`TransferProgress::head`]).
-    pub(crate) fn end_progress(&mut self, transfer: TransferId) -> Option<OwnerRecord> {
+    /// (f)): the newest one's cut is the session's, and after a commit there is none. So the newest one gives what waited
+    /// behind that cut, and the caller takes the cut away.
+    pub(crate) fn end_progress(&mut self, transfer: TransferId) -> Option<Waited> {
         self.earlier.retain(|tp| tp.transfer != transfer);
-        let newest = self.transfer.take_if(|tp| tp.transfer == transfer)?;
-        store_cut(&self.hot, None);
-        newest.head
+        let newest = self.transfer.take_if(|tp| tp.transfer == transfer);
+        newest.map(TransferProgress::waited)
+    }
+
+    /// ★ WHETHER THE SESSION'S CLIENT HAS A PICTURE (F8-15e; one word for all since F8-16a): it is in the game, or it pauses.
+    /// A session that pauses goes on where it stood, so its windows, its grounds and the realms round it stay.
+    ///
+    /// **Example.** The orchestrator is out for three seconds, and a thousand pilots pause. Their windows stay open, so
+    /// each picture goes on in the tick in which its session does. Before, a thousand sessions closed their windows and
+    /// opened them anew in one beat, each computer said all of its looks again, and the sky of a pilot whose hull turned
+    /// stood askew until the galaxy was heard.
+    pub(crate) fn has_a_picture(&self) -> bool {
+        self.player().is_some()
+    }
+
+    /// The player of a session that is in the game, or that pauses.
+    pub(crate) fn player(&self) -> Option<EntityId> {
+        match self.phase {
+            SessionPhase::Active { entity } | SessionPhase::SelfFenced { entity } => Some(entity),
+            _ => None,
+        }
+    }
+
+    /// Whether the session is in the game and does not pause.
+    pub(crate) fn plays(&self) -> bool {
+        matches!(self.phase, SessionPhase::Active { .. })
+    }
+
+    /// ★ THE REALM WHOSE PICTURE THE CLIENT STILL HAS while the player stands in another one already (F8-16a, ruling PH83; the
+    /// step 1 plan's §3.124 item 3b, rule 10): its windows, and those of the realms round it, stay open until the picture
+    /// turns. None in every quiet tick.
+    pub(crate) fn still_draws(&self) -> Option<RealmId> {
+        let drawn = self.shadow.origin;
+        drawn.filter(|drawn| self.realm != Some(*drawn))
+    }
+
+    /// ★ THE COMPUTERS THAT THE PLAYER COMES TO (F8-16a, rule 11): the destination of each open hand-over, from its prepare
+    /// on, and the computer that the stick goes to already; without those whose picture is open. None in every quiet tick.
+    ///
+    /// **Example.** A player in System 7 walks toward a hull. The orchestrator's prepare names the hull's computer, and the
+    /// gateway opens the window on it in that tick, about ten ticks before the hull has the player.
+    pub(crate) fn comes_to(&self) -> impl Iterator<Item = NodeId> + '_ {
+        let dests = self.open_progress().map(|progress| progress.dest);
+        let nodes = dests.chain(self.home_shard);
+        nodes.filter(|node| {
+            let open = self.subs.get(node);
+            open.is_none_or(|record| record.state != SubState::Active)
+        })
     }
 
     /// ★ RULE (d) (§3.98 item 4 (d)): whether an open hand-over of the session names `shard` — its source, its
@@ -504,10 +603,11 @@ pub(crate) struct Session {
     /// phase; the re-drive ANCHOR (`since`) conversely lives IN that phase, where it is total (a session in
     /// `AwaitingHomeRealm` always has one — no `Option` arm that no test could ever reach).
     pub(crate) bootstrap_deadline: Option<TickId>,
-    /// D-3 Slice 5b — the `local_tick` of the last `Session`-head ROUND-TRIP confirmation (the reply that
-    /// affirmed THIS gateway still owns the session lease). The partition detector for the proactive
+    /// D-3 Slice 5b — the moment of the last `Session`-head ROUND-TRIP confirmation (the reply that
+    /// affirmed THIS gateway still owns the session lease), in the gateway's own time (★ F8-16b, rule 8:
+    /// [`vd_sim::runtime::ClockSample::own_time`]). The partition detector for the proactive
     /// self-fence: set when the session goes `Active` (the attach IS a confirmation) and re-armed on every
-    /// affirming recheck reply; under a partition (no reply) it FREEZES while `local_tick` climbs, and
+    /// affirming recheck reply; under a partition (no reply) it FREEZES while the time goes on, and
     /// `lease_self_fence_due` fires once the gap exceeds the grace. Meaningful only while `Active`.
     pub(crate) confirmed_at: TickId,
     /// The negotiated proto minor for this connection (the sender-gates-variants
@@ -537,11 +637,61 @@ pub(crate) struct Session {
     /// `None` before the attach. The realms round it are read in the one book of the gateway ([`Parents::chain`]);
     /// before, each session kept a chain of its own, and a note about a hull missed each player who was just coming in.
     pub(crate) realm: Option<RealmId>,
+    /// ★ THE PLAYER'S FIRST OWN ROW IN THAT REALM THAT WENT TO THE CLIENT (F8-16a, ruling PH83; the step 1 plan's §3.124 item
+    /// 3b, rule 12): the realm, and the tick that the row is of. `None` from the tick in which the player stands in a realm
+    /// until such a row comes. The client's eye stands in this row, so the picture turns to the realm at that tick and not
+    /// before ([`window::ShadowScene::turns_now`]).
+    ///
+    /// **Example.** The hull's computer says in tick 1 006 that the player is here, and the line loses the hull's words of
+    /// tick 1 007. The player's first row in the hull is of tick 1 008, and until then the client is shown the star system.
+    pub(crate) arrived: Option<(RealmId, UniverseTick)>,
+    /// ★ WHETHER THE COMPUTER THAT THE STICK GOES TO SAID THAT THE PLAYER IS THERE (F8-16a, ruling PH83; FOUND by a review):
+    /// not from each move of the stick until that word. The player's own rows count from the word on, for the eye and for
+    /// [`Session::arrived`].
+    ///
+    /// **Example.** A player steps out of System 7 and back in the same second. System 7's picture is open still, and its
+    /// computer says the copy of the first visit for some ticks more. Those rows are not the player who comes back.
+    pub(crate) is_there: bool,
+    /// ★ The word of the slot that waits for that answer (F8-16c, rule B-3): from each move of the stick until then.
+    pub(crate) slot: Option<SlotWord>,
     /// THE WINDOW LANE's per-session composed scene: the derived chain, the origin marker +
     /// epoch, the held strata and the fresh-fold ring the composed emissions read from. Dropped
     /// with the session — zero sessions, zero composer state.
     pub(crate) shadow: window::ShadowScene,
     pub(crate) hot: Arc<SessionHot>,
+}
+
+/// ★ THE WORD OF THE SLOT THAT WAITS FOR ITS ANSWER (F8-16c, ruling PH83; the step 1 plan's §3.125, rule B-3; D-PHYS-1
+/// (hhhhhhhhhh)): what the last move of the stick said to the player's computer (`transfer::move_to_holder`). The session
+/// keeps it until that computer says that the player is there, and the gateway says it again and again
+/// ([`AskTuning::slot_again_ticks`](super::AskTuning)). A second word does no more than the first one: the computer opens
+/// a slot once, a body that waits for its client gets that client, and where the player lives already the computer says
+/// again that the player is there. So neither the word nor its answer is lost for good.
+///
+/// **Example.** The galaxy's computer dies, and the directory gives the player back to System 7. In that moment the cable
+/// between the gateway and System 7's computer breaks for five minutes, and the word is lost. The cable is back, the
+/// gateway says the word again, and `W` moves the player. Before, the player flew straight on until the log-out.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SlotWord {
+    /// The newest input that this computer does not get any more.
+    pub(crate) resume_from_seq: u64,
+    /// The player's record in the directory.
+    pub(crate) subject: DirectoryKey,
+    /// The gateway's own tick of the move, from which the repeats count: the pass that says them writes it.
+    pub(crate) since: Option<TickId>,
+}
+
+impl SlotWord {
+    /// The word, for the player of `session`.
+    pub(crate) fn says(&self, session_id: SessionId, session: &Session) -> GatewayToShard {
+        GatewayToShard::OpenInputSlot {
+            session: session_id,
+            fence: session.fence,
+            account: session.account,
+            resume_from_seq: self.resume_from_seq,
+            subject: self.subject,
+        }
+    }
 }
 
 /// The session table: by session id (authoritative) and by client connection
@@ -558,11 +708,20 @@ pub struct GatewaySessions {
     /// its destination forwarded a frame after its commit. The pass that reports a hand-over delivered visits this set
     /// alone, never every session.
     pub(crate) own_pictures_seen: BTreeSet<SessionId>,
+    /// ★ F8-16a (ruling PH83; the step 1 plan's §3.124 item 3a, rule 8): the prepares that wait for their answer, until this
+    /// gateway hears the destination ([`super::answer_the_prepares`]), each with the tick in which it came (nothing until
+    /// the end of that tick). A hand-over that ends leaves it.
+    pub(crate) unanswered: BTreeMap<(SessionId, TransferId), Option<UniverseTick>>,
+    /// ★ THE ROWS THAT CAME BEFORE THEIR WORD (F8-16a, rule 14; `early.rs`).
+    pub(crate) early: super::early::EarlyBodies,
     /// ★ THE PAUSE'S PROBE (F8-3; ruling PH62; the step 1 plan's §3.92 item 3 (f)): whether a directory reply came
     /// since the last recheck. The recheck reads the head of every fenced session where one came, else of one fenced
     /// session only (the probe), so a cut link carries one read a recheck. Set by `directory::on_directory_reply`,
     /// cleared by `liveness::renew_and_recheck_sessions`.
     pub(crate) directory_heard: bool,
+    /// ★ Whether the leases lapsed in this tick because the gateway hung (F8-16b, rule 8): then each session's head is read
+    /// at once. Set by `liveness::self_fence_lapsed_sessions`, cleared behind it by `liveness::renew_and_recheck_sessions`.
+    pub(crate) asks_at_once: bool,
     /// ★ THE SKY, CUT INTO WIRE PARTS ONCE (2026-08-29) — the generation it was cut for, and the cut.
     ///
     /// Cutting the catalogue encodes EVERY star to measure it, one heap allocation each, then copies
@@ -666,15 +825,15 @@ pub struct GatewaySessions {
     /// The monotone [`WindowId`] mint for `windows` (starts at 1 — id 0 is never issued, so a
     /// zero-initialized forgery is never a live window).
     pub(crate) next_window: u64,
-    /// THE WINDOW LANE's realm→node answers (Slice B — `docs/design/window_lane.md` §2.6.2):
-    /// which node currently heads each realm the Active sessions' LINEAGES name. Fed from the
+    /// THE WINDOW LANE's realm→node answers (Slice B — `docs/design/window_lane.md` §2.6.2; ★ `heads.rs` since F8-16a: the
+    /// newest fence says it): which node currently heads each realm the Active sessions' LINEAGES name. Fed from the
     /// gateway's OWN routing state (every Active sub's `(node, frame)`) and from the directory's
     /// `Realm` head replies (the EXISTING `HeadRead`/`Head` pair, re-polled on the window
     /// keep-alive cadence for lineage ancestors the sessions never subscribed to — e.g. the
     /// galaxy above a logged-in system). NEVER a world model: every entry is a directory answer
     /// or a live subscription, and the map is PRUNED on the keep-alive beat to the realms the Active
     /// sessions' lineages + subs actually name — zero sessions ⇒ empty (the teardown truth).
-    pub(crate) realm_heads: BTreeMap<RealmId, NodeId>,
+    pub(crate) realm_heads: super::RealmHeads,
     /// ★ THE ARTIFACTS HELD FOR THE REALMS THE SESSIONS DRAW (the far-view ship): one per realm,
     /// opaque bytes cached from the realm's shard and served per session; forgotten when no
     /// session draws the realm.
@@ -829,32 +988,42 @@ impl GatewaySessions {
     }
 
     /// ★ EACH CHAIN OF REALMS THAT SOMEBODY IN THE WORLD STANDS IN, once for each realm that holds a player (F8-15e). A
-    /// thousand passengers of one hull are one chain.
-    pub(crate) fn chains(&self) -> Vec<Chain> {
-        self.chains_of(|phase| matches!(phase, SessionPhase::Active { .. }))
-    }
-
-    /// ★ THE REALMS ROUND THE PLAYERS WHOSE SESSION PAUSES (F8-15e, a review's finding). Nobody draws them now, but each of
-    /// these sessions goes on where it stood, so the beat lets go of none of them.
+    /// thousand passengers of one hull are one chain. ★ And of the realms round a hand-over (F8-16a): the one whose picture
+    /// is still drawn, and the one that the player comes to; and the old way up of each realm that changed its parent, until
+    /// the new one shows it ([`super::Parents::before`]).
     ///
-    /// **Example.** The cable between the gateway and the orchestrator is out for five seconds, and all sessions pause. A
-    /// pilot sits in a hull that nobody had said a word about for a minute. Before, the first beat of the pause forgot
-    /// what is round the hull, and when the cable was back, the pilot saw no star for some seconds.
-    pub(crate) fn round_the_paused(&self) -> BTreeSet<RealmId> {
-        let paused = self.chains_of(|phase| matches!(phase, SessionPhase::SelfFenced { .. }));
-        paused.into_iter().flat_map(|chain| chain.realms).collect()
-    }
-
-    /// The chain of each realm that holds a player whose session is in such a phase, once for each realm.
-    fn chains_of(&self, is_in: fn(&SessionPhase) -> bool) -> Vec<Chain> {
+    /// ★ THE REALMS ROUND A PLAYER WHOSE SESSION PAUSES ARE AMONG THEM (F8-15e, a review's finding; and since F8-16a their
+    /// windows stay open, [`Session::has_a_picture`]). **Example.** The cable between the gateway and the orchestrator is
+    /// out for five seconds, and all sessions pause. A pilot sits in a hull that nobody had said a word about for a minute.
+    /// Before, the first beat of the pause forgot what is round the hull, and when the cable was back, the pilot saw no
+    /// star for some seconds.
+    ///
+    /// `whose` says which sessions: each one with a picture where the windows are read, and each one that plays where the
+    /// orchestrator is asked.
+    pub(crate) fn chains(&self, whose: fn(&Session) -> bool) -> Vec<Chain> {
         let held = self.by_session.values();
-        let held = held.filter(|session| is_in(&session.phase));
-        let stood: BTreeSet<RealmId> = held.filter_map(|session| session.realm).collect();
-        let chains = stood.into_iter().map(|realm| self.parents.chain(realm));
+        let held = held.filter(|session| whose(session));
+        let stood = held.flat_map(|session| {
+            let next = session.comes_to();
+            let next = next.filter_map(|node| self.parents.served_by(node));
+            session
+                .realm
+                .into_iter()
+                .chain(session.still_draws())
+                .chain(next)
+        });
+        let stood: BTreeSet<RealmId> = stood.collect();
+        let chains = stood.into_iter().flat_map(|realm| {
+            let chain = self.parents.chain(realm);
+            let mut chains = self.parents.before(&chain);
+            chains.push(chain);
+            chains
+        });
         chains.collect()
     }
 
-    /// D-3 / S4 — the local tick of the FRESHEST last-lease-round-trip confirmation (`Session::confirmed_at`)
+    /// D-3 / S4 — the moment of the FRESHEST last-lease-round-trip confirmation (`Session::confirmed_at`), in the gateway's
+    /// own time,
     /// over sessions that carry a meaningful one: `Active` (re-armed on each affirming `Session`-head recheck
     /// reply) OR `SelfFenced` (FROZEN at the instant the proactive self-fence fired — the gateway's own
     /// evidence it lost the directory path). `None` when no such session exists (only pre-`Active` logins, or
@@ -954,9 +1123,12 @@ impl GatewaySessions {
     /// path that drops a member either removes the session (`Bye`, the TTL Close) or leaves `AwaitingAttach`
     /// (the `Active` promote) — so it is proven directly by a unit test rather than through a system.
     #[must_use]
-    pub(crate) fn attach_anchor(&self, home_rid: Option<RealmId>) -> Option<TickId> {
+    pub(crate) fn attach_anchor(
+        waits: &BTreeMap<RealmId, HomeWait>,
+        home_rid: Option<RealmId>,
+    ) -> Option<TickId> {
         let rid = home_rid?;
-        Some(self.home_bootstraps.get(&rid)?.since)
+        Some(waits.get(&rid)?.since)
     }
 
     /// RLM 5f-3d — claim `home` for one session on the RUNTIME routable-shard roster (the dispatch half of

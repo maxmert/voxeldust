@@ -35,6 +35,7 @@ pub mod narrow_river;
 pub mod net;
 pub mod ocean_optics;
 pub mod outcrop;
+pub mod pictures;
 pub mod realm_scene;
 pub mod realm_view;
 pub mod reconstruction;

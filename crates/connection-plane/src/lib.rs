@@ -32,3 +32,4 @@ pub mod still;
 mod tally;
 pub mod tickets;
 pub mod window;
+pub mod words;

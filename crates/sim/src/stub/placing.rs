@@ -30,8 +30,8 @@
 use super::exterior::AdoptSide;
 use super::lives::{InWait, Lives, is_over, step_in_wait};
 use super::{
-    AppliedSteps, Dots, GhostColliderRegistration, PendingCrossings, RealmRegions, StubConfig,
-    StubStats,
+    AppliedSteps, Dots, GhostColliderRegistration, Handed, PendingCrossings, RealmRegions,
+    StubConfig, StubStats, placed_again,
 };
 use crate::io::MsgClass;
 use crate::runtime::{ClockSample, OutboundBox};
@@ -57,9 +57,9 @@ pub(crate) struct HeldArrival {
     pub to_realm: RealmId,
     pub pose: StampedPose,
     pub spin: DVec3,
+    /// ★ The record as it came: a head that comes later than the window places the thing once more (F8-16a).
+    pub came: Handed,
     pub state: Vec<u8>,
-    /// ★ How far past its crossing line the pose landed, metres (F8-8; the step 1 plan's §3.108 item 3 (a)).
-    pub late_m: Option<f64>,
 }
 
 impl HeldArrival {
@@ -73,8 +73,8 @@ impl HeldArrival {
             to_realm: self.to_realm,
             pose: self.pose,
             spin: self.spin,
+            came: self.came,
             state: &self.state,
-            late_m: self.late_m,
         }
     }
 }
@@ -83,9 +83,9 @@ impl HeldArrival {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PlacingStep {
     /// A crossing's envelope, placed when it came.
-    Arrival(HeldArrival),
+    Arrival(Box<HeldArrival>),
     /// A re-home, as its command came.
-    ReHome(ReHomeCmd),
+    ReHome(Box<ReHomeCmd>),
 }
 
 impl PlacingStep {
@@ -278,6 +278,8 @@ pub(crate) struct ApplySide<'a> {
 /// of kinds, a re-home by its arm); a re-home applies only where this shard holds its realm's lease, else it leaves,
 /// counted as at its arrival (`re_home_without_realm`). Monomorphic (HR5).
 ///
+/// ★ An envelope whose head comes later than the window is placed once more before it lands (F8-16a; [`placed_again`]).
+///
 /// **Example.** A hull's envelope into the galaxy at fence 7 waits here, and the hull's head comes right after it,
 /// naming the galaxy's shard at fence 7: the galaxy adopts the hull and acknowledges the envelope, and then the head
 /// affirms the hull's lease, as it did before part 2d.
@@ -295,23 +297,34 @@ pub(crate) fn decide_at_head(
     };
     match (decided, side.realm_held) {
         (None, _) => {}
-        (Some(PlacingStep::Arrival(held)), _) => super::kinds::land(
-            held.as_arrival(),
-            super::kinds::Landing {
-                config: side.config,
-                regions: side.regions,
-                adopt: side.adopt,
-                dots: side.dots,
-                applied: side.applied,
-                pending: side.pending,
-                tick: side.clock.universe_tick,
-                stats: side.stats,
-                outbox: side.outbox,
-                waits,
-            },
-        ),
+        (Some(PlacingStep::Arrival(mut held)), _) => {
+            let again = placed_again(
+                &held.came,
+                held.pose.universe_tick,
+                side.config,
+                side.regions,
+                side.placements,
+                side.stats,
+            );
+            (held.pose, held.spin) = again.unwrap_or((held.pose, held.spin));
+            super::kinds::land(
+                held.as_arrival(),
+                super::kinds::Landing {
+                    config: side.config,
+                    regions: side.regions,
+                    adopt: side.adopt,
+                    dots: side.dots,
+                    applied: side.applied,
+                    pending: side.pending,
+                    tick: side.clock.universe_tick,
+                    stats: side.stats,
+                    outbox: side.outbox,
+                    waits,
+                },
+            );
+        }
         (Some(PlacingStep::ReHome(cmd)), Some(realm_fence)) => super::on_re_home(
-            cmd,
+            *cmd,
             side.config,
             side.regions,
             side.placements,

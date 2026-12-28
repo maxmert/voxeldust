@@ -106,6 +106,33 @@ fn g_reach_bound_a_walker_goes_no_farther_in_a_window_than_the_figure_it_stated(
     );
 }
 
+/// ★ G-REACH-STATED, ABOARD A SHIP THAT TURNS (the physics track's F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule
+/// 18; written after a control showed that no gate held it): a ship pulls nothing, and its turn pushes whoever is aboard
+/// outward. That push says no up to a body that floats, and the figure reads it all the same, because the suit holds against it.
+///
+/// **Example.** A pilot turns the ship by 50° a second. A passenger who floats 18 m from its middle lets go of the hold, and in
+/// 0.4 s they can be 2.2 m farther out than in a ship that does not turn.
+#[test]
+fn g_reach_stated_the_figure_reads_the_push_of_a_ship_that_turns() {
+    let turn = DVec3::Y * 50.0_f64.to_radians();
+    let ship = Ambient {
+        turn: Some(turn),
+        ..vacuum()
+    };
+    let mut dot = walker_at(DVec3::new(18.0, 1.0, -3.0), login());
+    step(&mut dot, 1, [0.0; 3], &ship, None).expect("the walker steps");
+    let push = law::centrifugal(turn, at_of(&dot)).length();
+    assert!(push > 13.0, "the fixture: {push} m/s²");
+    let due = law::window_travel_m(
+        &dot.walker().records().actuation(),
+        dot.pose.vel.length(),
+        push,
+        MOTION_BAND_DESTROY_TRAVELS * GAME_DT,
+    );
+    let states = dot.walker().window_travel_m;
+    assert_eq!(states.map(f64::to_bits), Some(due.to_bits()));
+}
+
 /// ★ G-REACH-STATED (§3.48 gate 3): a stepped walker states its figure at the end of each step, equal bit for bit to the
 /// law's bound on that step's end state (its records, its speed, the effective pull at its place, the window of 20
 /// steps). A login, a birth, a walker from its records and an arrival state none until their first step. The records do

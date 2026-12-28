@@ -46,7 +46,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         transport,
     );
     let (world, schedule) = node.parts_mut();
-    register_clock_follower(world, schedule, env.node_id("VD_ORCH")?);
+    let clock = vd_bins::clock_bounds(&env, env.parse("VD_TICK_HZ")?)?;
+    register_clock_follower(world, schedule, env.node_id("VD_ORCH")?, clock);
     let shard = env.node_id("VD_SHARD")?;
     // D-3 Slice 5b: the proactive self-fence cadence is a node-side knob whose split-brain safety
     // (armed ⇒ a recheck channel exists AND grace >= 2 recheck cycles) is validated inside `resolve_d3`
@@ -217,8 +218,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .string("VD_TRACE_REALM")
                 .ok()
                 .and_then(|w| vd_connection_plane::gateway::parse_realm_kind(&w)),
-            // D-3 session-lease heartbeat cadence (the gateway's local copy). INERT (0) until D-3 is on.
-            lease_renew_interval_ticks: env.parse_or("VD_LEASE_RENEW_INTERVAL", 0)?,
+            // D-3 session-lease heartbeat cadence (the gateway's local copy). INERT (0) where D-3 is off.
+            // ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): both times of a lease come from the one resolved set. Before,
+            // this program read the key alone, so in the cloud profile, which states no key, the gateway renewed no session.
+            lease_renew_interval_ticks: d3.directory.lease_renew_interval_ticks,
+            lease_ttl_ticks: d3.directory.lease_ttl_ticks,
             // D-3 Slice 5b: session-head recheck cadence (the round-trip confirmation channel) + the
             // proactive self-fence grace. Both INERT (0) by default; validated above at boot (armed ⇒ a
             // recheck channel exists AND grace spans >= 2 recheck cycles — the no-mass-fence guard).
@@ -310,9 +314,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let world = node.world_mut();
             let clock_synced = world.resource::<FollowerState>().clock.is_some();
             let sessions = world.resource::<GatewaySessions>();
+            // ★ F8-16b, rule 8: a lease ages by the time that passed, as the self-fence reads it.
+            let own_time = world.resource::<vd_sim::runtime::ClockSample>().own_time();
             let sessions_live = vd_node::health::gateway_sessions_live(
                 sessions.freshest_session_confirmed(),
-                local_tick,
+                own_time.0,
                 self_fence_grace_ticks,
             );
             vd_node::health::gateway_ready(
@@ -333,7 +339,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ),
             ));
         }
-        let _ = pacer.wait();
+        node.periods_passed(pacer.wait());
     }
     // S3 drain LINGER: the shutdown edge already set /readyz=503; linger in Terminating (default 0) so k8s
     // de-routes + in-flight requests finish before the process goes away (/healthz stays LIVE meanwhile).

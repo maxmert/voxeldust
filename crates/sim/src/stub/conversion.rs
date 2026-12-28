@@ -9,9 +9,11 @@
 //! a parent authoring the frame of a direct child, which is the only party that knows it (SL1), and
 //! travel is always out into the shared parent and in again, never sibling-to-sibling (SL2).
 
+use super::handed::{Handed, counts_as};
 use super::{RealmRegions, StubConfig, StubStats, arrival_book};
 use vd_core::UniverseTick;
-use vd_core::frame::{FrameError, transfer_motion};
+use vd_core::frame::{FrameError, transfer_frame, transfer_motion};
+use vd_core::geometry::Asked;
 use vd_core::glam::DVec3;
 use vd_core::placement::PlacementLedger;
 use vd_core::pose::{FrameRef, RealmId, StampedPose, frame_for_realm};
@@ -41,8 +43,9 @@ pub enum UnplaceableArrival {
 /// THE RECEIVER'S HALF OF THE CONVERSION — the mirror of [`flush_pose_for_dest`], and the only place a
 /// pose from another shard becomes a position in this one.
 ///
-/// - the pose is ALREADY in my frame → accept it VERBATIM, zero arithmetic. This is the DOWNWARD case: my
-///   parent placed me, and re-expressing a pose into the frame it is already in changes nothing.
+/// - the pose is ALREADY in my frame → accept its numbers VERBATIM, zero arithmetic. This is the DOWNWARD case: my
+///   parent placed me, and re-expressing a pose into the frame it is already in changes nothing. ★ Only its tick moves,
+///   where the record is older than my window (F8-16a; [`counts_as`]).
 /// - the pose is in one of my DIRECT CHILDREN's frames → convert: add where I put that child. This is the
 ///   UPWARD case, and it is the whole point — the child shipped "3 m from my centre" and only I know the
 ///   145 m that turns it into "148 m from mine".
@@ -120,7 +123,16 @@ pub(crate) fn place_arriving_motion(
             unit_m_per_cell = pose.frame.tier().cell_edge_m(),
             "ARRIVAL: accepting my parent's number as given, no arithmetic of my own",
         );
-        return Ok((pose, spin));
+        // ★ F8-16a (the step 1 plan's §3.124 item 4): a record older than this realm's window counts as one of the
+        // window's oldest tick, so the thing takes one window of steps here, as it did at its source.
+        let universe_tick = counts_as(placements, to_realm, pose.universe_tick);
+        return Ok((
+            StampedPose {
+                universe_tick,
+                ..pose
+            },
+            spin,
+        ));
     }
     // The book holds the destination realm's DIRECT CHILDREN and nothing else, so this lookup is
     // itself the direct-child test: a sibling or an ancestor has no row and comes back as a typed
@@ -145,22 +157,48 @@ pub(crate) fn place_arriving_motion(
     Ok(transfer_motion(&pose, spin, own, book)?)
 }
 
-/// ★ HOW FAR PAST ITS CROSSING LINE AN ARRIVING POSE LANDS, metres (F8-8, N4; ruling PH78; the step 1 plan's §3.108
-/// item 3 (a)). Read BEFORE the conversion, while the pose's frame still names the seam (the receiver's two cases, see
-/// [`place_arriving_motion`]):
+/// ★ AN ARRIVAL THAT WAITED IS PLACED ONCE MORE (F8-16a; ruling PH83; the step 1 plan's §3.124 item 4): its record
+/// `came`, by the same conversion, where the record counts now as one of a later tick than the tick `placed_at` that
+/// its first placing speaks at ([`counts_as`]). `None` where it does not, so a hand-over inside the window keeps its
+/// first placing bit for bit; and `None` where the realm at the seam left this realm meanwhile, so the thing keeps its
+/// first placing too. A copy that waits for its promote asks it, a loose thing, and a hull whose envelope waits for its
+/// head.
+///
+/// **Example.** A player's record out of the planet lands in System 7 at tick 1 004, and the promote comes at tick
+/// 1 100. The planet flies at 30 km/s. The first placing stands beside the planet of tick 1 000, 150 km behind; this one
+/// stands beside the planet of tick 1 043, and the player's 57 steps bring them to now.
+pub(crate) fn placed_again(
+    came: &Handed,
+    placed_at: UniverseTick,
+    config: &StubConfig,
+    regions: &RealmRegions,
+    placements: &PlacementLedger,
+    stats: &mut StubStats,
+) -> Option<(StampedPose, DVec3)> {
+    if counts_as(placements, came.to, came.pose.universe_tick) <= placed_at {
+        return None;
+    }
+    let placed = place_arriving_motion(
+        came.pose, came.spin, came.to, config, regions, placements, stats,
+    );
+    stats.arrivals_placed_again += u64::from(placed.is_ok());
+    placed.ok()
+}
+
+/// ★ HOW FAR PAST ITS CROSSING LINE A POSE STANDS, metres (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item 3 (a)). The
+/// pose's frame names the seam, as a record's does (the receiver's two cases, see [`place_arriving_motion`]):
 /// - a pose in the destination's own frame came DOWN into it: the seam is the destination's own bound, and the line is
 ///   the band's `inset` inside it: `−d − inset`;
 /// - a pose in a direct child's frame came UP out of it: the seam is that child's bound, and the line is the band's
 ///   `outset` outside it: `d − outset`.
 ///
 /// `d` is the band's own distance from the bound ([`vd_core::geometry::Boundary::band_distance`]), in the bound's own
-/// frame, centred on its origin. A negative value is a landing before the line (a re-home back into the realm that the
+/// frame, centred on its origin. A negative value is a place before the line (a re-home back into the realm that the
 /// thing left). `None` where this shard holds no region of the seam's frame (a forest not planted), or no frame to
 /// place the pose in. One lookup of a region by its realm and one distance: no walk over the roster (SL9).
 ///
-/// **Example.** A player's hand-over out of the planet waits while System 7's shard is cut off, and the player walks on
-/// by the planet's law. The crossing lands 19.15 m past the planet's 20 m surface, where the band's line stands 2 m
-/// out: 17.15 m past the line.
+/// **Example.** A player walked on out of the planet while System 7's shard was cut off. The player stands 19.15 m past the
+/// planet's 20 m surface, where the band's line stands 2 m out: 17.15 m past the line.
 #[must_use]
 pub(crate) fn past_the_line_m(
     pose: &StampedPose,
@@ -180,6 +218,27 @@ pub(crate) fn past_the_line_m(
         .direct_child(to_realm, pose.frame.realm())
         .filter(|region| region.frame == pose.frame)?;
     Some(band_distance_of(region, pose) - region.band.outset())
+}
+
+/// ★ HOW FAR PAST THE LINE THAT IT CROSSED A THING OF THIS REALM STANDS NOW, metres (F8-16a; N4 again): [`past_the_line_m`]
+/// for its `pose` in the realm's own frame at the tick of the newest book. `seam` is the frame that its record came in.
+/// `None` where the realm at the seam left this realm meanwhile.
+///
+/// **Example.** A player's record stood 5.6 m past the line, and its promote came six seconds later. The player flew on for
+/// one window of time meanwhile, at both computers, and stands 11.2 m past the line. (Before, the record's place counted,
+/// so the old computer kept a copy of the player where no way back can meet it.)
+#[must_use]
+pub(crate) fn stands_past_its_line_m(
+    pose: &StampedPose,
+    seam: FrameRef,
+    config: &StubConfig,
+    regions: &RealmRegions,
+    placements: &PlacementLedger,
+) -> Option<f64> {
+    let realm = pose.frame.realm();
+    let book = placements.head(realm);
+    let seen = book.and_then(|book| transfer_frame(pose, seam, book).ok())?;
+    past_the_line_m(&seen, realm, config, regions)
 }
 
 /// The band's own distance of `pose` from `region`'s bound, in the region's own frame (the pose is in it).
@@ -257,7 +316,6 @@ pub(crate) fn flush_pose_for_dest(
     placements: &PlacementLedger,
     tick: UniverseTick,
     stats: &mut StubStats,
-    stale_exit_check: bool,
 ) -> Option<StampedPose> {
     flush_motion_for_dest(
         pose,
@@ -268,7 +326,7 @@ pub(crate) fn flush_pose_for_dest(
         placements,
         tick,
         stats,
-        stale_exit_check,
+        0.0,
     )
     .map(|(pose, _)| pose)
 }
@@ -286,13 +344,12 @@ pub(crate) fn flush_motion_for_dest(
     placements: &PlacementLedger,
     tick: UniverseTick,
     stats: &mut StubStats,
-    // Re-validate that the subject really left this realm and really reached the destination (an
-    // occupant's flush on its place; ★ F6-3: a hull's flush on its LED point, the point its scan
-    // asked about) — or neither (a hull's second call, which converts its own place once the led point
-    // answered: the early start ships while the hull is still inside this realm and still short of the
-    // destination's shell, by design). Bitwise `&` with the direction test below, so both arms are one
-    // region each (HR5).
-    stale_exit_check: bool,
+    // ★ THE FLUSH ASKS THE SCAN'S OWN QUESTION AGAIN: whether the subject really left this realm and really reached the
+    // destination. For how many seconds that question leads it by its speed beside the realm that is asked: nought for an
+    // occupant, and the scan's own lead for a hull (F6-3; F8-16b, rule 7). The pose that ships is the subject's own place in
+    // each case: the early start ships while the hull is still inside this realm and still short of the destination's
+    // shell, by design.
+    lead_s: f64,
 ) -> Option<(StampedPose, DVec3)> {
     // THE FLUSH READS THE WORLD OF NOW (the placement arc S2 — the B-1 fix). The decision to leave was
     // made ticks ago and a latched dot's stamp FROZE there, while every moving placement swept on: at
@@ -348,12 +405,7 @@ pub(crate) fn flush_motion_for_dest(
     // refused ("still inside my own realm"), and reverse lifts could not be expressed at all — the
     // pre-existing silent strand (the pre-§4i label-anchor converted one of the two by accident; the
     // anchor fix removed the accident without replacing the law) made loud by Stage B1.
-    let start_realm = if regions.regions.iter().any(|r| r.realm == labelled) {
-        labelled
-    } else {
-        from_realm
-    };
-    let path = conversion_path(regions, from_realm, start_realm, to_realm);
+    let path = conversion_path(regions, from_realm, labelled, to_realm);
     let Some((ups, downs)) = path else {
         // UPWARD (or sideways): ship what I hold, VERBATIM — in whatever frame the pose already carries.
         // Nothing here rewrites the frame tag (the earlier comment claimed "tagged with my own frame";
@@ -369,33 +421,28 @@ pub(crate) fn flush_motion_for_dest(
         // and thaws ⇒ this shard keeps authority and the scan re-decides. A self-crossing
         // (`to_realm == from_realm`) skips the check: "still inside myself" is not a stale departure.
         // ★ F6-3: an EXTERIOR's flush asks it on the hull's LED point (the scan's own question: the
-        // early start decided on that point), and its second call, on the hull's own place, skips it
-        // by its caller's word (the hull is still inside by design: the ruler switch, slice 2).
-        if stale_exit_check & (to_realm != from_realm) {
+        // early start decided on that point).
+        if to_realm != from_realm {
             // The head book IS the departure book: `from_realm` is this shard's own realm, and the
             // pose was just re-stamped to the head's own instant.
             let book = head;
-            let still_held = regions
-                .regions
-                .iter()
-                .find(|r| r.realm == from_realm)
-                .is_some_and(|own_region| {
-                    // THE one band question, integer form (`region_verdict`) — the SAME rule the
-                    // scan asks, hysteretic member side. An unplaceable pose reads Err ⇒ not held ⇒
-                    // the guard stays out of the way and the pose ships exactly as before this
-                    // guard existed (the receiver stays the judge).
-                    //
-                    // A DEGENERATE SEGMENT (`pose.pos` as its own prior), so this asks the POINT half
-                    // of the rule. That is not a shortcut: the only prior reachable here is
-                    // bit-identical to the pose being validated, because a subject latched in
-                    // `RequestInFlight` is skipped by the re-advance while the scan keeps rewriting
-                    // its stored prior every tick. Passing that value would ship a number equal to the
-                    // pose while LOOKING like it carried motion. One function, one rule, one set of
-                    // arms — the fork this type's own doc forbids never appears.
-                    vd_core::geometry::region_verdict(&pose, pose.pos, own_region, book, true)
-                        .map(|v| v.member)
-                        .unwrap_or(false)
-                });
+            let still_held = regions.region_of(from_realm).is_some_and(|own_region| {
+                // THE one band question, integer form (`region_verdict`) — the SAME rule the
+                // scan asks, hysteretic member side. An unplaceable pose reads Err ⇒ not held ⇒
+                // the guard stays out of the way and the pose ships exactly as before this
+                // guard existed (the receiver stays the judge).
+                //
+                // It asks the POINT half of the rule: a subject that flew through a realm is out
+                // of it at the flush.
+                let asked = Asked {
+                    now: (pose, book),
+                    before: None,
+                    lead_s,
+                };
+                vd_core::geometry::region_verdict(&asked, own_region, true)
+                    .map(|v| v.member)
+                    .unwrap_or(false)
+            });
             if still_held {
                 stats.flush_stale_exit += 1;
                 tracing::warn!(
@@ -435,9 +482,7 @@ pub(crate) fn flush_motion_for_dest(
         .map(|&parent| (regions.own_frame(parent), parent))
         .chain(downs.iter().map(|&(parent, child)| {
             let child_region = regions
-                .regions
-                .iter()
-                .find(|r| r.realm == child)
+                .region_of(child)
                 .expect("a conversion path's children come from this same roster");
             (child_region.frame, parent)
         }))
@@ -462,9 +507,7 @@ pub(crate) fn flush_motion_for_dest(
         }
     }
     let dest_region = regions
-        .regions
-        .iter()
-        .find(|r| r.realm == to_realm)
+        .region_of(to_realm)
         .expect("a conversion path exists only when the destination is in this roster");
     match last {
         Ok(()) => {
@@ -492,26 +535,27 @@ pub(crate) fn flush_motion_for_dest(
             // destination's scan will ask (hysteretic member side, because the arriving owner carries
             // the owned prior); the f64 signed distance stays as the warn gauge.
             //
-            // ★ WHAT THIS GUARANTEES, EXACTLY, SINCE THE VERDICT BECAME SWEPT. The guard holds ONE
-            // instant and passes a degenerate segment, so it asks the POINT half of the rule. The
-            // destination's scan holds two and may sweep. So the guard is no longer the whole of what
+            // ★ WHAT THIS GUARANTEES, EXACTLY, SINCE THE VERDICT BECAME SWEPT. The guard asks the
+            // POINT half of the rule. The
+            // destination's scan holds two instants and may sweep. So the guard is no longer the whole of what
             // the destination will decide: it still catches every mislanding where the arriving pose
             // ITSELF sits outside the band, which is the class it was built for and the class that was
             // measured — but an arrival fast enough to pass THROUGH the destination region within one
-            // tick would be refused here and accepted there. There is no prior to fix that with: the
-            // arriving pose is produced by walking a multi-link conversion chain, and the stored prior
-            // carries neither a stamp to convert it through that chain nor a frame tag to say what it
-            // was ever relative to. Ledgered rather than papered over.
-            let verdict =
-                vd_core::geometry::region_verdict(&placed, placed.pos, dest_region, book, true);
+            // tick would be refused here and accepted there. It is right to refuse it: the thing is past
+            // that region by now. Ledgered rather than papered over.
+            let asked = Asked {
+                now: (placed, book),
+                before: None,
+                lead_s,
+            };
+            let verdict = vd_core::geometry::region_verdict(&asked, dest_region, true);
             let (held, sd) = verdict
                 .map(|v| (v.member, v.signed_distance_m))
                 .unwrap_or((false, f64::MAX));
             // ★ THE EARLY START (the ruler switch, slice 1): an exterior's flush ships while the hull
             // is still on its way to the destination's shell — the verdict was made on the LED point,
-            // by design — so ★ F6-3 a hull's flush asks this question on its led point first, and its
-            // second call, on the hull's own place, skips it, like the exit one above.
-            if !held & stale_exit_check {
+            // by design — so ★ F6-3 a hull's flush asks this question on its led point.
+            if !held {
                 stats.flush_stale_entry += 1;
                 tracing::warn!(
                     to = ?to_realm,
@@ -584,17 +628,22 @@ pub(crate) fn flush_motion_for_dest(
     }
 }
 
-/// The roster's conversion path from `start` to `to`, through their nearest common ancestor:
+/// The conversion path from `start` to `to` UNDER THIS SHARD'S OWN REALM `own`, through the nearest realm that holds both:
 /// `Some((ups, downs))` where `ups` lists each ASCENDING link's converting PARENT (start's parent
-/// first, the common ancestor last — each ADDS the placement it authors) and `downs` lists each
-/// DESCENDING link as `(parent, child)` pairs from the common ancestor down to `to` (each parent
-/// SUBTRACTS). `None` when either realm is not in this shard's roster, they are the same realm, no
-/// common ancestor exists within the hop cap, OR — the AUTHORSHIP constraint — any converting
-/// parent is a realm this shard does not author placements for: only `own` and its roster
-/// DESCENDANTS (the co-hosted chain) qualify. A roster ANCESTOR is present for naming, never for
-/// arithmetic: its children's stored centres are ZERO for movers, so "adding" through it would
-/// re-create the planets-on-their-star defect — the upward hand-off ships verbatim and the RECEIVER
-/// (the true author) adds, exactly as SL1 states. Monomorphic; bounded by the forest depth.
+/// first, the common realm last — each ADDS the placement it authors) and `downs` lists each
+/// DESCENDING link as `(parent, child)` pairs from the common realm down to `to` (each parent
+/// SUBTRACTS). `None` where they are the same realm, and — the AUTHORSHIP constraint — where either one is neither `own`
+/// nor a roster DESCENDANT of it (the co-hosted chain): this shard authors no placement for the rest. A roster
+/// ANCESTOR is present for naming, never for arithmetic: its children's stored centres are ZERO for movers, so "adding"
+/// through it would re-create the planets-on-their-star defect — the upward hand-off ships verbatim and the RECEIVER
+/// (the true author) adds, exactly as SL1 states. Monomorphic; bounded by the depth under `own`, each step a lookup (SL9).
+///
+/// ★ THE WAY NEVER GOES ABOVE `own` (F8-16c; rulings PH55 and PH83; the step 1 plan's §3.125, rule B-15; D-PHYS-1
+/// (cccccccccccccc)). It went up to the roster's root before, and a ship keeps the rows of its start: once it flew into a realm
+/// of which it has no row, no way led down into what stands in it.
+///
+/// **Example.** A freighter flies from System 7 into System 8, and its pilot steps aboard the shuttle in the hangar: one link down,
+/// from the freighter to the shuttle, and the freighter's own computer placed the shuttle.
 #[must_use]
 #[allow(clippy::type_complexity)]
 pub(crate) fn conversion_path(
@@ -606,47 +655,34 @@ pub(crate) fn conversion_path(
     if start == to {
         return None;
     }
-    // The ancestor chain of a realm, self first. Hop-capped: a malformed forest (a parent CYCLE,
-    // which the boot guard rejects at boot) refuses the whole path — the verbatim arm ships and the
-    // receiver judges — rather than handing the LCA search a chain that never reached a root.
-    let chain = |realm: RealmId| -> Option<Vec<RealmId>> {
-        let mut out = vec![realm];
-        let mut cur = realm;
+    // The way up from a realm to `own`, the realm itself first; `None` where it does not come by `own`: a realm with no row
+    // here, a realm beside or above `own`. Hop-capped: a parent CYCLE (which the boot guard rejects at boot) comes by no
+    // `own`, so the verbatim arm ships and the receiver judges.
+    let up_to_own = |realm: RealmId| -> Option<Vec<RealmId>> {
+        let mut way = vec![realm];
+        let mut row = regions.region_of(realm)?;
         for _ in 0..64 {
-            let Some(region) = regions.regions.iter().find(|r| r.realm == cur) else {
-                return None; // a link this shard has no region for — the verbatim arm
-            };
-            let Some(parent) = region.parent else {
-                return Some(out); // the roster root
-            };
-            out.push(parent);
-            cur = parent;
+            if row.realm == own {
+                return Some(way);
+            }
+            let parent = row.parent?;
+            way.push(parent);
+            row = regions.region_of(parent)?;
         }
-        None // the hop cap — a cycle never reached a root, so there is no chain to speak of
+        None
     };
-    let up_chain = chain(start)?;
-    let down_chain = chain(to)?;
-    // The nearest common ancestor: the first realm of `start`'s chain present in `to`'s chain.
-    let (lca_ix_up, lca) = up_chain
+    let (up_way, down_way) = (up_to_own(start)?, up_to_own(to)?);
+    // The nearest realm that holds both: `own` at the latest.
+    let top = up_way
         .iter()
-        .enumerate()
-        .find(|(_, r)| down_chain.contains(r))
-        .map(|(i, r)| (i, *r))?;
-    // Ascending converters: each parent from start's parent up to and including the LCA.
-    let ups: Vec<RealmId> = up_chain[1..=lca_ix_up].to_vec();
-    // Descending links: from the LCA down to `to`, as (parent, child) pairs.
-    let lca_ix_down = down_chain.iter().position(|r| *r == lca)?;
-    let mut downs: Vec<(RealmId, RealmId)> = Vec::new();
-    for i in (0..lca_ix_down).rev() {
-        downs.push((down_chain[i + 1], down_chain[i]));
-    }
-    // THE AUTHORSHIP CONSTRAINT: every converting parent must be `own` or a roster DESCENDANT of it.
-    let authors = |parent: RealmId| -> bool {
-        parent == own || chain(parent).is_some_and(|c| c.contains(&own))
-    };
-    let all_authored = ups.iter().all(|p| authors(*p)) && downs.iter().all(|(p, _)| authors(*p));
-    if !all_authored {
-        return None;
-    }
+        .position(|realm| down_way.contains(realm))
+        .expect("both ways end at this shard's own realm");
+    let from_top = down_way
+        .iter()
+        .position(|realm| *realm == up_way[top])
+        .expect("that realm stands on both ways");
+    let ups = up_way[1..=top].to_vec();
+    let downs = (0..from_top).rev();
+    let downs = downs.map(|i| (down_way[i + 1], down_way[i])).collect();
     Some((ups, downs))
 }

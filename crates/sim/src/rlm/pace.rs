@@ -44,7 +44,8 @@ struct Last {
     desired: bool,
     /// The realm ran (a head whose holder is not dead).
     runs: bool,
-    /// The realm was demanded (arm A). Until `due` a new demand or an `Empty` report changes no decision of the row.
+    /// The realm was demanded (arm A; also where the demand is held). Until `due` a new demand or an `Empty` report changes
+    /// no decision of the row.
     demanded: bool,
     /// The next tick at which a test of time can change a decision of the row (nought where there is none).
     due: u64,
@@ -212,6 +213,8 @@ struct Wish {
     shielded: bool,
     demanded: bool,
     runs: bool,
+    /// The change of the demand's hold (rule B-6).
+    hold: Option<Hold>,
 }
 
 impl Wish {
@@ -220,12 +223,15 @@ impl Wish {
         let realm = cell.coord.lowered();
         let runs = running_live(facts.dir.head(DirectoryKey::Realm(realm)), facts.dead);
         let arrival = facts.arriving.contains(&realm);
-        let alone = desired_alive(cell, facts.now, facts.tuning, runs, false);
+        let hold = hold_of(cell, facts.dir, facts.now, facts.tuning);
+        let held = is_held(cell, hold);
+        let alone = desired_alive(cell, facts.now, facts.tuning, held, runs, false);
         Wish {
-            desired: desired_alive(cell, facts.now, facts.tuning, runs, arrival),
+            desired: desired_alive(cell, facts.now, facts.tuning, held, runs, arrival),
             shielded: arrival & !alone,
-            demanded: demanded_recently(cell, facts.now, facts.tuning.demand_ttl_ticks),
+            demanded: held | demanded_recently(cell, facts.now, facts.tuning.demand_ttl_ticks),
             runs,
+            hold,
         }
     }
 }
@@ -253,8 +259,8 @@ impl Life {
 }
 
 /// The next tick after `now` at which a test of time can change a decision of `cell` (nought where there is none).
-/// While the realm is demanded (arm A) it is desired, so only the end of that demand and the end of its spin-up
-/// cooldown can.
+/// While the realm is demanded (arm A) it is desired, so only the end of that demand, the next look at a silent parent (rule
+/// B-6) and the end of its spin-up cooldown can.
 ///
 /// **Example.** A planet was demanded at tick 100, and a demand lives for 80 ticks. Its row waits until tick 181, and
 /// an `Empty` report of the planet before that tick changes nothing.
@@ -267,6 +273,7 @@ fn next_due(cell: &LedgerCell, facts: &SweepFacts<'_>, demanded: bool) -> u64 {
             cell.last_demand_tick,
             tuning.demand_ttl_ticks.saturating_add(1),
         ),
+        cell.held_until.map_or(0, |look| look.0),
         after(cell.spawn_watermark, tuning.spinup_cooldown_ticks),
     ];
     let undemanded = [
@@ -381,13 +388,22 @@ impl DemandLedger {
         next.into_iter().map(|(_, path)| path).collect()
     }
 
-    /// Decide the desire of the row at `path` again and keep it: the counts, the shield, and the row's next tick.
-    /// Returns whether the row's desire, its shield or its run changed (false where there is no row).
-    fn decide_wish(&mut self, path: &RealmPath, facts: &SweepFacts<'_>) -> bool {
+    /// Decide the desire of the row at `path` again and keep it: the counts, the shield, and the row's next tick. A change of
+    /// the demand's hold goes into `delta`. Returns whether the row's desire, its shield, its run or its hold changed
+    /// (false where there is no row).
+    fn decide_wish(
+        &mut self,
+        path: &RealmPath,
+        facts: &SweepFacts<'_>,
+        delta: &mut LedgerDelta,
+    ) -> bool {
         let Some(row) = self.rows.get_mut(path) else {
             return false;
         };
         let wish = Wish::of(&row.cell, facts);
+        delta
+            .holds
+            .extend(wish.hold.map(|hold| (path.clone(), hold)));
         let before = row.last;
         row.last = Last {
             desired: wish.desired,
@@ -411,7 +427,10 @@ impl DemandLedger {
             (true, false) => self.pace.lower(path),
             _ => {}
         }
-        shield_changed | (wish.desired != before.desired) | (wish.runs != before.runs)
+        shield_changed
+            | (wish.desired != before.desired)
+            | (wish.runs != before.runs)
+            | wish.hold.is_some()
     }
 
     /// Decide the life of the realm at `path`: the force-reap, the spin-up, the teardown and the retirement of
@@ -479,9 +498,10 @@ impl DemandLedger {
         facts: &SweepFacts<'_>,
     ) -> (Vec<LifecycleAction>, LedgerDelta) {
         let mut work = self.work_of(facts);
+        let mut delta = LedgerDelta::default();
         let mut corrected = 0u64;
         for (path, audit_alone) in &work {
-            corrected += u64::from(self.decide_wish(path, facts) & audit_alone);
+            corrected += u64::from(self.decide_wish(path, facts, &mut delta) & audit_alone);
         }
         work.extend(
             std::mem::take(&mut self.pace.marked)
@@ -489,10 +509,7 @@ impl DemandLedger {
                 .map(|path| (path, false)),
         );
         self.pace.counts.decided += work.len() as u64;
-        let mut delta = LedgerDelta {
-            arrival_shielded: self.pace.shielded.clone(),
-            ..LedgerDelta::default()
-        };
+        delta.arrival_shielded.clone_from(&self.pace.shielded);
         let (mut reaps, mut spins, mut kills) = (Vec::new(), Vec::new(), Vec::new());
         for (path, audit_alone) in &work {
             let life = self.decide_life(path, facts);
@@ -554,6 +571,8 @@ mod tests {
     use vd_core::realm_path::{RealmKindTag, RealmLevel};
     use vd_core::{EntityId, TransferId};
     use vd_wire::seams::directory::AuthorityRef;
+
+    use std::ops::Range;
 
     use crate::directory::{DirectoryTuning, RevokeOutcome};
     use crate::drawn::{draw, once_in};
@@ -879,6 +898,15 @@ mod tests {
         assert!(carried > 100, "a row moved with a hull {carried} times");
     }
 
+    /// The leases of the random runs, short beside the time between two renewals of one computer (F8-16c, rule B-6).
+    fn short_leases() -> DirectoryTuning {
+        DirectoryTuning {
+            lease_ttl_ticks: 8,
+            lease_renew_interval_ticks: 2,
+            ..DirectoryTuning::default()
+        }
+    }
+
     /// The kinds of event of [`drawn_event`], and three kinds of action with the refusals, by the count of each.
     type Counts = BTreeMap<&'static str, u64>;
 
@@ -895,7 +923,7 @@ mod tests {
         let head = world.dir.head(key);
         // A demand can come late, and out of the order of its ticks.
         let sent = UniverseTick(world.now.0 - draw(state) % 4);
-        match draw(state) % 14 {
+        match draw(state) % 15 {
             0 => {
                 ledger.record_demand(&coord, DemandVerb::KeepAlive, sent, Fence(1));
                 "a keep-alive"
@@ -966,6 +994,14 @@ mod tests {
                 fly(ledger, &parent.child(hull(draw(state) % 4)));
                 "a hull's move"
             }
+            13 => {
+                let held: Vec<RealmId> = world.dir.realms_of(NodeId(node)).collect();
+                for key in held.into_iter().map(DirectoryKey::Realm) {
+                    let fence = world.dir.head(key).map_or(Fence(0), |head| head.fence);
+                    let _ = world.dir.renew(key, fence, world.now);
+                }
+                "a computer renews its leases"
+            }
             _ => {
                 let _ = ledger.ensure_chain(coord.path());
                 "a chain made"
@@ -1012,6 +1048,7 @@ mod tests {
     /// of 200 runs, on 10 to 42 lineages in three to five levels whose realms run at six nodes. Between two sweeps come
     /// none to four drawn events in every second run, and one event in four sweeps in the others (long quiet times),
     /// with a step of one tick, or of 1 to 40 ticks once in ten; once in a hundred sweeps the quiesce gets a new end.
+    /// ★ F8-16c (rule B-6): in one run of three the holders renew short leases, so demands are held, looked at and let go.
     /// Each action is carried out on the world, and one in four is refused. At each sweep the actions with their order,
     /// the change of the ledger and the gauges after the actions are equal, bit for bit, and no decision is a
     /// correction.
@@ -1029,6 +1066,9 @@ mod tests {
             let base = if seed % 4 == 0 { long } else { short() };
             let mut world = Outside::new(base, 100);
             world.tuning.audit_paths_per_sweep = 0;
+            if seed % 3 == 0 {
+                world.dir = DirectoryCore::new(short_leases());
+            }
             for sweep in 0..400u64 {
                 let events = if seed % 2 == 0 {
                     draw(&mut state) % 5
@@ -1050,6 +1090,14 @@ mod tests {
                      of the ledger)",
                     world.now
                 );
+                for hold in paced.1.holds.values() {
+                    let kind = match hold {
+                        Hold::Begins(_) => "a hold begins",
+                        Hold::GoesOn(_) => "a hold goes on",
+                        Hold::Ends(_) => "a hold ends",
+                    };
+                    *counts.entry(kind).or_insert(0) += 1;
+                }
                 for action in &paced.0 {
                     if once_in(&mut state, 4) {
                         *counts.entry("an action refused").or_insert(0) += 1;
@@ -1077,9 +1125,9 @@ mod tests {
         let least = counts.values().min().copied();
         assert_eq!(
             (counts.len(), least > Some(100)),
-            (18, true),
-            "[G-PACE-EQUAL] each of the 14 kinds of event and of the 3 kinds of action, and the refusals, came more \
-             than a hundred times: {counts:?}"
+            (22, true),
+            "[G-PACE-EQUAL] each of the 15 kinds of event, of the 3 changes of a hold and of the 3 kinds of action, and \
+             the refusals, came more than a hundred times: {counts:?}"
         );
     }
 
@@ -1124,7 +1172,10 @@ mod tests {
     /// - (e) THE TEARDOWN COOLDOWN: System 7 was torn down at 500, runs again and reports empty at 500: the drain opens
     ///   at 520;
     /// - (f) THE DRAIN: System 7 reports empty at 600: the drain opens at 600 and the kill comes at 610;
-    /// - (g) THE QUIESCE: System 7 reports empty at 700 and the quiesce ends at 750: the drain opens at 750.
+    /// - (g) THE QUIESCE: System 7 reports empty at 700 and the quiesce ends at 750: the drain opens at 750;
+    /// - (h) ★ THE LOOK (F8-16c, rule B-6): a planet is demanded at 800, when System 7 gets its lease until 840, and nobody
+    ///   hears System 7 any more: the demand is held at 881, the first tick past its age, and looked at in each beat from
+    ///   there on.
     ///
     /// PREDICTED on the scaffold (the sweep decides nothing): FAILS.
     #[test]
@@ -1196,6 +1247,15 @@ mod tests {
         let (acts, decides) = quiet_run(&mut l, &mut w, 700, 755);
         got.push(("g", acts, decides));
 
+        let (mut l, mut w) = world(tuning, None);
+        w.dir = DirectoryCore::new(DirectoryTuning::cloud(20));
+        w.now = at(800);
+        w.grant(s7.lowered(), 5);
+        w.grant(p71.lowered(), 6);
+        l.record_demand(&p71, DemandVerb::KeepAlive, at(800), Fence(1));
+        let (acts, decides) = quiet_run(&mut l, &mut w, 800, 905);
+        got.push(("h", acts, decides));
+
         let required = vec![
             ("a, before its report", vec![], vec![100]),
             ("a", vec![181], vec![181, 182]),
@@ -1205,6 +1265,11 @@ mod tests {
             ("e", vec![520], vec![500, 520, 521]),
             ("f", vec![600, 610], vec![600, 601, 610]),
             ("g", vec![750], vec![700, 750, 751]),
+            (
+                "h",
+                vec![881, 891, 901],
+                vec![800, 881, 882, 891, 892, 901, 902],
+            ),
         ];
         for ((name, acts, decides), (_, r_acts, r_decides)) in got.iter().zip(&required) {
             println!(
@@ -1215,6 +1280,226 @@ mod tests {
         assert_eq!(
             got, required,
             "[G-PACE-DUE] each case: the ticks with an answer, the ticks with a decision"
+        );
+    }
+
+    /// ★ F8-16c (rule B-6): a star system and its one planet, each at its own computer at 20 Hz. A player flies beside the
+    /// planet and nobody is on it, so the planet says at each tick that it is empty. In each beat of ten ticks both
+    /// computers renew their realm's lease, and System 7 says that it wants the planet.
+    struct InRange {
+        ledger: DemandLedger,
+        world: Outside,
+        s7: RealmCoord,
+        p71: RealmCoord,
+        /// The ticks in which System 7 wants the planet.
+        wants: Range<u64>,
+        /// The ticks in which nobody hears System 7's computer.
+        silent: Range<u64>,
+    }
+
+    /// The first tick of a cut in the gates of rule B-6: the words of tick 200 came, and the lease lasts until 240.
+    const CUT: u64 = 201;
+
+    impl InRange {
+        fn new(leases: DirectoryTuning, wants: Range<u64>, silent: Range<u64>) -> InRange {
+            let mut world = Outside::new(
+                RlmTuning {
+                    audit_paths_per_sweep: 0,
+                    ..RlmTuning::cloud(20)
+                },
+                100,
+            );
+            world.dir = DirectoryCore::new(leases);
+            let s7 = lineage(&[system(7)]);
+            let p71 = lineage(&[system(7), planet(71)]);
+            world.grant(s7.lowered(), 5);
+            world.grant(p71.lowered(), 6);
+            InRange {
+                ledger: DemandLedger::default(),
+                world,
+                s7,
+                p71,
+                wants,
+                silent,
+            }
+        }
+
+        /// The computer of `realm` renews the lease of its realm.
+        fn renews(&mut self, realm: RealmId) {
+            let key = DirectoryKey::Realm(realm);
+            let fence = self.world.dir.head(key).map_or(Fence(0), |head| head.fence);
+            let _ = self.world.dir.renew(key, fence, self.world.now);
+        }
+
+        /// The words of the tick `now`, and its sweep, which both kernels answer alike. Returns whether it stops the planet.
+        fn stops_at(&mut self, now: u64) -> bool {
+            self.world.now = UniverseTick(now);
+            let at = self.world.now;
+            if now.is_multiple_of(10) {
+                self.renews(self.p71.lowered());
+                if !self.silent.contains(&now) {
+                    self.renews(self.s7.lowered());
+                    if self.wants.contains(&now) {
+                        let verb = DemandVerb::KeepAlive;
+                        self.ledger.record_demand(&self.p71, verb, at, Fence(1));
+                    }
+                }
+            }
+            self.ledger
+                .record_demand(&self.p71, DemandVerb::Empty, at, Fence(1));
+            let (paced, specified) = self.world.sweep(&mut self.ledger);
+            assert_eq!(paced, specified, "(tick {now}: the specification's answer)");
+            let stop = LifecycleAction::Kill {
+                path: self.p71.path().clone(),
+                node: NodeId(6),
+                fence: Fence(1),
+            };
+            paced.0.contains(&stop)
+        }
+
+        /// The first tick from `from` to `to` at which the planet is stopped.
+        fn stopped(&mut self, from: u64, to: u64) -> Option<u64> {
+            (from..=to).find(|now| self.stops_at(*now))
+        }
+    }
+
+    /// ★ G-DEMAND-CUT 1 (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-6; written before its run): nobody hears
+    /// System 7's computer for 3, 5, 8 and 12 seconds, and then it is heard again. Required, exact:
+    /// - (a) System 7 says its wish again in its first beat: the planet is never stopped;
+    /// - (b) System 7 wants the planet no more: a silence of 3 s ends before the demand does, so the planet stops 91 ticks
+    ///   behind the last word (81 of the demand, 10 of the drain), as always. Behind a longer one the demand begins anew at
+    ///   the first look, one tick behind the return here, and the planet stops 92 ticks behind the return.
+    ///
+    /// PREDICTED on the text before the rule: FAILS, because the planet stops at tick 291 in each story of 5 s and more.
+    ///
+    /// **Example.** The cable of System 7's computer is out for eight seconds. The empty planet beside a player's ship runs
+    /// on. Before, its computer was stopped after four and a half seconds and had to start again behind the heal.
+    #[test]
+    fn g_demand_cut_1_an_empty_planet_in_range_outlives_the_silence_of_its_star_system() {
+        let stops = [60, 100, 160, 240].map(|silent: u64| {
+            let back = 200 + silent;
+            [u64::MAX, 201].map(|end| {
+                let mut story = InRange::new(DirectoryTuning::cloud(20), 0..end, CUT..back);
+                story.stopped(101, back + 300)
+            })
+        });
+        println!(
+            "  reading [G-DEMAND-CUT 1]: the tick at which the planet stops, for each silence (it ends at 260, 300, 360 and \
+             440), with the wish said again and without: {stops:?}"
+        );
+        assert_eq!(
+            stops,
+            [
+                [None, Some(291)],
+                [None, Some(392)],
+                [None, Some(452)],
+                [None, Some(532)],
+            ],
+            "[G-DEMAND-CUT 1] (silences of 3, 5, 8 and 12 s)"
+        );
+    }
+
+    /// ★ The order of the shipped times that rule B-6 needs, at each shipped rate: a demand that a parent said last one beat
+    /// before its last renewal still stands when the lease of that renewal ended. Else a silence would be seen too late, and
+    /// no demand would ever be held.
+    #[test]
+    fn the_lease_of_a_silent_parent_ends_before_its_demands_do() {
+        for hz in [10, 20, 50] {
+            let (rlm, leases) = (RlmTuning::cloud(hz), DirectoryTuning::cloud(hz));
+            let silence_is_seen = leases.lease_ttl_ticks + leases.lease_renew_interval_ticks;
+            assert!(
+                silence_is_seen + rlm.look_again_ticks() < rlm.demand_ttl_ticks,
+                "at {hz} Hz: {rlm:?} {leases:?}"
+            );
+        }
+    }
+
+    /// ★ G-DEMAND-CUT 2 (rule B-6): the silence holds only a demand that still stood when the lease ended, at tick 240.
+    /// Required, exact: with a last wish at tick 160 (80 ticks before the end of the lease, the longest life of a demand)
+    /// the planet is held, and it stops 92 ticks behind the return at 400. With a last wish at 150 the demand ends at 231 by
+    /// its age, and the planet stops at 241. A planet that nobody ever wanted stops as soon as its drain ends, at 111.
+    ///
+    /// PREDICTED on the text before the rule: FAILS at the first story alone (it stops at 251).
+    ///
+    /// **Example.** A player flew away from the planet, and some seconds later the cable of System 7's computer breaks. The
+    /// planet stops as always.
+    #[test]
+    fn g_demand_cut_2_a_demand_that_ended_before_the_silence_is_not_held() {
+        let stops = [161, 151, 0].map(|end| {
+            let mut story = InRange::new(DirectoryTuning::cloud(20), 0..end, CUT..400);
+            story.stopped(101, 700)
+        });
+        assert_eq!(
+            stops,
+            [Some(492), Some(241), Some(111)],
+            "[G-DEMAND-CUT 2] (the last wish at 160, at 150, never)"
+        );
+    }
+
+    /// ★ G-DEMAND-CUT 3 (rule B-6): nobody hears System 7's computer any more, and at tick 340 its realm is taken back. The
+    /// first look behind that is at 341, and there the demand begins anew. Required, exact: with no other computer the
+    /// planet stops at 432, so a dead parent holds nobody for good. Where another computer takes System 7 at 345 and wants
+    /// the planet from 410 on, the planet is never stopped.
+    ///
+    /// PREDICTED on the text before the rule: FAILS (the planet stops at 291 in both).
+    ///
+    /// **Example.** System 7's computer burns out. Its next one starts within seconds and finds the empty planet running
+    /// beside the ship of the player who comes back.
+    #[test]
+    fn g_demand_cut_3_a_demand_ages_again_where_nobody_holds_the_parents_realm() {
+        let stops = [false, true].map(|starts_again| {
+            let mut story = InRange::new(DirectoryTuning::cloud(20), 0..u64::MAX, CUT..346);
+            let early = story.stopped(101, 339);
+            let key = DirectoryKey::Realm(story.s7.lowered());
+            let taken = story.world.dir.revoke(key, Fence(1));
+            assert_eq!(taken, RevokeOutcome::Revoked, "(the fixture)");
+            story.wants = 0..0;
+            let on_its_way = story.stopped(340, 344);
+            if starts_again {
+                story.world.grant(story.s7.lowered(), 9);
+                story.wants = 410..u64::MAX;
+            }
+            (early, on_its_way, story.stopped(345, 900))
+        });
+        assert_eq!(
+            stops,
+            [(None, None, Some(432)), (None, None, None)],
+            "[G-DEMAND-CUT 3] (no other computer; another one from tick 345 on)"
+        );
+    }
+
+    /// ★ G-DEMAND-CUT 4 (rule B-6): where the holders renew no lease, no lease says who is silent, so nothing is held.
+    /// Required, exact: each answer is the one of the text before the rule: the planet stops at 291 behind each silence.
+    #[test]
+    fn g_demand_cut_4_without_renewals_a_demand_ends_by_its_age() {
+        let stops = [100, 160, 240].map(|silent| {
+            let leases = DirectoryTuning::default();
+            let mut story = InRange::new(leases, 0..201, CUT..200 + silent);
+            story.stopped(101, 700)
+        });
+        assert_eq!(stops, [Some(291); 3], "[G-DEMAND-CUT 4] (5, 8 and 12 s)");
+    }
+
+    /// ★ G-DEMAND-CUT 7 (rule B-6; 5 and 6 are on the real path): a hold that the audit alone found is a correction, as each other
+    /// change of a row is. Nobody hears System 7's computer from tick 201 on, so the demand of tick 200 ends at 281. The names
+    /// of the rows that are due are dropped before that tick, so no test of time comes, and the audit reads each row at each
+    /// sweep. Required, exact: no correction up to tick 280, and one at 281, where the hold begins.
+    ///
+    /// **Example.** A new code path forgets the look at a held demand. The planet runs on all the same, and the count says that
+    /// an event did not come.
+    #[test]
+    fn g_demand_cut_7_a_hold_that_the_audit_alone_found_is_a_correction() {
+        let mut story = InRange::new(DirectoryTuning::cloud(20), 0..u64::MAX, CUT..u64::MAX);
+        story.world.tuning.audit_paths_per_sweep = 64;
+        let early = story.stopped(101, 280);
+        let before = story.ledger.pace_counts().corrections;
+        story.ledger.pace.due.clear(); // no test of time comes: the names are dropped
+        let stops = story.stops_at(281);
+        let corrections = story.ledger.pace_counts().corrections;
+        assert_eq!(
+            (early, before, stops, corrections),
+            (None, 0, false, 1),
+            "[G-DEMAND-CUT 7] (the stop up to tick 280, the corrections until then, the stop at 281, the corrections)"
         );
     }
 

@@ -11,16 +11,60 @@
 #[cfg(not(test))]
 pub(crate) fn made(_what: &'static str) {}
 
+/// `_client` is told the picture of `_shadow`.
+#[cfg(not(test))]
+pub(crate) fn tells(_client: vd_core::NodeId, _shadow: &crate::window::ShadowScene) {}
+
 #[cfg(test)]
-pub(crate) use counted::{made, take};
+pub(crate) use counted::{RESTS, Words, made, take, take_told, tells};
 
 #[cfg(test)]
 mod counted {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
+
+    use vd_core::pose::RealmId;
+    use vd_core::{NodeId, UniverseTick};
+
+    use crate::window::ShadowScene;
+
+    /// By which words a client was told a picture: the realm in whose frame it stands, the picture's tick, and the tick of
+    /// the word that each realm in it stands by.
+    #[derive(Clone, Debug)]
+    pub(crate) struct Words {
+        pub origin: Option<RealmId>,
+        pub at: UniverseTick,
+        pub said: BTreeMap<RealmId, UniverseTick>,
+    }
 
     thread_local! {
         static MADE: RefCell<BTreeMap<&'static str, u64>> = const { RefCell::new(BTreeMap::new()) };
+        static TOLD: RefCell<BTreeMap<NodeId, Vec<Words>>> = const { RefCell::new(BTreeMap::new()) };
+        /// Whether this thread keeps no picture's words: a reading of the cost must not count this record of the tests.
+        pub(crate) static RESTS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// `client` is told the picture of `shadow` in this thread.
+    pub(crate) fn tells(client: NodeId, shadow: &ShadowScene) {
+        let fold = shadow.fold.iter().filter(|_| !RESTS.get());
+        let words = fold.map(|fold| {
+            let own = shadow
+                .origin
+                .into_iter()
+                .zip(fold.chain_said.iter().copied());
+            let drawn = fold.rows.iter().map(|row| (row.realm, row.said));
+            Words {
+                origin: shadow.origin,
+                at: fold.at,
+                said: own.chain(drawn).collect(),
+            }
+        });
+        TOLD.with_borrow_mut(|all| all.entry(client).or_default().extend(words));
+    }
+
+    /// The pictures that each client was told in this thread since the last question, in their order.
+    pub(crate) fn take_told() -> BTreeMap<NodeId, Vec<Words>> {
+        TOLD.take()
     }
 
     /// `what` was made once more in this thread.

@@ -23,16 +23,17 @@
 use super::kinds::{Arrival, Landing, Restored};
 use super::lives::{InWait, Lives, is_over, step_in_wait};
 use super::{
-    Dot, Dots, OwnedTransients, RealmRegions, StubConfig, StubStats, adopt_transient_batch,
-    place_arriving_motion,
+    Dot, Dots, Handed, OwnedTransients, RealmRegions, StubConfig, StubStats, WentOn,
+    adopt_transient_batch, place_arriving_motion,
 };
+use crate::authority::AuthorityCmd;
 use crate::io::MsgClass;
 use crate::runtime::OutboundBox;
 use bevy_ecs::prelude::Resource;
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::placement::PlacementLedger;
 use vd_core::pose::StampedPose;
-use vd_core::{EntityId, EpochId, Fence, SessionId, TransferId};
+use vd_core::{EntityId, EpochId, Fence, SessionId, TickId, TransferId};
 use vd_wire::intershard::{InterShardFlow, TransferAck, TransferEnvelope, TransitionPayload};
 
 /// The outcome of journaling one transferred-entity-state step (1d.0).
@@ -148,8 +149,10 @@ struct PendingCrossing {
     step_id: u32,
     fence: Fence,
     pose: StampedPose,
-    /// ★ How far past its crossing line the pose landed, metres (F8-8; the step 1 plan's §3.108 item 3 (b)).
-    late_m: Option<f64>,
+    /// ★ How the body went on since its record (F8-16a; [`Handed::went_on_in`]).
+    went_on: WentOn,
+    /// ★ The record as it came, for a promote that comes late (F8-16a; the step 1 plan's §3.124 item 4).
+    came: Handed,
     /// ★ The occupant's own state, read whole from the crossing's bytes before it was buffered (§3.31 item 4; PH33).
     restored: Restored,
 }
@@ -320,9 +323,12 @@ pub(crate) fn on_transfer_envelope(
     // ★ The spin that rides with the pose comes from the thing's row (a hull's exterior states its spin, the star system's
     // physics, design §3.7), placed with the pose through the same book: a crossing never changes how a thing turns.
     let spin = super::kinds::spin_of(entity, &state);
-    // ★ F8-8 (ruling PH78; the step 1 plan's §3.108 item 3 (a)): how far past its crossing line the pose lands, read
-    // while its frame still names the seam.
-    let late_m = super::past_the_line_m(&pose, to_realm, config, regions);
+    // ★ F8-16a (§3.124 item 4): the record as it came, for an arrival that waits here longer than the window.
+    let came = Handed {
+        pose,
+        spin,
+        to: to_realm,
+    };
     let (pose, spin) =
         match place_arriving_motion(pose, spin, to_realm, config, regions, placements, stats) {
             Ok(placed) => placed,
@@ -361,8 +367,8 @@ pub(crate) fn on_transfer_envelope(
             to_realm,
             pose,
             spin,
+            came,
             state: &state,
-            late_m,
         },
         Landing {
             config,
@@ -394,6 +400,7 @@ pub(crate) fn land_occupant(
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
+    let went_on = arrival.came.went_on_in(arrival.pose.frame, arrival.spin);
     // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, from the book's index.
     let found = dots
         .0
@@ -403,13 +410,13 @@ pub(crate) fn land_occupant(
     match found {
         Some(session) => {
             let dot = dots.0.get_mut(&session).expect("just found");
+            let is_older_body = holds_an_older_body(dot);
             let landed = apply_crossing(
                 dot,
                 arrival.transfer,
                 arrival.step_id,
                 arrival.fence,
-                arrival.pose,
-                arrival.late_m,
+                (arrival.pose, went_on),
                 restored,
                 applied,
                 config,
@@ -420,6 +427,13 @@ pub(crate) fn land_occupant(
             // destination, so its life as a tombstone ends. Example: a player walks back into the planet while the
             // planet's old copy of the player is a tombstone; the copy stays for the return's promote.
             crate::stub::stale_picture::crossing_lands(&mut dots.1.tombs, session, landed, stats);
+            if landed & is_older_body {
+                let dot = dots.0.get_mut(&session).expect("just found");
+                waits_for_its_promote(dot, arrival.transfer, arrival.fence, TickId(now));
+            }
+            if landed {
+                dots.0.keep_record(session, arrival.came);
+            }
         }
         // The adopt grant has not flipped yet: buffer for the flip to drain (no journal/ack).
         None => pending.wait(
@@ -429,13 +443,45 @@ pub(crate) fn land_occupant(
                 step_id: arrival.step_id,
                 fence: arrival.fence,
                 pose: arrival.pose,
-                late_m: arrival.late_m,
+                went_on,
+                came: arrival.came,
                 restored,
             },
             now,
             stats,
         ),
     }
+}
+
+/// Whether this shard holds the thing at a fence of an earlier stay: the copy holds it, and it does not hand it over (a
+/// hand-over whose source is its own destination demotes its copy by its own order). Monomorphic (HR5).
+fn holds_an_older_body(dot: &Dot) -> bool {
+    dot.authority.holds() & !crate::stub::kinds::is_handed_over(dot)
+}
+
+/// ★ A BODY OF AN EARLIER STAY STOPS WHERE THE THING ARRIVES ANEW (F8-16a; the step 1 plan's §3.124 item 4). The
+/// directory gave the thing to another shard since, and now it gives it to this one again at `fence`, so the older body
+/// holds nothing from the landing on. It waits for its promote as a copy does on a shard that held nothing, so both
+/// take the same steps at the same tick. (Before, the older body went on by itself until the promote.) A paused body
+/// stops in the same way, so its realm's resume cannot make it the owner before the promote.
+///
+/// ★ Its slot opens here (rule 18): the word of the slot came while the older body lived here and opened nothing, or it comes
+/// next. The inputs from now on turn the body that landed.
+///
+/// **Example.** The galaxy's computer is cut off with a player, and the orchestrator gives the player back to System 7.
+/// Later the player flies into the galaxy again. From the landing on the galaxy moves no second figure of the player.
+fn waits_for_its_promote(dot: &mut Dot, transfer: TransferId, fence: Fence, at_tick: TickId) {
+    dot.input_active = true;
+    dot.authority = dot
+        .authority
+        .apply(AuthorityCmd::Freeze { transfer })
+        .and_then(|frozen| {
+            frozen.apply(AuthorityCmd::Demote {
+                new_owner_fence: fence,
+                at_tick,
+            })
+        })
+        .expect("a copy that holds the thing freezes, and a landing's fence is newer than its own");
 }
 
 /// Whether a dot is the ADOPTED dest dot for `entity`: authority-held (`granted`), not departing.
@@ -481,8 +527,7 @@ fn apply_crossing(
     transfer: TransferId,
     step_id: u32,
     fence: Fence,
-    pose: StampedPose,
-    late_m: Option<f64>,
+    (pose, went_on): (StampedPose, WentOn),
     restored: Restored,
     applied: &mut AppliedSteps,
     config: &StubConfig,
@@ -527,10 +572,10 @@ fn apply_crossing(
         // suit with its switch, and the switch key's parity, so a press made while the crossing flew is applied once. The
         // slot held no state until now; the pose's write below makes the thing an arrival.
         restored.land_on(dot);
-        dot.adopt_pose(pose.sanitized());
-        // ★ F8-8 (ruling PH78; the step 1 plan's §3.108 item 3 (b)): the landing's lateness waits on the dot for its
-        // promote.
-        dot.late_m = late_m;
+        // ★ THE NUMBER OF THE INPUTS IS THE STATE'S (F8-16a, rule 18): where no slot is open, the copy's own number is of an
+        // earlier stay, and the slot that comes next names the record's.
+        dot.last_applied_seq = dot.last_applied_seq.filter(|_| dot.input_active);
+        dot.adopt_motion(pose.sanitized(), went_on);
         // ★ THE LANDING RECORDS ITS FENCE ON THE DOT (S1.9 part 3; the step 1 plan's §3.48 item 5, as the build CORRECTS
         // it): the crossing's fence is the directory's fence after its commit (the check above holds it at or over the
         // dot's own). A fresh adopt recorded it at its grant already; a return that lands on the copy it left raises the
@@ -569,19 +614,21 @@ pub(crate) fn drain_pending_crossing(
         return;
     };
     let dot = dots.get_mut(&session).expect("the just-adopted dot");
-    // A copy that its grant adopted just now is no tombstone (its grant changed its state), so the landing's answer is
-    // not read here.
-    let _ = apply_crossing(
+    // A copy that its grant adopted just now is no tombstone (its grant changed its state), so the landing ends no
+    // tombstone here.
+    let landed = apply_crossing(
         dot,
         crossing.transfer,
         crossing.step_id,
         crossing.fence,
-        crossing.pose,
-        crossing.late_m,
+        (crossing.pose, crossing.went_on),
         crossing.restored,
         applied,
         config,
         stats,
         outbox,
     );
+    if landed {
+        dots.keep_record(session, crossing.came);
+    }
 }

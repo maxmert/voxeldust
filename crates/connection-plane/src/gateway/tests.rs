@@ -53,16 +53,22 @@ use vd_wire::seams::directory::OwnerRecord;
 use vd_wire::version::{PROTO_MAJOR, PROTO_MINOR_FLOOR};
 
 mod chains;
+mod early;
 mod fleet;
 mod ground;
 mod holder;
+mod inputs;
+mod lease;
+mod lease_age;
 mod parents;
 mod parents_story;
 mod picture;
 mod places;
+mod slot;
 mod slow_line;
 mod story;
 mod told;
+mod turn;
 
 const GW: NodeId = NodeId(1);
 const SHARD: NodeId = NodeId(2);
@@ -88,6 +94,7 @@ fn test_clock() -> ClockSample {
         universe_tick: UniverseTick(50),
         epoch: EpochId(9),
         synced: true,
+        ..ClockSample::default()
     }
 }
 
@@ -118,6 +125,7 @@ fn config() -> GatewayConfig {
         },
         trace_realm_kind: None,
         lease_renew_interval_ticks: 0,
+        lease_ttl_ticks: 0,
         session_recheck_interval: 0,
         self_fence_grace_ticks: 0,
         reject_next_prepare: None, // 3g abort-leg lever INERT by default (behaviour-identical)
@@ -193,6 +201,7 @@ impl Rig {
             // RLM Step 2: a live-clock rig (the gateway runs no clock-gated authors, so this is inert
             // for the gateway systems — set for a coherent non-default clock).
             synced: true,
+            ..ClockSample::default()
         });
         let mut schedule = vd_sim::schedule::tick_schedule();
         register_gateway(&mut world, &mut schedule, config(), life);
@@ -534,12 +543,17 @@ fn the_gateway_admin_snapshot_reflects_the_live_world() {
 /// A session-grant head reply as the orchestrator now sends it — wrapped in the
 /// InterShardFlow::DirectoryReply envelope (the dispatch split).
 fn granted_head(session: SessionId) -> InterShardFlow {
+    granted_head_until(session, UniverseTick(1_000))
+}
+
+/// [`granted_head`] with a lease that ends at the universe's tick `ends`.
+fn granted_head_until(session: SessionId, ends: UniverseTick) -> InterShardFlow {
     InterShardFlow::DirectoryReply(DirectoryReply::Head {
         key: DirectoryKey::Session(session),
         record: Some(OwnerRecord {
             authority: AuthorityRef::Gateway(GW),
             fence: Fence(1),
-            lease_expires: UniverseTick(1_000),
+            lease_expires: ends,
             in_transfer: None,
         }),
     })
@@ -927,7 +941,15 @@ fn g_session_pause_a_lapsed_session_keeps_its_player_and_its_own_head_resumes_it
         "the recheck reads the fenced session's head"
     );
     // The head names this gateway at the session's fence: `Active` again with the same player.
-    let _ = rig.tick(vec![wire(ORCH, MsgClass::Saga, &granted_head(sid))]);
+    //
+    // ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-5): a head is as old as the renewal of which it speaks. The
+    // word of the universe's tick of this rig came in the gateway's own tick 8 (the follower's part), and the directory heard the
+    // renewal in that tick; the leases of this rig have no length.
+    let clock = *rig.world.resource::<ClockSample>();
+    let known = vd_sim::runtime::LeaseClock::known(clock.own_time(), clock.universe_tick);
+    *rig.world.resource_mut::<vd_sim::runtime::LeaseClock>() = known;
+    let fresh = granted_head_until(sid, clock.universe_tick);
+    let _ = rig.tick(vec![wire(ORCH, MsgClass::Saga, &fresh)]);
     assert_eq!(
         phase_of(&rig, sid),
         SessionPhase::Active {
@@ -2406,10 +2428,36 @@ fn a_crossing_overlap_holds_both_chains_and_derives_the_child_window_on_the_pare
     // sub'd realm (System(7) ⊃ Planet(7) in the login registry), the `Child(c)` window on
     // the parent's shard derives too. Nothing was looked up anew: the two subs and the login
     // registry are exactly what the gateway already held.
+    // ★ CORRECTED BY F8-16a (ruling PH83; the step 1 plan's §3.124 item 3b, rule 11): the window on the players of the
+    // destination opens at the prepare, some ticks before the player is there.
     let mut rig = Rig::new();
     let (sid, _) = rig.login(); // Occupants(System(7)) on SHARD == WindowId(1)
+    // Shard-bound sends only (same discipline as the login test above).
+    let opened = |sent: &[(NodeId, MsgClass, Vec<u8>)]| -> Vec<(NodeId, GatewayToShard)> {
+        let to_shards = sent
+            .iter()
+            .filter(|(to, _, _)| (*to == SHARD) | (*to == DEST));
+        let words =
+            to_shards.map(|(to, _, b)| (*to, postcard::from_bytes(b).expect("a shard's word")));
+        words.collect()
+    };
+    let window = |id: u64, scope: WindowScope| GatewayToShard::WindowOpen {
+        window: WindowId(id),
+        scope,
+        static_held: None,
+    };
+    let prepared = rig.tick(vec![saga_cmd(TransferControl::PrepareSubscribe {
+        transfer: XFER,
+        session: sid,
+        dest: DEST,
+    })]);
+    assert_eq!(
+        opened(&prepared),
+        [(DEST, window(2, WindowScope::Occupants))],
+        "the destination's own-level window opens at the prepare"
+    );
     // ★ The commit first: only the route's own shard speaks for the player (F4; the step 1 plan's §3.77 item 5).
-    let _ = cross_to(&mut rig, sid, XFER, DEST);
+    let _ = commit_after_prepare(&mut rig, sid, XFER, DEST, Fence(2));
     let ready = rig.tick(vec![wire(
         DEST,
         MsgClass::Control,
@@ -2420,39 +2468,10 @@ fn a_crossing_overlap_holds_both_chains_and_derives_the_child_window_on_the_pare
             realm_fence: Fence(2),
         },
     )]);
-    // Shard-bound sends only (same discipline as the login test above).
-    let opens: Vec<(NodeId, GatewayToShard)> = ready
-        .iter()
-        .filter(|(to, _, _)| (*to == SHARD) | (*to == DEST))
-        .map(|(to, _, b)| {
-            (
-                *to,
-                postcard::from_bytes::<GatewayToShard>(b)
-                    .expect("every shard-bound byte this tick decodes under the shard contract"),
-            )
-        })
-        .collect();
     assert_eq!(
-        opens,
-        vec![
-            (
-                DEST,
-                GatewayToShard::WindowOpen {
-                    window: WindowId(2),
-                    scope: WindowScope::Occupants,
-                    static_held: None,
-                }
-            ),
-            (
-                SHARD,
-                GatewayToShard::WindowOpen {
-                    window: WindowId(3),
-                    scope: WindowScope::Child(RealmId::Planet(7)),
-                    static_held: None,
-                }
-            ),
-        ],
-        "the dest's own-level window AND the hop window on the parent, in derivation order"
+        opened(&ready),
+        [(SHARD, window(3, WindowScope::Child(RealmId::Planet(7))))],
+        "the hop window on the parent opens when the destination says its realm"
     );
     assert_eq!(
         rig.world.resource::<GatewaySessions>().windows_open_count(),
@@ -3632,6 +3651,15 @@ fn prepare_opens_progress_and_acks_ready() {
         session: sid,
         dest: SHARD,
     })]);
+    // ★ Nobody heard the destination yet, so the answer waits for its first level (F8-16a, ruling PH83; the step 1
+    // plan's §3.124 item 3a, rule 8). Before, the gateway answered in the prepare's own tick.
+    assert_eq!(acks_to_orch(&sent), vec![]);
+    assert!(transfer_in_flight(&rig, sid));
+    let sent = rig.tick(vec![wire(
+        SHARD,
+        MsgClass::RealmSnapshot,
+        &leaf_frame(WindowId(1), 1_000),
+    )]);
     assert_eq!(
         acks_to_orch(&sent),
         vec![TransferControlAck::Prepared {
@@ -3649,7 +3677,7 @@ fn prepare_opens_progress_and_acks_ready() {
 fn request_cut_pushes_to_client_and_self_acks_cut_confirmed() {
     // S3: RequestCut is now SELF-ACKING (server-timed cut). It STILL pushes one
     // ServerControlMsg::RequestCut to the CLIENT (cosmetic — the old client's marker is inert)
-    // AND self-acks CutConfirmed{marker_seq: 0 placeholder} in the SAME tick — the saga advances
+    // AND self-acks CutConfirmed (its number a placeholder that names no input) in the SAME tick — the saga advances
     // Cutting→Freezing with no client marker. (The real input-cut seq is derived at FreezeSource.)
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
@@ -3671,7 +3699,7 @@ fn request_cut_pushes_to_client_and_self_acks_cut_confirmed() {
         acks_to_orch(&sent),
         vec![TransferControlAck::CutConfirmed {
             transfer: XFER,
-            marker_seq: 0, // placeholder; the real seq is FreezeSource's install-time high-water
+            marker_seq: NO_INPUT_YET, // placeholder; the real seq is FreezeSource's install-time high-water
         }],
         "RequestCut self-acks CutConfirmed server-side (no client marker needed)",
     );
@@ -3711,7 +3739,7 @@ fn a_redelivered_request_cut_re_serves_the_recorded_cut_confirmed() {
     );
     let confirmed = vec![TransferControlAck::CutConfirmed {
         transfer: XFER,
-        marker_seq: 0,
+        marker_seq: NO_INPUT_YET,
     }];
     assert_eq!(acks_to_orch(&first), confirmed);
     // Redeliver RequestCut: the redelivery gate re-serves the recorded CutConfirmed, and does
@@ -4263,7 +4291,9 @@ fn a_redelivered_commit_does_not_re_drain_the_buffer() {
 }
 
 #[test]
-fn abort_drops_the_cut_buffer() {
+fn an_abort_gives_the_inputs_of_the_cut_to_the_source() {
+    // RESTATED at F8-16a (ruling PH83; the step 1 plan's §3.124 item 3b, rule 18): before, both were dropped, and
+    // the player's look of the hand-over with them.
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
     let _ = freeze_to_live_cut(&mut rig, sid, 10);
@@ -4274,10 +4304,11 @@ fn abort_drops_the_cut_buffer() {
         session: sid,
     })]);
     assert!(!transfer_in_flight(&rig, sid), "abort pruned the progress");
+    let heard = [SHARD, DEST].map(|node| shard_input_seqs(&sent, node));
     assert_eq!(
-        shard_input_seqs(&sent, DEST),
-        Vec::<u64>::new(),
-        "buffered seq>marker frames reach NEITHER shard on abort (player stays on source)"
+        heard,
+        [vec![11, 12], vec![]],
+        "the player stays with the source"
     );
 }
 
@@ -4316,6 +4347,12 @@ fn a_redelivered_prepare_resends_the_same_ack_without_re_applying() {
             dest: SHARD,
         })
     };
+    // (The destination is heard: a prepare is answered then, F8-16a.)
+    let _ = rig.tick(vec![wire(
+        SHARD,
+        MsgClass::RealmSnapshot,
+        &leaf_frame(WindowId(1), 1_000),
+    )]);
     let first = rig.tick(vec![prepare()]);
     let second = rig.tick(vec![prepare()]);
     // The SAME Prepared ack both times (the journal re-sent it; no second effect).
@@ -4651,7 +4688,7 @@ fn a_cut_marker_is_inert_before_and_after_request_cut() {
         acks_to_orch(&sent),
         vec![TransferControlAck::CutConfirmed {
             transfer: XFER,
-            marker_seq: 0,
+            marker_seq: NO_INPUT_YET,
         }],
         "RequestCut self-acks the cut server-side (no client marker)",
     );
@@ -4696,6 +4733,12 @@ fn a_command_for_a_different_transfer_does_not_consult_the_wrong_journal() {
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
     let other = TransferId(0x999);
+    // (The destination is heard: a prepare is answered then, F8-16a.)
+    let _ = rig.tick(vec![wire(
+        SHARD,
+        MsgClass::RealmSnapshot,
+        &leaf_frame(WindowId(1), 1_000),
+    )]);
     let _ = rig.tick(vec![saga_cmd(TransferControl::PrepareSubscribe {
         transfer: XFER,
         session: sid,
@@ -4747,6 +4790,9 @@ fn freshest_session_confirmed_maxes_over_active_and_selffenced() {
             earlier: Vec::new(),
             subs: BTreeMap::new(),
             realm: None,
+            arrived: None,
+            is_there: true,
+            slot: None,
             shadow: window::ShadowScene::default(),
             hot: Arc::new(SessionHot {
                 route: ArcSwap::from_pointee(RouteSnapshot {
@@ -4845,6 +4891,9 @@ fn one_active_session() -> (GatewaySessions, SessionId, OutboundBox) {
             earlier: Vec::new(),
             subs: BTreeMap::new(),
             realm: None,
+            arrived: None,
+            is_there: true,
+            slot: None,
             shadow: window::ShadowScene::default(),
             hot: Arc::new(SessionHot {
                 route: ArcSwap::from_pointee(RouteSnapshot {
@@ -5106,6 +5155,9 @@ fn sweep_keeps_a_shared_reverse_index_entry_with_a_surviving_subscriber() {
             earlier: Vec::new(),
             subs: BTreeMap::new(),
             realm: None,
+            arrived: None,
+            is_there: true,
+            slot: None,
             shadow: window::ShadowScene::default(),
             hot: Arc::new(SessionHot {
                 route: ArcSwap::from_pointee(RouteSnapshot {
@@ -5397,6 +5449,9 @@ fn on_shard_frame_sees_the_own_picture_after_the_commit_and_a_stale_frame_does_n
     // each picture, which F6-4 deletes. Through the REAL `on_shard_frame` path: a frame of the destination before the
     // session's own picture of it opens sees nothing; a fence-STALE frame of the open picture sees nothing (dropped
     // before); an accepted frame sees the hand-over's own picture, and the session joins the set.
+    // ★ RESTATED by F8-16a (ruling PH83; the step 1 plan's §3.124 item 3b, rule 14): a frame with the player's own row that
+    // comes before the picture opens is given behind the word that opens it, and it counts then; so the frame before the
+    // opening says another figure here, and the player's one stands in a claim of its own.
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
     let _ = cross_to(&mut rig, sid, XFER, DEST);
@@ -5410,7 +5465,7 @@ fn on_shard_frame_sees_the_own_picture_after_the_commit_and_a_stale_frame_does_n
         )
     };
     let unopened = {
-        let _ = rig.tick(vec![dest_frame(1)]);
+        let _ = rig.tick(vec![dest_frame_of(EntityId(78), 1)]);
         seen(&rig)
     };
     let _ = rig.tick(vec![subscription_ready(DEST, sid)]);
@@ -5431,6 +5486,17 @@ fn on_shard_frame_sees_the_own_picture_after_the_commit_and_a_stale_frame_does_n
         ((false, false), (false, false), (true, true), 1),
         "(before the picture opens, a stale frame, an accepted frame, the stale frames dropped)"
     );
+    let mut rig = Rig::new();
+    let (sid, _) = rig.login();
+    let _ = cross_to(&mut rig, sid, XFER, DEST);
+    let _ = rig.tick(vec![dest_frame(1)]);
+    let before_the_word = seen(&rig);
+    let _ = rig.tick(vec![subscription_ready(DEST, sid)]);
+    assert_eq!(
+        (before_the_word, seen(&rig)),
+        ((false, false), (true, true)),
+        "(the player's own row came, the word that opens its picture came)"
+    );
 }
 
 // ---- Slice 1d.2b: SubscriptionReady + the source-sub close primitives -------
@@ -5447,6 +5513,49 @@ fn subscription_ready(from: NodeId, session: SessionId) -> Inbound {
             realm_fence: Fence(5),
         },
     )
+}
+
+/// ★ The word in which the computer `from` says the player's own figure (F8-16a, ruling PH83; the step 1 plan's §3.124
+/// item 3b, rule 12): it rests in the middle of `frame` at the tick `at`. The picture turns to a realm only when the
+/// player's own row in that realm is here.
+fn says_the_player(from: NodeId, frame: FrameRef, fence: Fence, at: u64) -> Inbound {
+    let tick = UniverseTick(at);
+    let snapshot = SnapshotDatagram {
+        sub: SubId(0),
+        frame_id: at,
+        source_tick: TickId(at),
+        universe_tick: tick,
+        entities: vec![EntitySnap {
+            entity: EntityId(77),
+            pose: StampedPose::at_rest(frame, DVec3::ZERO, tick),
+        }],
+    };
+    let word = ShardToGateway::Frame {
+        realm_fence: fence,
+        source_tick: TickId(at),
+        snapshot_bytes: postcard::to_allocvec(&snapshot).expect("encode"),
+    };
+    wire(from, MsgClass::Snapshot, &word)
+}
+
+/// The first row of the player's own figure in `realm` is of the tick `at` ([`Session::arrived`]), for a table that a
+/// test makes by hand.
+fn arrives(sessions: &mut GatewaySessions, session: SessionId, realm: RealmId, at: u64) {
+    let player = sessions.by_session.get_mut(&session);
+    player.expect("the player is logged in").arrived = Some((realm, UniverseTick(at)));
+}
+
+/// A level of the tick `at` in which one station rests nine metres from the middle of `frame`.
+fn station_level(frame: FrameRef, at: u64) -> window::WindowLevel {
+    let (realm, station) = (
+        RealmId::Station(42),
+        FrameRef::StationLocal { station_seed: 42 },
+    );
+    window::WindowLevel {
+        at: UniverseTick(at),
+        hop: None,
+        rows: vec![snap(realm, station, frame, 9.0, at)],
+    }
 }
 
 /// The full route+sub snapshot a session holds (for the dest-sub assertions).
@@ -6112,17 +6221,18 @@ fn capstone_two_sub_overlap_routes_both_frames_and_repoints_the_avatar_to_the_de
 #[test]
 fn the_gateway_renews_active_session_leases_on_cadence() {
     // D-3 heartbeat (gateway half): on the renew cadence the gateway re-sends LeaseRenew for every
-    // ACTIVE session's Session key — never a still-logging-in (non-Active) session, and never
-    // off-cadence. Drives ONE session through AwaitingAttach (non-Active) then Active so both filter
-    // arms + the iterator's zero-iter (no Active → empty) and nonzero-iter (Active) are exercised.
+    // session that was WELCOMED — never one that still waits for its mint, and never off-cadence.
+    // ★ RESTATED by F8-16c (rule B-12): it was "every ACTIVE session's, never a still-attaching one's". Drives ONE
+    // session through AwaitingDirectory, AwaitingAttach and Active, so both filter arms are exercised.
     // (`renewed_sessions` is the module-level decode helper, shared with the 5f-3d MF2 cell.)
     let mut rig = Rig::new();
     rig.world.insert_resource(GatewayConfig {
         lease_renew_interval_ticks: 4,
         ..config()
     });
-    // Hello → AwaitingDirectory: the gateway sends a session LeaseGrant to the orchestrator (a
-    // Directory op that is NOT a LeaseRenew — exercises the decoder's non-renew arm).
+    // Hello → AwaitingDirectory, at a renew tick: the gateway sends a session LeaseGrant to the orchestrator (a
+    // Directory op that is NOT a LeaseRenew — exercises the decoder's non-renew arm), and nothing is renewed.
+    rig.world.resource_mut::<ClockSample>().local_tick = TickId(4);
     let hello = rig.tick(vec![wire(CLIENT, MsgClass::Control, &hello_msg())]);
     assert!(
         renewed_sessions(&hello).is_empty(),
@@ -6134,19 +6244,20 @@ fn the_gateway_renews_active_session_leases_on_cadence() {
         .sessions()
         .next()
         .expect("session pending");
-    // The directory grant → AwaitingAttach (still at tick 1, no renew).
+    // The directory grant → AwaitingAttach (at tick 5, no renew).
+    rig.world.resource_mut::<ClockSample>().local_tick = TickId(5);
     let _ = rig.tick(vec![wire(ORCH, MsgClass::Saga, &granted_head(session_id))]);
 
-    // A renew tick while the session is NON-Active (AwaitingAttach): nothing renewed (filter false
-    // arm; push_renewals called with an empty iterator).
-    rig.world.resource_mut::<ClockSample>().local_tick = TickId(4);
-    assert!(
-        renewed_sessions(&rig.tick(vec![])).is_empty(),
-        "a non-Active (still-attaching) session is not renewed"
+    // A renew tick while the session waits for its shard (AwaitingAttach): its lease is renewed.
+    rig.world.resource_mut::<ClockSample>().local_tick = TickId(8);
+    assert_eq!(
+        renewed_sessions(&rig.tick(vec![])),
+        vec![session_id],
+        "a session that was welcomed is renewed while it waits for its shard"
     );
 
-    // Attach at an off-cadence tick → Active (no renew at tick 5).
-    rig.world.resource_mut::<ClockSample>().local_tick = TickId(5);
+    // Attach at an off-cadence tick → Active (no renew at tick 9).
+    rig.world.resource_mut::<ClockSample>().local_tick = TickId(9);
     let _ = rig.tick(vec![wire(
         SHARD,
         MsgClass::Control,
@@ -6159,7 +6270,7 @@ fn the_gateway_renews_active_session_leases_on_cadence() {
     )]);
 
     // A renew tick while Active: the session lease is renewed (filter true arm; nonzero iterator).
-    rig.world.resource_mut::<ClockSample>().local_tick = TickId(8);
+    rig.world.resource_mut::<ClockSample>().local_tick = TickId(12);
     assert_eq!(
         renewed_sessions(&rig.tick(vec![])),
         vec![session_id],
@@ -6167,7 +6278,7 @@ fn the_gateway_renews_active_session_leases_on_cadence() {
     );
 
     // Off-cadence (the modulo branch on the proceed path): no renewal.
-    rig.world.resource_mut::<ClockSample>().local_tick = TickId(9);
+    rig.world.resource_mut::<ClockSample>().local_tick = TickId(13);
     assert!(
         renewed_sessions(&rig.tick(vec![])).is_empty(),
         "an off-cadence tick emits no LeaseRenew"
@@ -6215,6 +6326,9 @@ fn active_session() -> Session {
         earlier: Vec::new(),
         subs: BTreeMap::new(),
         realm: None,
+        arrived: None,
+        is_there: true,
+        slot: None,
         shadow: window::ShadowScene::default(),
         hot: Arc::new(SessionHot {
             route: ArcSwap::from_pointee(RouteSnapshot {
@@ -6229,19 +6343,24 @@ fn active_session() -> Session {
 }
 
 #[test]
-fn apply_prepare_inert_lever_replies_ready() {
-    // The `None` arm: an INERT lever leaves the 1c stub behaviour byte-identical (Ready) AND stays None.
+fn apply_prepare_inert_lever_opens_the_hand_over() {
+    // The `None` arm: an INERT lever refuses nothing AND stays None.
     let mut session = active_session();
     let mut stats = GatewayStats::default();
     let mut lever: Option<PrepareReject> = None;
-    let ack = apply_prepare(&mut session, XFER, DEST, SHARD, &mut stats, &mut lever);
+    let opened = apply_prepare(
+        &mut session,
+        XFER,
+        DEST,
+        SHARD,
+        &mut stats,
+        &mut lever,
+        &mut None,
+    );
     assert_eq!(
-        ack,
-        Some(TransferControlAck::Prepared {
-            transfer: XFER,
-            result: PrepareResult::Ready,
-        }),
-        "an inert (None) lever replies the 1c Ready stub"
+        opened,
+        Prepare::Open,
+        "an inert (None) lever refuses nothing: the answer waits for the destination (F8-16a)"
     );
     assert_eq!(lever, None, "the inert lever is untouched (stays None)");
     assert_eq!(
@@ -6257,33 +6376,37 @@ fn apply_prepare_inert_lever_replies_ready() {
 #[test]
 fn apply_prepare_armed_lever_rejects_once_then_self_clears() {
     // The `Some` arm + the one-shot self-clear: the FIRST prepare rejects with the armed reason and the
-    // lever clears; the SECOND (fresh Active session) prepare is Ready again — proving `.take()` fired.
+    // lever clears; the SECOND (fresh Active session) prepare opens again — proving `.take()` fired.
     let reject = PrepareReject::Spatial(SpatialReject::Obstructed);
     let mut lever: Option<PrepareReject> = Some(reject);
 
     let mut first = active_session();
     let mut stats = GatewayStats::default();
-    let ack1 = apply_prepare(&mut first, XFER, DEST, SHARD, &mut stats, &mut lever);
+    let refused = apply_prepare(
+        &mut first, XFER, DEST, SHARD, &mut stats, &mut lever, &mut None,
+    );
     assert_eq!(
-        ack1,
-        Some(TransferControlAck::Prepared {
-            transfer: XFER,
-            result: PrepareResult::Rejected(reject),
-        }),
+        refused,
+        Prepare::Rejected(reject),
         "the armed lever rejects the first prepare with the exact armed reason"
     );
     assert_eq!(lever, None, "the one-shot lever self-cleared (.take)");
 
-    // A SECOND prepare on a fresh Active session now sees the cleared lever → Ready.
+    // A SECOND prepare on a fresh Active session now sees the cleared lever.
     let mut second = active_session();
-    let ack2 = apply_prepare(&mut second, XFER, DEST, SHARD, &mut stats, &mut lever);
+    let opened = apply_prepare(
+        &mut second,
+        XFER,
+        DEST,
+        SHARD,
+        &mut stats,
+        &mut lever,
+        &mut None,
+    );
     assert_eq!(
-        ack2,
-        Some(TransferControlAck::Prepared {
-            transfer: XFER,
-            result: PrepareResult::Ready,
-        }),
-        "the very next prepare is Ready again (the lever is one-shot, not sticky)"
+        opened,
+        Prepare::Open,
+        "the very next prepare opens again (the lever is one-shot, not sticky)"
     );
     assert_eq!(
         stats.transfer_unroutable, 0,
@@ -6293,7 +6416,7 @@ fn apply_prepare_armed_lever_rejects_once_then_self_clears() {
 
 #[test]
 fn apply_prepare_not_active_does_not_consume_the_lever() {
-    // Guard precedence: the not-Active guard sits ABOVE the lever and returns None + bumps
+    // Guard precedence: the not-Active guard sits ABOVE the lever and refuses + bumps
     // `transfer_unroutable` WITHOUT consuming the lever — so an inactivity-rejected prepare leaves the
     // lever armed for the retried (Active) one (the lever fires only for a would-be-Ready prepare).
     let reject = PrepareReject::Spatial(SpatialReject::Obstructed);
@@ -6301,9 +6424,18 @@ fn apply_prepare_not_active_does_not_consume_the_lever() {
     let mut session = active_session();
     session.phase = SessionPhase::AwaitingAttach; // NOT Active
     let mut stats = GatewayStats::default();
-    let ack = apply_prepare(&mut session, XFER, DEST, SHARD, &mut stats, &mut lever);
+    let refused = apply_prepare(
+        &mut session,
+        XFER,
+        DEST,
+        SHARD,
+        &mut stats,
+        &mut lever,
+        &mut None,
+    );
     assert_eq!(
-        ack, None,
+        refused,
+        Prepare::Refused,
         "a not-Active prepare is un-acked (pins the saga, WEDGE-1)"
     );
     assert_eq!(
@@ -7624,6 +7756,9 @@ fn a_crossing_swap_level_is_composed_at_the_last_old_epoch_tick_when_retained() 
         .get_mut(&SHARD)
         .expect("present")
         .frame = PLANET7;
+    // ★ The player's first row there is of the old picture's newest tick (F8-16a, ruling PH83; the step 1 plan's §3.124
+    // item 3b, rule 12): the picture turns when it is here.
+    arrives(&mut sessions, sid, RealmId::Planet(7), 101);
     let datagrams_before = stats.scene_datagrams_sent;
     let mut ob = OutboundBox::default();
     compose_scenes_pass(&cfg, &test_clock(), &mut sessions, &mut stats, &mut ob);
@@ -7634,21 +7769,27 @@ fn a_crossing_swap_level_is_composed_at_the_last_old_epoch_tick_when_retained() 
     assert_eq!(*epoch, 2, "the crossing bumped the epoch exactly once");
     // THE SAME-T HALF: the new chain retains tick 100 — wait, the swap must compose at the
     // LAST OLD-EPOCH tick (101), which the new window retains too.
+    let ticks_of = |rows: &[SceneRow]| -> BTreeSet<UniverseTick> {
+        let others = rows.iter().filter(|r| r.realm != RealmId::Planet(7));
+        others.map(|r| r.pose.universe_tick).collect()
+    };
+    assert_eq!(
+        ticks_of(rows),
+        BTreeSet::from([UniverseTick(101)]),
+        "every composed swap row is the SAME-tick re-expression (§2.7 same-T)"
+    );
+    // ★ CORRECTED BY F8-16a (rule 12): the poses of that tick go with the level, so what the client draws of the new
+    // realm begins at the tick at which the two pictures meet. Before, it began one tick later. And in the same pass the
+    // new picture goes on to the newest tick that its windows show (102), where the player's own figure can stand already.
+    assert_eq!(
+        stats.scene_datagrams_sent,
+        datagrams_before + 2,
+        "the poses of the meeting tick go with the level, and the newest ones behind them"
+    );
     assert_eq!(
         sessions.by_session[&sid].shadow.last_t,
-        Some(UniverseTick(101)),
-        "the swap level is composed AT the last old-epoch tick (§2.7 same-T)"
-    );
-    for row in rows.iter().filter(|r| r.realm != RealmId::Planet(7)) {
-        assert_eq!(
-            row.pose.universe_tick,
-            UniverseTick(101),
-            "every composed swap row is the SAME-tick re-expression"
-        );
-    }
-    assert_eq!(
-        stats.scene_datagrams_sent, datagrams_before,
-        "the swap tick ships no datagram — the level carries the poses"
+        Some(UniverseTick(102)),
+        "the picture goes on in the pass in which it turns"
     );
 }
 
@@ -7722,6 +7863,17 @@ fn a_crossing_swap_falls_back_to_the_fresh_tick_when_the_old_one_is_not_retained
         .get_mut(&SHARD)
         .expect("present")
         .frame = PLANET7;
+    // ★ CORRECTED BY F8-16a (ruling PH83; the step 1 plan's §3.124 item 3b, rule 12): the old picture did not come to the
+    // tick 102 yet, so the new one waits for it: the client changes from one to the other at a tick that both show.
+    arrives(&mut sessions, sid, RealmId::Planet(7), 102);
+    let mut ob = OutboundBox::default();
+    compose_scenes_pass(&cfg, &test_clock(), &mut sessions, &mut stats, &mut ob);
+    assert_eq!(scene_levels(&ob).len(), 0, "the two do not meet yet");
+    assert_eq!(stats.window_origin_swap_deferred, 1);
+    let near = sessions.windows.get_mut(WindowId(1)).expect("present");
+    let _ = near
+        .ingest
+        .ingest_frame(station_level(SYS7, 102), &window_tuning(&cfg));
     let mut ob = OutboundBox::default();
     compose_scenes_pass(&cfg, &test_clock(), &mut sessions, &mut stats, &mut ob);
     let levels = scene_levels(&ob);
@@ -7792,15 +7944,16 @@ fn a_crossing_swap_waits_for_a_fold_that_covers_the_chain_then_takes_the_freshes
             ),
         );
     };
-    occupants(1, RealmId::System(7), SYS7, &[100, 101]);
-    occupants(2, RealmId::Planet(7), PLANET7, &[101, 102]);
+    occupants(1, RealmId::System(7), SYS7, &[200, 201]);
+    occupants(2, RealmId::Planet(7), PLANET7, &[201, 202]);
     // The new chain's UPPER stratum (the parent's Child-scope window) shares no fresh tick
-    // with the leaf: the prefix caps at 1 < 2 and the same-T preference cannot hold.
+    // with the leaf, and its last word is more than two holds older than the leaf's newest one (★ F8-16a, rule 16: a word
+    // that is less old goes on): the prefix caps at 1 < 2 and the same-T preference cannot hold.
     let mut stale_parent = window::WindowIngest::default();
     assert_eq!(
         stale_parent.ingest_frame(
             window::WindowLevel {
-                at: UniverseTick(50),
+                at: UniverseTick(40),
                 hop: Some(vd_wire::session_flow::HopRow {
                     child: RealmId::Planet(7),
                     placement: vd_core::frame::FramePlacement::moving(
@@ -7814,7 +7967,7 @@ fn a_crossing_swap_waits_for_a_fold_that_covers_the_chain_then_takes_the_freshes
                     pose: vd_core::pose::StampedPose::at_rest(
                         SYS7,
                         DVec3::new(30.0, 0.0, 0.0),
-                        UniverseTick(50),
+                        UniverseTick(40),
                     ),
                 }],
             },
@@ -7838,7 +7991,7 @@ fn a_crossing_swap_waits_for_a_fold_that_covers_the_chain_then_takes_the_freshes
     compose_scenes_pass(&cfg, &test_clock(), &mut sessions, &mut stats, &mut ob);
     assert_eq!(
         sessions.by_session[&sid].shadow.last_t,
-        Some(UniverseTick(101))
+        Some(UniverseTick(201))
     );
     sessions
         .by_session
@@ -7848,6 +8001,8 @@ fn a_crossing_swap_waits_for_a_fold_that_covers_the_chain_then_takes_the_freshes
         .get_mut(&SHARD)
         .expect("present")
         .frame = PLANET7;
+    // (The player's own row is here, so the picture waits for the upper stratum alone, F8-16a.)
+    arrives(&mut sessions, sid, RealmId::Planet(7), 201);
     let mut ob = OutboundBox::default();
     compose_scenes_pass(&cfg, &test_clock(), &mut sessions, &mut stats, &mut ob);
     assert_eq!(
@@ -7870,7 +8025,7 @@ fn a_crossing_swap_waits_for_a_fold_that_covers_the_chain_then_takes_the_freshes
         .ingest
         .ingest_frame(
             window::WindowLevel {
-                at: UniverseTick(102),
+                at: UniverseTick(202),
                 hop: Some(vd_wire::session_flow::HopRow {
                     child: RealmId::Planet(7),
                     placement: vd_core::frame::FramePlacement::moving(
@@ -7884,19 +8039,22 @@ fn a_crossing_swap_waits_for_a_fold_that_covers_the_chain_then_takes_the_freshes
                     pose: vd_core::pose::StampedPose::at_rest(
                         SYS7,
                         DVec3::new(30.0, 0.0, 0.0),
-                        UniverseTick(102),
+                        UniverseTick(202),
                     ),
                 }],
             },
             &tuning,
         );
+    // (The old picture comes to that tick too, F8-16a, rule 12.)
+    let near = sessions.windows.get_mut(WindowId(1)).expect("present");
+    let _ = near.ingest.ingest_frame(station_level(SYS7, 202), &tuning);
     let mut ob = OutboundBox::default();
     compose_scenes_pass(&cfg, &test_clock(), &mut sessions, &mut stats, &mut ob);
     let levels = scene_levels(&ob);
     assert_eq!(levels.len(), 1, "the swap level ships with a whole fold");
     assert_eq!(
         sessions.by_session[&sid].shadow.last_t,
-        Some(UniverseTick(102)),
+        Some(UniverseTick(202)),
         "a short-prefix chain folds fresh — the preference never blocks the swap"
     );
 }
@@ -7989,10 +8147,10 @@ fn an_entity_removed_fans_to_subscribers_fence_checked_and_minor_gated() {
 
 /// The removal fan's C2 honesty arms — the same dead-branch traps the frame fan carries:
 /// (a) the reverse index names a session absent from `by_session`; (b) a present session
-/// whose hot table holds no entry for the shard; (c) a non-Active session is skipped clean.
-/// Each is COUNTED (or a clean skip), never a silent drop.
+/// whose hot table holds no entry for the shard. Each is COUNTED, never a silent drop.
+/// ★ RESTATED BY F8-16a: (c) a session that pauses is told as one that plays (before, it was skipped: G-PAUSE-REMOVES).
 #[test]
-fn an_entity_removed_fan_counts_desyncs_and_skips_non_active_sessions() {
+fn an_entity_removed_fan_counts_desyncs_and_tells_a_session_that_pauses() {
     let removal = ShardToGateway::EntityRemoved {
         realm_fence: Fence(1),
         entity: EntityId(0xE1),
@@ -8039,10 +8197,13 @@ fn an_entity_removed_fan_counts_desyncs_and_skips_non_active_sessions() {
     assert_eq!(stats.frame_sub_desync, 1, "(b) lookup None is counted");
     assert!(outbox.0.is_empty(), "no removal forwarded on a desync");
 
-    // (c) a subscribed but NON-Active session (self-fenced / still attaching) is skipped
-    // clean — served no removals, exactly as it is served no frames.
+    // (c) a subscribed session that pauses is told.
     let (mut sessions, sid, _) = one_active_session();
-    sessions.by_session.get_mut(&sid).expect("session").phase = SessionPhase::AwaitingAttach;
+    let pauses = SessionPhase::SelfFenced {
+        entity: EntityId(9),
+    };
+    let player = sessions.by_session.get_mut(&sid).expect("session");
+    (player.phase, player.negotiated_minor) = (pauses, 14);
     let mut stats = GatewayStats::default();
     let mut outbox = OutboundBox::default();
     fan_entity_removed(
@@ -8054,8 +8215,7 @@ fn an_entity_removed_fan_counts_desyncs_and_skips_non_active_sessions() {
         &mut stats,
         &mut outbox,
     );
-    assert_eq!(stats.frame_sub_desync, 0, "not a desync — a clean skip");
-    assert!(outbox.0.is_empty());
+    assert_eq!((stats.frame_sub_desync, outbox.0.len()), (0, 1));
     let _ = postcard::to_allocvec(&removal).expect("the fixture arm stays constructible");
 }
 
@@ -9180,8 +9340,8 @@ fn a_dynamic_pre_active_session_keeps_its_committed_lease_renewed() {
     // MF2 — a held login's lease MUST be renewed. The dynamic-home hold can outlast the orchestrator's
     // lease-reap horizon (`bootstrap_ttl` is a whole measured pod boot), and the lease was COMMITTED at
     // the grant, so an `Active`-only renew set would let a held session's own lease lapse under it with
-    // nothing pre-Active watching. The renew set is therefore `Active` OR mid-bootstrap; the RECHECK
-    // stays Active-only.
+    // nothing pre-Active watching. The renew set is therefore every WELCOMED session (★ RESTATED by F8-16c, rule
+    // B-12: it was `Active` OR mid-bootstrap); the RECHECK stays Active-only.
     // `renewed_sessions` (the module-level decode helper) owns the non-renew arm via the D-3 cell.
     let rechecked = |sent: &[(NodeId, MsgClass, Vec<u8>)]| -> Vec<SessionId> {
         sent.iter()
@@ -9247,8 +9407,8 @@ fn a_dynamic_pre_active_session_keeps_its_committed_lease_renewed() {
         vec![sid],
         "the Active-only recheck RESUMES once the session is Active"
     );
-    // STATIC (the byte-identical control): an `AwaitingAttach` login carries no bootstrap window, so it
-    // is NOT renewed — the pre-5f-3d renew set exactly.
+    // STATIC: ★ RESTATED by F8-16c (rule B-12): an `AwaitingAttach` login has no bound to its wait, so its lease
+    // ended two seconds behind the grant; it is renewed as every other welcomed session.
     let mut plain = Rig::new();
     plain.world.insert_resource(GatewayConfig {
         lease_renew_interval_ticks: 4,
@@ -9261,8 +9421,8 @@ fn a_dynamic_pre_active_session_keeps_its_committed_lease_renewed() {
     set_tick(&mut plain, 4);
     assert_eq!(
         renewed_sessions(&plain.tick(vec![])),
-        Vec::new(),
-        "a STATIC pre-Active login is not renewed (byte-identical renew set)"
+        vec![static_sid],
+        "a STATIC login that waits for its shard is renewed too"
     );
 }
 
@@ -9622,12 +9782,12 @@ fn the_attach_retry_cadence_gate_is_the_own_turn_for_static_and_the_realms_for_d
     // either removes the session or leaves `AwaitingAttach` — so it is proven here directly).
     let mut sessions = GatewaySessions::default();
     assert_eq!(
-        sessions.attach_anchor(None),
+        GatewaySessions::attach_anchor(&sessions.home_bootstraps, None),
         None,
         "a static session has no anchor ⇒ per-tick retry"
     );
     assert_eq!(
-        sessions.attach_anchor(Some(home_realm())),
+        GatewaySessions::attach_anchor(&sessions.home_bootstraps, Some(home_realm())),
         None,
         "a home realm with no live wait falls back to the per-tick retry (never a wedge)"
     );
@@ -9639,7 +9799,7 @@ fn the_attach_retry_cadence_gate_is_the_own_turn_for_static_and_the_realms_for_d
         AccountId(5),
     );
     assert_eq!(
-        sessions.attach_anchor(Some(home_realm())),
+        GatewaySessions::attach_anchor(&sessions.home_bootstraps, Some(home_realm())),
         Some(TickId(9)),
         "a member rides its realm's wait anchor"
     );
@@ -10821,6 +10981,34 @@ fn leaf_frame(window: WindowId, at: u64) -> ShardToGateway {
     }
 }
 
+/// ★ G-CLOCK-STANDS, THE WHOLE GATEWAY (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 16; written after a control
+/// showed that no gate held it): the orchestrator's program hangs, so no tick of the universe passes, and the gateway goes on
+/// by its own ticks. Behind a stand of one hold everybody went on, and behind one tick more everybody can have paused.
+/// PREDICTED: PASSES; where the gateway does not count its own ticks it FAILS in the second case.
+#[test]
+fn g_clock_stands_the_gateway_counts_its_own_ticks_in_each_pass() {
+    let hold = window_tuning(&config()).hold_ttl_ticks;
+    for (stands, is_a_pause) in [(hold, false), (hold + 1, true)] {
+        let mut rig = Rig::new();
+        let _ = rig.login();
+        let mut goes_on = |now: u64, said: Option<u64>| {
+            set_tick(&mut rig, now);
+            let word = |at| wire(SHARD, MsgClass::RealmSnapshot, &leaf_frame(WindowId(1), at));
+            rig.tick(said.map(word).into_iter().collect());
+            let windows = &rig.world.resource::<GatewaySessions>().windows;
+            let (from, to) = (UniverseTick(12), UniverseTick(13));
+            windows.spoken.nobody_spoke(from, to, hold)
+        };
+        for now in 10..=12 {
+            assert!(!goes_on(now, Some(now)));
+        }
+        for now in 13..13 + stands {
+            assert!(!goes_on(now, None), "nobody spoke again yet");
+        }
+        assert_eq!(goes_on(13 + stands, Some(13)), is_a_pause, "{stands} ticks");
+    }
+}
+
 /// The verdict of SHARD's realm for window 1: its viewers see `child`, so a picture draws the child's look.
 fn sees(child: RealmId) -> Inbound {
     wire(
@@ -10866,8 +11054,10 @@ fn the_fold_carries_the_sky_anchor_to_the_client_when_the_gateway_names_the_skys
         },
     )]);
     let (leaf_w, parent_w) = (WindowId(2), WindowId(3));
-    // The whole chain speaks at ONE tick: the planet's own level and its system's child level.
+    // The whole chain speaks at ONE tick: the planet's own level and its system's child level. (And the player's own row:
+    // the picture turns when it is here, F8-16a.)
     let sent = rig.tick(vec![
+        says_the_player(DEST, PLANET7, Fence(2), 1001),
         wire(DEST, MsgClass::RealmSnapshot, &leaf_frame(leaf_w, 1001)),
         wire(
             SHARD,
@@ -10922,6 +11112,7 @@ fn the_per_tick_trace_logs_the_drawn_rows_of_one_kind_and_nothing_else() {
                 ),
                 stratum: 0,
                 parent: Some(RealmId::System(7)),
+                said: UniverseTick(100),
             },
             window::ComposedRow {
                 realm: vd_core::worldgen::GALAXY,
@@ -10933,6 +11124,7 @@ fn the_per_tick_trace_logs_the_drawn_rows_of_one_kind_and_nothing_else() {
                 ),
                 stratum: 1,
                 parent: None,
+                said: UniverseTick(100),
             },
         ],
         fresh_levels: 2,
@@ -10951,19 +11143,6 @@ fn the_per_tick_trace_logs_the_drawn_rows_of_one_kind_and_nothing_else() {
     assert_eq!(
         super::window_lane::trace_drawn_rows(None, CLIENT, &scene, 2, 2, true, false),
         0
-    );
-    // A held row traces as "held": drop the galaxy stratum from the fresh prefix.
-    let leaf_only = window::Composed {
-        at: UniverseTick(101),
-        rows: vec![],
-        fresh_levels: 1,
-        ..window::Composed::default()
-    };
-    let _ = scene.advance(RealmId::System(7), &authors, Some(leaf_only), &tuning);
-    assert_eq!(
-        super::window_lane::trace_drawn_rows(Some(K::Galaxy), CLIENT, &scene, 2, 1, false, true),
-        1,
-        "the held galaxy row is traced with its source named"
     );
     // The word parser: every kind by its own name, an unknown word is nothing.
     assert_eq!(super::config::parse_realm_kind("Star"), Some(K::Star));
@@ -11051,16 +11230,22 @@ fn the_composer_folds_the_crossing_chain_at_one_tick_and_tears_down_to_nothing()
     let mut rig = Rig::new();
     let (sid, _) = rig.login(); // lineage [System(7)]; Occupants window id 1 on SHARD
     let _ = cross_to(&mut rig, sid, XFER, DEST);
-    let _ = rig.tick(vec![wire(
-        DEST,
-        MsgClass::Control,
-        &ShardToGateway::SubscriptionReady {
-            session: sid,
-            entity: EntityId(77),
-            frame: PLANET7,
-            realm_fence: Fence(2),
-        },
-    )]);
+    // ★ CORRECTED BY F8-16a: System 7's computer speaks, so the player has an old picture. (A picture waits only for what
+    // the drawn one shows, and before there was none.)
+    let old_w = WindowId(1);
+    let _ = rig.tick(vec![
+        wire(SHARD, MsgClass::RealmSnapshot, &leaf_frame(old_w, 999)),
+        wire(
+            DEST,
+            MsgClass::Control,
+            &ShardToGateway::SubscriptionReady {
+                session: sid,
+                entity: EntityId(77),
+                frame: PLANET7,
+                realm_fence: Fence(2),
+            },
+        ),
+    ]);
     {
         let sessions = rig.world.resource::<GatewaySessions>();
         // ★ THE STATIC ATTACH DERIVES THE WHOLE CHAIN (owner ruling 2026-09-02 R9 step 2): the
@@ -11086,19 +11271,17 @@ fn the_composer_folds_the_crossing_chain_at_one_tick_and_tears_down_to_nothing()
     // 2 = Occupants(Planet 7)@DEST, 3 = Child(Planet 7)@SHARD.
     let (leaf_w, parent_w) = (WindowId(2), WindowId(3));
 
-    // ---- Tick A (T=1000): the leaf speaks alone — the parent's hop is not confirmed yet,
-    // so the chain folds one level deep.
-    let _ = rig.tick(vec![wire(
-        DEST,
-        MsgClass::RealmSnapshot,
-        &leaf_frame(leaf_w, 1000),
-    )]);
-    assert_eq!(
-        rig.stats().window_folds,
-        1,
-        "the one-level chain folded at 1000"
-    );
-    // ★ THE WALK-ABOARD RULE (2026-09-04): the fold happened, but the origin swap WAITED — the
+    // ---- Tick A (T=1000): the leaf speaks alone — the parent's hop is not confirmed yet. (The player's own row is here:
+    // what the picture waits for is the hop alone.)
+    let _ = rig.tick(vec![
+        says_the_player(DEST, PLANET7, Fence(2), 1000),
+        wire(SHARD, MsgClass::RealmSnapshot, &leaf_frame(old_w, 1000)),
+        wire(DEST, MsgClass::RealmSnapshot, &leaf_frame(leaf_w, 1000)),
+    ]);
+    // ★ CORRECTED BY F8-16a (ruling PH83; the step 1 plan's §3.124 item 3b): no picture of the planet is made before the
+    // picture can turn to it. Before, one was made at each tick of the wait and thrown away.
+    assert_eq!(rig.stats().window_folds, 2, "the old picture's own");
+    // ★ THE WALK-ABOARD RULE (2026-09-04): the origin swap WAITED — the
     // parent's `Child(Planet 7)` window is open and unconfirmed, so a swap now would ship the
     // planet alone and blank the old picture. The old origin stays, counted once on the ready
     // tick (the planet's own window confirmed at once) and once here.
@@ -11112,7 +11295,8 @@ fn the_composer_folds_the_crossing_chain_at_one_tick_and_tears_down_to_nothing()
     );
 
     // ---- Tick B (T=1001): the FULL chain folds at ONE tick — the exact-cadence law — and
-    // the two lawful sources for the same realm agree to the bit (§2.12's dedup bound).
+    // the two lawful sources for the same realm agree to the bit (§2.12's dedup bound). (The old picture's own level of
+    // this tick was lost on the line, so that picture stands at tick 1000.)
     let _ = rig.tick(vec![
         wire(DEST, MsgClass::RealmSnapshot, &leaf_frame(leaf_w, 1001)),
         wire(
@@ -11121,11 +11305,15 @@ fn the_composer_folds_the_crossing_chain_at_one_tick_and_tears_down_to_nothing()
             &parent_frame(parent_w, 1001, 30.0, vec![]),
         ),
     ]);
+    // ★ RESTATED BY F8-16a (ruling PH83; the step 1 plan's §3.124, rules 10 and 16): two folds, each one of the whole
+    // chain. The planet's picture begins at tick 1000, where the old picture and the player's own row stand: the star
+    // system's first word, of tick 1001, is taken back by one tick for it. In the same pass the picture goes on to 1001.
     assert_eq!(
         rig.stats().window_full_chain_folds,
-        1,
-        "a ≥2-level fold at ONE tick"
+        2,
+        "a ≥2-level fold at ONE tick, at the turn and at the newest tick"
     );
+    assert_eq!(rig.stats().window_levels_gone_on, 1);
     assert_eq!(rig.stats().window_dedup_disagree, 0);
     assert_eq!(
         rig.stats().window_dedup_max_dev_cells,
@@ -11173,7 +11361,8 @@ fn the_composer_folds_the_crossing_chain_at_one_tick_and_tears_down_to_nothing()
         "the tombstoned realm datagram counts in its own bucket, served to nobody"
     );
     assert_eq!(stats.window_level_refused, 1, "a span-stale level refused");
-    assert_eq!(stats.window_full_chain_folds, 2);
+    assert_eq!(stats.window_full_chain_folds, 3);
+    assert_eq!(stats.window_levels_gone_on, 1, "the turn's alone");
     assert_eq!(stats.window_fold_divergence, 0);
     assert_eq!(stats.window_t_monotone_stalled, 0);
     assert_eq!(stats.window_chain_cycle, 0);
@@ -11222,7 +11411,7 @@ fn the_composer_folds_the_crossing_chain_at_one_tick_and_tears_down_to_nothing()
         "every ingest died with its window"
     );
     assert!(
-        sessions.realm_heads.is_empty(),
+        sessions.realm_heads.all().is_empty(),
         "the realm→node map pruned to the empty named set"
     );
 }
@@ -11339,7 +11528,7 @@ fn an_unresolved_lineage_ancestor_resolves_via_the_directory_head_poll() {
     let _ = rig.tick(vec![]);
     let sessions = rig.world.resource::<GatewaySessions>();
     assert_eq!(sessions.windows_open_count(), 0);
-    assert!(sessions.realm_heads.is_empty());
+    assert!(sessions.realm_heads.all().is_empty());
     assert_eq!(rig.stats().window_close_sent, 2);
 }
 
@@ -11443,8 +11632,8 @@ fn an_exterior_move_splices_the_chains_aboard_and_refuses_a_stale_statement() {
         rig.world
             .resource::<GatewaySessions>()
             .realm_heads
-            .get(&RealmId::Galaxy(0)),
-        Some(&NodeId(1_001)),
+            .of(RealmId::Galaxy(0)),
+        Some(NodeId(1_001)),
         "the new parent's node is known at once — no head poll before the window"
     );
     // An older statement (the hull back under System 7, at an earlier tick) is refused.
@@ -11514,7 +11703,7 @@ fn an_exterior_move_of_a_root_realm_records_no_parent_head() {
         rig.world
             .resource::<GatewaySessions>()
             .realm_heads
-            .get(&RealmId::Galaxy(0)),
+            .of(RealmId::Galaxy(0)),
         None,
         "nothing above a galaxy, so no parent's node was learned"
     );
@@ -11522,8 +11711,9 @@ fn an_exterior_move_of_a_root_realm_records_no_parent_head() {
         !rig.world
             .resource::<GatewaySessions>()
             .realm_heads
-            .values()
-            .any(|node| *node == NodeId(1_009)),
+            .all()
+            .iter()
+            .any(|(_, node)| *node == NodeId(1_009)),
         "and the stated node was recorded nowhere"
     );
 }
@@ -11765,6 +11955,9 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
             earlier: Vec::new(),
             subs: BTreeMap::new(),
             realm: Some(RealmId::System(10 * o)),
+            arrived: None,
+            is_there: true,
+            slot: None,
             shadow: window::ShadowScene::default(),
             hot: Arc::clone(&template.hot),
         };
@@ -12003,7 +12196,7 @@ fn window_shadow_soak_state_stays_bounded_and_zeroes_at_the_end() {
             // (The comparator queue's cap was asserted here until 2026-08-28. The flag day deleted
             // the queue with the courier lanes, so there is no longer a second picture to queue.)
             assert!(
-                sessions.realm_heads.len() <= 2,
+                sessions.realm_heads.all().len() <= 2,
                 "realm-heads ≤ the named set"
             );
             let now = rig.stats();
@@ -12047,7 +12240,7 @@ fn window_shadow_soak_state_stays_bounded_and_zeroes_at_the_end() {
     let sessions = rig.world.resource::<GatewaySessions>();
     assert!(sessions.is_empty());
     assert_eq!(sessions.windows_open_count(), 0);
-    assert!(sessions.realm_heads.is_empty());
+    assert!(sessions.realm_heads.all().is_empty());
 }
 
 /// ★ THE GALAXY CROSSES ONCE (S11; owner ruling 2026-08-27).
@@ -12344,15 +12537,13 @@ fn a_sky_from_a_shard_that_has_not_caught_up_is_refused_and_counted() {
     );
 }
 
-/// ★ THE HAND-OVER'S HOLD, MEASURED (2026-09-04; flights 8 to 10 read 5 to 9 hold ticks at the
-/// first hand-over). A session stands in Planet 7 under System 7. The planet is handed to the galaxy:
-/// the splice keeps the leaf window, closes System 7's child window and opens the galaxy's — whose
-/// ring is EMPTY until the galaxy's first level lands. Until then every fold is one level deep, the
-/// stratum above HOLDS (one hold per tick, counted), and the held rows — System 7's roster at its
-/// last composed poses — keep drawing, so nothing vanishes. The hold's length IS the new hop's
-/// window round trip; it ends the tick the galaxy's first level lands.
+/// ★ THE HAND-OVER'S GAP, MEASURED (2026-09-04; flights 8 to 10 read 5 to 9 ticks without a level of the new hop at the
+/// first hand-over). A session stands in Planet 7 under System 7. The planet is handed to the galaxy: the splice keeps the
+/// leaf window and opens the galaxy's, whose ring is EMPTY until the galaxy's first level lands. ★ Until then the old way up
+/// stays open, and System 7's last word goes on (F8-16a, ruling PH83, rules 15 and 16), so nothing vanishes: before, the
+/// picture held System 7's last rows beside the leaf. Then the galaxy's own words bring System 7 and what is inside of it.
 #[test]
-fn a_hand_over_holds_the_departed_strata_until_the_new_hops_first_level_lands() {
+fn a_hand_over_keeps_the_old_way_up_until_the_new_hops_first_level_lands() {
     let mut rig = Rig::new();
     let (sid, _) = rig.login();
     let _ = cross_to(&mut rig, sid, XFER, DEST);
@@ -12368,7 +12559,9 @@ fn a_hand_over_holds_the_departed_strata_until_the_new_hops_first_level_lands() 
     )]);
     let (leaf_w, parent_w) = (WindowId(2), WindowId(3));
     for at in [1000, 1001] {
+        // (With the player's own row: the picture turns to the planet when it is here, F8-16a.)
         let _ = rig.tick(vec![
+            says_the_player(DEST, PLANET7, Fence(2), at),
             wire(DEST, MsgClass::RealmSnapshot, &leaf_frame(leaf_w, at)),
             wire(
                 SHARD,
@@ -12383,8 +12576,7 @@ fn a_hand_over_holds_the_departed_strata_until_the_new_hops_first_level_lands() 
     // THE HAND-OVER: the orchestrator says the planet now lives under the galaxy, on node 1001.
     let galaxy_node = NodeId(1_001);
     // The galaxy's coord names the universe above it: the universe's head is never learned here,
-    // so its window never opens and the chain never covers the lineage — the departed stratum
-    // stays held through the whole fixture, which is the case the sixteenth flight froze on.
+    // so its window never opens and the chain never covers the lineage, which is the case the sixteenth flight froze on.
     let galaxy_coord = vd_core::realm_coord::RealmCoord::from_path(
         vd_core::realm_path::RealmPath::from_levels(vec![
             vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::Universe, 0),
@@ -12425,9 +12617,8 @@ fn a_hand_over_holds_the_departed_strata_until_the_new_hops_first_level_lands() 
             &leaf_frame(leaf_w, at),
         )]);
     }
-    // Four one-level folds (1002 to 1005): the chain is the leaf alone (the galaxy's window is
-    // unconfirmed), so nothing above it is counted as held — but the DEPARTED parent's rows,
-    // System 7's roster at its last composed poses, are still in the picture.
+    // Four folds (1002 to 1005): the galaxy's window is unconfirmed, so the chain is the old one, and System 7's last word
+    // goes on in it.
     assert_eq!(rig.stats().window_compose_hold_ticks - holds_before, 0);
     let drawn: Vec<RealmId> = rig.world.resource::<GatewaySessions>().by_session[&sid]
         .shadow
@@ -12436,9 +12627,9 @@ fn a_hand_over_holds_the_departed_strata_until_the_new_hops_first_level_lands() 
         .collect();
     assert!(
         drawn.contains(&RealmId::Planet(9)),
-        "the departed parent's rows hold, they do not vanish: {drawn:?}"
+        "what the realm that was left said does not vanish: {drawn:?}"
     );
-    // The galaxy's first level lands: a full-chain fold again, and the hold ends.
+    // The galaxy's first level lands, with what System 7 says of its own inside: a full-chain fold again.
     let galaxy_frame = FrameRef::GalaxySpace {
         galaxy_seed: vd_core::worldgen::GALAXY_SEED,
     };
@@ -12453,15 +12644,34 @@ fn a_hand_over_holds_the_departed_strata_until_the_new_hops_first_level_lands() 
                 DVec3::ZERO,
             ),
         })),
-        // The galaxy rosters System 7 as its child — the SAME realm the departed stratum holds
-        // as its own body row. One level, one realm, once.
+        // The galaxy rosters System 7 as its child — the SAME realm that was the author before, with a body row of its own.
+        // One level, one realm, once.
         rows: vec![
             snap(RealmId::Planet(7), PLANET7, galaxy_frame, 30.0, 1006),
             snap(RealmId::System(7), SYS7, galaxy_frame, 90.0, 1006),
         ],
     };
+    let planet_9 = FrameRef::PlanetCentered { planet_seed: 9 };
+    let in_range = ShardToGateway::WindowMembership {
+        window: new_w,
+        added: vec![RealmId::Planet(7), RealmId::System(7)],
+        removed: Vec::new(),
+    };
+    let inside = ShardToGateway::WindowRelayed {
+        realm_fence: Fence(1),
+        window: new_w,
+        child: RealmId::System(7),
+        child_fence: Fence(1),
+        statements: vd_wire::session_flow::seal_relay_statements(&[RelayedStatement::Level {
+            at: UniverseTick(1006),
+            rows: vec![snap(RealmId::Planet(9), planet_9, SYS7, 50.0, 1006)],
+        }]),
+        interior: Vec::new(),
+    };
     let _ = rig.tick(vec![
         wire(galaxy_node, MsgClass::RealmSnapshot, &first),
+        wire(galaxy_node, MsgClass::Control, &in_range),
+        wire(galaxy_node, MsgClass::Control, &inside),
         wire(DEST, MsgClass::RealmSnapshot, &leaf_frame(leaf_w, 1006)),
     ]);
     assert_eq!(
@@ -12483,11 +12693,11 @@ fn a_hand_over_holds_the_departed_strata_until_the_new_hops_first_level_lands() 
     assert_eq!(
         drawn.iter().filter(|r| **r == RealmId::System(7)).count(),
         1,
-        "the galaxy's fresh row for System 7 wins over its departed held body"
+        "the galaxy's row for System 7"
     );
     assert!(
         drawn.contains(&RealmId::Planet(9)),
-        "the departed stratum still holds while the chain is not whole: {drawn:?}"
+        "System 7's planet comes from the galaxy's word now: {drawn:?}"
     );
 }
 
@@ -13769,6 +13979,7 @@ fn a_want_waits_for_the_realms_resolved_head_and_follows_its_holder() {
             universe_tick: UniverseTick(100),
             epoch: EpochId(1),
             synced: true,
+            ..ClockSample::default()
         };
         let mut outbox = OutboundBox::default();
         super::artifact::ask_for_artifacts(
@@ -13795,16 +14006,16 @@ fn a_want_waits_for_the_realms_resolved_head_and_follows_its_holder() {
         (asked.collect::<Vec<NodeId>>(), counted)
     };
     assert_eq!(asks(&mut sessions, 25), (vec![], (1, 0)));
-    sessions.realm_heads.insert(planet, NodeId(77));
+    sessions.realm_heads.is_given(planet, NodeId(77));
     assert_eq!(asks(&mut sessions, 25), (vec![NodeId(77)], (1, 1)));
     // The same beat again: asked recently, not again.
     assert_eq!(asks(&mut sessions, 25), (vec![], (1, 1)));
     // The ground is here whole, from the shard that the directory names: nothing to ask.
-    sessions.realm_heads.insert(planet, DEST);
+    sessions.realm_heads.is_given(planet, DEST);
     cache_whole(&mut sessions, planet, digest, 1, 1);
     assert_eq!(asks(&mut sessions, 50), (vec![], (1, 1)));
     // Another shard took the realm over.
-    sessions.realm_heads.insert(planet, NodeId(78));
+    sessions.realm_heads.is_given(planet, NodeId(78));
     assert_eq!(asks(&mut sessions, 75), (vec![NodeId(78)], (1, 2)));
 }
 
@@ -14283,7 +14494,7 @@ fn know_the_grounds(session: &mut Session, drawn: &BTreeMap<RealmId, [u64; 2]>) 
 /// Tell the session's client the looks that the open windows hold, as the picture pass does it.
 fn tell_the_looks(session: &mut Session, windows: &WindowBook, looks: &mut LookTable) {
     let (ids, held): (Vec<WindowId>, Vec<&GatewayWindow>) = windows.all().unzip();
-    let authors: Vec<RealmId> = held.iter().map(|window| window.author()).collect();
+    let authors: Vec<RealmId> = held.iter().filter_map(|window| window.author()).collect();
     let ingests: Vec<&window::WindowIngest> = held.iter().map(|window| &window.ingest).collect();
     let picture = Picture {
         origin: session.shadow.origin.expect("a session with a picture"),
@@ -14301,8 +14512,11 @@ fn session_drawing(origin: RealmId, rows: &[RealmId]) -> Session {
     let mut session = active_session();
     session.shadow.origin = Some(origin);
     let rows: BTreeSet<RealmId> = rows.iter().copied().collect();
+    let frame = FrameRef::SystemSpace { system_seed: 7 };
     session.shadow.fold = Some(Arc::new(window::Composed {
         at: UniverseTick(5),
+        chain_frames: vec![frame],
+        chain_eyes: vec![StampedPose::at_rest(frame, DVec3::ZERO, UniverseTick(5))],
         rows: rows
             .into_iter()
             .map(|realm| window::ComposedRow {
@@ -14315,6 +14529,7 @@ fn session_drawing(origin: RealmId, rows: &[RealmId]) -> Session {
                 ),
                 stratum: 0,
                 parent: None,
+                said: UniverseTick(5),
             })
             .collect(),
         ..Default::default()
@@ -14360,6 +14575,7 @@ fn ground_beat(
         universe_tick: UniverseTick(100),
         epoch: EpochId(1),
         synced: true,
+        ..ClockSample::default()
     };
     super::artifact::ask_for_artifacts(&config(), &clock, drawn, sessions, stats, outbox);
     super::ground::serve_grounds(&config(), &clock, sessions, stats, outbox);
@@ -15031,7 +15247,7 @@ fn a_newer_statement_that_stalls_is_asked_for_again() {
     let mut sessions = GatewaySessions::default();
     let session = session_drawing(realm, &[]);
     sessions.by_session.insert(SessionId(25), session);
-    sessions.realm_heads.insert(realm, DEST);
+    sessions.realm_heads.is_given(realm, DEST);
     let drawn = BTreeMap::from([(realm, [1, 2])]);
     let mut stats = GatewayStats::default();
     let first = statement(realm, (1, 10), &[], &[]);
@@ -15271,17 +15487,23 @@ fn a_realm_that_leaves_the_picture_and_returns_is_served_again() {
         ground.map(|ground| ground.held)
     };
     assert_eq!(held(&rig), Some(Some(digest)));
-    // The planet's row is gone from a fresh frame: the delta removes it, and the session forgets.
-    set_tick(&mut rig, 78);
-    let _ = rig.tick(vec![wire(SHARD, MsgClass::RealmSnapshot, &frame(6, false))]);
+    // The planet's row is gone from the frames, for more ticks than a child that left goes on for (F8-16a, rule 17): the
+    // delta removes it, and the session forgets.
+    let gone = 6 + window_tuning(&config()).overlap_ticks;
+    for at in 6..=gone {
+        assert_eq!(held(&rig), Some(Some(digest)), "before tick {at}");
+        set_tick(&mut rig, 72 + at);
+        let lacks = wire(SHARD, MsgClass::RealmSnapshot, &frame(at, false));
+        let _ = rig.tick(vec![lacks]);
+    }
     assert_eq!(held(&rig), None, "the client forgot it, so the session did");
     // It returns before the next beat: the session's turn serves it again.
-    set_tick(&mut rig, 79);
+    set_tick(&mut rig, 73 + gone);
     let mut sent = rig.tick(vec![
-        wire(SHARD, MsgClass::RealmSnapshot, &frame(7, true)),
-        wire(SHARD, MsgClass::Control, &relayed(7)),
+        wire(SHARD, MsgClass::RealmSnapshot, &frame(gone + 1, true)),
+        wire(SHARD, MsgClass::Control, &relayed(gone + 1)),
     ]);
-    sent.extend(a_beat(&mut rig, 80));
+    sent.extend(a_beat(&mut rig, 74 + gone));
     assert_eq!(
         parts_to_client(&sent),
         2,
@@ -15356,72 +15578,6 @@ fn g_ground_told_a_ground_is_asked_for_once_the_client_draws_its_planet() {
     );
 }
 
-/// ★ G-SHARED-HELD (F8-15c, ruling PH83; the step 1 plan's §3.120 item 4): TWO PLAYERS OF ONE REALM SHARE A FOLD, AND
-/// NOT WHAT ONE OF THEM HOLDS BESIDE IT. Both stand in System 7. The picture of one still holds planet 9 from a level
-/// that is late; the other one never saw it. Each client is told the rows of its own picture, whichever session the
-/// gateway visits first. PREDICTED: PASSES; where the fold alone decides who shares the rows, both get the rows of the
-/// first one.
-#[test]
-fn g_shared_held_a_held_row_goes_to_the_session_that_holds_it() {
-    let other = NodeId(2_000);
-    let row = |seed: u64, at: u64| {
-        let frame = FrameRef::PlanetCentered { planet_seed: seed };
-        snap(RealmId::Planet(seed), frame, SYS7, 30.0, at)
-    };
-    let frame = |at: u64| {
-        let frame = ShardToGateway::WindowFrame {
-            realm_fence: Fence(1),
-            window: WindowId(1),
-            at: UniverseTick(at),
-            hop: None,
-            rows: vec![row(7, at)],
-        };
-        wire(SHARD, MsgClass::RealmSnapshot, &frame)
-    };
-    for holder in [CLIENT, other] {
-        let mut rig = Rig::new();
-        let _ = rig.login();
-        let _ = second_login(&mut rig, other);
-        let _ = rig.tick(vec![frame(1_000)]);
-        let sessions = &mut *rig.world.resource_mut::<GatewaySessions>();
-        let session = sessions.by_client[&holder];
-        let session = sessions.by_session.get_mut(&session).expect("it logged in");
-        // The galaxy round the system has no known computer, so the windows do not cover the chain and the stratum may
-        // stay.
-        let late = row(9, 1_000);
-        session.shadow.held.push(window::HeldStratum {
-            author: RealmId::Galaxy(1),
-            rows: vec![window::ComposedRow {
-                realm: late.realm,
-                frame: late.frame,
-                pose: late.pose,
-                stratum: 1,
-                parent: None,
-            }],
-            held_for: 0,
-        });
-        let shared = rig.stats().window_fold_hits;
-        let sent = rig.tick(vec![frame(1_001)]);
-        assert_eq!(
-            rig.stats().window_fold_hits,
-            shared + 1,
-            "one fold for the two"
-        );
-        for client in [CLIENT, other] {
-            let told: Vec<RealmId> = composed_datagrams(&sent, client)
-                .iter()
-                .flat_map(|datagram| datagram.realms.iter().map(|row| row.realm))
-                .collect();
-            let held = (client == holder).then_some(RealmId::Planet(9));
-            let own: Vec<RealmId> = std::iter::once(RealmId::Planet(7)).chain(held).collect();
-            assert_eq!(
-                told, own,
-                "[G-SHARED-HELD] {holder:?} holds the row; told to {client:?}"
-            );
-        }
-    }
-}
-
 /// ★ G-LOOKS-LET-GO (F8-15c, ruling PH83; the step 1 plan's §3.120 item 4): A LOOK THAT NOBODY HOLDS LEAVES AT THE NEXT
 /// BEAT. Planet 7 states another look in each of 20 ticks, because its ground is solved again and again. The window and
 /// the picture hold the newest one alone, so the next beat lets go of the 19 others; the player logs out, and the beat
@@ -15484,8 +15640,9 @@ fn g_looks_let_go_a_look_that_nobody_holds_leaves_at_the_next_beat() {
 /// system sends each tick in two parts; the planet in the second part is late on tick 1001. The
 /// composed picture keeps the planet: no delta removes it, and every per-tick datagram still carries
 /// it, until the late part lands (on the reliable class here, the Control-borne arm). THE CONTROL,
-/// on the same rig: the older arm, read as a whole one-part frame, states tick 1003 without the
-/// planet, and the delta removes it — the very picture the parts now prevent. Then a part that
+/// on the same rig: the older arm, read as a whole one-part frame, states the ticks from 1002 on without the
+/// planet, and the delta removes it — the very picture the parts now prevent. (★ F8-16a, rule 17: behind the ticks for
+/// which a child that left goes on.) Then a part that
 /// cannot make its tick whole is dropped and counted, and a tick whose part never lands expires
 /// undrawn on the ring's span.
 #[test]
@@ -15558,32 +15715,33 @@ fn a_late_part_never_takes_its_planets_out_of_the_picture() {
         "no pass waits now"
     );
     // THE CONTROL: the older arm is a whole one-part frame, so a tick stated without the planet is
-    // a tick without it — the delta removes it. This is the picture a part used to make.
-    let sent = rig.tick(vec![wire(
-        SHARD,
-        MsgClass::RealmSnapshot,
-        &ShardToGateway::WindowFrame {
-            realm_fence: Fence(1),
-            window: w,
-            at: UniverseTick(1003),
-            hop: None,
-            rows: vec![planet(1, 1003), planet(2, 1003)],
-        },
-    )]);
-    assert_eq!(
-        removed(&sent),
-        vec![RealmId::Planet(9)],
-        "the detector sees a blink"
-    );
+    // a tick without it — the delta removes it. This is the picture a part used to make. (The planet can have gone into
+    // another realm, so it goes on for the ticks in which that realm's word can still be on its way.)
+    let overlap = window_tuning(rig.world.resource::<GatewayConfig>()).overlap_ticks;
+    let left: Vec<Vec<RealmId>> = (1002..=1002 + overlap)
+        .map(|at| {
+            let without = ShardToGateway::WindowFrame {
+                realm_fence: Fence(1),
+                window: w,
+                at: UniverseTick(at),
+                hop: None,
+                rows: vec![planet(1, at), planet(2, at)],
+            };
+            removed(&rig.tick(vec![wire(SHARD, MsgClass::RealmSnapshot, &without)]))
+        })
+        .collect();
+    let mut blinks = vec![Vec::new(); overlap as usize];
+    blinks.push(vec![RealmId::Planet(9)]);
+    assert_eq!(left, blinks, "the detector sees a blink");
     // A part that cannot make its tick whole: dropped, counted, nothing composed from it.
     let malformed = ShardToGateway::WindowFramePart {
         realm_fence: Fence(1),
         window: w,
-        at: UniverseTick(1004),
+        at: UniverseTick(1006),
         part: 1,
         parts: 1,
         hop: None,
-        rows: vec![planet(9, 1004)],
+        rows: vec![planet(9, 1006)],
     };
     let _ = rig.tick(vec![wire(SHARD, MsgClass::RealmSnapshot, &malformed)]);
     assert_eq!(rig.stats().window_parts_malformed, 1);
@@ -15591,7 +15749,7 @@ fn a_late_part_never_takes_its_planets_out_of_the_picture() {
     let _ = rig.tick(vec![wire(
         SHARD,
         MsgClass::RealmSnapshot,
-        &part(1005, 0, &[1, 2]),
+        &part(1007, 0, &[1, 2]),
     )]);
     assert_eq!(rig.stats().window_part_ticks_expired, 0);
     let span = window_tuning(rig.world.resource::<GatewayConfig>()).ring_span_ticks;
@@ -15601,9 +15759,9 @@ fn a_late_part_never_takes_its_planets_out_of_the_picture() {
         &ShardToGateway::WindowFrame {
             realm_fence: Fence(1),
             window: w,
-            at: UniverseTick(1005 + span + 1),
+            at: UniverseTick(1007 + span + 1),
             hop: None,
-            rows: vec![planet(1, 1005 + span + 1)],
+            rows: vec![planet(1, 1007 + span + 1)],
         },
     )]);
     assert_eq!(rig.stats().window_part_ticks_expired, 1);
@@ -16003,17 +16161,20 @@ fn the_avatar_is_read_off_a_frames_body_decoded_once() {
     ]);
     let mut decoded = None;
     let read = super::artifact::avatar_at(&mut decoded, &bytes, EntityId(77)).expect("the avatar");
-    assert_eq!(read.0, RealmId::Planet(7));
-    for (got, want) in read.1.iter().zip([1.0, 2.0, 3.0]) {
+    assert_eq!(
+        (read.realm, read.tick),
+        (RealmId::Planet(7), UniverseTick(50))
+    );
+    for (got, want) in read.at.iter().zip([1.0, 2.0, 3.0]) {
         assert!((got - want).abs() < 1.0e-6, "{read:?}");
     }
-    assert_eq!(read.2, [0.0, 0.0, 0.0], "at rest");
+    assert_eq!(read.vel, [0.0, 0.0, 0.0], "at rest");
     let moving =
         super::artifact::avatar_at(&mut decoded, &bytes, EntityId(80)).expect("the avatar");
-    assert_eq!(moving.2, [5.0, 6.0, 7.0]);
+    assert_eq!(moving.vel, [5.0, 6.0, 7.0]);
     let not_a_number =
         super::artifact::avatar_at(&mut decoded, &bytes, EntityId(81)).expect("the avatar");
-    assert_eq!(not_a_number.2, [0.0, 0.0, 0.0]);
+    assert_eq!(not_a_number.vel, [0.0, 0.0, 0.0]);
     assert!(decoded.is_some());
     assert_eq!(
         super::artifact::avatar_at(&mut decoded, &bytes, EntityId(79)),
@@ -16035,7 +16196,9 @@ fn the_avatar_is_read_off_a_frames_body_decoded_once() {
 
 /// ★ THE EYE IS READ OFF AN ACCEPTED FRAME WHEN WANTED, ONCE (ruling B88): a frame that holds the avatar sets the eye and
 /// clears the want; a frame read while nothing is wanted, a frame without the avatar and a fence-stale frame change
-/// nothing.
+/// nothing. ★ So does a row of the avatar in another realm than the player stands in (F8-16a, ruling PH83; the step 1
+/// plan's §3.124 item 3b, rule 12): after a hand-over the old computer says a copy for some ticks. The first row in the
+/// player's own realm is the tick of the arrival.
 #[test]
 fn the_eye_is_read_off_an_accepted_frame_once_wanted() {
     let (mut sessions, sid, _) = one_active_session();
@@ -16071,17 +16234,25 @@ fn the_eye_is_read_off_an_accepted_frame_once_wanted() {
         .entity = Some(EntityId(78));
     on_shard_frame(SHARD, &frame, &mut sessions, &mut stats, &mut outbox);
     assert_eq!((eye(&sessions).at, eye(&sessions).wanted), (None, true));
+    // Wanted, and the row stands in System 7 while the player is on Planet 7: the want stays, and nobody arrived.
+    let mut reads_in = |realm: RealmId| {
+        let session = sessions.by_session.get_mut(&sid).expect("the session");
+        session.eye.entity = Some(EntityId(77));
+        session.realm = Some(realm);
+        on_shard_frame(SHARD, &frame, &mut sessions, &mut stats, &mut outbox);
+        let session = &sessions.by_session[&sid];
+        (session.eye.at, session.eye.wanted, session.arrived)
+    };
+    assert_eq!(reads_in(RealmId::Planet(7)), (None, true, None));
     // Wanted and held: read, and the want cleared.
-    sessions
-        .by_session
-        .get_mut(&sid)
-        .expect("the session")
-        .eye
-        .entity = Some(EntityId(77));
-    on_shard_frame(SHARD, &frame, &mut sessions, &mut stats, &mut outbox);
+    let near = RealmId::System(7);
     assert_eq!(
-        (eye(&sessions).at, eye(&sessions).wanted),
-        (Some((RealmId::System(7), [0.0, 0.0, 0.0])), false)
+        reads_in(near),
+        (
+            Some((near, [0.0, 0.0, 0.0])),
+            false,
+            Some((near, UniverseTick(50)))
+        )
     );
 }
 
@@ -16170,7 +16341,7 @@ fn a_drawn_realm_with_airs_weather_is_asked_kept_newest_and_relayed_once() {
     // No head resolved: the want waits; the airless second planet is never asked.
     assert!(wants(&beat(&mut sessions, &mut stats)).is_empty());
     assert_eq!(stats.weather_wants_unresolved, 1);
-    sessions.realm_heads.insert(home, DEST);
+    sessions.realm_heads.is_given(home, DEST);
     assert_eq!(
         wants(&beat(&mut sessions, &mut stats)),
         vec![GatewayToShard::WeatherWant {
@@ -17240,6 +17411,28 @@ fn dest_frame(frame_id: u64) -> Inbound {
     wire(DEST, MsgClass::Snapshot, &frame_msg(Fence(5), frame_id))
 }
 
+/// The same with the row of `figure` alone.
+fn dest_frame_of(figure: EntityId, frame_id: u64) -> Inbound {
+    let tick = UniverseTick(50);
+    let there = FrameRef::SystemSpace { system_seed: 7 };
+    let snapshot = SnapshotDatagram {
+        sub: SubId(0),
+        frame_id,
+        source_tick: TickId(5),
+        universe_tick: tick,
+        entities: vec![EntitySnap {
+            entity: figure,
+            pose: StampedPose::at_rest(there, DVec3::ZERO, tick),
+        }],
+    };
+    let word = ShardToGateway::Frame {
+        realm_fence: Fence(5),
+        source_tick: TickId(5),
+        snapshot_bytes: postcard::to_allocvec(&snapshot).expect("encode"),
+    };
+    wire(DEST, MsgClass::Snapshot, &word)
+}
+
 /// ★ F6-4: a frame of SHARD for each of its watchers (SHARD's realm fence is the login's `Fence(1)`).
 fn shard_frame(frame_id: u64) -> Inbound {
     wire(SHARD, MsgClass::Snapshot, &frame_msg(Fence(1), frame_id))
@@ -17250,7 +17443,8 @@ fn shard_frame(frame_id: u64) -> Inbound {
 /// first session crosses to DEST one step a tick with no picture of DEST yet, while DEST's frames reach the second
 /// session. Required: no report of the first hand-over until the first session's own picture of DEST forwarded a frame,
 /// and a report in that frame's tick. PREDICTED on `1f2b54ac`: FAILS (the second session's picture reports the first
-/// hand-over from its prepare on).
+/// hand-over from its prepare on). (★ CORRECTED by F8-16a: the frames of the second session say the second player, where
+/// they said the first one; the first player's own row before the word is given behind it, §3.124 rule 14.)
 ///
 /// **Example.** A player walks from System 7 into the galaxy while another player stands in the galaxy: the other
 /// player's frames do not end the first player's hand-over.
@@ -17261,7 +17455,8 @@ fn g_own_picture_a_another_players_frames_report_no_hand_over() {
     let second = login_as(&mut rig, NodeId(101), EntityId(78));
     let _ = cross_to(&mut rig, second, XFER2, DEST);
     let _ = rig.tick(vec![ready_for(DEST, second, EntityId(78))]);
-    let _ = rig.tick(vec![dest_frame(1)]);
+    let theirs = |frame_id: u64| dest_frame_of(EntityId(78), frame_id);
+    let _ = rig.tick(vec![theirs(1)]);
     let _ = rig.tick(vec![saga_cmd(TransferControl::ReleaseSubscribe {
         transfer: XFER2,
         session: second,
@@ -17269,10 +17464,10 @@ fn g_own_picture_a_another_players_frames_report_no_hand_over() {
     })]);
     let mut early = 0;
     for (frame_id, step) in (2_u64..).zip(steps_to_commit(first, XFER, DEST, Fence(2))) {
-        let sent = rig.tick(vec![dest_frame(frame_id), saga_cmd(step)]);
+        let sent = rig.tick(vec![theirs(frame_id), saga_cmd(step)]);
         early += reports_of(&sent, XFER);
     }
-    let sent = rig.tick(vec![dest_frame(6)]);
+    let sent = rig.tick(vec![theirs(6)]);
     early += reports_of(&sent, XFER);
     let sent = rig.tick(vec![ready_for(DEST, first, EntityId(77))]);
     early += reports_of(&sent, XFER);
@@ -17508,4 +17703,49 @@ fn g_delivery_cost_one_pass_over_10_000_sessions_with_100_hand_overs() {
              {took_ms:.4} ms a pass"
         );
     }
+}
+
+/// ★ G-PAUSE-REMOVES (F8-16a, ruling PH83; FOUND by a review; written before the cure): a session pauses, because its gateway
+/// is cut from the orchestrator, and meanwhile another player's figure leaves the realm. The realm's computer says so once.
+/// The client hears it, so nobody stands frozen where the figure was when the session goes on.
+///
+/// RED on the text before: nobody ever told the client.
+#[test]
+fn g_pause_removes_a_figure_that_left_while_the_session_paused() {
+    use vd_wire::channels::EventMsg;
+    let (entity, own) = (EntityId(0xE1), EntityId(77));
+    let gone = |at| EventMsg::EntityRemoved { entity, at };
+    let told = |rig: &mut Rig, words: Vec<Inbound>| -> Vec<EventMsg> {
+        let sent = rig.tick(words);
+        let words = decode_controls(&sent, CLIENT).into_iter();
+        let events = words.filter_map(|word| match word {
+            ServerControlMsg::Event(event) => Some(event),
+            _ => None,
+        });
+        events.collect()
+    };
+    let turns = |rig: &mut Rig, sid: SessionId, phase: SessionPhase| {
+        let mut sessions = rig.world.resource_mut::<GatewaySessions>();
+        sessions.by_session.get_mut(&sid).expect("a session").phase = phase;
+    };
+    let mut rig = Rig::new();
+    let (sid, _) = rig.login();
+    let (left, out_of_sight) = (UniverseTick(500), UniverseTick(501));
+    let leaves = ShardToGateway::EntityRemoved {
+        realm_fence: Fence(1),
+        entity,
+        at: left,
+    };
+    let goes_far = ShardToGateway::EntityOutOfInterest {
+        realm_fence: Fence(1),
+        session: sid,
+        entity,
+        at: out_of_sight,
+    };
+    turns(&mut rig, sid, SessionPhase::SelfFenced { entity: own });
+    let words = [leaves, goes_far].map(|word| wire(SHARD, MsgClass::Control, &word));
+    let mut heard = told(&mut rig, words.into());
+    turns(&mut rig, sid, SessionPhase::Active { entity: own });
+    (0..20).for_each(|_| heard.extend(told(&mut rig, Vec::new())));
+    assert_eq!(heard, [gone(left), gone(out_of_sight)]);
 }

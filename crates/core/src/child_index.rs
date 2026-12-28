@@ -2,12 +2,13 @@
 //! without touching them all.
 //!
 //! Owns: an R*-tree (the `rstar` crate, owner-approved 2026-09-04) a realm builds over its own
-//! STATIC direct children, and the candidate query the containment fold and the area-of-interest
+//! direct children, and the candidate query the containment fold and the area-of-interest
 //! sweep both read.
 //!
 //! Does NOT own: the verdict. This says only *which children are worth asking*; whether a point is
 //! actually inside one is [`crate::geometry::region_verdict`]'s answer and nothing here may
-//! anticipate it. Nor does it own MOTION: a child that moves is simply never indexed (see
+//! anticipate it. Nor does it own MOTION: an index that lasts holds the children that stand, and (★ F8-16c)
+//! the children that move stand in an index of their own for one pair of instants (see
 //! [`ChildIndex::build`]) — this module carries no orbit, no velocity and no way to ask how anything
 //! moves (SL4).
 //!
@@ -118,11 +119,11 @@ impl PartialEq for ChildIndex {
 impl ChildIndex {
     /// Build the index over `children`, whose centres are all expressed in ONE frame at `tier`.
     ///
-    /// **Only pass children that do not move.** A moving child's centre is true for one instant, and an
-    /// index that stored it would answer with yesterday's position. The caller decides which children
-    /// move and simply omits them; they stay unconditional candidates, which is conservative and
-    /// therefore always correct. That decision is the "a static flag may decide WHETHER TO RECOMPUTE,
-    /// never WHAT ANYONE READS" clause of SL4 — this module never learns which is which.
+    /// **An index that lasts holds only children that do not move.** A moving child's centre is true for one instant,
+    /// and an index that kept it would answer with yesterday's position. ★ F8-16c (rule B-13): the caller builds an
+    /// index of the children that move for the instants of one question and lets go of it with the scan
+    /// (`vd_sim::stub::movers`); before, each of them was asked about for each thing. That decision is the "a static flag
+    /// may decide WHETHER TO RECOMPUTE, never WHAT ANYONE READS" clause of SL4 — this module never learns which is which.
     ///
     /// The tree is BULK-LOADED, which packs a galaxy's field into a balanced tree in one pass; an
     /// [`insert`](Self::insert) per child would reach the same answers more slowly.

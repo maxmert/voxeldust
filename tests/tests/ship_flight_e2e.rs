@@ -51,7 +51,7 @@ fn a_ship_states_a_push_and_its_parent_authors_where_it_went() {
     );
     {
         let (world, schedule) = system.parts_mut();
-        register_clock_follower(world, schedule, vd_tests::ORCH);
+        register_clock_follower(world, schedule, vd_tests::ORCH, vd_tests::clock_bounds());
         register_stub_shard(world, schedule, system_config(), vd_sim::io::LifeDraw(1));
     }
     topo.add_node(Box::new(system));
@@ -66,7 +66,7 @@ fn a_ship_states_a_push_and_its_parent_authors_where_it_went() {
     );
     {
         let (world, schedule) = ship.parts_mut();
-        register_clock_follower(world, schedule, vd_tests::ORCH);
+        register_clock_follower(world, schedule, vd_tests::ORCH, vd_tests::clock_bounds());
         register_stub_shard(world, schedule, ship_config(), vd_sim::io::LifeDraw(2));
     }
     topo.add_node(Box::new(ship));
@@ -129,13 +129,13 @@ fn a_ship_states_a_push_and_its_parent_authors_where_it_went() {
         // ★ F8-6 (ruling PH70; the step 1 plan's §3.100 item 6): the pilot states its held stick again at each step, as
         // its client does; a stick that is not stated again reads as released after its life.
         let world = world_of(&mut topo, SHIP_NODE);
-        let now = world.resource::<vd_sim::runtime::ClockSample>().local_tick;
+        let clock = *world.resource::<vd_sim::runtime::ClockSample>();
         if let Some(pilot) = world
             .resource_mut::<vd_sim::stub::Dots>()
             .0
             .get_mut(&vd_core::ids::SessionId(1))
         {
-            pilot.stick_at = now;
+            (pilot.stick_at, pilot.stick_said) = (clock.local_tick, clock.universe_tick);
         }
         topo.step();
     }
@@ -181,6 +181,7 @@ fn pilot() -> vd_sim::stub::Dot {
         last_stick: None,
         walk_stick: None,
         stick_at: vd_core::TickId(0),
+        stick_said: vd_core::UniverseTick(0),
         session_ask_at: vd_core::TickId(0),
         walker: Some(vd_sim::stub::walker::Walker::login(&vd_tests::stub_config())),
         entity: vd_core::ids::EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 0),
@@ -205,10 +206,10 @@ fn pilot() -> vd_sim::stub::Dot {
         up: vd_core::glam::DVec3::Y,
         last_applied_seq: None,
         look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
+        prev_at: UniverseTick(0),
         prev_offset: pos,
         before_bytes: None,
         placed_by: None,
-        late_m: None,
     }
 }
 

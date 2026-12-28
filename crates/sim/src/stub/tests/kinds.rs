@@ -24,8 +24,19 @@ fn switched_on() -> Records {
     }
 }
 
+/// The tick of the records that land in these rigs.
+const RECORD_AT: UniverseTick = UniverseTick(200);
+
+/// How a body went on that came down into the realm of the rig.
+pub(super) const CAME_DOWN: crate::stub::WentOn = crate::stub::WentOn {
+    turns: None,
+    at_the_seam: true,
+};
+
 /// The walker that a landing makes of `records`: all of it from the records, in an arrival's state (no boost, no wait, no
-/// hand-over; it holds, steps its gap and takes the realm's up; its suit's fire a reading not taken yet).
+/// hand-over; it holds, steps its gap and takes the realm's up; its suit's fire a reading not taken yet). ★ The records of
+/// these rigs stand in this realm's own frame, so the thing came down into it, turns against the realm's own turn and flies
+/// straight on beside the realm (F8-16a, the step 1 plan's §3.124 item 4).
 fn arrival_of(records: Records) -> Walker {
     Walker {
         body: records.body,
@@ -34,9 +45,11 @@ fn arrival_of(records: Records) -> Walker {
         boost: false,
         switch_seen: records.switch_seen,
         waits: false,
-        hands_over: false,
-        arrives: true,
+        hands_over: None,
+        arrives: Some(RECORD_AT),
         catches_up: true,
+        went_on: CAME_DOWN,
+        flies_until: None,
         waited: None,
         takes_up: true,
         window_travel_m: None,
@@ -146,12 +159,14 @@ fn dot_on(rig: &Rig) -> Dot {
 }
 
 /// ★ G-NO-BUILT-THING a and b (§3.33 gates 2a, 2b). (a) The destination's input slot holds no state for its thing. (b) An
-/// input that comes before the bytes sets the stick and the look, and the state stays `None`; when the bytes land the
+/// input that comes before the bytes waits, and the state stays `None`; when the bytes land the
 /// state is all theirs. ★ CORRECTED at the riders' run (§3.52 item 5, §3.53): the landing applies the input kept before
 /// the bytes once (the rule (x)), so the press made meanwhile turns the switch over at the landing, the boost is on and
 /// the look enters the walker's sum; the next input with the same bits turns nothing (that check is unchanged).
+/// ★ RESTATED (F8-16a, rule 18): before, the input also set the stick and the look of the slot itself, which the landing threw
+/// away; now it waits and changes nothing here, as on a copy of an earlier stay, whose figure others see.
 #[test]
-fn g_no_built_thing_a_b_the_slot_holds_no_state_and_an_early_input_states_the_stick_and_the_look() {
+fn g_no_built_thing_a_b_the_slot_holds_no_state_and_an_early_input_waits_for_it() {
     use vd_core::controls::{BOOST_INDEX, SUIT_SWITCH_INDEX, mask_of};
     let mut rig = Rig::new();
     rig.grant_realm();
@@ -163,6 +178,7 @@ fn g_no_built_thing_a_b_the_slot_holds_no_state_and_an_early_input_states_the_st
         "(a) the slot holds no state"
     );
     let _ = rig.tick(vec![adopted_head(Fence(2))]);
+    let granted = dot_on(&rig);
     // (b) The player holds W with the boost and looks a quarter radian right and an eighth up; the parity is off (the
     // player pressed X during the crossing: the source last read it on).
     let _ = rig.tick(vec![input_msg_bits(
@@ -176,19 +192,22 @@ fn g_no_built_thing_a_b_the_slot_holds_no_state_and_an_early_input_states_the_st
     assert_eq!(
         (
             early.walk_stick,
-            early.yaw.to_bits(),
-            early.pitch.to_bits(),
+            exact(&early),
+            early.before_bytes,
             early.last_applied_seq,
             early.walker
         ),
         (
-            Some([1.0, 0.0, 0.0]),
-            0.25_f64.to_bits(),
-            0.125_f64.to_bits(),
+            None,
+            exact(&granted),
+            Some(crate::stub::BeforeBytes {
+                bits: mask_of(BOOST_INDEX),
+                look: [0.25, 0.125],
+            }),
             Some(6),
             None
         ),
-        "(b) the stick and the look are set; the state stays None"
+        "(b) the keys and the look wait; the state stays None"
     );
     let _ = rig.tick(vec![crossing_msg_with(
         TransferId(7),
@@ -233,7 +252,7 @@ fn g_no_built_thing_a_b_the_slot_holds_no_state_and_an_early_input_states_the_st
             after.arrives,
             after.boost
         ),
-        (Some(Some(false)), Some(false), false, true),
+        (Some(Some(false)), Some(false), None, true),
         "the next input with the same bits turns nothing: the press made during the crossing turned the switch once"
     );
 }
@@ -319,6 +338,8 @@ fn g_no_built_thing_d_the_law_steps_no_occupant_with_no_state() {
         instants: (0.0, 0.05),
         dt_s: 0.05,
         catching_up: false,
+        spin: DVec3::ZERO,
+        at_the_seam: false,
     };
     assert_eq!(
         (
@@ -331,10 +352,12 @@ fn g_no_built_thing_d_the_law_steps_no_occupant_with_no_state() {
 }
 
 /// ★ G-NO-BUILT-THING e (§3.33 gate 2e): a flush for an occupant with no state ships nothing and is counted once (never
-/// kept for a retry): the saga times out and aborts, and the source keeps the thing.
+/// kept for a retry): the saga times out and aborts, and the source keeps the thing. ★ RESTATED (F8-16c, rule B-10): the
+/// crossing is in flight here, so its flush is not refused as another hand-over's.
 #[test]
 fn g_no_built_thing_e_a_flush_with_no_state_ships_nothing_and_is_counted_once() {
     let mut rig = slot_on(NodeKind::StubShard);
+    super::crossing::plant_crossing_in_flight(&mut rig, SUBJECT);
     let sent = rig.tick(vec![flush_msg(SUBJECT)]);
     let first = (
         to_orch(&sent),

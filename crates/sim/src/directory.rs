@@ -17,6 +17,8 @@ use vd_core::pose::RealmId;
 use vd_core::{Fence, NodeId, TickId, TransferId, UniverseTick};
 use vd_wire::seams::directory::{AuthorityRef, CasOutcome, DirectoryKey, OwnerRecord};
 
+use crate::runtime::{ClockSample, LeaseClock};
+
 /// Directory-side operational parameters (ONE reviewed struct — never inline
 /// literals at use sites). The D-3 lease-liveness knobs default INERT (renew/reaper
 /// intervals 0 = no heartbeat / no sweep, exactly like `realm_recheck_interval == 0`)
@@ -61,18 +63,24 @@ pub struct DirectoryTuning {
 /// reservation), so it is the non-throttled reference frame — if IT throttled it would reassign LATER in
 /// wall-clock, which only WIDENS the margin.
 ///
-/// MARGIN BUDGET (the terms the enforced `THETA_MAX*grace < ttl+max` folds into `ttl+max - THETA_MAX*grace`,
-/// = `hz` = 1 s @50Hz — a post-impl review, `wf` Explore, surfaced these as an assumption to STATE, not a
-/// shipped defect — the LAN config holds with wide headroom). Two deterministic terms + one wall-clock term
-/// eat into that budget: (1) SELF-FENCE GRANULARITY — the holder self-fences at `local - confirmed > grace`,
-/// i.e. after `grace+1` LOCAL ticks, up to `(grace+1)*THETA_MAX` universe (a `+THETA_MAX` term); (2) ANCHOR
-/// DECOUPLING — `lease_expires` is anchored to the reply-less `LeaseRenew`, but the holder's `confirmed`
-/// stamp to the recheck round-trip, so under partition `confirmed` can be up to one `renew_interval` (`hz/2`)
-/// newer than the renew the orchestrator last accepted, delaying the self-fence's universe completion by that
-/// much (a `+renew_interval` term); (3) WALL-CLOCK LATENCY — one-way RTT + renew jitter (un-ticked). The
-/// tight deterministic bound is thus `THETA_MAX*(grace+1) + renew_interval <= ttl+max`; @50Hz that is
-/// `2*151 + 25 = 327 <= 350`, leaving 23 ticks (~0.46 s one-way) of latency headroom — ample on a k3d LAN
-/// (sub-ms RTT). RATIFY the wall-clock budget WITH `THETA_MAX` against the throttled-pod load test; if a
+/// ★ SINCE F8-16b (rule 8; the step 1 plan's §3.124) A HOLDER COUNTS THE PERIODS THAT PASSED
+/// ([`ClockSample::own_time`]) and not its ticks, so a throttled holder stops in time too: in its next tick, before anything of the
+/// picture leaves it. (Some words of that tick go out before it stops, and each of them carries the holder's old fence, so nobody
+/// takes them.) The factor stays in the inequality: it is the room out of which the terms below are paid.
+///
+/// MARGIN BUDGET (★ RESTATED by F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-5). The directory gives a key away
+/// `ttl + max` ticks of the universe behind the last renewal at the soonest. The holder stops where that renewal is `grace + 1`
+/// periods ago by its lease clock ([`LeaseClock`]), which is never behind the universe while the orchestrator runs. At 20 ticks a second that
+/// is 140 against 61, so 79 ticks stay, and at 50 it is 350 against 151. (Before, the holder counted from the ARRIVAL of the answer:
+/// later by up to a renew interval, or by as much as the answer waited in a line.) They pay for THE RESERVE OF THE UNIVERSE'S CLOCK: an
+/// orchestrator that starts again right behind the last renewal goes ahead by one window of its reserve at most (57 ticks at 20 a
+/// second), so its horizon comes sooner by that, and in a cut no word tells the holder. 22 ticks stay, a little over a second. (It gives
+/// nothing away for `recovery_grace_ticks` behind its start either.)
+///
+/// They do not pay for A MACHINE THAT STOOD, its own clock with it, for longer than they last: it hears of it from the first new word of the
+/// universe's clock ([`LeaseClock::stood`]), a way there and back behind its wake. What it says until then carries its old fence.
+///
+/// RATIFY the wall-clock budget WITH `THETA_MAX` against the throttled-pod load test; if a
 /// deployment tightens `max` toward `THETA_MAX*grace`, promote the tight bound into `validate` (it is not
 /// enforced today — the shipped derivation satisfies it by construction; see DEFERRED.md).
 pub const THETA_MAX: u64 = 2;
@@ -155,8 +163,7 @@ impl DirectoryTuning {
     /// window. @50Hz: grace=150, THETA_MAX=2, ttl=100, M=hz ⇒ max = 300+50-100 = 250 = 5·hz; reassign
     /// horizon ttl+max = 350 (7 s), margin (ttl+max) − THETA_MAX·grace = 50 (1 s). The evidence gate is a
     /// SEPARATE concern: `should_reap` also requires the peer be PERSISTENTLY confirmed dead
-    /// (`LivenessTracker::is_latched_dead`, the monotone latch — NOT the [`LivenessTuning::cloud`] freshness
-    /// window, which only governs how long a confirmation RUN stays fresh, per finding-1's correction).
+    /// (`LivenessTracker::is_latched_dead`, the monotone latch).
     ///
     /// `renew`/`reaper` floor at 1 (`.max(1)`) so a low `tick_hz` (`hz/2`, `hz/5`) never collapses a knob to
     /// 0 — which the cloud profile rejects as inert (`resolve_d3` InertD3). Coherence holds down to hz≈5
@@ -294,13 +301,18 @@ impl DirectoryTuning {
 /// - `recheck != 0` — the round-trip CONFIRMATION channel exists (without periodic head re-reads there is
 ///   no `confirmed` tick to measure against, so the timer must stay inert — never fire on a config that
 ///   cannot observe its own liveness);
-/// - `local_tick - confirmed > grace` — the last round-trip confirmation is STALER than the grace, i.e.
+/// - `own_time - confirmed > grace` — the last round-trip confirmation is STALER than the grace, i.e.
 ///   the holder has been out of contact with the orchestrator longer than fence rule 4 permits. Saturating
 ///   so a (clock-skew) confirmation stamped in the future reads as zero staleness, never a panic.
 ///
-/// `local_tick` MUST be the partition-surviving local clock (advances every `step_tick` regardless of
+/// `own_time` MUST be the partition-surviving time of the holder's own computer (it goes on regardless of
 /// `ClockSync`); `confirmed` advances ONLY on a round-trip that affirmed ownership, so it freezes under a
-/// partition while `local_tick` climbs. The split-brain-safe sizing `lease_ttl < grace <= lease_ttl +
+/// partition while the time goes on. ★ A LEASE AGES BY THE TIME THAT PASSED (F8-16b, ruling PH83; the step 1 plan's §3.124
+/// part A2, rule 8; an older gap that a reader found), and not by the ticks that its holder took: both are read on
+/// [`crate::runtime::ClockSample::own_time`], which counts the periods of a hang too. **Example.** A planet's computer hangs
+/// for ten seconds, and the orchestrator gives the planet to another one after seven. In its first tick behind the hang the
+/// first computer knows that its lease is ten seconds old, and it holds nothing until it has asked. The split-brain-safe
+/// sizing `lease_ttl < grace <= lease_ttl +
 /// max_self_fence_grace` (the holder self-fences AFTER its lease lapses but BEFORE the orchestrator's
 /// reassign window opens) is enforced by [`DirectoryTuning::validate`]. Branchless bitwise `&` (HR5): every
 /// operand is one region with no short-circuit, so a single armed call covers them all and only the
@@ -310,10 +322,74 @@ pub fn lease_self_fence_due(
     held: bool,
     grace: u64,
     recheck: u64,
-    local_tick: TickId,
+    own_time: TickId,
     confirmed: TickId,
 ) -> bool {
-    held & (grace != 0) & (recheck != 0) & (local_tick.0.saturating_sub(confirmed.0) > grace)
+    held & (grace != 0) & (recheck != 0) & (own_time.0.saturating_sub(confirmed.0) > grace)
+}
+
+/// ★ HOW A HOLDER READS THE AGE OF ITS LEASE (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5): the one function for each
+/// holder, a shard for its realm and a gateway for its sessions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeaseTerms {
+    /// How long a lease lives behind a renewal, in ticks of the universe ([`DirectoryTuning::lease_ttl_ticks`]).
+    pub ttl: u64,
+    /// The time between two renewals ([`DirectoryTuning::lease_renew_interval_ticks`]). 0: nobody renews.
+    pub renew: u64,
+    /// For how long a holder goes on with no confirmation ([`DirectoryTuning::self_fence_grace_ticks`]). 0: it never stops.
+    pub grace: u64,
+}
+
+impl LeaseTerms {
+    /// ★ Whether an answer about a lease can count now (F8-16c, rule C-5 (g)): a holder that reads the age of its lease knows it only once
+    /// its lease clock runs ([`LeaseClock`]), and before that it asks for nothing. A cluster that renews no lease, or in which no holder
+    /// ever stops, asks at once.
+    ///
+    /// **Example.** The planet's computer starts. For its first quarter of a second it does not know where the universe is, so it could not
+    /// say how old "the planet is yours" is. Then it asks, once.
+    #[must_use]
+    pub fn can_count(&self, clock: &ClockSample, leases: &LeaseClock) -> bool {
+        (self.renew == 0) | (self.grace == 0) | leases.at(clock.own_time()).is_some()
+    }
+
+    /// ★ A LEASE IS AS OLD AS ITS RECORD SAYS. The moment from which `record`, which names this computer, confirms its lease, in the
+    /// computer's own time: when the universe was at the tick of the lease's last renewal ([`LeaseClock`]), and never when the answer
+    /// came. `None`: the holder holds nothing on it, renews the lease and reads it again. That is so where
+    /// - the renewal is longer ago than the grace;
+    /// - it is from before this computer's program began: the record is one of an earlier life of it;
+    /// - the lease clock does not run yet, or the renewal lies more than a beat ahead of it (the orchestrator started again, and the
+    ///   words of its clock wait in a line): nobody can say how old the record is. (Up to a beat ahead is the way of a word, and it
+    ///   counts as now.)
+    ///
+    /// Where nobody renews, or no holder ever stops, a record says nothing about its age, and the answer itself counts.
+    ///
+    /// **Why.** An answer can wait in a line for longer than a lease lives. Before, the old holder went on for another grace behind
+    /// it, although the directory had given its realm away.
+    ///
+    /// **Example.** The planet's cable breaks, and thirteen seconds later another computer runs the planet. The line toward the old
+    /// computer heals first, and it brings an answer from before the cut: "the planet is yours". It speaks of a renewal fourteen
+    /// seconds ago, so the old computer stays still and asks again. Before, two computers ran the planet for three seconds.
+    #[must_use]
+    pub fn confirmed_at(
+        &self,
+        record: &OwnerRecord,
+        clock: &ClockSample,
+        leases: &LeaseClock,
+    ) -> Option<TickId> {
+        if (self.renew == 0) | (self.grace == 0) {
+            return Some(clock.heard_since());
+        }
+        let own = clock.own_time();
+        let now = leases.at(own)?.0;
+        let renewed = record.lease_expires.0.saturating_sub(self.ttl);
+        let age = now.saturating_sub(renewed);
+        let is_known = renewed <= now + self.renew;
+        let is_young = age <= self.grace;
+        own.0
+            .checked_sub(age)
+            .filter(|_| is_known & is_young)
+            .map(TickId)
+    }
 }
 
 /// THE per-tick cadence guard (D-3) — ONE source for "is a `tick`-periodic action due THIS tick", shared
@@ -990,6 +1066,19 @@ impl DirectoryCore {
         self.records.get(&key).copied()
     }
 
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-6): SINCE WHEN NOBODY HEARS THE HOLDER OF `key`: the end of
+    /// its lease, where the record stands, the holders renew their leases, and this lease ended. `None` else: the holder is
+    /// heard, or nobody holds the key, or no lease is renewed at all.
+    ///
+    /// **Example.** The cable of System 7's computer broke at tick 200, and its last lease lasts until tick 240. From tick
+    /// 241 on the answer is 240.
+    #[must_use]
+    pub fn silent_since(&self, key: DirectoryKey, now: UniverseTick) -> Option<UniverseTick> {
+        let renews = self.tuning.lease_renew_interval_ticks != 0;
+        let lease = self.head(key).map(|record| record.lease_expires);
+        lease.filter(|end| renews & (*end < now))
+    }
+
     /// Every record, in key order — the oracle's AUTHORITY-UNIQUE ground truth and
     /// the admin snapshot's directory dump.
     pub fn entries(&self) -> impl Iterator<Item = (&DirectoryKey, &OwnerRecord)> {
@@ -1001,6 +1090,31 @@ impl DirectoryCore {
 mod tests {
     use super::*;
     use crate::drawn::draw;
+
+    /// ★ F8-16c (rule B-6): a holder is silent from the tick behind the end of its lease on, and only where the holders renew.
+    #[test]
+    fn a_holder_whose_lease_ended_is_silent_since_that_end() {
+        let answers = [DirectoryTuning::cloud(20), DirectoryTuning::default()].map(|tuning| {
+            let mut dir = DirectoryCore::new(tuning);
+            let key = DirectoryKey::Realm(vd_core::pose::RealmId::System(7));
+            let nobody = dir.silent_since(key, UniverseTick(500));
+            let owner = AuthorityRef::Shard(NodeId(5));
+            let _ = dir.grant(key, owner, Fence(1), UniverseTick(100));
+            let end = 100 + tuning.lease_ttl_ticks;
+            let ask = |dir: &DirectoryCore, tick| dir.silent_since(key, UniverseTick(tick));
+            let (at_the_end, behind) = (ask(&dir, end), ask(&dir, end + 1));
+            let _ = dir.renew(key, Fence(1), UniverseTick(end + 30));
+            (nobody, at_the_end, behind, ask(&dir, end + 31))
+        });
+        assert_eq!(
+            answers,
+            [
+                (None, None, Some(UniverseTick(140)), None),
+                (None, None, None, None)
+            ],
+            "(nobody holds the key; at the end of the lease; one tick behind it; behind a renewal)"
+        );
+    }
     use vd_core::{NodeId, SessionId};
 
     // A const can't use `..Default::default()`, so spell the D-3 knobs (the defaults) explicitly. Kept
@@ -1588,6 +1702,69 @@ mod tests {
             }
             .validate(),
             Ok(())
+        );
+    }
+
+    /// ★ G-LEASE-READ 2, THE AGE OF A RECORD (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5; written before its run). The
+    /// shipped lease times at 20 ticks a second: a lease lives for 40 ticks, a holder goes on for 60 with no confirmation. The
+    /// universe is at `1 000 + k` in this computer's own tick `k`, and now it is in its own tick 201. Required, exact:
+    /// - a record confirms the lease from the moment of its renewal, and a renewal of 60 periods ago is the last that does;
+    /// - one that lies up to a beat (10 ticks) ahead of the lease clock counts from now, and a later one says nothing;
+    /// - one from before this computer's program began says nothing: another life of it renewed the lease;
+    /// - where nobody renews or no holder ever stops the answer itself counts, and it is as old as a hang;
+    /// - with no word of the universe's clock nobody can say how old the record is.
+    ///
+    /// PREDICTED before the rule: FAILS at the first record: each answer counts from its arrival.
+    #[test]
+    fn g_lease_read_2_a_record_is_as_old_as_its_renewal() {
+        let terms = LeaseTerms {
+            ttl: 40,
+            renew: 10,
+            grace: 60,
+        };
+        let heard_at = |own: u64| LeaseClock::known(TickId(own), UniverseTick(1_000 + own));
+        let old = heard_at(200);
+        let at = |terms: LeaseTerms, renewed: u64, own: u64, passed: u64, leases: &LeaseClock| {
+            let record = OwnerRecord {
+                authority: shard(1),
+                fence: Fence(1),
+                lease_expires: UniverseTick(renewed + 40),
+                in_transfer: None,
+            };
+            let clock = ClockSample {
+                local_tick: TickId(own),
+                passed,
+                ..ClockSample::default()
+            };
+            terms.confirmed_at(&record, &clock, leases)
+        };
+        let some = |own: u64| Some(TickId(own));
+        assert_eq!(
+            [1_200, 1_170, 1_141, 1_140, 900].map(|tick| at(terms, tick, 201, 1, &old)),
+            [some(200), some(170), some(141), None, None],
+            "[G-LEASE-READ 2] renewed 1, 31, 60, 61 and 301 periods ago"
+        );
+        assert_eq!(
+            [1_202, 1_211, 1_212, 9_000].map(|tick| at(terms, tick, 201, 1, &old)),
+            [some(201), some(201), None, None],
+            "[G-LEASE-READ 2] renewed 1, 10, 11 and 7 799 ticks ahead of the lease clock"
+        );
+        let young = heard_at(5);
+        assert_eq!(
+            [1_001, 1_000, 999].map(|tick| at(terms, tick, 6, 1, &young)),
+            [some(1), some(0), None],
+            "[G-LEASE-READ 2] renewed in the first period of this computer's program, at its start, and before it"
+        );
+        let unheard = LeaseClock::default();
+        assert_eq!(
+            [
+                at(LeaseTerms { renew: 0, ..terms }, 900, 201, 1, &old),
+                at(LeaseTerms { grace: 0, ..terms }, 900, 201, 1, &old),
+                at(LeaseTerms { grace: 0, ..terms }, 900, 201, 5, &old),
+                at(terms, 1_200, 201, 1, &unheard),
+            ],
+            [some(201), some(201), some(197), None],
+            "[G-LEASE-READ 2] nobody renews; no holder stops; no holder stops, behind a hang of four periods; no word of the clock"
         );
     }
 

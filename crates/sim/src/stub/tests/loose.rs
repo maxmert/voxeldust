@@ -140,6 +140,7 @@ impl LooseRig {
                 pose,
                 anchor_fence: Fence(1),
                 status: TransientStatus::Held { outbound: None },
+                prev_at: pose.universe_tick,
                 prev_offset: pose.pos,
                 stay: vd_wire::intershard::GENESIS_STAY,
             },
@@ -1214,6 +1215,7 @@ fn g_occupied_a_realm_that_holds_only_things_at_rest_stays_occupied_and_beats() 
                 pose,
                 anchor_fence: Fence(1),
                 status: TransientStatus::Held { outbound: None },
+                prev_at: pose.universe_tick,
                 prev_offset: pose.pos,
                 stay: vd_wire::intershard::GENESIS_STAY,
             },
@@ -1331,10 +1333,12 @@ fn g_loose_seam_gap_an_arrival_steps_its_whole_gap_by_the_law_with_no_seam() {
 }
 
 /// ★ G-LOOSE-SEAM-GAP, THE TWO EDGES (S1.8; the plan §3.45 gate 4; written before the run). A record older than the
-/// ledger's window (52 ticks at 0.02 s) is refused: the promote takes one step and counts `arrival_gap_refused` 1. A
-/// record stamped after the realm's tick takes no step and counts `arrival_ahead` 1 (exact).
+/// ledger's window (52 ticks at 0.02 s) counts as one of the window's oldest tick: the promote takes 52 steps, and the
+/// debris is, bit for bit, where a record of that tick brings it. (★ CORRECTED by F8-16a, §3.124 item 4: the gap was
+/// refused and took one step, while the source had stepped the thing on.) A record stamped after the realm's tick takes no
+/// step and counts `arrival_ahead` 1 (exact).
 #[test]
-fn g_loose_seam_gap_a_gap_past_the_window_takes_one_step_and_a_record_ahead_none() {
+fn g_loose_seam_gap_a_gap_past_the_window_takes_one_window_and_a_record_ahead_none() {
     let bound = u64::from(crate::stub::placement_window_ticks(&StubConfig {
         tick_dt_s: GAME_DT,
         ..config()
@@ -1346,17 +1350,27 @@ fn g_loose_seam_gap_a_gap_past_the_window_takes_one_step_and_a_record_ahead_none
         DVec3::X * (HOME_LEVEL_M + 200.0),
         UniverseTick(GRANT_TICK),
     );
-    // Past the window: the promote at the record's tick + 53.
-    let mut rig = LooseRig::home(system_kind());
+    // Past the window: the promote at the record's tick + 53, beside a record that is one tick younger.
     let batch = TransferId(0xB7);
-    rig.deliver_batch(GRANT_TICK + 1, batch, entity, carried);
     let drop = GRANT_TICK + bound + 1;
-    rig.promote(drop, batch);
-    assert_eq!(rig.stats().arrival_gap_refused, 1);
-    assert_eq!(rig.law().stepped_last(), 1, "a refused gap takes one step");
-    let stepped = rig.moving_pose(entity).expect("it moves");
-    assert_eq!(stepped.universe_tick, UniverseTick(drop));
-    assert_ne!(stepped.vel, DVec3::ZERO, "the one step moved it");
+    let younger = StampedPose {
+        universe_tick: UniverseTick(GRANT_TICK + 1),
+        ..carried
+    };
+    let stepped = [(carried, 1), (younger, 0)].map(|(record, again)| {
+        let mut rig = LooseRig::home(system_kind());
+        rig.deliver_batch(GRANT_TICK + 1, batch, entity, record);
+        rig.promote(drop, batch);
+        assert_eq!(rig.stats().arrivals_placed_again, again);
+        assert_eq!(rig.stats().arrival_gap_refused, 0);
+        assert_eq!(rig.law().stepped_last(), bound, "one window of steps");
+        rig.moving_pose(entity).expect("it moves")
+    });
+    assert_eq!(stepped[0].universe_tick, UniverseTick(drop));
+    assert_eq!(
+        stepped[0], stepped[1],
+        "as a record of the window's oldest tick"
+    );
     // Ahead: the record stamped one tick after the promote.
     let mut rig = LooseRig::home(system_kind());
     let drop = GRANT_TICK + 4;
@@ -1561,6 +1575,7 @@ fn a_loose_thing_in_another_frame_moves_in_open_space() {
             pose,
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: pose.universe_tick,
             prev_offset: pose.pos,
             stay: vd_wire::intershard::GENESIS_STAY,
         },
@@ -1643,6 +1658,7 @@ fn the_still_part_keeps_its_patch_lookup_whole() {
         pose: StampedPose::at_rest(config().frame, DVec3::new(x, 0.0, 0.0), UniverseTick(1)),
         anchor_fence: Fence(1),
         status: TransientStatus::Held { outbound: None },
+        prev_at: UniverseTick(0),
         prev_offset: LatticePos::ORIGIN,
         stay: vd_wire::intershard::GENESIS_STAY,
     };

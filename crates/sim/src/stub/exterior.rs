@@ -233,18 +233,16 @@ pub(crate) struct ReleaseSide<'a> {
 /// flushes after this tick's steps, and never for a child that waits for its ground
 /// (`saga_arms::ship_due_flushes`; F8-15d, rule W): the pose it stamps with the tick of now speaks at it.
 ///
-/// ★ `holds` says whether the flush is the one of the crossing in flight here (slice 2's part 2d; the step 1 plan's §3.68
-/// item 12). Only that flush holds the child. The place of any other flush goes out, and the flush is counted
-/// (`flushes_late`); before this rule such a flush took the engine away, and nothing gave it back while the hull stayed.
-/// Example: a hull flew from the galaxy into System 7 and back; a late copy of the galaxy's flush comes, and the pilot's
-/// next push still moves the hull.
+/// ★ Only the flush of the crossing in flight here comes here, and it holds the child (slice 2's part 2d, the step 1 plan's §3.68
+/// item 12; F8-16c, rule B-10: `saga_arms::ship_due_flushes` answers any other one at once).
+/// Example: a hull flew from the galaxy into System 7 and back; a late copy of the galaxy's flush comes, no place goes out, and
+/// the pilot's next push still moves the hull.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn flush_exterior(
     transfer: TransferId,
     step_id: u32,
     entity: EntityId,
     to_realm: RealmId,
-    holds: bool,
     config: &StubConfig,
     regions: &RealmRegions,
     placements: &vd_core::placement::PlacementLedger,
@@ -274,12 +272,11 @@ pub(crate) fn flush_exterior(
     // request's life), so the flush asks the same two questions — has it left this realm, has it reached the destination
     // — on the same led point, now. A crossing that is not true any more is answered at once: the orchestrator cancels
     // the hand-over, and the hull keeps its drive. Example: a pilot turns back 30 m short of the galaxy's edge; at the
-    // flush the led point is inside System 7 again, so the hull's drive stays and no hand-over stays open.
-    let lead_s = f64::from(config.request_ttl_ticks) * config.tick_dt_s;
-    let led = super::containment::led_pose(&pose, lead_s);
+    // flush the led point is inside System 7 again, so the hull's drive stays and no hand-over stays open. ★ The pose that
+    // ships is the hull's own place.
     let stale_before = stats.flush_stale_exit + stats.flush_stale_entry;
-    let asked = super::conversion::flush_motion_for_dest(
-        led,
+    let ships = super::conversion::flush_motion_for_dest(
+        pose,
         state.spin_radps(),
         to_realm,
         config,
@@ -287,38 +284,20 @@ pub(crate) fn flush_exterior(
         placements,
         tick,
         stats,
-        true,
+        super::containment::exterior_lead_s(config),
     );
-    if stats.flush_stale_exit + stats.flush_stale_entry > stale_before {
-        super::saga_arms::answer_not_true(transfer, step_id, config, stats, outbox);
-        return;
-    }
-    // The pose that ships is the hull's own place, by the one conversion every flush takes, with no second
-    // re-validation: the led point answered both questions above.
-    let Some((pose, spin)) = asked.and_then(|_| {
-        super::conversion::flush_motion_for_dest(
-            pose,
-            state.spin_radps(),
-            to_realm,
-            config,
-            regions,
-            placements,
-            tick,
-            stats,
-            false,
-        )
-    }) else {
-        stats.exterior_flush_unplaceable += 1;
+    let Some((pose, spin)) = ships else {
+        if stats.flush_stale_exit + stats.flush_stale_entry > stale_before {
+            super::saga_arms::answer_not_true(transfer, step_id, config, stats, outbox);
+        } else {
+            stats.exterior_flush_unplaceable += 1;
+        }
         return;
     };
     // FROZEN: the drive is no longer applied, so the pose shipped stays the truth the destination
     // re-advances from — both sides coast at the same velocity until the hand-over commits, and a
-    // thrust the pilot pushes in those ticks is lost rather than doubled. ★ Only for the crossing in flight here.
-    if holds {
-        driven.hold(child);
-    } else {
-        stats.flushes_late += 1;
-    }
+    // thrust the pilot pushes in those ticks is lost rather than doubled.
+    driven.hold(child);
     let mut row = region;
     row.center = ParentCentre::ORIGIN; // the child's placement in MY frame is not the destination's to read
     row.parent = None;
@@ -330,9 +309,7 @@ pub(crate) fn flush_exterior(
         own = %config.realm,
         pose_frame = ?pose.frame,
         at_tick = pose.universe_tick.0,
-        holds,
-        "EXTERIOR FLUSHED: the hull's authored placement leaves for its new parent; its drive freezes where this is the \
-         crossing in flight here",
+        "EXTERIOR FLUSHED: the hull's authored placement leaves for its new parent; its drive freezes",
     );
     outbox.push_flow(
         config.orchestrator,
@@ -394,8 +371,8 @@ pub(crate) fn adopt_exterior(
         to_realm,
         pose,
         spin,
+        came,
         state,
-        late_m,
     } = *arrival;
     if applied.is_applied(transfer, step_id) {
         // A redelivery: the journal holds the step, so it is acknowledged again below and adopted no second time.
@@ -412,7 +389,7 @@ pub(crate) fn adopt_exterior(
     } else if !waits.decided {
         waits.book.park(
             DirectoryKey::Ship(entity),
-            super::placing::PlacingStep::Arrival(super::placing::HeldArrival {
+            super::placing::PlacingStep::Arrival(Box::new(super::placing::HeldArrival {
                 transfer,
                 step_id,
                 fence,
@@ -420,9 +397,9 @@ pub(crate) fn adopt_exterior(
                 to_realm,
                 pose,
                 spin,
+                came,
                 state: state.to_vec(),
-                late_m,
-            }),
+            })),
             waits.now,
             stats,
         );
@@ -538,7 +515,7 @@ pub(crate) fn adopt_child(
     }
     // ★ F8-13 (§3.114 item 9 (h)): its berth row is owed from here, so no row of an older stay speaks for it.
     exterior.2.0.insert(child, OwnBerth::Owed(fence));
-    // The hull must be TOLD it is mine now (slice 3): owed until its facts arrive.
+    // The hull must be TOLD it is mine now (slice 3): owed until this realm takes its reach.
     super::lineage::lineage_owed(child, owed);
     // ★ THE ATTITUDE IT STANDS IN (2026-09-27), held with this realm's berthed facings — the same fact the berth row
     // makes durable after the catch-up.

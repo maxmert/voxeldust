@@ -20,9 +20,9 @@
 //! isolation is the whole reason the tier exists.
 
 use super::{
-    AppliedSteps, Dots, EmptyBatch, HandOverTier, OwnedTransients, Placements, RealmAuthority,
-    RealmRegions, RequestInFlight, StepOutcome, StubConfig, StubStats, Transient, TransientStatus,
-    UnplaceableArrival, flush_pose_for_dest, place_arriving_pose,
+    AppliedSteps, Dots, EmptyBatch, HandOverTier, Handed, OwnedTransients, Placements,
+    RealmAuthority, RealmRegions, RequestInFlight, StepOutcome, StubConfig, StubStats, Transient,
+    TransientStatus, UnplaceableArrival, flush_pose_for_dest, place_arriving_pose, placed_again,
 };
 use crate::io::{Durability, MsgClass};
 use crate::runtime::{ClockSample, OutboundBox};
@@ -33,14 +33,15 @@ use vd_core::glam::DVec3;
 use vd_core::kinematics::{self};
 use vd_core::placement::PlacementLedger;
 use vd_core::pose::{RealmId, StampedPose};
-use vd_core::{EntityId, Fence, TransferId};
+use vd_core::{EntityId, Fence, TransferId, UniverseTick};
 use vd_wire::intershard::{
-    CopyOutcome, InterShardFlow, TRANSFER_SCHEMA_VERSION, TRANSIENT_ABANDON_STEP,
+    CopyOutcome, CrossingAborted, InterShardFlow, TRANSFER_SCHEMA_VERSION, TRANSIENT_ABANDON_STEP,
     TRANSIENT_BATCH_STEP, TRANSIENT_COMPLETE_STEP, TRANSIENT_DISCARD_STEP, TRANSIENT_DROP_STEP,
     TRANSIENT_RELEASE_STEP, TransferAck, TransferEnvelope, TransferStepRejectReason, TransientCopy,
     TransientCrossingGrant, TransientHandoff, TransientItem, TransientReSolicit, TransitionPayload,
     transient_batch_id,
 };
+use vd_wire::seams::directory::DirectoryKey;
 
 /// ★ THE DESTINATION'S ANSWER TO A PROMOTE (D10; ruling PH48; the step 1 plan's §3.62 item 2): the proof's outcome, or
 /// `None` for no proof. The order of item 2: a copy of the promote's id promoted (2.1) → "promoted"; else the kept batch
@@ -272,7 +273,6 @@ pub(crate) fn emit_transient_batch(
             &placements.0,
             clock.universe_tick,
             &mut stats,
-            true,
         ) else {
             // Counted + logged inside the helper. KEEP IT: the item goes back to plain `Held`, so
             // this shard is still its authority and it is still somewhere real. Shipping it anyway
@@ -296,11 +296,22 @@ pub(crate) fn emit_transient_batch(
                 outbound: Some(item.batch),
             },
         );
+        // ★ F8-16a: the record as it leaves, for a batch that is asked for again, and the window of the copy that stays.
+        moving.leaves(item.entity, as_shipped(pose, item.to.to_realm));
     }
     for (batch, g) in batches {
         stats.transient_batches_with_no_thing += u64::from(g.items.is_empty());
         ship_batch(batch, g, src_realm_fence, &config, &clock, &mut outbox);
         stats.transients_emitted += 1;
+    }
+}
+
+/// ★ The record of a loose thing, `pose`, that goes to the realm `to` (F8-16a). A loose thing states no spin.
+fn as_shipped(pose: StampedPose, to: RealmId) -> Handed {
+    Handed {
+        pose,
+        spin: DVec3::ZERO,
+        to,
     }
 }
 
@@ -420,9 +431,11 @@ fn ship_batch(
 /// 3. Nothing landed and nothing waits: the batch is KEPT in the book's third part under a new id where [`is_kept`] says
 ///    so (rule E-3), and [`redrive_pending_adoptions`] acknowledges it at each tick until its promote, its discard or
 ///    the realm's self-fence, as it does a batch whose things wait. So a lost acknowledgement never strands its saga.
-/// 4. Otherwise nothing is sent. The hand-over ended here and this shard holds the thing (a saga that lost its id gets
-///    its proof from the query), or the row says "applied" and the copy was lost (the self-fence): the row leaves W ticks
-///    after the adopt, and the next delivery lands the thing.
+/// 4. Otherwise nothing is acknowledged. ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): where this shard holds
+///    a thing of the batch's stay, the hand-over ended here, and this shard says so with the promote's proof ("promoted"),
+///    so a hand-over that a late request started a second time ends, and its source's copy goes. (It said nothing, and
+///    such a hand-over waited for ever.) Else the row says "applied" and the copy was lost (the self-fence): nothing is
+///    sent, the row leaves W ticks after the adopt, and the next delivery lands the thing.
 ///
 /// Example: System 8's shard adopts a crate in hand-over B after System 7's first re-ship, and then System 7's shard
 /// restarts. System 7's second re-solicit finds no crate, so B comes to System 8 again with no item. System 8 sends the
@@ -543,12 +556,16 @@ pub(crate) fn adopt_transient_batch(
                     batch: transfer,
                     adopt: id,
                 },
-                // Seed to the adopted pose offset: the first evaluation segment is degenerate.
+                // Seed to the adopted pose: the line of the first evaluation begins at the record's place and tick.
                 prev_offset: pose.pos,
+                prev_at: pose.universe_tick,
                 // ★ (jjj)'s cure: this batch began the thing's stay here (PH46).
                 stay: transfer,
             },
         );
+        // ★ F8-16a: the record as it came, until the promote.
+        let came = as_shipped(item.pose.sanitized(), to_realm);
+        owned.0.keep_record(item.entity, came);
         stats.transients_adopted += 1;
     }
     // ★ E-3 AND E-3 AGAIN: no thing waits as `Arriving` to bring this batch's acknowledgement again, so the kept id does.
@@ -558,6 +575,9 @@ pub(crate) fn adopt_transient_batch(
         stats.transient_batches_kept += 1;
         adopt = Some(id);
     }
+    // ★ F8-16c (rule B-9): the thing is here by this very hand-over, so its destination proves it.
+    let proven = adopt.is_none() & holds;
+    stats.transient_batches_proven += u64::from(proven);
     if let Some(adopt) = adopt {
         outbox.push_flow(
             config.orchestrator,
@@ -566,6 +586,17 @@ pub(crate) fn adopt_transient_batch(
                 transfer_id: transfer,
                 step_id: TRANSIENT_BATCH_STEP,
                 adopt,
+            }),
+        );
+    } else if proven {
+        outbox.push_flow(
+            config.orchestrator,
+            MsgClass::Saga,
+            &InterShardFlow::TransferAck(TransferAck::PromoteProof {
+                transfer_id: transfer,
+                step_id: TRANSIENT_DROP_STEP,
+                adopt: 0,
+                outcome: CopyOutcome::Promoted,
             }),
         );
     }
@@ -694,9 +725,9 @@ fn copy_gives_way(copy: &Transient, transfer: TransferId) -> bool {
 
 /// CA-1 S3/S4 DEST LIVENESS — re-emit `BatchAdopted` every tick for each DISTINCT batch this shard still
 /// holds `Arriving`. This is the liveness half of the over-discard guarantee: the orchestrator's
-/// `dest_adopted` latch is set from a `BatchAdopted` in the inbox, so re-presenting the ack every tick means
-/// a transiently-lost single ack never strands the batch (the latch is re-established the next tick the ack
-/// lane delivers) — and on the exact budget-maturity tick the ack is in the inbox to be latched pre-scan.
+/// hand-over goes on at the first `BatchAdopted` that it reads, so re-presenting the ack every tick means
+/// a transiently-lost single ack never strands the batch (the next tick's ack moves it) — and on the exact
+/// budget-maturity tick the ack is in the inbox, which the orchestrator reads before it judges (F8-16b).
 /// Gated PURELY on `Arriving`-presence (adopt is LEASE-FREE — NO authority/realm gate; a `self_fence`
 /// would have already dropped the `Arriving` items via `self_fence_drop_transients`, so a self-fenced
 /// holder naturally re-drives nothing). DISTINCT batches only (`BTreeSet`, deterministic order): a batch of
@@ -808,20 +839,27 @@ pub(crate) fn on_transient_release(
 /// **Example.** The galaxy restarted after it adopted a crate in hand-over B, and the batch came again, so the crate
 /// waits with a new id a2. A late promote of a1 promotes nothing and gets no proof (counted,
 /// `transient_promote_other_copy`); the promote of a2 promotes the crate.
-#[allow(clippy::too_many_arguments)]
+///
+/// ★ A PROMOTE THAT COMES LATE PLACES THE COPY ONCE MORE from its record (F8-16a; the step 1 plan's §3.124 item 4;
+/// [`placed_again`]). Example: a crate floats out of the third planet, and the promote comes five seconds later. The crate
+/// stands beside the planet, which flew 150 km in that time.
 pub(crate) fn on_transient_promote(
     promote: TransientCopy,
     owned: &mut OwnedTransients,
     applied: &mut AppliedSteps,
     stats: &mut StubStats,
     config: &StubConfig,
+    (regions, placements): (&RealmRegions, &PlacementLedger),
     outbox: &mut OutboundBox,
 ) {
     stats.transient_drop_noop += u64::from(
         applied.journal_step(promote.transfer, TRANSIENT_DROP_STEP) == StepOutcome::AlreadyApplied,
     );
     let OwnedTransients(moving, still, empty, _) = owned;
-    let found = moving.promote_copies(promote.transfer, promote.adopt, promote.fence);
+    let mut again = |came: &Handed, placed_at: UniverseTick| {
+        placed_again(came, placed_at, config, regions, placements, stats).map(|(pose, _)| pose)
+    };
+    let found = moving.promote_copies(promote.transfer, promote.adopt, promote.fence, &mut again);
     stats.transients_promoted += found.promoted;
     // ★ E-3 with D10: the promote of (B, a) ends the kept batch (B, a) only.
     let ended = empty.end_copy(promote.transfer, promote.adopt);
@@ -869,23 +907,17 @@ pub(crate) fn on_transient_discard_copy(
 /// ★ D5's RE-SOLICIT (ruling PH47's SL6 word; wire minor 53; the step 1 plan's §3.62 item 7): the orchestrator asks this
 /// source to ship a hand-over's batch again, because the hand-over's destination holds nothing of it ("no copy"). The
 /// source finds the thing by its key (two lookups, no walk):
-/// - it holds the thing in that hand-over (`Crossing` of the batch, `Held` with the batch as its outbound, or
-///   `Departing` of the batch): it ships the batch again to the destination that the re-solicit names (the node, the
-///   realm and the realm's fence, as the grant named them), with the thing at its current pose, by the emit's own
-///   conversion. A `Crossing` copy becomes `Held` with the batch as its outbound (the emit does not ship it again); the
-///   other tiers stay. A refused conversion is rule E-1: the thing stays here as a held copy, takes the batch's id as
-///   its stay, and the batch ships with no item (a later retire finds no `Departing` copy to remove). ★ CORRECTED BY
-///   RULE R1 (a review of 2c; the track's decision under PH30; the step 1 plan's §3.64): rule E-1 only for a
-///   `Crossing` copy, which no batch carried yet. A refused conversion of a copy that the hand-over shipped before
-///   (`Held` with the batch as its outbound, or `Departing` of the batch) ships nothing, and the copy stays as it is,
-///   counted (`transient_re_solicits_refused`); the saga asks again at its next timeout. A copy of the thing can wait
-///   at the destination (an earlier re-ship, or a late copy of the first batch), so a thing taken back here could be
-///   held twice. ★ REGISTERED (D-PHYS-1 (bbbb); read in the code, NOT RUN): the conversion reads the frozen pose at
-///   the head book's instant of now, so where the destination moved away from it (a planet on its orbit, a flying
-///   hull), or the pose lies inside this realm again, the refusal lasts while this source lives and the thing is
-///   stranded here (its end: a design item of 2d). ★ ENDED by slice 2's part 2d (candidate (a); the step 1 plan's
-///   §3.65 item 6): such a copy converts with no exit or entry re-check, and the destination's own scan decides where
-///   the thing goes next; only a conversion that cannot run (no head book at its instant) still ships nothing;
+/// - ★ THE HAND-OVER SHIPPED THE THING (`Held` with the batch as its outbound, or `Departing` of the batch): the batch
+///   leaves again, to the destination that the re-solicit names (the node, the realm and the realm's fence, as the grant
+///   named them), WITH THE THING'S RECORD AS IT LEFT (F8-16a; the step 1 plan's §3.124 item 9), and the copy's tier
+///   stays. The record speaks at its own tick, and the destination steps the thing from there. So nothing is converted a
+///   second time. (The second conversion that this replaces spoke at the tick of the question with an older place,
+///   D-PHYS-1 (wwwwwww), and a destination that had moved away refused it, (bbbb).) A shipped copy with no record for that
+///   realm ships nothing, and stays as it is, counted (`transient_re_solicits_refused`): rule R1 (§3.64), because a copy
+///   of the thing can wait at the destination, and a thing taken back here could be held twice;
+/// - ★ THE THING WAITS TO LEAVE (`Crossing` of the batch): nothing leaves now, and the copy stays as it is, counted
+///   (`hand_overs_waited`). The emit of this tick ships it after the tick's steps, or of the tick in which its ground is
+///   here (F8-15d, rule W), so its first record speaks at its own tick;
 /// - else: it ships the batch with no item (rule E-1's form), counted (`transient_re_solicits_empty`). ★ RULE R2
 ///   (slice 2's part 2f; the step 1 plan's §3.73 item 3): where the thing is free here and its own stay gives this
 ///   hand-over's id, the thing takes that id as its stay ([`spend_id`]);
@@ -894,17 +926,13 @@ pub(crate) fn on_transient_discard_copy(
 ///
 /// **Example.** System 8's shard restarts after it adopted a crate from the galaxy, before the crate's promote. The
 /// galaxy's copy is `Departing`. The promote finds no copy in System 8, so the orchestrator re-solicits the galaxy, and
-/// the galaxy ships the crate's batch again to System 8, which adopts it with a new id. If the galaxy's conversion
-/// refuses at that tick, the galaxy ships nothing and keeps its `Departing` copy (R1): the first re-ship can still
-/// land in System 8, and its promote must find the crate held nowhere else.
-#[allow(clippy::too_many_arguments)]
+/// the galaxy ships the crate's batch again to System 8 with the crate's first record. System 8 adopts it with a new id,
+/// and steps the crate from the tick at which it left the galaxy.
 pub(crate) fn on_transient_re_solicit(
     re_solicit: TransientReSolicit,
     realm_fence: Option<Fence>,
     config: &StubConfig,
     clock: &ClockSample,
-    regions: &RealmRegions,
-    placements: &PlacementLedger,
     owned: &mut OwnedTransients,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
@@ -913,19 +941,7 @@ pub(crate) fn on_transient_re_solicit(
         stats.transient_re_solicits_no_lease += 1;
         return;
     };
-    // ★ R1: no items at all (not an empty list) where a refused conversion meets a copy that the hand-over shipped
-    // before: nothing ships.
-    let Some(items) = re_ship_items(
-        re_solicit,
-        src_realm_fence,
-        config,
-        clock,
-        regions,
-        placements,
-        owned,
-        stats,
-    ) else {
-        stats.transient_re_solicits_refused += 1;
+    let Some(items) = re_ship_items(re_solicit, config.realm, src_realm_fence, owned, stats) else {
         return;
     };
     stats.transient_re_solicits_reshipped += u64::from(!items.is_empty());
@@ -947,82 +963,45 @@ pub(crate) fn on_transient_re_solicit(
     );
 }
 
-/// ★ D5: the items that a re-solicit ships — the thing, where this source holds it in the hand-over and its conversion
-/// passes; else none. The copy's new tier and stay go in through the moving part's own insert, so its index pair
-/// follows (rule E-1 where the conversion refuses). ★ R1 (the step 1 plan's §3.64): `None` (ship nothing, the copy as it
-/// is) where the conversion refuses a copy that the hand-over shipped before ([`shipped_in`]); rule E-1 only for a
-/// copy that no batch carried yet. ★ THE END OF R1's WAIT ((bbbb), candidate (a); slice 2's part 2d; ruling PH49; the
-/// step 1 plan's §3.65 item 6): a copy that the hand-over shipped converts with no exit or entry re-check, so only a
-/// conversion that cannot run (no head book at its instant) still refuses it; the book's next instant ends that wait.
-/// ★ RULE R2 (part 2f; §3.73 item 3): where the thing is not in the hand-over, its batch leaves with no item and spends
-/// the id ([`spend_id`]).
-#[allow(clippy::too_many_arguments)]
+/// ★ D5: the things that a re-solicit ships ([`on_transient_re_solicit`]): the thing with its record as it left, where the
+/// hand-over shipped it; none where this source does not hold it in the hand-over, whose batch then spends its id
+/// ([`spend_id`], rule R2). `None`: nothing ships now, counted. No copy changes here but by [`spend_id`].
 fn re_ship_items(
     re_solicit: TransientReSolicit,
-    src_realm_fence: Fence,
-    config: &StubConfig,
-    clock: &ClockSample,
-    regions: &RealmRegions,
-    placements: &PlacementLedger,
+    own_realm: RealmId,
+    fence: Fence,
     owned: &mut OwnedTransients,
     stats: &mut StubStats,
 ) -> Option<Vec<TransientItem>> {
-    let batch = re_solicit.transfer;
     let found = re_solicit
         .subject
         .transfer_subject_entity()
-        .and_then(|entity| owned.0.get(&entity).map(|t| (entity, *t)))
-        .filter(|(_, t)| holds_in(t.status, batch));
-    let Some((entity, copy)) = found else {
-        spend_id(re_solicit, config.realm, src_realm_fence, owned);
+        .and_then(|entity| owned.0.get(&entity).map(|t| (entity, t.status)))
+        .filter(|(_, status)| holds_in(*status, re_solicit.transfer));
+    let Some((entity, status)) = found else {
+        let _ = spend_id(
+            re_solicit.subject,
+            re_solicit.transfer,
+            own_realm,
+            fence,
+            owned,
+        );
         return Some(Vec::new());
     };
-    // ★ A THING THAT WAITS FOR ITS GROUND SHIPS NOTHING NOW (F8-15d, rule W): its record speaks at an older tick. The
-    // copy stays as it is, and the orchestrator asks again.
-    if owned.0.waits_for_ground(&entity) {
+    if !shipped_in(status) {
         stats.hand_overs_waited += 1;
         return None;
     }
-    // ★ THE END OF R1's WAIT ((bbbb), candidate (a); slice 2's part 2d): a copy that the hand-over shipped converts with
-    // no exit or entry re-check; a `Crossing` copy keeps both, as the emit does.
-    let pose = flush_pose_for_dest(
-        copy.pose,
-        re_solicit.to_realm,
-        config,
-        regions,
-        placements,
-        clock.universe_tick,
-        stats,
-        !shipped_in(copy.status),
-    );
-    let (status, stay, items) = match pose {
-        Some(pose) => (
-            after_re_ship(copy.status, batch),
-            copy.stay,
-            Some(vec![TransientItem {
-                entity,
-                pose,
-                state: Vec::new(),
-            }]),
-        ),
-        // ★ R1: a copy that this hand-over shipped before stays as it is, and nothing ships.
-        None if shipped_in(copy.status) => (copy.status, copy.stay, None),
-        // ★ E-1: the thing stays here, held, and the batch's id is its stay.
-        None => (
-            TransientStatus::Held { outbound: None },
-            batch,
-            Some(Vec::new()),
-        ),
-    };
-    owned.0.insert(
-        entity,
-        Transient {
-            status,
-            stay,
-            ..copy
-        },
-    );
-    items
+    let left = owned.0.record(&entity);
+    let left = left.filter(|left| left.to == re_solicit.to_realm);
+    stats.transient_re_solicits_refused += u64::from(left.is_none());
+    left.map(|left| {
+        vec![TransientItem {
+            entity,
+            pose: left.pose,
+            state: Vec::new(),
+        }]
+    })
 }
 
 /// ★ RULE R2, A BATCH THAT LEAVES WITH NO ITEM SPENDS ITS ID (slice 2's part 2f; the track's decision under PH30; the
@@ -1030,34 +1009,39 @@ fn re_ship_items(
 /// hand-over, or at rest) and the thing's own stay gives B, the thing takes B as its stay, as in rules E-1 and E-2. A
 /// later grant of B then finds another stay and moves nothing, and the thing's next hand-over has its own id. The three
 /// rules are one: ONE ID LEAVES ITS SOURCE WITH ITS THING OR WITHOUT IT, NEVER BOTH. A thing in another hand-over, or
-/// with another stay, changes nothing: B is not an id that this stay gives. Two lookups by the thing's key; no walk.
+/// with another stay, changes nothing: B is not an id that this stay gives. Two lookups by the thing's key; no walk. It gives
+/// back whether the thing took the id.
+///
+/// ★ THE KEEP SPENDS THE ID TOO (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9; [`keep_at_refusal`]).
 ///
 /// **Example.** The orchestrator starts the hand-over B of a crate and its grant is late. The crate falls back into
 /// System 7, and the question of B ships B with no item to the galaxy. Without this rule the crate, out again in the
 /// same stay, asked again and got the grant of B: the galaxy had B already, so the crate that left with it was lost.
 /// Now the crate's stay is B, the late grant of B moves nothing, and the crate leaves with a new id C.
 fn spend_id(
-    re_solicit: TransientReSolicit,
+    subject: DirectoryKey,
+    batch: TransferId,
     own_realm: RealmId,
     fence: Fence,
     owned: &mut OwnedTransients,
-) {
-    let Some(entity) = re_solicit.subject.transfer_subject_entity() else {
-        return;
+) -> bool {
+    let Some(entity) = subject.transfer_subject_entity() else {
+        return false;
     };
-    let batch = re_solicit.transfer;
     let OwnedTransients(moving, still, _, _) = owned;
     let stay = moving
         .get(&entity)
         .filter(|t| t.status == TransientStatus::Held { outbound: None })
         .or_else(|| still.get(&entity))
         .map(|t| t.stay);
-    let own_id = |stay| transient_batch_id(re_solicit.subject, own_realm, fence, stay);
-    if stay.map(own_id) == Some(batch) {
+    let own_id = |stay| transient_batch_id(subject, own_realm, fence, stay);
+    let is_spent = stay.map(own_id) == Some(batch);
+    if is_spent {
         // The thing is in one of the two parts; `restay` does nothing in the other one.
         moving.restay(entity, batch);
         still.restay(entity, batch);
     }
+    is_spent
 }
 
 /// ★ D5: whether a copy in `status` holds its thing in the hand-over `batch` at this source: `Crossing` of the batch,
@@ -1071,45 +1055,45 @@ pub(crate) fn holds_in(status: TransientStatus, batch: TransferId) -> bool {
     }
 }
 
-/// ★ F8-10's answer at a source to the orchestrator's keep (ruling PH79; the step 1 plan's §3.109 part (c)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KeepAnswer {
-    /// The copy held its thing in the refused hand-over before its release: it is `Held` again, with the hand-over's id
-    /// as its stay.
-    Kept,
-    /// The copy is released by the refused hand-over: it stays as it is (a defence; no release comes in a refused
-    /// hand-over).
-    Departing,
-    /// No copy holds the thing in the hand-over: nothing changes.
-    Stale,
-}
-
 /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (c); D-PHYS-1 (hhhhhhh)): THE SOURCE KEEPS THE THING whose
-/// hand-over its destination refused. A moving copy that holds the thing in `batch` before its release (`Crossing` of
-/// the batch, or `Held` with the batch as its outbound) is `Held` again with no outbound, and takes the batch's id as
-/// its stay (rule E-1's form: the id is spent, so the thing's next hand-over has its own id). A `Departing` copy of the
-/// batch stays as it is. The law stepped the copy in each of these tiers, so the thing's motion has no gap. Lookups by
-/// the thing's key; no walk. Monomorphic (HR5).
+/// hand-over took it nowhere. A moving copy that holds the thing in `batch` ([`holds_in`]) is `Held` again with no
+/// outbound, and takes the batch's id as
+/// its stay (rule E-1's form: the id is spent, so the thing's next hand-over has its own id). Returns whether a copy was
+/// kept. ★ CORRECTED (F8-16a): the law steps the copy for one window from its record's tick, and past it the
+/// copy stands at the seam; the law's next pass gives it its own motion back there. Lookups by the thing's key; no walk.
+/// Monomorphic (HR5).
+///
+/// ★ A RELEASED COPY TOO (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9): the orchestrator says the keep also where
+/// the destination lost its copy behind the release, while this source was silent. Then the `Departing` copy is the only
+/// one left. (It stayed as it was, and nobody stepped that thing any more.)
+///
+/// ★ THE KEEP SPENDS THE ID (F8-16c; the step 1 plan's §3.125, rule B-9; found by the wide sweep of faults): the orchestrator
+/// says the keep also where the source was cut off before the grant came. Then the thing never left: it is free here, moving or
+/// at rest. Where its own stay gives this hand-over's id, the thing takes the id as its stay, as in rule R2 ([`spend_id`]), so
+/// no older grant and no older request of that id can move it any more. `own` is this realm and the fence of its lease, held
+/// now or held when the realm paused: the keep often comes in a pause. (The keep changed nothing at such a thing. The old
+/// grant that came behind it took the thing out, and the request of that tick began the same hand-over a second time. The
+/// thing then stood at the edge for 14 seconds, or two computers held it for a quarter of a second.)
 ///
 /// **Example.** System 7 refused the crate that floated out of the hull, and the orchestrator tells the ship's shard to
 /// keep it. The crate's copy, `Held` with the batch as its outbound, is `Held` again, and the crate floats on in the
 /// hull's realm. After its dwell it asks again, with a new id.
 pub(crate) fn keep_at_refusal(
     owned: &mut OwnedTransients,
+    keep: CrossingAborted,
     entity: EntityId,
-    batch: TransferId,
-) -> KeepAnswer {
+    own: (RealmId, Option<Fence>),
+) -> bool {
+    let batch = keep.transfer;
     let moving = &mut owned.0;
-    let answer = match moving.get(&entity).map(|t| t.status) {
-        Some(TransientStatus::Departing { batch: b }) if b == batch => KeepAnswer::Departing,
-        Some(status) if holds_in(status, batch) => KeepAnswer::Kept,
-        _ => KeepAnswer::Stale,
-    };
-    if answer == KeepAnswer::Kept {
+    let status = moving.get(&entity).map(|t| t.status);
+    if status.is_some_and(|status| holds_in(status, batch)) {
         moving.set_status(entity, TransientStatus::Held { outbound: None });
         moving.restay(entity, batch);
+        return true;
     }
-    answer
+    let (own_realm, lease) = own;
+    lease.is_some_and(|fence| spend_id(keep.subject, batch, own_realm, fence, owned))
 }
 
 /// ★ R1 (the step 1 plan's §3.64): whether a copy that holds its thing in a hand-over ([`holds_in`]) was shipped in it
@@ -1122,17 +1106,6 @@ fn shipped_in(status: TransientStatus) -> bool {
     !matches!(status, TransientStatus::Crossing { .. })
 }
 
-/// ★ D5: a copy's tier after its batch ships again: a `Crossing` copy is marked sent (`Held` with the batch as its
-/// outbound), as the emit marks it; the other tiers stay.
-fn after_re_ship(status: TransientStatus, batch: TransferId) -> TransientStatus {
-    match status {
-        TransientStatus::Crossing { .. } => TransientStatus::Held {
-            outbound: Some(batch),
-        },
-        other => other,
-    }
-}
-
 /// SOURCE — phase 3 (D-7b): on `ReleaseComplete` (after the dest's promote-confirm) RETIRE this
 /// batch's retained `Departing{b}` items. STATE-idempotent (like the durable retained-ghost teardown,
 /// `remove_retained_ghost`): a redelivery finds no `Departing` item and is a counted no-op
@@ -1141,6 +1114,13 @@ fn after_re_ship(status: TransientStatus, batch: TransferId) -> TransientStatus 
 /// `ReleaseComplete` is RE-DRIVEN by the saga's `AwaitComplete` Timeout, not left until a realm
 /// self-fence). The ack fires on BOTH paths (removed + already-gone) so a redelivery is still ackable;
 /// the orchestrator's tombstoned saga absorbs the duplicate as a no-op.
+///
+/// ★ EVERY COPY OF THE HAND-OVER GOES (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9; D-PHYS-1 (lllllllllllll)):
+/// also one that never heard its release (`Held` with the batch as its outbound). The orchestrator says this word only
+/// behind the destination's proof, so the thing lives there. Counted as the release counts it (`transients_handed_off`).
+///
+/// **Example.** System 7's cable breaks behind the crate's batch, and the galaxy takes the crate alone. Behind the heal this
+/// is the first word of the crate that System 7 hears, and System 7's old crate goes.
 pub(crate) fn on_release_complete(
     rc: TransientHandoff,
     owned: &mut OwnedTransients,
@@ -1148,10 +1128,11 @@ pub(crate) fn on_release_complete(
     config: &StubConfig,
     outbox: &mut OutboundBox,
 ) {
-    let retired: Vec<EntityId> = owned
-        .0
-        .in_tier(HandOverTier::Departing, rc.transfer)
-        .collect();
+    let batch = rc.transfer;
+    let unheard: Vec<EntityId> = owned.0.in_tier(HandOverTier::Outbound, batch).collect();
+    stats.transients_handed_off += unheard.len() as u64;
+    let released = owned.0.in_tier(HandOverTier::Departing, batch);
+    let retired: Vec<EntityId> = released.chain(unheard).collect();
     stats.transient_release_noop += u64::from(retired.is_empty());
     for entity in &retired {
         owned.0.remove(entity);
@@ -1160,7 +1141,7 @@ pub(crate) fn on_release_complete(
         config.orchestrator,
         MsgClass::Saga,
         &InterShardFlow::TransferAck(TransferAck::DropApplied {
-            transfer_id: rc.transfer,
+            transfer_id: batch,
             step_id: TRANSIENT_COMPLETE_STEP,
         }),
     );

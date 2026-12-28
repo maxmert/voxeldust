@@ -18,9 +18,11 @@ use crate::io::MsgClass;
 use crate::runtime::{ClockSample, OutboundBox};
 use bevy_ecs::prelude::Resource;
 use std::collections::{BTreeMap, BTreeSet};
+use vd_core::glam::DQuat;
 use vd_core::pose::RealmId;
 use vd_core::realm_coord::RealmCoord;
 use vd_core::{Fence, NodeId, TickId, UniverseTick};
+use vd_wire::channels::RealmSnap;
 use vd_wire::intershard::InterShardFlow;
 use vd_wire::seams::directory::{DirectoryKey, DirectoryOp};
 use vd_wire::session_flow::ShardToGateway;
@@ -48,9 +50,39 @@ pub(crate) struct RelaySent {
     /// with the tick inside no two relays were equal while the clock ran, and a realm whose ships are all parked sent
     /// one at each tick.
     pub(crate) values: Vec<u8>,
+    /// How each of its rows faces.
+    pub(crate) faces: BTreeMap<RealmId, DQuat>,
+    /// ★ Whether a row faces otherwise than in the relay before it (F8-16a; ruling PH83; the step 1 plan's §3.124 rule 16).
+    /// Then the next tick says the picture once more: A TURN THAT ENDED IS SAID TWICE. The gateway reads how a thing turns off
+    /// two words of it, so behind the last word of a turn it turns the thing on until it hears the same facing again.
+    /// Example: a pilot turns a parked ship on its pad and lets it stand. Before, each player outside saw it turn on for half
+    /// a second, and then snap back.
+    pub(crate) turned: bool,
 }
 
 impl RelaySent {
+    /// The relay to `parent` at the tick `at`, which states `rows` and is `values` as a whole, behind the relay `before`.
+    pub(crate) fn behind(
+        before: Option<&RelaySent>,
+        (parent, at): (NodeId, UniverseTick),
+        rows: &[RealmSnap],
+        values: Vec<u8>,
+    ) -> RelaySent {
+        let faces = rows.iter().map(|row| (row.realm, row.pose.orient));
+        let faces: BTreeMap<RealmId, DQuat> = faces.collect();
+        let faced = before.into_iter().flat_map(|before| &before.faces);
+        let turned =
+            |(realm, was): (&RealmId, &DQuat)| faces.get(realm).is_some_and(|is| is != was);
+        let turned = faced.into_iter().any(turned);
+        RelaySent {
+            parent,
+            at,
+            values,
+            faces,
+            turned,
+        }
+    }
+
     /// Whether the relay is due again at `now`, one `cadence` of the universe clock after this one. The shard's own
     /// beat says so too, at the usual rate; this one holds where the shard runs slower than the clock, because the
     /// parent drops a relay that is older than three beats. Example: a planet's shard runs at a third of its rate; its

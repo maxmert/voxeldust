@@ -54,6 +54,7 @@ fn g_late_1_a_batch_again_after_its_row_leaves_the_held_thing_alone() {
         &mut applied,
         &mut stats,
         &cfg,
+        (&regions, &placements),
         &mut outbox,
     );
     let _ = decode_flows(&mut outbox);
@@ -90,11 +91,18 @@ fn g_late_1_a_batch_again_after_its_row_leaves_the_held_thing_alone() {
         (held.0, held.1, 1, 0),
         "the late copy leaves the held crate alone: no second adopt, no Arriving copy"
     );
-    // ★ CORRECTED by D10 (§3.62 item 8): the held copy needs no acknowledgement, and no copy waits.
+    // ★ CORRECTED by D10 (§3.62 item 8): the held copy needs no acknowledgement, and no copy waits. ★ RESTATED (F8-16c;
+    // ruling PH83; the step 1 plan's §3.125, rule B-9): the shard says that the hand-over ended here (it said nothing).
+    let ended_here = InterShardFlow::TransferAck(TransferAck::PromoteProof {
+        transfer_id: batch,
+        step_id: TRANSIENT_DROP_STEP,
+        adopt: 0,
+        outcome: CopyOutcome::Promoted,
+    });
     assert_eq!(
         decode_flows(&mut outbox),
-        vec![],
-        "the late copy of an ended hand-over is not acknowledged"
+        vec![(cfg.orchestrator, ended_here)],
+        "the late copy of an ended hand-over is not acknowledged: the shard proves the promote"
     );
 
     // D2's end: an acknowledgement of this hand-over that the shard sent before its promote reaches the orchestrator
@@ -780,6 +788,7 @@ fn g_d1_item_an_item_lands_only_where_no_copy_holds_the_thing() {
         pose: transient_pose(),
         anchor_fence: Fence(5),
         status,
+        prev_at: transient_pose().universe_tick,
         prev_offset: transient_pose().pos,
         stay,
     };
@@ -892,6 +901,7 @@ fn g_late_7_a_late_batch_and_a_late_promote_never_hold_a_thing_that_left() {
         &mut applied,
         &mut stats,
         &cfg,
+        (&regions, &placements),
         &mut outbox,
     );
     // B2: the crate leaves (the emit marks it sent; the release; the retire after the next realm's promote).
@@ -954,6 +964,7 @@ fn g_late_7_a_late_batch_and_a_late_promote_never_hold_a_thing_that_left() {
         &mut applied,
         &mut stats,
         &cfg,
+        (&regions, &placements),
         &mut outbox,
     );
     assert_eq!(
@@ -1215,8 +1226,8 @@ impl PushedHull {
             .expect("the realm asked for the hull's crossing")
     }
 
-    /// The flush of the hull for the hand-over `transfer` comes.
-    fn flushed(&mut self, transfer: TransferId) {
+    /// The orchestrator's flush of the hull for the hand-over `transfer`.
+    fn flush_of(&self, transfer: TransferId) -> Inbound {
         let flush = InterShardFlow::FlushSource(FlushSource {
             transfer,
             subject: DirectoryKey::Ship(self.entity),
@@ -1224,7 +1235,13 @@ impl PushedHull {
             to_realm: PARENT_REALM,
             to_parent: None,
         });
-        self.tick(vec![wire_msg(ORCH, MsgClass::Saga, &flush)]);
+        wire_msg(ORCH, MsgClass::Saga, &flush)
+    }
+
+    /// The flush of the hull for the hand-over `transfer` comes.
+    fn flushed(&mut self, transfer: TransferId) {
+        let flush = self.flush_of(transfer);
+        self.tick(vec![flush]);
     }
 
     /// The abort of the hull's hand-over `transfer` comes.
@@ -1245,8 +1262,9 @@ impl PushedHull {
 const ENDED: TransferId = TransferId(40);
 
 /// ★ G-LATE-FLUSH (a) (slice 2's part 2d; the step 1 plan's §3.68 items 10 and 12): a realm holds a hull, and a copy of
-/// an older hand-over's flush comes. The hull still answers its pilot; its place goes out, as for each flush; the late
-/// flush is counted. Both shard kinds (HR4).
+/// an older hand-over's flush comes. The hull still answers its pilot; the late flush is counted. ★ RESTATED (F8-16c, rule
+/// B-10, named before its run): no place goes out, and the flush is refused at once; before, the place went out as for
+/// each flush. Both shard kinds (HR4).
 ///
 /// Example: a hull flew from the galaxy into System 7 and back into the galaxy, and now it leaves the galaxy again. A copy
 /// of the galaxy's first flush comes one minute later. The pilot pushes the stick, and the hull must answer.
@@ -1268,10 +1286,11 @@ fn g_late_flush_a_a_flush_of_an_ended_hand_over_leaves_the_hulls_engine_on() {
                 before,
                 after,
                 hull.stats().exterior_flushed,
-                hull.stats().flushes_late
+                hull.stats().flushes_late,
+                hull.stats().flush_not_true_answered,
             ),
-            (true, true, 1, 1),
-            "{kind:?}: (the hull answers before the flush, and after it, the places sent, the late flushes)"
+            (true, true, 0, 1, 1),
+            "{kind:?}: (the hull answers before the flush, and after it, the places sent, the late flushes, the refusals)"
         );
     }
 }
@@ -1322,32 +1341,98 @@ fn g_late_flush_c_only_the_abort_of_the_crossing_in_flight_frees_the_hull() {
     }
 }
 
-/// ★ G-LATE-FLUSH (d): the source's own abort (its request was sent again as often as its budget allows, and no answer
-/// came) frees the hull, as the orchestrator's abort does. Both shard kinds (HR4).
+/// ★ G-LATE-FLUSH (d) (★ CORRECTED by F8-16a, the step 1 plan's §3.124 item 6; it stated the older rule: the source took
+/// the hull back after its budget): THE SOURCE NEVER TAKES BACK A HULL WHOSE PLACE WENT OUT. The whole budget of repeated
+/// requests passes with no answer; nothing is given up, the request is said on, and the hull still coasts. Then the
+/// orchestrator's abort frees the hull. Both shard kinds (HR4).
 ///
-/// Example: the orchestrator dies after it asked the galaxy for a hull's place. The galaxy gives the crossing up after its
-/// budget, and the pilot must have the engine again.
+/// Example: the orchestrator dies after the galaxy sent it a hull's place, and starts again. The hand-over can be
+/// committed, so System 7 can hold the hull already. If the galaxy gave the engine back, the pilot would see the hull at
+/// two places.
 ///
-/// Predicted on the code before item 12: FAILS (the crossing's latch goes, and the hull stays held).
+/// Predicted on the code before F8-16a: FAILS (one crossing given up, and the hull answers before any abort).
 #[test]
-fn g_late_flush_d_the_sources_own_abort_frees_the_hull() {
+fn g_late_flush_d_the_source_never_takes_back_a_hull_whose_place_went_out() {
     for kind in [system_kind(), planet_kind()] {
         let mut hull = PushedHull::new(kind, config_with_ttl_and_budget(XTTL, XBUDGET));
         let crossing = hull.leaves();
         hull.flushed(crossing);
         let held = !hull.answers();
-        // The whole budget: the first send and each re-drive, one ttl each, and two ticks to spare.
-        for _ in 0..(XTTL * (XBUDGET + 1) + 2) {
-            hull.tick(vec![]);
-        }
+        let said = past_the_budget(&mut hull);
+        let still_held = !hull.answers();
         let gave_up = hull.stats().crossings_exhausted;
-        let after = hull.answers();
+        hull.aborted(crossing);
+        let freed = hull.answers();
         assert_eq!(
-            (held, gave_up, after),
-            (true, 1, true),
-            "{kind:?}: (the flush held the hull, the crossings the source gave up, the hull answers)"
+            (held, said, still_held, gave_up, freed),
+            // (Said again once each ttl: two ticks before the budget's own, and the budget's.)
+            (true, u64::from((2 + BUDGET_TICKS) / XTTL), true, 0, true),
+            "{kind:?}: (the flush held the hull, the requests said again, held past the budget, the crossings that the \
+             source gave up, free after the abort)"
         );
     }
+}
+
+/// The whole budget of repeated requests: the first send and each re-drive, one ttl each, and two ticks to spare.
+const BUDGET_TICKS: u32 = XTTL * (XBUDGET + 1) + 2;
+
+/// [`BUDGET_TICKS`] pass. How often the request was said again so far.
+fn past_the_budget(hull: &mut PushedHull) -> u64 {
+    for _ in 0..BUDGET_TICKS {
+        hull.tick(vec![]);
+    }
+    hull.stats().crossings_redriven
+}
+
+/// ★ G-LATE-FLUSH (d2) (F8-16a; the step 1 plan's §3.124 item 6; written before its run): THE HULL'S OWN HEAD ENDS WHAT ITS
+/// ORDER CANNOT END. A head of the hull's key that names another holder at a newer fence comes twice: while the order to
+/// let the hull go can still be on its way, it changes nothing; past the budget of repeated requests, it releases the
+/// hull. Both shard kinds (HR4).
+///
+/// Example: a hull's crossing out of the galaxy was committed, and the order to let it go was lost with a crash of the
+/// orchestrator. The galaxy waits for the order for one budget. Then the next head, which names System 7, ends the
+/// galaxy's hull.
+///
+/// Predicted on the code before F8-16a: the first head as required; the second one is never needed, because the source took
+/// the hull back at that count. The control (the test of the count taken away): the second head releases nothing.
+#[test]
+fn g_late_flush_d2_a_head_of_another_holder_ends_the_hull_past_the_budget() {
+    for kind in [system_kind(), planet_kind()] {
+        let mut hull = PushedHull::new(kind, config_with_ttl_and_budget(XTTL, XBUDGET));
+        let crossing = hull.leaves();
+        hull.flushed(crossing);
+        let names_another = || head(DirectoryKey::Ship(hull.entity), DEST_NODE, Fence(9));
+        let (early, late) = (names_another(), names_another());
+        hull.tick(vec![early]);
+        let waits = holds_the_hull(&hull);
+        let _ = past_the_budget(&mut hull);
+        // ★ ADDED (F8-16c, rule B-10; written before its run): one more copy of the crossing's own flush comes in the tick of the
+        // release. The crossing is in flight here until the next scan, but the realm holds the hull no more: no place goes out,
+        // and the flush is counted. Predicted: PASS.
+        let _ = hull.rig.tick(vec![late, hull.flush_of(crossing)]);
+        let stats = hull.stats();
+        assert_eq!(
+            (
+                waits,
+                stats.stale_heads_in_flight,
+                holds_the_hull(&hull),
+                stats.stale_hulls_released,
+                (stats.exterior_flushed, stats.exterior_flush_unheld),
+            ),
+            (true, 1, false, 1, (1, 1)),
+            "{kind:?}: (held after the early head, the heads that waited, held after the late head, the hulls released, \
+             (the places sent, the flushes of a hull that the realm does not hold))"
+        );
+    }
+}
+
+/// Whether the realm still steps the hull.
+fn holds_the_hull(hull: &PushedHull) -> bool {
+    hull.rig
+        .world
+        .resource::<crate::stub::authored::MovingChildren>()
+        .motion_of(hull.hull)
+        .is_some()
 }
 
 /// ★ G-LATE-FLUSH (e): the one rule for a player too: a copy of an older flush that comes while a newer crossing of the
@@ -1376,7 +1461,8 @@ fn g_late_flush_e_a_players_hold_starts_with_its_own_crossings_flush_only() {
             });
             let _ = rig.tick(vec![wire_msg(ORCH, MsgClass::Saga, &flush)]);
             let _ = rig.tick(vec![]);
-            rig.world.resource::<Dots>().0[&SESSION].walker().hands_over
+            let walker = rig.world.resource::<Dots>().0[&SESSION].walker();
+            walker.hands_over.is_some()
         };
         let after_the_older = holds_after(TransferId(6));
         let after_its_own = holds_after(TransferId(7));

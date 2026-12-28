@@ -154,6 +154,84 @@ impl Default for StoreTuning {
     }
 }
 
+/// ★ F8-16c (rule B-7): the name that the store at `path` has while it is made ([`opened`]).
+#[must_use]
+pub fn unfinished(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".new");
+    name.into()
+}
+
+/// ★ A NEW STORE GETS ITS NAME WHEN IT IS WHOLE (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-7). The engine makes a new
+/// file in two steps, and a program that ends between them leaves a file that opens for nobody, for good. So a store that is
+/// not there is made under another name ([`unfinished`]) and renamed. Half a store that an earlier life left under that other
+/// name is emptied and made anew.
+///
+/// ★ A PROGRAM EMPTIES AND RENAMES ONLY A FILE THAT IT HOLDS ([`taken`]), and it holds the new store from before its first byte
+/// on. So of two programs that start at one time one gets the store, and the other is refused, as at a store that is there.
+///
+/// The label is written later, into the store under its own name: a store with no row takes the label of whoever opens it
+/// ([`verify_stamp`]).
+///
+/// **Example.** A pilot flies by a planet that nobody visited before, and the planet's computer crashes in the instant in which
+/// it makes the planet's store. The planet's next computer makes it anew. Before, each computer of that planet refused to
+/// start until somebody deleted the file by hand.
+fn opened(path: &Path) -> Result<Database, StoreError> {
+    if path.exists() {
+        return Database::create(path).map_err(|e| refused(path, &e));
+    }
+    let new = unfinished(path);
+    gets_its_name(taken(&new)?, &new, path)
+}
+
+/// The file `new`, for this program alone for as long as the file is open: the lock is the engine's own kind.
+fn taken(new: &Path) -> Result<std::fs::File, StoreError> {
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(new)
+        .map_err(|e| no_name(new, &e))?;
+    file.try_lock().map_err(|held| match held {
+        std::fs::TryLockError::WouldBlock => {
+            refused(new, &redb::DatabaseError::DatabaseAlreadyOpen)
+        }
+        std::fs::TryLockError::Error(e) => no_name(new, &e),
+    })?;
+    Ok(file)
+}
+
+/// The store that this program makes in the `file` that it holds under the name `new` gets its own name. Where another program was
+/// first, its store stands, and nothing is emptied: `file` can be that very store, because the file keeps its lock when it gets
+/// its name.
+fn gets_its_name(file: std::fs::File, new: &Path, path: &Path) -> Result<Database, StoreError> {
+    if path.exists() {
+        drop(file);
+        return Database::create(path).map_err(|e| refused(path, &e));
+    }
+    file.set_len(0).map_err(|e| no_name(new, &e))?;
+    let made = Database::builder()
+        .create_file(file)
+        .map_err(|e| refused(new, &e))?;
+    std::fs::rename(new, path).map_err(|e| no_name(new, &e))?;
+    // The folder too, so the name survives a loss of power. Where the system does not do it, that loss leaves no store or a
+    // whole one.
+    if let Some(folder) = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        && let Ok(folder) = std::fs::File::open(folder)
+    {
+        let _ = folder.sync_all();
+    }
+    Ok(made)
+}
+
+/// The refusal of a new store whose file the system does not open, lock, empty or rename.
+fn no_name(new: &Path, error: &std::io::Error) -> StoreError {
+    StoreError::Open(format!("{}: {error}", new.display()))
+}
+
 /// The refusal of a file that did not open, with the file's own name: one program can hold two stores, and "already
 /// open" alone does not tell which one another program holds.
 fn refused(path: &Path, error: &redb::DatabaseError) -> StoreError {
@@ -793,8 +871,8 @@ fn write_stamp(db: &Database, expected: &StoreStamp) -> Result<(), StoreError> {
 
 impl RedbStore {
     /// Open (or create at genesis) the durable store at `path`, spawning the off-tick writer thread.
-    /// Returns the `Store` plus the [`DurabilityHandle`] the bin gates effect-flush on. `Database::create`
-    /// opens an existing file or creates a new one; the genesis-vs-recover discriminator stays the CLOCK
+    /// Returns the `Store` plus the [`DurabilityHandle`] the bin gates effect-flush on. A store that is not there
+    /// is made whole before it gets its name ([`opened`]); the genesis-vs-recover discriminator stays the CLOCK
     /// family being absent (exposed as [`RedbStore::is_empty`], mirroring `MemStore`).
     /// `expected` is what THIS build believes about the world it is opening — see
     /// [`vd_core::store_stamp`]. It is not optional and there is no unstamped door: a label that is
@@ -809,7 +887,7 @@ impl RedbStore {
         expected: StoreStamp,
     ) -> Result<(RedbStore, DurabilityHandle), StoreError> {
         let path = path.as_ref().to_path_buf();
-        let db = Arc::new(Database::create(&path).map_err(|e| refused(&path, &e))?);
+        let db = Arc::new(opened(&path)?);
         // THE LABEL, BEFORE ANYTHING ELSE — including before the table-ensure write below.
         //
         // The order here is load-bearing and was found by MEASUREMENT, not by reasoning: the ensure is a
@@ -1197,6 +1275,50 @@ mod tests {
 
     fn open(path: &Path) -> (RedbStore, DurabilityHandle) {
         RedbStore::open(path, StoreTuning::default(), test_stamp()).expect("open store")
+    }
+
+    /// ★ G-STORE-MADE 2 (F8-16c; rule B-7): half a store that an earlier life left under the unfinished name is made anew, and the
+    /// store has its own name when it is whole.
+    #[test]
+    fn g_store_made_2_a_new_store_gets_its_name_when_it_is_whole() {
+        let path = temp_path();
+        let new = unfinished(&path);
+        let there = || [path.exists(), new.exists()];
+        std::fs::write(&new, vec![0_u8; 1 << 16]).expect("half a store");
+        let half = Database::create(&new).err().map(|e| e.to_string());
+        assert_eq!(half.as_deref(), Some("I/O error: invalid data"));
+        let _held = open(&path);
+        assert_eq!(there(), [true, false], "whole, under its own name");
+    }
+
+    /// ★ G-STORE-MADE 3 (F8-16c; rule B-7; found by an outside review): TWO PROGRAMS START AT ONE TIME beside half a store. One of
+    /// them holds the half and makes the store of it. The other one is refused while the first one makes the store, and it changes
+    /// nothing. A third one that opened the half before it got its name comes too late: it finds the store with its rows.
+    ///
+    /// RUN before the cure: each program took the other one's file away, and the rows of the first one were lost with no error.
+    #[test]
+    fn g_store_made_3_of_two_programs_that_start_at_one_time_one_makes_the_store() {
+        let path = temp_path();
+        let new = unfinished(&path);
+        let half = vec![0_u8; 1 << 16];
+        std::fs::write(&new, &half).expect("half a store");
+        let first = taken(&new).expect("the first program");
+        let late = std::fs::File::options().read(true).write(true).open(&new);
+        let late = late.expect("the third program, before it asks for the lock");
+        let second = RedbStore::open(&path, StoreTuning::default(), test_stamp());
+        let refusal = second.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(refusal.contains("already open"), "{refusal:?}");
+        assert_eq!(std::fs::read(&new).expect("the half"), half);
+        drop(gets_its_name(first, &new, &path).expect("whole"));
+        {
+            let (mut store, _held) = open(&path);
+            store.put(b"k", &b(b"a planet's row"));
+            store.commit();
+            store.flush_blocking();
+        }
+        late.try_lock().expect("nobody holds the store now");
+        drop(gets_its_name(late, &new, &path).expect("the store that is there"));
+        assert_eq!(open(&path).0.scan(b"k").len(), 1, "the planet's row");
     }
 
     /// ★ F8-14b: the question to the writer never waits: "no" while a batch is on its way, "yes" when the disk has it,

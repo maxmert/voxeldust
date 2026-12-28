@@ -119,7 +119,9 @@ impl Suit {
     /// ★ THE SUIT'S HOLD DURING A HAND-OVER (the physics track's S1.9, the hold rule; the step 1 plan's §3.29 item 2 and
     /// §3.31 item 3): the software pushes toward `target`, the walker's own velocity turned with the realm's level (in a
     /// realm with no pull, the velocity itself). So it holds the pull first, within its rating, and the speed stays at its
-    /// angle to the level.
+    /// angle to the level. `other` is what it holds the walker against: the pull, and the turn of the walker's frame, but
+    /// for a walker at the edge of a realm that turns, which flies straight on beside it (F8-16a; the step 1 plan's §3.124
+    /// item 2).
     ///
     /// **Example.** A player cruises at 15 m/s over the home planet's plain and crosses into another realm. While the two
     /// shards hand the player over, the suit holds the 9.8 m/s² of the pull, turns the velocity with the level as the

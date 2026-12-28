@@ -25,6 +25,7 @@ fn copy_at(at: DVec3, status: TransientStatus, stay: TransferId) -> Transient {
         pose,
         anchor_fence: Fence(1),
         status,
+        prev_at: pose.universe_tick,
         prev_offset: pose.pos,
         stay,
     }
@@ -1104,6 +1105,7 @@ fn busy_steps_us() -> [f64; 4] {
                 &mut applied,
                 &mut stats,
                 &cfg,
+                (&RealmRegions::default(), &PlacementLedger::default()),
                 &mut outbox,
             );
         }

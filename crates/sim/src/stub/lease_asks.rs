@@ -20,9 +20,9 @@ use crate::stub::realm_head::{ExteriorAuthority, exterior_keys_wanted};
 use crate::stub::waiting::{Waiting, next_ask};
 use crate::stub::{RealmRegions, StubConfig};
 use std::collections::BTreeMap;
-use vd_core::Fence;
 use vd_core::pose::RealmId;
-use vd_wire::seams::directory::DirectoryKey;
+use vd_core::{Fence, NodeId};
+use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp};
 
 /// ★ THE NEXT ASK OF EACH KEY THAT THIS REALM ASKS FOR AND DOES NOT HOLD, in the shard's local ticks. Default: every
 /// key is due at once, and no child waits.
@@ -34,6 +34,54 @@ pub struct LeaseAsks {
     cohosted: u64,
     /// Each built child whose lease this realm does not hold.
     children: Waiting<RealmId>,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): what the last head of each realm of this shard left to do
+    /// ([`NextAsk`]), and the earliest tick at which it asks. Empty in the steady state.
+    next: BTreeMap<DirectoryKey, LeftToAsk>,
+}
+
+/// The question that a head left about one key (`None`: it is said, and the answer is on its way), and the earliest local tick of the next
+/// one.
+#[derive(Clone, Copy, Debug, Default)]
+struct LeftToAsk {
+    ask: Option<NextAsk>,
+    at: u64,
+}
+
+/// ★ WHAT THE LAST HEAD OF A REALM'S KEY LEFT TO DO (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-5). The next tick says it,
+/// once for all heads of a tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NextAsk {
+    /// The head named this shard at this fence, and it was too old to hold the realm on: the lease is renewed and read again.
+    ///
+    /// At the record's own fence, because the ask for a first lease refreshes a record at the first fence alone. **Example.** The
+    /// planet's computer starts again under its old number. The planet's record names it at the fence 9, and nobody has renewed it
+    /// for a minute. The computer renews it at the fence 9, and the next answer says that the planet is its own.
+    RenewAndRead(Fence),
+    /// Nobody has the realm, and it is paused here with its things: this shard asks for the lease.
+    Grant,
+}
+
+impl NextAsk {
+    /// The words of this question about `key`, in their order, for the shard `node`.
+    pub(crate) fn words(self, key: DirectoryKey, node: NodeId) -> Vec<DirectoryOp> {
+        match self {
+            NextAsk::RenewAndRead(fence) => vec![
+                DirectoryOp::LeaseRenew { key, fence },
+                DirectoryOp::HeadRead { key },
+            ],
+            NextAsk::Grant => vec![first_lease(key, node)],
+        }
+    }
+}
+
+/// The ask of the shard `node` for a lease of `key` that nobody holds. Where the shard itself holds it at the first fence, the
+/// directory takes the ask as a renewal.
+pub(crate) fn first_lease(key: DirectoryKey, node: NodeId) -> DirectoryOp {
+    DirectoryOp::LeaseGrant {
+        key,
+        owner: AuthorityRef::Shard(node),
+        fence: Fence::GENESIS.next(),
+    }
 }
 
 /// Whether the key whose next ask is `at` asks at the local tick `now`: only while the realm wants it, at once at first
@@ -59,6 +107,32 @@ impl LeaseAsks {
     /// and its realm is not paused).
     pub(crate) fn cohosted_ask(&mut self, wanted: bool, now: u64, retry: u64) -> bool {
         asks(&mut self.cohosted, wanted, now, retry)
+    }
+
+    /// ★ The last head of `key` leaves `next` to do; `None`: nothing (F8-16c; the step 1 plan's §3.126, rule C-5). The first question goes
+    /// at once, and while each answer leaves one more, they go once in each retry interval ([`LeaseAsks::take_next`]).
+    pub(crate) fn asks_next(&mut self, key: DirectoryKey, next: Option<NextAsk>) {
+        match next {
+            Some(_) => self.next.entry(key).or_default().ask = next,
+            None => {
+                self.next.remove(&key);
+            }
+        }
+    }
+
+    /// What the local tick `now` says about each key ([`LeaseAsks::asks_next`]): each question that is due, and the next one about its
+    /// key goes `retry` ticks later at the soonest.
+    ///
+    /// **Example.** A computer has other lease times than the directory, by a mistake in its settings, so each answer looks too old to it.
+    /// It asks once in each half second. Before, each answer brought one more question three ticks later.
+    pub(crate) fn take_next(&mut self, now: u64, retry: u64) -> BTreeMap<DirectoryKey, NextAsk> {
+        let due = self.next.iter_mut().filter(|(_, left)| left.at <= now);
+        due.filter_map(|(key, left)| {
+            let ask = left.ask.take()?;
+            left.at = next_ask(now, retry);
+            Some((*key, ask))
+        })
+        .collect()
     }
 
     /// The child `child` waits for its lease from the local tick `now`.

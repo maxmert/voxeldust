@@ -18,6 +18,7 @@ use vd_bins::{
     Cluster, ClusterAddrs, DEV, admin_get_body, common_env, dev_auth_pubkey_hex, gateway_env,
     orchestrator_env, spawn_node,
 };
+use vd_io_prod::runtime::EnvConfig;
 use vd_io_prod::trust::ClusterTrust;
 
 fn addrs() -> ClusterAddrs {
@@ -292,6 +293,40 @@ fn orchestrator_cloud_refuses_an_armed_demand_route() {
          only the gateway); stderr: {err}"
     );
     let _ = std::fs::remove_dir_all(&trust);
+}
+
+/// ★ ONE TIME ON THE SHIPPED CLUSTER (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2, rule 2; a STATIC assertion over
+/// the shipped manifests). No launcher starts the gateway's pod, so its manifest says for how many ticks a hand-over keeps a
+/// thing's own place books, and the gateway's clock goes on past the orchestrator's newest word by that. Required: the number
+/// is the derivation at the cluster's tick rate, so the gateway and the orchestrator have the same bounds.
+///
+/// **Example.** Somebody sets the cluster to 20 ticks a second and forgets the gateway: its clock would go on for 67 ticks
+/// where the orchestrator reserves 57, and behind a restart of the orchestrator the gateway would be ahead of the universe.
+#[test]
+fn the_shipped_gateway_has_the_orchestrators_clock_bounds() {
+    let deploy = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/k3d");
+    // The quoted value behind `key`, up to `value: ` for an entry of a pod.
+    let stated = |file: &str, key: &str| -> u64 {
+        let text = std::fs::read_to_string(deploy.join(file)).expect("a shipped manifest");
+        let line = text
+            .lines()
+            .find(|line| line.trim_start().starts_with(key))
+            .unwrap_or_else(|| panic!("{file} states {key}"));
+        let value = line[line.find(key).expect("found") + key.len()..]
+            .split('"')
+            .nth(1)
+            .expect("a quoted value");
+        value.parse().expect("a number of ticks")
+    };
+    let tick_hz = u32::try_from(stated("10-configmap.yaml", "VD_TICK_HZ:")).expect("a rate");
+    let hold = stated("40-gateway.yaml", "- { name: VD_HANDOFF_HOLD_TICKS,");
+    let env = EnvConfig::new([("VD_HANDOFF_HOLD_TICKS".to_owned(), hold.to_string())].into());
+    let gateway = vd_bins::clock_bounds(&env, tick_hz).expect("a number");
+    let saga = vd_sim::saga::SagaTuning::default();
+    assert_eq!(gateway, vd_bins::orchestrator_clock_bounds(&saga, tick_hz));
+    let of_a_launcher =
+        vd_bins::static_handoff_hold_env(&vd_bins::DevClusterParams { tick_hz, ..DEV });
+    assert_eq!(of_a_launcher, ("VD_HANDOFF_HOLD_TICKS", hold.to_string()));
 }
 
 /// RLM 5f-3e enabling-condition pin (a STATIC assertion over the shipped manifests, not a process spawn). The

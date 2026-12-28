@@ -29,7 +29,7 @@ const COARSE_OVER_M: f64 = 300.0;
 /// Where the three bodies of a gate are let go: how far the lowest point of each stands over the plain, metres; and
 /// what the walker does: the stick that it holds, and whether it wears its suit.
 #[derive(Clone, Copy, Debug)]
-struct Over {
+pub(super) struct Over {
     crate_m: f64,
     walker_m: f64,
     hull_m: f64,
@@ -38,7 +38,7 @@ struct Over {
 }
 
 /// A crate that falls 30 m, a walker who walks on the plain, a hull that falls 50 m.
-const FALL: Over = Over {
+pub(super) const FALL: Over = Over {
     crate_m: 30.0,
     walker_m: 0.0,
     hull_m: 49.0,
@@ -47,7 +47,7 @@ const FALL: Over = Over {
 };
 
 /// The same crate and the same hull, and a walker with no suit who falls 40 m.
-const DROP: Over = Over {
+pub(super) const DROP: Over = Over {
     walker_m: 40.0,
     stick: [0.0; 3],
     suit: false,
@@ -56,10 +56,10 @@ const DROP: Over = Over {
 
 /// The three records, as their own books hold them.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Records {
-    crate_: StampedPose,
-    walker: StampedPose,
-    hull: AuthoredMotion,
+pub(super) struct Records {
+    pub(super) crate_: StampedPose,
+    pub(super) walker: StampedPose,
+    pub(super) hull: AuthoredMotion,
 }
 
 /// The home planet's realm with one hull of the size `half`, berthed at `centre` in the facing `facing`.
@@ -95,6 +95,7 @@ fn let_go(rig: &mut LooseRig, entity: EntityId, at: DVec3, vel: DVec3, stamp: u6
         pose,
         anchor_fence: Fence(1),
         status: TransientStatus::Held { outbound: None },
+        prev_at: pose.universe_tick,
         prev_offset: pose.pos,
         stay: vd_wire::intershard::GENESIS_STAY,
     };
@@ -118,7 +119,7 @@ fn walker(rig: &mut LooseRig) -> &mut Dot {
 }
 
 /// The three bodies over the middle of the ball's patch 2, some hundred metres apart.
-fn three(kind: NodeKind, over: Over) -> LooseRig {
+pub(super) fn three(kind: NodeKind, over: Over) -> LooseRig {
     three_in(2.0 * HOME_LEVEL_M, kind, over)
 }
 
@@ -158,7 +159,7 @@ fn three_in(edge_m: f64, kind: NodeKind, over: Over) -> LooseRig {
 }
 
 /// The three records.
-fn records(rig: &LooseRig) -> Records {
+pub(super) fn records(rig: &LooseRig) -> Records {
     let world = &rig.rig.world;
     let crate_ = rig.moving_pose(debris(1)).or(rig.still_pose(debris(1)));
     let hull = world.resource::<MovingChildren>().motion_of(parked_hull(0));
@@ -170,7 +171,7 @@ fn records(rig: &LooseRig) -> Records {
 }
 
 /// Where each of the three stands in the realm's frame, metres: the crate, the walker's eye, the hull's centre.
-fn places(records: &Records) -> [DVec3; 3] {
+pub(super) fn places(records: &Records) -> [DVec3; 3] {
     let of = |pos: LatticePos| pos.delta_m(LatticePos::ORIGIN, vd_core::pose::Tier::Fine);
     [
         of(records.crate_.pos),
@@ -194,7 +195,7 @@ fn floors(records: &Records) -> [f64; 3] {
 }
 
 /// One tick of a rig whose walker's stick is stated afresh (a stick that nobody states again reads as released, F8-6).
-fn one(rig: &mut LooseRig, now: u64) {
+pub(super) fn one(rig: &mut LooseRig, now: u64) {
     let _ = one_with(rig, now, vec![]);
 }
 
@@ -206,20 +207,20 @@ fn one_with(
 ) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
     let mut dots = rig.rig.world.resource_mut::<Dots>();
     for dot in dots.0.values_mut() {
-        dot.stick_at = TickId(now);
+        (dot.stick_at, dot.stick_said) = (TickId(now), UniverseTick(now));
     }
     rig.tick_with(now, inbound)
 }
 
 /// One tick of both rigs.
-fn both(rigs: &mut [LooseRig; 2], now: u64) {
+pub(super) fn both(rigs: &mut [LooseRig; 2], now: u64) {
     for rig in rigs {
         one(rig, now);
     }
 }
 
 /// The two rigs of a gate: the one whose ground leaves, and the one whose ground never does.
-fn two(kind: NodeKind, over: Over) -> [LooseRig; 2] {
+pub(super) fn two(kind: NodeKind, over: Over) -> [LooseRig; 2] {
     [three(kind, over), three(kind, over)]
 }
 
@@ -512,6 +513,126 @@ fn g_ground_waits_a_pause_ends_the_count_of_the_missed_ticks() {
     }
 }
 
+/// ★ G-GROUND-WAITS 22 (F8-16b, rule 5; the gate of a control that no gate caught), on two shard kinds: A LEASE THAT COMES
+/// LATE, AND THE GROUND IS ON ITS WAY THEN. The realm pauses for 20 ticks and resumes; the walker's own lease and the
+/// hull's come five ticks behind it, and the ground under the three is back nine ticks behind it. Required: from that tick on
+/// each of the three is bit for bit where the same body is in a realm whose ground never left. So it takes the ticks since
+/// the resume, those of the lease and those of the ground.
+///
+/// PREDICTED: PASS. Without the rule the walker lost the ticks that it waited for its lease.
+///
+/// **Example.** A player falls toward a plain, and the planet's computer pauses. It goes on, and a quarter of a second later the
+/// orchestrator says that the player is still its own. The player falls on beside the crate that fell beside them.
+#[test]
+fn g_ground_waits_behind_a_late_lease_a_body_takes_the_ticks_of_both() {
+    for kind in [system_kind(), planet_kind()] {
+        let mut rigs = two(kind, DROP);
+        let from = GRANT_TICK + 30;
+        for now in GRANT_TICK + 1..=from {
+            both(&mut rigs, now);
+        }
+        for rig in &mut rigs {
+            pause(rig, from);
+        }
+        rigs[0].ball.goes_to_disk(2, 8);
+        let resumed = from + 20;
+        for now in from + 1..=resumed {
+            both(&mut rigs, now);
+        }
+        for rig in &mut rigs {
+            realm_resumes(rig, resumed);
+        }
+        for now in resumed + 1..=resumed + 400 {
+            both(&mut rigs, now);
+            if now == resumed + 4 {
+                for rig in &mut rigs {
+                    things_resume(rig);
+                }
+            }
+            if now > resumed + 8 {
+                assert_eq!(records(&rigs[0]), records(&rigs[1]), "{kind:?}, tick {now}");
+            }
+        }
+        assert_eq!(rigs[0].stats().ground_waits, 8 + 2 * 4, "{kind:?}");
+    }
+}
+
+/// ★ G-GROUND-WAITS 18 (F8-16b, rule 5; the step 1 plan's §3.124 part A2; written before the cure), on two shard kinds: EACH OF
+/// TWO WAITS HAS THE WHOLE WINDOW. The realm goes on behind a pause. The heads of the walker and of the hull come 40 ticks
+/// later, and the ground under them is back 20 ticks after that. The ledger's window is 52 ticks: each wait is shorter, and
+/// the two together are longer. In a second story the hull landed 10 ticks before the resume. Required: from then on the walker
+/// and the hull are bit for bit where they are in a realm whose ground never left.
+///
+/// PREDICTED on the text before: FAILS for the hull in the first story: it counts the ticks of its lease as ticks of the
+/// ground's wait, and takes one step for 61. The walker beside it takes them all.
+///
+/// **Example.** A player with no suit and a cargo hull fall side by side toward a plain, and the planet's computer pauses. They
+/// fall on side by side, whatever comes back last.
+#[test]
+fn g_ground_waits_a_late_lease_and_a_late_ground_have_a_window_each() {
+    use crate::stub::realm_head::ExteriorAuthority;
+    let (hull, ship) = (parked_hull(0), DirectoryKey::Ship(EntityId(2_000)));
+    let mut wrong = Vec::new();
+    for (kind, lands) in [
+        (system_kind(), false),
+        (system_kind(), true),
+        (planet_kind(), false),
+        (planet_kind(), true),
+    ] {
+        let mut rigs = two(kind, DROP);
+        assert_eq!(super::long_gap::window_of(&rigs[0].rig), 52);
+        let from = GRANT_TICK + 30;
+        let (resumed, leased) = (from + 20, from + 60);
+        for now in GRANT_TICK + 1..=leased + 100 {
+            if now == resumed - 9 {
+                for rig in rigs.iter_mut().filter(|_| lands) {
+                    let mut moving = rig.rig.world.resource_mut::<MovingChildren>();
+                    let motion = moving.motion_of(hull).expect("the realm holds the hull");
+                    let _ = moving.release(hull);
+                    moving.adopt_arrival(hull, motion, UniverseTick(now - 4), UniverseTick(now));
+                    moving.pause_child(hull, Fence(1));
+                }
+            }
+            let mut words = Vec::new();
+            if now == leased {
+                words = vec![
+                    head(DirectoryKey::Entity(WALKER), SHARD, Fence(1)),
+                    head(ship, SHARD, Fence(1)),
+                ];
+            }
+            for rig in &mut rigs {
+                let _ = one_with(rig, now, words.clone());
+            }
+            if now == from {
+                rigs[0].ball.goes_to_disk(2, 60);
+                for rig in &mut rigs {
+                    pause(rig, from);
+                }
+            }
+            if now == resumed {
+                for rig in &mut rigs {
+                    realm_resumes(rig, resumed);
+                }
+            }
+            if now > resumed + 60 {
+                let [is, should] = rigs.each_ref().map(records);
+                let same = [is.walker == should.walker, is.hull == should.hull];
+                wrong.extend((same != [true; 2]).then_some((kind, lands, now, same)));
+            }
+        }
+        for rig in &rigs {
+            let leases = rig.rig.world.resource::<ExteriorAuthority>();
+            assert!(leases.0.contains_key(&hull), "the hull's lease is back");
+        }
+        wrong.truncate(8);
+    }
+    assert_eq!(
+        wrong,
+        vec![],
+        "(the shard, the hull landed in the pause, the tick, the walker and the hull are where they should be)"
+    );
+}
+
 /// ★ G-GROUND-WAITS 4, on two shard kinds. The store needs eight ticks more than the ledger's window. Each of the three
 /// stays where it was for all of them. Then it goes on from there with one ordinary step: no missed tick is caught up,
 /// and nobody is thrown. The crate and the hull end their fall on the plain, and the walker walks on.
@@ -631,7 +752,7 @@ fn g_ground_waits_an_arrivals_ground_is_asked_for_when_its_record_lands() {
                 source_fence: Fence(1),
                 since_tick: TickId(lands),
             };
-            dot.walker_mut().arrive();
+            dot.walker_mut().arrive(UniverseTick(lands));
             rig.deliver_batch(lands, batch, debris(1), pose);
             for now in lands + 1..promote {
                 let _ = rig.tick(now);
@@ -908,11 +1029,14 @@ fn g_ground_waits_a_crate_that_waits_is_not_shipped_when_its_batch_is_asked_for_
     }
 }
 
-/// The three controls of a gate from now on: the walker's stick with its boost, and the hull's push and turn.
+/// The input of a walker who holds the forward stick and the boost at the tick `now`, as the client says it.
+fn presses(now: u64) -> Inbound {
+    let boost = vd_core::controls::mask_of(vd_core::controls::BOOST_INDEX);
+    input_msg_bits(now, Fence(1), [1.0, 0.0, 0.0], [0.0, 0.0], boost)
+}
+
+/// The hull's push and turn from now on.
 fn takes_the_controls(rig: &mut LooseRig, now: u64) {
-    let dot = walker(rig);
-    dot.walk_stick = Some([1.0, 0.0, 0.0]);
-    dot.walker_mut().boost = true;
     let moving = &mut *rig.rig.world.resource_mut::<MovingChildren>();
     let held = moving.integrator_mut().0.get_mut(&parked_hull(0));
     let held = held.expect("the realm moves the hull");
@@ -921,16 +1045,20 @@ fn takes_the_controls(rig: &mut LooseRig, now: u64) {
     held.drive_at = (Fence(1), UniverseTick(now));
 }
 
-/// ★ G-GROUND-WAITS 12, on two shard kinds: CONTROLS THAT CHANGE IN THE WAIT ACT FROM THE TICK IN WHICH THE GROUND IS
-/// HERE (F8-15d's second look, point 4). The walker's stick is still, on the plain or in the air with its suit on, and
-/// nobody pushes the hull. Their ground leaves the memory for seven ticks. In the fourth of them, or in the tick in
-/// which the ground is here, the player presses the stick with the boost, and the hull's pilot pushes and turns. From
-/// that tick each is, bit for bit, where the same body is over a ground that never left, whose controls change in the
-/// tick in which the ground is here: the missed ticks take the controls that stood when the wait began.
+/// ★ G-GROUND-WAITS 12, on two shard kinds: CONTROLS THAT CHANGE IN THE WAIT (F8-15d's second look, point 4). The walker's
+/// stick is still, on the plain or in the air with its suit on, and nobody pushes the hull. Their ground leaves the memory
+/// for seven ticks. In the fourth of them, or in the tick in which the ground is here, the player presses the stick with
+/// the boost, and the hull's pilot pushes and turns. From the tick in which the ground is here on each is, bit for bit,
+/// where the same body is over a ground that never left:
+/// 1. the hull where its controls change in the tick in which the ground is here (the missed ticks take the controls that
+///    stood when the wait began);
+/// 2. ★ the walker where the player presses in the same tick (RESTATED by F8-16b, rule 6, before the cure: an input acts in
+///    the step of its own tick; before, a press in the wait acted from the tick in which the ground is here).
 ///
 /// PREDICTED before the build: FAILS (the missed ticks take the new controls: the walker and the hull jump ahead).
+/// PREDICTED before rule 6: FAILS for the walker who presses in the fourth tick.
 #[test]
-fn g_ground_waits_the_missed_ticks_take_the_controls_of_the_waits_start() {
+fn g_ground_waits_the_missed_ticks_take_the_controls_of_their_own_ticks() {
     let on_the_plain = Over {
         stick: [0.0; 3],
         ..FALL
@@ -954,7 +1082,8 @@ fn g_ground_waits_the_missed_ticks_take_the_controls_of_the_waits_start() {
                 if now >= at {
                     takes_the_controls(rig, now);
                 }
-                one(rig, now);
+                let says = (now >= from + pressed).then(|| presses(now));
+                let _ = one_with(rig, now, says.into_iter().collect());
             }
             if now >= back {
                 let is = rigs.each_ref().map(records);
@@ -962,6 +1091,46 @@ fn g_ground_waits_the_missed_ticks_take_the_controls_of_the_waits_start() {
             }
         }
         assert_eq!(rigs[0].stats().ground_waits, 21, "{kind:?}");
+    }
+}
+
+/// ★ G-GROUND-WAITS 17 (F8-16b, rule 3; FOUND by reading before the commit; written before the cure), on two shard kinds: A
+/// WAIT THAT BEGINS IN A LONG TICK KEEPS EACH TICK. The ground under the three leaves the memory, and in that moment the
+/// planet's computer hangs for five ticks: it finds the ground gone in the tick in which it goes on. Three of its ticks
+/// later the ground is back. Required: from there on each of the three is, bit for bit, where the same body is over a ground
+/// that never left, on a computer that never hung. The second case hangs again in the wait itself.
+///
+/// PREDICTED before the cure: FAILS for the walker: it takes one tick of the five.
+///
+/// **Example.** The home planet's computer reads a slow disk, and with it the ground under a player who falls. The player
+/// falls on by all the ticks that passed, beside the crate that they let go.
+#[test]
+fn g_ground_waits_a_wait_that_begins_in_a_long_tick_keeps_each_tick() {
+    let clocks = [[5, 1, 1, 1, 1], [5, 1, 4, 1, 1]];
+    for (kind, over, clock) in [system_kind(), planet_kind()].into_iter().flat_map(|kind| {
+        [FALL, DROP]
+            .into_iter()
+            .flat_map(move |over| clocks.map(|clock| (kind, over, clock)))
+    }) {
+        let mut rigs = two(kind, over);
+        let mut now = GRANT_TICK + 30;
+        for t in GRANT_TICK + 1..=now {
+            both(&mut rigs, t);
+        }
+        rigs[0].ball.goes_to_disk(2, 3);
+        for by in clock {
+            for t in now + 1..=now + by {
+                one(&mut rigs[1], t);
+            }
+            now += by;
+            rigs[0].rig.world.resource_mut::<ClockSample>().elapsed = by;
+            one(&mut rigs[0], now);
+        }
+        for t in now + 1..=now + 60 {
+            both(&mut rigs, t);
+            let is = rigs.each_ref().map(records);
+            assert_eq!(is[0], is[1], "{kind:?}, {over:?}, {clock:?}, tick {t}");
+        }
     }
 }
 
@@ -1124,6 +1293,193 @@ fn g_ground_waits_a_hull_that_waits_is_written_where_its_speed_takes_it() {
             }
         }
     }
+}
+
+/// ★ G-GROUND-WAITS 21, on two shard kinds: A SECOND WAIT BEGINS ANEW (F8-16a, rule 4 with rule W; written after a control
+/// showed that no gate held it). A crate and a walker with no suit fly over the edge of two patches at 30 m/s, 30 m over the
+/// plain. The ground of both patches is out of the memory: the first one's is back 10 ticks behind the first tread there,
+/// and the second one's 60 ticks. So each body waits, takes its steps up to the edge, and waits again. Required: when the
+/// second ground is here each body is, bit for bit, where the same body over a ground that never left is. The ticks that it
+/// is behind when its second wait begins are no ticks of that wait: the window (52 ticks here) bounds the wait alone.
+///
+/// PREDICTED: PASSES; where a second wait keeps what the first one said (the controls v40 and v46), it FAILS: the body takes
+/// one step, and is 1.1 s of its flight behind for good.
+///
+/// **Example.** A crate falls out of a ship that crosses a planet, and the planet's computer reads the ground from a slow
+/// disk, tile by tile. The crate falls on where it would be if the ground had been there.
+#[test]
+fn g_ground_waits_a_second_wait_begins_anew() {
+    const SPEED: f64 = 30.0;
+    for kind in [system_kind(), planet_kind()] {
+        let mut rigs = [
+            LooseRig::home_with(kind, super::loose::home_regions()),
+            LooseRig::home_with(kind, super::loose::home_regions()),
+        ];
+        rigs[0].ball.coarse_over(COARSE_OVER_M);
+        rigs[0].ball.goes_to_disk(2, 10);
+        rigs[0].ball.goes_to_disk(1, 60);
+        // (The edge of patch 1 stands at 60 degrees. Both bodies are three metres before it, and it is out of reach of
+        // neither's footprint for longer than five steps.)
+        let radius_m = HOME_LEVEL_M + 30.0;
+        let (sin, cos) = (std::f64::consts::FRAC_PI_3 + 3.0 / radius_m).sin_cos();
+        let (up, ahead) = (DVec3::new(cos, sin, 0.0), DVec3::new(sin, -cos, 0.0));
+        for rig in &mut rigs {
+            let_go(rig, debris(1), up * radius_m, ahead * SPEED, GRANT_TICK);
+            seat_walker(rig, up * radius_m);
+            let dot = walker(rig);
+            dot.pose.vel = ahead * SPEED;
+            dot.pose.universe_tick = UniverseTick(GRANT_TICK);
+            dot.walker_mut().suit = None;
+        }
+        let both_of = |rig: &LooseRig| {
+            let crate_ = rig.moving_pose(debris(1)).expect("the crate flies");
+            [crate_, rig.rig.world.resource::<Dots>().0[&SESSION].pose]
+        };
+        for now in GRANT_TICK + 1..=GRANT_TICK + 60 {
+            both(&mut rigs, now);
+            let lived = both_of(&rigs[0]).map(|pose| pose.universe_tick.0 - GRANT_TICK);
+            let up_to_the_edge = if now <= GRANT_TICK + 10 { 0..=0 } else { 2..=8 };
+            let waits = lived.iter().all(|ticks| up_to_the_edge.contains(ticks));
+            assert!(
+                waits,
+                "{kind:?}, tick {now}, the fixture: they lived {lived:?} ticks"
+            );
+        }
+        for now in GRANT_TICK + 61..=GRANT_TICK + 80 {
+            both(&mut rigs, now);
+            let [is, must] = rigs.each_ref().map(both_of);
+            assert_eq!(is, must, "{kind:?}, tick {now}: (the crate, the walker)");
+        }
+    }
+}
+
+/// ★ G-GROUND-WAITS 19 (F8-16b, rule 6; the gate of a control that no gate caught), on two shard kinds: THE NEWEST KEY IS THE
+/// LAST ONE. A player stands on the plain, and the ground under them is on its way. They press the forward key in two ticks of
+/// the wait, and the planet's computer loses its lease. Its own head and the player's come back in the next tick, and behind
+/// them, in the same line, the word that the player let the key go. Required: the player stands where they stood.
+///
+/// The pause ended the wait, so without the rule that an input waits behind the ones that wait, the newest one acts at once and
+/// the two older ones after it: the player runs for as long as nothing newer comes.
+#[test]
+fn g_ground_waits_an_input_waits_behind_the_ones_that_wait() {
+    let on_the_plain = Over {
+        stick: [0.0; 3],
+        ..FALL
+    };
+    for kind in [system_kind(), planet_kind()] {
+        let mut rig = three(kind, on_the_plain);
+        let from = GRANT_TICK + 30;
+        for now in GRANT_TICK + 1..=from {
+            one(&mut rig, now);
+        }
+        let stood = records(&rig).walker;
+        rig.ball.goes_to_disk(2, 5);
+        for now in [from + 1, from + 2] {
+            let _ = one_with(&mut rig, now, vec![presses(now)]);
+        }
+        pause(&mut rig, from + 2);
+        resume(&mut rig, from + 2);
+        let lets_go = input_msg_bits(from + 3, Fence(1), [0.0; 3], [0.0; 2], 0);
+        let _ = one_with(&mut rig, from + 3, vec![lets_go]);
+        for now in from + 4..=from + 60 {
+            one(&mut rig, now);
+        }
+        assert_eq!(walker(&mut rig).walk_stick, Some([0.0; 3]), "{kind:?}");
+        let is = records(&rig).walker;
+        let moved_m = is
+            .pos
+            .delta_m(stood.pos, vd_core::pose::Tier::Fine)
+            .length();
+        assert!(moved_m < CONTACT_SLOP_M, "{kind:?}: {moved_m} m");
+        assert_eq!(is.universe_tick, UniverseTick(from + 60), "it is stepped");
+    }
+}
+
+/// ★ G-GROUND-WAITS 20 (F8-16b, rule 5; the gate of a control that no gate caught), on two shard kinds: A CRATE THAT LANDED
+/// STILL LANDS WHILE ITS GROUND IS ON ITS WAY. A crate's batch lands in the home planet's realm, and the planet's computer loses
+/// its lease for ten ticks. Behind its resume comes the word that gives the crate to the planet, and the ground under the crate
+/// is back three ticks after that. Required: the crate waits at its record, and from the tick in which its ground is here it
+/// is, bit for bit, where the same crate is over a ground that never left: it took all the ticks of its hand-over.
+///
+/// Without the rule the crate's second pass takes it for one that lived here before the pause, and the ticks before the resume
+/// are lost to it: a crate that falls beside a player lands a quarter of a second behind them.
+#[test]
+fn g_ground_waits_a_crate_that_landed_in_a_pause_waits_and_takes_its_whole_way() {
+    for kind in [system_kind(), planet_kind()] {
+        let mut rigs = [(); 2].map(|()| LooseRig::home_with(kind, super::loose::home_regions()));
+        rigs[0].ball.coarse_over(COARSE_OVER_M);
+        let (lands, resumes, batch) = (GRANT_TICK + 1, GRANT_TICK + 12, TransferId(0xB1));
+        let pose = StampedPose {
+            vel: DVec3::new(3.0, -2.0, 0.0),
+            ..StampedPose::at_rest(
+                config().frame,
+                DVec3::Y * (HOME_LEVEL_M + 30.0),
+                UniverseTick(GRANT_TICK),
+            )
+        };
+        for rig in &mut rigs {
+            rig.deliver_batch(lands, batch, debris(1), pose);
+            one(rig, lands + 1);
+            pause(rig, lands + 1);
+            for now in lands + 2..=resumes {
+                one(rig, now);
+            }
+            realm_resumes(rig, resumes);
+        }
+        let seen = |rig: &LooseRig| rig.moving_pose(debris(1)).or(rig.still_pose(debris(1)));
+        let landed = seen(&rigs[0]);
+        rigs[0].ball.goes_to_disk(2, 3);
+        for rig in &mut rigs {
+            rig.promote(resumes + 1, batch);
+        }
+        for now in resumes + 1..=resumes + 300 {
+            if now > resumes + 1 {
+                both(&mut rigs, now);
+            }
+            let must = [landed, seen(&rigs[1])][usize::from(now > resumes + 3)];
+            assert_eq!(seen(&rigs[0]), must, "{kind:?}, tick {now}");
+        }
+        let counted = rigs.each_ref().map(|rig| rig.stats().ground_waits);
+        assert_eq!(counted, [3, 0], "{kind:?}");
+    }
+}
+
+/// ★ G-CONTROLS, IN A SHIP WITH A GROUND OF ITS OWN (F8-16a, rule 4; ruling V4; ADDED after a control showed no red gate;
+/// written before its run): A PILOT WHOSE FIRST STEP WAITS PUSHES NOTHING. A pilot who holds the stick ahead lands in a realm
+/// with engines, 30 m over its own ground, and that ground is out of the memory for seven ticks.
+/// 1. While the first step waits, and while the pilot flies on to their stand (as long as the old picture shows the copy at
+///    the seam), the ship states no push.
+/// 2. From the tick in which the pilot stands it states the full push, at each tick.
+///
+/// PREDICTED: PASSES.
+///
+/// **Example.** A pilot flies into a large ship with a garden on its deck. The garden's fine ground is read from the disk for
+/// a moment. The ship starts when the pilot stands in it, and not while they hang at the door.
+#[test]
+fn g_controls_a_pilot_whose_first_step_waits_for_the_ships_own_ground_pushes_nothing() {
+    use super::stick_life::{FULL_PUSH, pushed};
+    let ship = crate::capability::profiles::ship().expect("a hull that pushes itself");
+    let mut rig = LooseRig::home_with(NodeKind::Shard(ship), super::loose::home_regions());
+    let engine = crate::stub::drive::OwnBody(Some(super::pilot::a_built_hull()));
+    rig.rig.world.insert_resource(engine);
+    rig.rig.world.resource_mut::<ParentRealmNode>().0 = Some(ANCESTOR);
+    let (promote, needs) = (GRANT_TICK + 1, 7);
+    rig.ball.coarse_over(COARSE_OVER_M);
+    rig.ball.goes_to_disk(2, needs);
+    let at = DVec3::Y * (HOME_LEVEL_M + 30.0);
+    assert_eq!(Ball::patch(at.normalize()), 2);
+    seat_walker(&mut rig, at);
+    let dot = walker(&mut rig);
+    dot.last_stick = Some((DVec3::NEG_Z, [0.0; 3]));
+    dot.walker_mut().arrive(UniverseTick(promote));
+    let stands = needs + vd_wire::channels::COPY_TICKS + 1;
+    let is: Vec<_> = (0..stands + 5)
+        .map(|k| pushed(&one_with(&mut rig, promote + k, vec![])))
+        .collect();
+    let must: Vec<_> = (0..stands + 5)
+        .map(|k| (k >= stands).then_some(FULL_PUSH))
+        .collect();
+    assert_eq!((is, rig.stats().ground_waits), (must, needs));
 }
 
 /// ★ G-TREAD-SAYS, the copies that this shard does not step (F8-15d; rule W; written before its run). A walker who

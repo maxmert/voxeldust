@@ -901,6 +901,7 @@ fn the_interest_byte_admits_fail_closed_and_holds_the_latest_lawful_value() {
         universe_tick: UniverseTick(0),
         epoch: vd_core::EpochId(1),
         synced: true,
+        ..ClockSample::default()
     };
     let parent = ParentRealmNode(Some(NodeId(40)));
     let mut held = InterestHeld::default();
@@ -2029,6 +2030,7 @@ fn parent_headread_due_resolves_only_when_parented_armed_and_on_cadence() {
         universe_tick: UniverseTick(100),
         epoch: vd_core::EpochId(1),
         synced: true,
+        ..ClockSample::default()
     };
     let armed = RealmRegions::new(vec![aoi_child(RealmId::Planet(99), ROOT_REALM, 1000.0, 0)]);
     let inert = RealmRegions::new(vec![region(
@@ -2377,11 +2379,12 @@ fn an_armed_shard_keeps_telling_its_parent_where_a_departing_occupant_is() {
 #[test]
 fn the_take_over_landing_stops_the_relay_before_the_budget_does() {
     // THE NORMAL TERMINAL. The destination's `GhostFlow::Spawn` is its proof that it has taken over —
-    // and from that moment IT relays the occupant, so this shard must stop. The budget is only the
-    // backstop for a hand-off that never gets here.
+    // and from that moment IT relays the occupant, so this shard must stop, ★ when its copy of the occupant has
+    // left the picture (`COPY_TICKS` later, F8-16a). The budget is only the backstop for a hand-off that never
+    // gets here.
     const PARENT_NODE: NodeId = NodeId(55);
     // recheck 1 ⇒ the bit beats every tick (see the hold-budget test above for why).
-    let mut rig = parented_aoi_rig_holding(1, 8);
+    let mut rig = parented_aoi_rig_holding(1, 80);
     resolve_parent_head(
         &mut rig,
         StubConfig::root_coord(OWN_REALM).lowered(),
@@ -2404,12 +2407,14 @@ fn the_take_over_landing_stops_the_relay_before_the_budget_does() {
     );
 
     // The matching proof does, well inside the budget.
-    let sent = rig.tick(vec![ghost_lifecycle(GhostFlow::SpawnV2 {
+    let _ = rig.tick(vec![ghost_lifecycle(GhostFlow::SpawnV2 {
         entity,
         source_fence: Fence(2),
     })]);
+    let taken = rig.world.resource::<HandoffHolds>().0[&(entity, HoldRole::Source)].taken_at;
+    rig.set_local_tick(taken.expect("the proof is noted").0 + COPY_TICKS);
     assert!(
-        child_live_bits(&sent).is_empty(),
+        child_live_bits(&rig.tick(vec![])).is_empty(),
         "once the destination has taken over, the source stops — no lingering double beat"
     );
 }

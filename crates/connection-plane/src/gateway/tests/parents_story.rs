@@ -469,7 +469,9 @@ impl Story {
         let (now, asks) = (TickId(self.tick), asks());
         // (Also in a pause the gateway keeps what is round the players.)
         self.heads.retain(|realm, _| named.contains(realm));
-        self.parents.let_go(&named, &self.heads, now, &asks);
+        let heads = &self.heads;
+        let holds = |node, realm| heads.get(&realm) == Some(&node);
+        self.parents.let_go(&named, holds, now, &asks);
         self.holds_what_it_needs(&named, asks.place_life_ticks);
         if self.is_paused() {
             // Nobody plays, so the beat asks for nothing.

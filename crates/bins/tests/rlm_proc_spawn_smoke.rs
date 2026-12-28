@@ -32,13 +32,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use vd_bins::launched::{SHARD_PROGRAM, Said, held, own_file_path};
-use vd_bins::proc_launch::{ProcLaunchBackend, ProcSpawnTuning, StopTimes};
+use vd_bins::proc_launch::{
+    LOGS_KEPT, ProcLaunchBackend, ProcSpawnTuning, StopTimes, realm_log_path,
+};
 use vd_bins::{DEV, common_env, pid_alive, reserve_tcp_addr, reserve_udp_addr};
 use vd_core::realm_coord::RealmCoord;
 use vd_core::realm_path::{RealmKindTag, RealmLevel, RealmPath};
 use vd_core::store_stamp::{StoreRole, StoreStamp};
 use vd_core::{EpochId, NodeId, UniverseTick};
 use vd_io_prod::mesh::{MeshConfig, MeshControl, MeshStatsSnapshot, MeshTransport, spawn_mesh};
+use vd_io_prod::outbox::{NodeOutbox, messages_left};
 use vd_io_prod::store::{RedbStore, StoreTuning};
 use vd_io_prod::trust::ClusterTrust;
 use vd_node::rlm_spawn::{
@@ -184,6 +187,7 @@ impl Harness {
             workdir: self.workdir.clone(),
             host: Ipv4Addr::LOCALHOST,
             stop: StopTimes::default(),
+            logs_kept: LOGS_KEPT,
             anchors,
         };
         ProcLaunchBackend::new(Arc::clone(&self.control), tuning).expect("the launcher's thread")
@@ -393,6 +397,32 @@ fn proc_launch_backend_forks_boots_identifies_and_reaps_a_real_shard() {
     );
 }
 
+/// ★ G-ENDED-FILES 6 (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-7; written before its run): a start finds no outbox
+/// of another world. The numbers of the shards begin anew with a new world, and an outbox names its world, so the shard of the
+/// new world refuses to boot on the old file. Required: with such a file under its number the shard boots all the same, and its
+/// admin page answers with its cookie.
+///
+/// PREDICTED on the text before the rule: FAILS (the shard ends at once, and no page answers).
+///
+/// **Example.** The operator starts a new world on the disk of the old one. The home planet's computer is the first shard of
+/// both worlds. It starts at once. Before, each start failed until the numbers had passed all shards of the old world.
+#[test]
+fn g_ended_files_6_a_start_finds_no_outbox_of_another_world() {
+    let _tier = vd_bins::cluster_tier();
+    let mut h = Harness::new("other-world");
+    let old = vd_bins::node_outbox_path(&h.workdir, NodeId(1_000));
+    let stamp = StoreStamp::new(StoreRole::Outbox, 77, EpochId(0), &[]);
+    drop(NodeOutbox::open(old, StoreTuning::default(), stamp).expect("the old world's outbox"));
+    let launcher = h.launcher(0);
+    let (planet, _) = planet_and_galaxy();
+    let planet = h.run(&launcher, 1_000, &planet);
+    assert_eq!(
+        whoami(&planet),
+        planet.cookie.to_env_string(),
+        "[G-ENDED-FILES 6] the shard of the new world serves its page"
+    );
+}
+
 /// ★ GATE 9, G-SURVIVOR-LOCK (F8-14b; the step 1 plan's §3.116 item 4): a launcher that starts again judges each shard of
 /// its earlier life by the lock of the shard's own file. Required:
 /// (a) a shard whose admin page does not answer yet (it boots) lives, for as long as it runs, and its end is a word within
@@ -403,9 +433,13 @@ fn proc_launch_backend_forks_boots_identifies_and_reaps_a_real_shard() {
 /// (d) a start never takes the file of a running shard, and neither does the order to forget the refused node: the shard's
 ///     number, its lock and the file's name stay;
 /// (e) the files: the one of a forgotten node goes, a free one with no record goes at the boot, and a held one with no
-///     record stays and is told as a stranger.
+///     record stays and is told as a stranger;
+/// (f) ★ G-ENDED-FILES 4 (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-7): with the own file the outbox of that shard
+///     goes too, of a forgotten node and at the boot, and its log stays. Two are real outboxes: one shard was stopped, and one
+///     was killed. The outbox of the running shard stays.
 ///
-/// Predicted on the text before F8-14b: (a) FAILS (the first silent page reads as the end of the shard).
+/// Predicted on the text before F8-14b: (a) FAILS (the first silent page reads as the end of the shard). On the text before
+/// rule B-7: (f) FAILS (each outbox stays).
 ///
 /// **Example.** The orchestrator restarts while the home planet's computer repairs its store. The planet's computer is not
 /// given up, and nobody starts a second one.
@@ -429,6 +463,12 @@ fn g_survivor_lock_a_restart_judges_each_shard_by_the_lock_of_its_file() {
         ..ended.clone()
     };
     std::fs::write(file(&stray), "7\n").expect("a stray file");
+    let outbox = |record: &LaunchIntent| -> PathBuf {
+        vd_bins::node_outbox_path(&h.workdir, record.node).into()
+    };
+    let stamp = StoreStamp::new(StoreRole::Outbox, 0, EpochId(0), &[]);
+    let empty = NodeOutbox::open(outbox(&stray), StoreTuning::default(), stamp);
+    drop(empty.expect("the outbox of that shard"));
 
     let second = h.launcher(0);
     let never_started = LaunchIntent {
@@ -530,12 +570,31 @@ fn g_survivor_lock_a_restart_judges_each_shard_by_the_lock_of_its_file() {
     );
 
     // (e): the files. The end of the second backend finishes its orders first.
+    // The stopped shard ended within its boot, so it can have left no outbox, half of one or a whole one.
+    let half = vd_io_prod::store::unfinished(&outbox(&ended));
+    let left = [&ended, &silent].map(|record| messages_left(&outbox(record)).ok());
+    println!(
+        "[G-ENDED-FILES 4] reading: the messages left in the outbox of a shard that was stopped, and of one that was killed: \
+         {left:?}; half an outbox of the first one: {}",
+        half.exists()
+    );
     second.forget(ended.node);
+    second.forget(silent.node);
     drop(second);
     assert_eq!(
-        [&ended, &stray, &unrecorded].map(|record| file(record).exists()),
-        [false, false, true],
-        "[9] (e) the files of: a forgotten node; no record and no process; no record and a running shard"
+        [&ended, &silent, &stray, &unrecorded].map(|record| file(record).exists()),
+        [false, false, false, true],
+        "[9] (e) the files of: two forgotten nodes; no record and no process; no record and a running shard"
+    );
+    assert_eq!(
+        (
+            left,
+            half.exists(),
+            [&ended, &silent, &stray, &unrecorded].map(|record| outbox(record).exists()),
+            [&ended, &silent].map(|record| realm_log_path(&h.workdir, record.node).exists()),
+        ),
+        ([Some(0); 2], false, [false, false, false, true], [true; 2]),
+        "[G-ENDED-FILES 4] (f) the messages left; half an outbox; the outboxes of the four; the logs of the two that ended"
     );
 }
 

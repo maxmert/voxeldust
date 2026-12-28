@@ -1,9 +1,11 @@
 //! THE INTEREST: which of this shard's occupants each observer is shipped (D-9, foundation slice 2,
 //! owner-approved 2026-09-05).
 //!
-//! Owns: the cell grid over the shard's own frame, the per-observer hold with its hysteresis, and
-//! the per-tick plan — one body per cell, the observers that hold that cell, and the occupants that
-//! left an observer's interest and must be told to it. Pure: ticks and positions in, a plan out.
+//! Owns: the cell grid over the shard's own frame, the per-observer hold with its hysteresis, the
+//! per-tick plan — one body per cell, and the observers that hold that cell — and the order in which the
+//! bodies of a tick go out ([`first_body`]). Pure: ticks and positions in, a plan out.
+//! ★ An occupant that left an observer's interest is told to nobody (F8-16c, ruling PH83; the step 1 plan's §3.125, rule
+//! B-2; it amends D-9's slice 2): the observer's client sees by itself that the pictures leave it out.
 //!
 //! Does NOT own: the rows (frames.rs restates them), the wire (frames.rs ships the plan), or the
 //! reach formula (`vd_core::geometry::visibility_reach_m`, the one every realm's reach reads) and
@@ -24,8 +26,8 @@
 //!
 //! COST. Sorting is one pass over the occupants. Each observer then reads the cubes in a slab of
 //! the key order around itself; with occupants spread over many cubes that is the slab's width,
-//! never the whole realm. The state held per observer is bounded by its neighbours, never by the
-//! population (SL9's spirit, applied to occupants).
+//! never the whole realm. ★ And no pass is over the occupants for each observer (F8-16c): the state held per observer is
+//! its cubes, a handful, so a thousand people in one hall cost a thousand steps a tick and not a million.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -104,23 +106,44 @@ pub struct PlacedRow {
     pub speed_mps: f64,
 }
 
-/// The per-observer hold, carried tick to tick: the occupants each observer was shipped last tick —
-/// the hysteresis (a shown figure is kept one step further out) and the removal diff in one set.
-/// Keyed by the observer's session, bounded by its neighbours.
+/// The hold, carried tick to tick, which is the hysteresis (a shown figure is kept one step further out).
+///
+/// ★ It is kept by CUBES (F8-16c, ruling PH83): an observer was shown a figure in the last tick exactly where it held the
+/// cube that the figure stood in. Before, each observer had a set of all the figures that it was shown, made again at each
+/// tick: a thousand people who see each other were a million entries.
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct InterestHeld {
     /// The cube side the hold was computed for; a different side re-keys every cube, so the hold
     /// is cleared and counted when it changes.
     pub side_m: f64,
-    pub delivered: BTreeMap<SessionId, BTreeSet<EntityId>>,
+    /// The cubes that each observer held in the last tick.
+    pub cubes: BTreeMap<SessionId, BTreeSet<CellKey>>,
+    /// The cube in which each figure stood in the last tick.
+    pub stood: BTreeMap<EntityId, CellKey>,
 }
 
-/// What one tick ships: per cube, the observers that hold it (sorted by session), and the
-/// (observer, occupant) pairs that left an observer's interest.
+/// What one tick ships: per cube, the observers that hold it (sorted by session).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct InterestPlan {
     pub recipients: BTreeMap<CellKey, Vec<SessionId>>,
-    pub removals: Vec<(SessionId, EntityId)>,
+}
+
+/// ★ WITH WHICH OF ITS `bodies` TICK `frame` BEGINS (F8-16c, ruling PH83; the step 1 plan's §3.125, rule B-1): the order turns from
+/// tick to tick by the golden part of the round.
+///
+/// A line that is too slow for a tick loses the same place of each tick's order, for as long as it is full. With one order for
+/// ever, the figures of one cube would never come, and the client would take them for gone after five seconds. With this
+/// turn a line that carries one body in twenty brings each cube at least once in 55 ticks.
+///
+/// **Example.** Four thousand people stand in a square, and a player's line carries a fifth of them. Each person moves on the
+/// screen once in five ticks on average, and at the latest in the thirteenth. Before, every fifth person moved at each tick,
+/// and the other ones never.
+#[must_use]
+pub fn first_body(frame: u64, bodies: usize) -> usize {
+    /// 2³² over the golden ratio.
+    const GOLDEN: u32 = 2_654_435_769;
+    let turn = (frame as u32).wrapping_mul(GOLDEN);
+    ((u64::from(turn) * bodies as u64) >> 32) as usize
 }
 
 /// THE PLAN. Monomorphic; every branch is covered in `tests/interest.rs`.
@@ -131,50 +154,45 @@ pub fn plan_interest(
     rows: &[PlacedRow],
     held: &mut InterestHeld,
 ) -> InterestPlan {
-    // The cubes that hold rows this tick, and the fastest row (the closing speed's other half).
-    let mut cells: BTreeMap<CellKey, Vec<EntityId>> = BTreeMap::new();
+    // The cubes that hold rows this tick, each with the cubes that its rows stood in at the last one, and the fastest row
+    // (the closing speed's other half).
+    let mut cells: BTreeMap<CellKey, BTreeSet<CellKey>> = BTreeMap::new();
+    let mut stands: BTreeMap<EntityId, CellKey> = BTreeMap::new();
     let mut fastest_row = 0.0_f64;
     for row in rows {
-        cells.entry(row.cell).or_default().push(row.entity);
+        let came_from = cells.entry(row.cell).or_default();
+        came_from.extend(held.stood.get(&row.entity));
+        stands.insert(row.entity, row.cell);
         fastest_row = fastest_row.max(row.speed_mps);
     }
+    held.stood = stands;
+    // (An observer that left the shard takes its hold with it: its client is gone or crossed, and the realm it stands in
+    // now ships it what it sees.)
+    let last = std::mem::take(&mut held.cubes);
     let mut plan = InterestPlan::default();
-    let mut present: BTreeSet<SessionId> = BTreeSet::new();
     for obs in observers {
-        present.insert(obs.session);
         let take = take_steps(rule, obs.speed_mps + fastest_row);
         let drop = take + 1;
-        let delivered_last = held.delivered.remove(&obs.session).unwrap_or_default();
+        let held_last = last.get(&obs.session);
+        let was_shown = |came_from: &BTreeSet<CellKey>| {
+            held_last.is_some_and(|cubes| !cubes.is_disjoint(came_from))
+        };
         // Held: every cube with rows within `take` steps, and every cube within `drop` steps that
         // holds an occupant this observer was shown last tick — read from the slab of keys whose
         // first coordinate is within `drop`, never the whole map.
-        let now_held: Vec<CellKey> = cells
-            .range(
-                CellKey(obs.cell.0 - drop, i64::MIN, i64::MIN)
-                    ..=CellKey(obs.cell.0 + drop, i64::MAX, i64::MAX),
-            )
-            .filter(|(cell, rows)| {
-                let steps = cell_steps(**cell, obs.cell);
-                (steps <= take)
-                    | ((steps <= drop) & rows.iter().any(|e| delivered_last.contains(e)))
-            })
-            .map(|(cell, _)| *cell)
-            .collect();
-        let delivered_now: BTreeSet<EntityId> = now_held
-            .iter()
-            .flat_map(|cell| cells[cell].iter().copied())
-            .collect();
-        for entity in delivered_last.difference(&delivered_now) {
-            plan.removals.push((obs.session, *entity));
-        }
+        let near = cells.range(
+            CellKey(obs.cell.0 - drop, i64::MIN, i64::MIN)
+                ..=CellKey(obs.cell.0 + drop, i64::MAX, i64::MAX),
+        );
+        let near = near.filter(|(cell, came_from)| {
+            let steps = cell_steps(**cell, obs.cell);
+            (steps <= take) | ((steps <= drop) & was_shown(came_from))
+        });
+        let now_held: BTreeSet<CellKey> = near.map(|(cell, _)| *cell).collect();
         for cell in &now_held {
             plan.recipients.entry(*cell).or_default().push(obs.session);
         }
-        held.delivered.insert(obs.session, delivered_now);
+        held.cubes.insert(obs.session, now_held);
     }
-    // An observer that left the shard takes its hold with it: its client is gone or crossed, and
-    // the realm it stands in now ships it what it sees.
-    held.delivered
-        .retain(|session, _| present.contains(session));
     plan
 }

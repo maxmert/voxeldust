@@ -12,7 +12,7 @@
 use super::{
     InBandVerdict, ObserverId, ParentRealmNode, Placements, RealmAuthority, RealmRegions,
     RelayHeld, RelaySent, RelayShip, StubConfig, StubStats, aoi_recheck_cadence,
-    build_relay_interior, emit_window_relays, push_session_reply, ttl_alive, window_ttl_ticks,
+    build_relay_interior, emit_window_relays, push_session_reply, ttl_alive, window_life_ticks,
 };
 use crate::io::{Durability, MsgClass};
 use crate::runtime::{ClockSample, OutboundBox};
@@ -35,7 +35,7 @@ use vd_wire::session_flow::{BodyStmt, ShardToGateway, WindowId, WindowScope};
 /// Consumed from [`GatewayToShard::WindowOpen`]/[`GatewayToShard::WindowClose`] (idempotent: a
 /// duplicate open refreshes the TTL AND re-asserts every send-on-change lane (Slice D — see
 /// [`OpenWindow::reset_baselines`]); a close is the polite fast path). The crash backstop is the
-/// DERIVED keep-alive TTL ([`window_ttl_ticks`], 2 beats + 1 — owner law 3(a)): a window not
+/// DERIVED keep-alive TTL ([`window_life_ticks`], owner law 3(a)): a window not
 /// re-asserted within it is dropped by the emitter's per-tick prune, so a dead gateway can never
 /// leak a fan. EMPTY by default ⇒ every existing rig is byte-identical (no window, no emission).
 #[derive(Resource, Debug, Default)]
@@ -255,7 +255,7 @@ fn prune_expired_windows(
     now: TickId,
     stats: &mut StubStats,
 ) {
-    let ttl = window_ttl_ticks(config);
+    let ttl = window_life_ticks(config);
     let before = windows.0.len();
     windows.0.retain(|_, w| ttl_alive(w.last_refresh, now, ttl));
     stats.window_ttl_expired += (before - windows.0.len()) as u64;
@@ -286,6 +286,8 @@ pub(crate) fn emit_window_frames(
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
+    let cadence = aoi_recheck_cadence(config);
+    let is_beat = clock.local_tick.0.is_multiple_of(cadence);
     for ((gateway, window), held) in &windows.0 {
         let hop = match held.scope {
             // The observer's-own-level window: an occupant already stands in this frame — no hop.
@@ -296,12 +298,16 @@ pub(crate) fn emit_window_frames(
                 // A LOOKUP, never a scan (SL9, MEASURED 2026-09-04): this `find` over the galaxy's
                 // 233 220 children ran once per window per tick — 90 % of a 26 ms tick for one pilot.
                 let Some(region) = regions.direct_child(config.realm, child) else {
+                    // (A gateway keeps the window on the realm that a hull left for some ticks, until the hull's new realm
+                    // shows it: F8-16a, rule 15. So it is said once in a beat.)
                     stats.window_child_unrostered += 1;
-                    tracing::warn!(
-                        %child,
-                        realm = %config.realm,
-                        "Child-scope window names a realm this shard does not parent — no frame"
-                    );
+                    if is_beat {
+                        tracing::warn!(
+                            %child,
+                            realm = %config.realm,
+                            "Child-scope window names a realm this shard does not parent — no frame"
+                        );
+                    }
                     continue;
                 };
                 // ★ A SHIP IS NO LONGER REFUSED A WINDOW (2026-09-01). This lane excluded a ship and
@@ -320,11 +326,7 @@ pub(crate) fn emit_window_frames(
                         // defect in the authoring, never a quiet tick. Counted and said, once
                         // per keep-alive beat.
                         stats.window_hop_missing += 1;
-                        if clock
-                            .local_tick
-                            .0
-                            .is_multiple_of(aoi_recheck_cadence(config))
-                        {
+                        if is_beat {
                             tracing::warn!(
                                 %child,
                                 realm = %config.realm,
@@ -773,8 +775,10 @@ pub(crate) fn emit_realm_frames(
             // needs the relay of each tick. Example: a paused ship stands still with the velocity that it had, 200 m/s.
             // With a picture each half second it was drawn up to 100 m ahead of its place and back.
             let at_rest = realms.iter().all(|row| row.pose.vel == DVec3::ZERO);
+            // ★ AND A TURN THAT ENDED IS SAID TWICE (F8-16a; [`RelaySent::turned`]).
             let quiet = relay_ship.0.as_ref().is_some_and(|last| {
                 at_rest
+                    & !last.turned
                     & (last.parent == parent)
                     & (last.values == values)
                     & !last.is_over(clock.universe_tick, cadence)
@@ -802,11 +806,13 @@ pub(crate) fn emit_realm_frames(
                     }),
                 );
                 stats.window_relays_sent += 1;
-                relay_ship.0 = Some(RelaySent {
-                    parent,
-                    at: clock.universe_tick,
+                let to = (parent, clock.universe_tick);
+                relay_ship.0 = Some(RelaySent::behind(
+                    relay_ship.0.as_ref(),
+                    to,
+                    &realms,
                     values,
-                });
+                ));
             }
         }
     }
@@ -849,7 +855,8 @@ type WindowLaneStores<'w> = (
 ///
 /// ★ NONE WHERE THIS FOLD JUDGED NOBODY FOR THE WINDOW (F8-15e part (d)): none of `lookers` is one of the window's. That
 /// is not "nobody is in range". A window can open before its looker is here, and a player whom this computer handed
-/// over is drawn from it for some ticks more where the word of the next computer is late. **Example.** A pilot's hull flies
+/// over is drawn from it for some ticks more where the word of the next computer is late (a copy that goes on is a looker
+/// until its end, and a player is drawn a little longer where the lines are slow). **Example.** A pilot's hull flies
 /// out of System 7, and the gateway opens a window at the galaxy round the hull before the galaxy took the hull over.
 /// Until then the galaxy says no list, because an empty one would take the star systems out of the pilot's sky.
 fn window_verdict(

@@ -152,6 +152,7 @@ fn let_go(rig: &mut Rig, entity: EntityId, at: DVec3, vel: DVec3) {
             pose,
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: pose.universe_tick,
             prev_offset: pose.pos,
             stay: vd_wire::intershard::GENESIS_STAY,
         },
@@ -206,7 +207,15 @@ fn same_steps(a: &[f64], b: &[f64]) -> bool {
     (a.len() == b.len()) & a.iter().zip(b).all(|(x, y)| (x - y).abs() < MICROMETRE)
 }
 
-/// The realm's own lease request: the one message that a paused realm sends to the orchestrator at a tick.
+/// The read of the realm's own head: the one message that a paused realm sends to the orchestrator at a tick. ★ F8-16c (ruling PH83;
+/// the step 1 plan's §3.126, rule C-5): it hears nobody, so it renews nothing. Before, it asked for its lease.
+fn realm_read() -> InterShardFlow {
+    InterShardFlow::Directory(DirectoryOp::HeadRead {
+        key: DirectoryKey::Realm(OWN_REALM),
+    })
+}
+
+/// The realm's own ask for its lease, where nobody has it.
 fn realm_grant() -> InterShardFlow {
     InterShardFlow::Directory(DirectoryOp::LeaseGrant {
         key: DirectoryKey::Realm(OWN_REALM),
@@ -260,7 +269,7 @@ fn ship_demote(transfer: TransferId, fence: Fence) -> Inbound {
 }
 
 /// The realm's pause, read.
-fn pause_of(rig: &Rig) -> (Option<PauseMark>, BTreeMap<EntityId, SessionId>) {
+fn pause_of(rig: &Rig) -> (Option<PauseMark>, BTreeSet<EntityId>) {
     let pause = rig.world.resource::<RealmPause>();
     (pause.mark, pause.copies.clone())
 }
@@ -342,8 +351,8 @@ fn keeps_run(kind: NodeKind, name: &str) {
         let asks = usize::from((t - LAPSE_AT - 1).is_multiple_of(RECHECK));
         assert_eq!(
             to_orch(&sent),
-            vec![realm_grant(); asks],
-            "{name} at tick {t}: the realm asks for its own lease at its interval, and for nothing else"
+            vec![realm_read(); asks],
+            "{name} at tick {t}: the realm reads its own head at its interval, and asks nothing else"
         );
         assert!(
             sent.iter().all(|(to, ..)| *to != GATEWAY),
@@ -379,7 +388,7 @@ fn keeps_run(kind: NodeKind, name: &str) {
                     since: TickId(LAPSE_AT),
                     released: false,
                 }),
-                BTreeMap::from([(walker(), SESSION)]),
+                BTreeSet::from([walker()]),
             ),
             (Some(Fence(1)), None),
             None,
@@ -393,14 +402,85 @@ fn keeps_run(kind: NodeKind, name: &str) {
 /// ★ G-PAUSE-KEEPS (the step 1 plan's §3.92 item 4; HR4 on two shard kinds): a realm holds a walker, a crate that
 /// floats, a crate at rest and a hull that flies, and its lease goes unconfirmed past the grace. Nothing is removed, the
 /// walker's copy is `Paused`, the hull is in the paused set, each place stays bit for bit for 100 ticks, a flush and a
-/// stick get no answer, and the realm sends only its own lease request, once in each retry interval (★ F8-13: before it
-/// one at each tick, and this gate stated that). Predicted on `6a90fd74`: FAILS (both crates
-/// dropped; the walker and the hull step on). Example: the orchestrator stops for 5 s, and System 7 keeps its walker, its
+/// stick get no answer, and the realm sends only the read of its own head, once in each retry interval (★ F8-13: before it
+/// one message at each tick, and this gate stated that; ★ RESTATED by F8-16c, rule C-5: the read, and no lease request).
+/// Predicted on `6a90fd74`: FAILS (both crates dropped; the walker and the hull step on). Example: the orchestrator stops for 5 s, and System 7 keeps its walker, its
 /// two crates and its ship where they stopped.
 #[test]
 fn g_pause_keeps_a_paused_realm_keeps_each_thing_where_it_stopped() {
     keeps_run(system_kind(), "a star system's shard");
     keeps_run(planet_kind(), "a planet's shard");
+}
+
+/// One tick of the rig at the local tick `t`, the first one behind a hang: `passed` periods passed since the last one, and
+/// the universe went on by as many ticks.
+fn behind_a_hang(
+    rig: &mut Rig,
+    t: u64,
+    passed: u64,
+    inbound: Vec<Inbound>,
+) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
+    let mut clock = rig.world.resource_mut::<ClockSample>();
+    (clock.passed, clock.elapsed) = (passed, passed);
+    clock.hung += passed - 1;
+    let sent = tick_jumped(rig, t, passed - 1, inbound);
+    let mut clock = rig.world.resource_mut::<ClockSample>();
+    (clock.passed, clock.elapsed) = (1, 1);
+    sent
+}
+
+/// ★ G-LEASE-AGES (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2, rule 8; FOUND by a reader, an older gap), on two
+/// shard kinds: A LEASE AGES BY THE TIME THAT PASSED, AND NOT BY THE TICKS THAT ITS HOLDER TOOK. The realm's lease was
+/// confirmed at the shard's tick 1, and its holder acts on a lease that nobody confirms for five ticks. Its computer hangs,
+/// and its first tick behind the hang is its tick 3. In some of the stories the directory's answer waited in the line through
+/// the hang. Required:
+/// 1. A hang after which the lease is five ticks old: the realm lives, and its players see it.
+/// 2. A longer one: the realm pauses in that same tick, and says nothing to a player, so nobody sees it beside the next
+///    holder of the realm.
+/// 3. An answer that waited in the line is as old as the hang: nobody knows when it came.
+/// 4. The realm reads its head in its next tick, and the answer gives it the realm back. (★ RESTATED by F8-16c, rule C-5: a
+///    paused realm asked for its lease before. That tick is a beat, so a realm that lives reads its head in it too.)
+///
+/// PREDICTED on the text before: FAILS at 2 and 3: the lease ages by one tick, so the realm lives on.
+///
+/// **Example.** The home planet's computer hangs for ten seconds because its disk is slow, and after seven the orchestrator
+/// gave the planet to another computer. Before, the first one went on as the planet's holder for up to half a second, and
+/// its players stood beside the new holder's.
+#[test]
+fn g_lease_ages_a_realm_whose_computer_hung_for_longer_than_its_grace_holds_nothing() {
+    for (kind, name) in [
+        (system_kind(), "a star system's shard"),
+        (planet_kind(), "a planet's shard"),
+    ] {
+        let mut read = Vec::new();
+        for (passed, answered) in [(4, false), (5, false), (6, true), (7, true), (200, true)] {
+            let mut rig = pause_rig(kind);
+            let t = GRANT_AT + 2;
+            let waited = answered.then(|| realm_head(SHARD, Fence(1)));
+            let sent = behind_a_hang(&mut rig, t, passed, waited.into_iter().collect());
+            let says = sent.iter().any(|(to, ..)| *to == GATEWAY);
+            let then = (rig.world.resource::<RealmPause>().is_paused(), says);
+            let sent = tick_jumped(&mut rig, t + 1, passed - 1, vec![]);
+            let asks = to_orch(&sent).contains(&realm_read());
+            let head = vec![realm_head(SHARD, Fence(1))];
+            let _ = tick_jumped(&mut rig, t + 2, passed - 1, head);
+            let is_back = !rig.world.resource::<RealmPause>().is_paused();
+            read.push(((passed, answered), then, asks, is_back));
+        }
+        let lives = |story| (story, (false, true), true, true);
+        let pauses = |story| (story, (true, false), true, true);
+        assert_eq!(
+            read,
+            vec![
+                lives((4, false)),
+                pauses((5, false)),
+                lives((6, true)),
+                pauses((7, true)),
+                pauses((200, true)),
+            ],
+            "{name}: ((the periods that passed, an answer waited), (it paused, it said a picture), it reads its head, it is back)"
+        );
+    }
 }
 
 /// One run of G-PAUSE-RESUME on a shard of the kind `kind`: the realm is paused for 20 ticks, and its head names the
@@ -473,7 +553,9 @@ fn resume_run(kind: NodeKind, name: &str) {
     );
 
     // The hull's own head names the shard: the hull leaves the paused set and holds its lease again; it steps from the
-    // next tick (the placement writer ran before the head in this tick).
+    // next tick (the placement writer ran before the head in this tick). ★ RESTATED before the run on F8-16b: it owes the two
+    // ticks since the realm's resume, in which it waited for its lease and the crate and the walker lived, so it takes three
+    // steps in that tick. (Before, it took one, and a ship that flew beside a crate fell two ticks behind it for good.)
     let before_head = places(&rig);
     let _ = tick_at(
         &mut rig,
@@ -494,10 +576,10 @@ fn resume_run(kind: NodeKind, name: &str) {
     assert!(
         same_steps(
             &[went(before_head, at_head), went(at_head, after_head)].concat(),
-            &[step[0], step[1], 0.0, step[0], step[1], step[2]],
+            &[step[0], step[1], 0.0, step[0], step[1], 3.0 * step[2]],
         ),
-        "{name}: the hull takes its first step at the tick after its own head, one step, as each other thing: {:?} \
-         and {:?} against one step {step:?}",
+        "{name}: the hull takes the three steps since the realm's resume at the tick after its own head: {:?} and {:?} \
+         against one step {step:?}",
         went(before_head, at_head),
         went(at_head, after_head),
     );
@@ -506,7 +588,8 @@ fn resume_run(kind: NodeKind, name: &str) {
 /// ★ G-PAUSE-RESUME (the step 1 plan's §3.92 item 4; HR4 on two shard kinds): after 20 ticks of the pause the realm's head
 /// names the shard. The realm resumes in that tick and nothing moves in it; the walker's copy asks for its own head at
 /// once; at the next tick the crate takes one step and the hull asks for its lease; the walker's head makes its copy
-/// `Owned`, and it steps again; the hull's own head gives it its lease back, and it takes one step at the next tick.
+/// `Owned`, and it steps again; the hull's own head gives it its lease back, and at the next tick it takes its step and the
+/// two that it owes since the realm's resume (★ F8-16b: each thing lives the same ticks over a pause).
 /// ★ CORRECTED before its run: item 4's text had the hull step at the tick after the realm's head; item 3 (d) has a paused
 /// hull wait for its own head, and the gate follows item 3 (d). Example: the link of System 7's computer comes back;
 /// System 7's crate goes on at once, and its walker and its ship each go on when their own heads answer.
@@ -613,6 +696,7 @@ fn head_run(lapsed: bool, record: Option<(NodeId, Fence)>) -> (HeadReading, Vec<
     let _ = tick_at(&mut rig, comes_at, vec![answer()]);
     let mut sent = tick_at(&mut rig, comes_at + 1, vec![answer()]);
     sent.extend(tick_at(&mut rig, comes_at + 2, vec![]));
+    sent.extend(tick_at(&mut rig, comes_at + 3, vec![]));
     (head_reading(&rig), to_orch(&sent))
 }
 
@@ -645,9 +729,11 @@ fn g_pause_release_another_holder_drops_the_loose_things_once_and_keeps_the_rest
 
 /// ★ G-PAUSE-NONE (the step 1 plan's §3.92 item 4): the realm's head has no record, twice, at a realm that lapsed and
 /// at a realm that holds its lease. The realm pauses (if it held its lease), drops nothing, stays paused, and asks for
-/// its own lease once in the next retry interval, and for nothing else (★ F8-13: before it the realm asked at each
-/// tick). Example: the orchestrator's record of System 7 was revoked during an outage; System 7 keeps everything and
-/// makes its record again with its next grant.
+/// its own lease in the tick behind the first answer and again one retry interval later, two ticks, for the second one; beside
+/// that it reads its head at its own cadence (★ F8-13: before it the realm asked at each tick; ★ RESTATED by F8-16c, rule C-5:
+/// each other ask of a paused realm is a read, and what the answers left to ask goes once in each retry interval). Example: the
+/// orchestrator's record of System 7 was revoked during an outage; System 7 keeps everything and makes its record again with its
+/// next grant.
 #[test]
 fn g_pause_none_no_record_keeps_everything_and_asks_for_the_lease() {
     let kept: HeadReading = (
@@ -660,9 +746,12 @@ fn g_pause_none_no_record_keeps_everything_and_asks_for_the_lease() {
     let readings = [head_run(true, None), head_run(false, None)];
     assert_eq!(
         readings,
-        [(kept, vec![realm_grant()]), (kept, vec![realm_grant()])],
+        [
+            (kept, vec![realm_grant(), realm_read(), realm_grant()]),
+            (kept, vec![realm_grant(), realm_grant()])
+        ],
         "(a) after the lapse and (b) at a realm that holds its lease: the reading, and the flows to the orchestrator \
-         in the next retry interval"
+         in the three ticks behind the first answer"
     );
 }
 
@@ -1159,7 +1248,7 @@ fn picture_rig(kind: NodeKind) -> Rig {
 }
 
 /// What the shard told its gateway at one tick: the walkers that its frames carried, and the walkers that a notice said
-/// left a session's interest (each list sorted, without repeats).
+/// left a session's interest (each list sorted, without repeats; ★ since F8-16c, rule B-2, no shard says such a notice).
 fn picture_of(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> (Vec<EntityId>, Vec<EntityId>) {
     let mut rows = entity_rows_to_gateway(sent);
     rows.sort();
@@ -1285,8 +1374,9 @@ fn g_pause_picture_the_wait_ends_one_cadence_after_the_resume() {
             stats.frames_held_for_copies,
             stats.picture_wait_ended_unanswered,
         ),
-        ((vec![walker()], vec![other_walker()]), 2, 1),
-        "(b) ((rows, left), the ticks whose frames waited, the waits that ended unanswered) one cadence after the resume"
+        ((vec![walker()], vec![]), 2, 1),
+        "(b) ((rows, left), the ticks whose frames waited, the waits that ended unanswered) one cadence after the resume \
+         (★ RESTATED by F8-16c, rule B-2: no notice says that a figure left one player's reach)"
     );
 }
 
@@ -1314,17 +1404,17 @@ fn g_pause_picture_a_paused_copy_with_no_record_leaves_the_paused_list() {
             rig.world.resource::<Dots>().0.contains_key(&OTHER),
             reads_again,
         ),
-        (BTreeMap::new(), false, false),
+        (BTreeSet::new(), false, false),
         "(c) (the paused list, whether the second copy stays, whether a recheck reads its head)"
     );
 }
 
 /// One case of G-TOMB-PAUSED on a shard of the kind `kind`: the walker's paused copy meets the head of another holder at a
-/// newer fence after the resume, with the walker's own crossing in flight here at that head where `latched`, and that
-/// crossing's latch gone 10 ticks later (as the request's expiry takes it back). The realm's own head confirms its lease
-/// at each tick after the resume, so the realm does not pause again (★ CORRECTED after the gate's first run: the rig's
-/// lease lapsed again past its grace, and no pass of F7-9 runs in a pause, item 8a (ix)). Returns whether the copy is in
-/// the book at the last tick of the rows' life W after the head, and at the tick after it.
+/// newer fence after the resume, with the walker's own crossing in flight here at that head where `latched` (★ CORRECTED
+/// by F8-16a: its record left here, as at every committed crossing), and required gone at that head. The realm's own head
+/// confirms its lease at each tick after the resume, so the realm does not pause again (★ CORRECTED after the gate's first
+/// run: the rig's lease lapsed again past its grace, and no pass of F7-9 runs in a pause, item 8a (ix)). Returns whether
+/// the copy is in the book at the last tick of the rows' life W after the head, and at the tick after it.
 fn tomb_paused_run(kind: NodeKind, latched: bool) -> (bool, bool) {
     let mut rig = pause_rig(kind);
     rig.world.resource_mut::<StubConfig>().rows_life_ticks = WAIT_TICKS;
@@ -1336,6 +1426,10 @@ fn tomb_paused_run(kind: NodeKind, latched: bool) -> (bool, bool) {
             .resource_mut::<RequestInFlight>()
             .0
             .insert(walker(), TransferId(9));
+        let mut dots = rig.world.resource_mut::<Dots>();
+        let dot = dots.0.get_mut(&SESSION).expect("the walker's copy");
+        let record = dot.pose;
+        assert!(crate::stub::kinds::hand_over(dot, &record).is_some());
     }
     let fenced_at = LAPSE_AT + 2;
     let _ = tick_at(
@@ -1360,14 +1454,11 @@ fn tomb_paused_run(kind: NodeKind, latched: bool) -> (bool, bool) {
         ),
         "G-TOMB-PAUSED: the head of another holder at a newer fence fences the paused copy"
     );
+    assert!(
+        rig.world.resource::<RequestInFlight>().0.is_empty(),
+        "G-TOMB-PAUSED: the head ends the crossing that was in flight here"
+    );
     for t in fenced_at + 1..fenced_at + u64::from(WAIT_TICKS) {
-        if t == fenced_at + 10 {
-            let _ = rig
-                .world
-                .resource_mut::<RequestInFlight>()
-                .0
-                .remove(&walker());
-        }
         let _ = tick_at(&mut rig, t, vec![realm_head(SHARD, Fence(1))]);
     }
     let before = rig.world.resource::<Dots>().0.contains_key(&SESSION);
@@ -1401,6 +1492,78 @@ fn g_tomb_paused_a_fenced_paused_copy_leaves_unless_its_own_crossing_was_in_flig
         "(a star system's shard kind, a planet's) x ((a) no crossing in flight, (b) its own crossing in flight) x (here \
          at the last tick of W, here after W)"
     );
+}
+
+/// When the input slot of a body with no client comes, beside the pause of its realm.
+#[derive(Clone, Copy, Debug)]
+enum Joins {
+    BeforeThePause,
+    WhileItIsPaused,
+    BehindTheResume,
+}
+
+/// One story of G-PAUSE-JOIN on a shard of the kind `kind`: the copies of the player at its end, each by its session, with
+/// its authority and the last input that it heard, and the players that the pause still names.
+fn joins_beside_a_pause(
+    kind: NodeKind,
+    joins: Joins,
+) -> (Vec<(SessionId, Authority, Option<u64>)>, usize) {
+    let mut rig = holding_rig(kind);
+    let key = DirectoryKey::Entity(SUBJECT);
+    let landed = re_home_and_head(Fence(2), DEST_OWNER, key);
+    let _ = tick_at(&mut rig, GRANT_AT + 1, landed);
+    let comes_at = match joins {
+        Joins::BeforeThePause => GRANT_AT + 3,
+        Joins::WhileItIsPaused => LAPSE_AT + 3,
+        Joins::BehindTheResume => RESUME_AT + 1,
+    };
+    for t in GRANT_AT + 2..=RESUME_AT + 5 {
+        let slot = (t == comes_at).then(|| open_input_slot_f(SESSION, GATEWAY, 5, Fence(1)));
+        let realm_lives = (t == RESUME_AT).then(|| realm_head(SHARD, Fence(1)));
+        let is_ours = (t == RESUME_AT + 2).then(|| head(key, SHARD, Fence(2)));
+        let stick = (t == RESUME_AT + 4).then(|| input_msg(6, Fence(1), STICK, [0.0, 0.0]));
+        let words = [slot, realm_lives, is_ours, stick];
+        let _ = tick_at(&mut rig, t, words.into_iter().flatten().collect());
+        assert_eq!(
+            rig.world.resource::<RealmPause>().is_paused(),
+            (LAPSE_AT..RESUME_AT).contains(&t),
+            "{joins:?}: the realm pauses from its lapse to its head's answer"
+        );
+    }
+    let copies = rig.world.resource::<Dots>().0.copies_of(SUBJECT);
+    let copies = copies.map(|(session, dot)| (session, dot.authority, dot.last_applied_seq));
+    (copies.collect(), pause_of(&rig).1.len())
+}
+
+/// ★ G-PAUSE-JOIN (F8-16c, rule B-8; rulings PH30, PH42 and PH83; the step 1 plan's §3.125; D-PHYS-1 (mmmmmmmmmmmmm); FOUND by
+/// the sweep of random faults with hangs, seed 0x15eed00496; written before its run): a re-home landed a player's body with
+/// no client, and the realm pauses. The player's input slot comes and takes the body: before the pause, in it, or behind
+/// the realm's resume, before the body's own head answers. That head names this shard. Required, each time: the player has
+/// one copy here, under the player's session; it is owned at its fence; and its stick is heard.
+///
+/// PREDICTED on the text before: the slot before the pause PASSES; the other two FAIL (the copy stays paused for good, and
+/// no stick moves it).
+///
+/// **Example.** A player walks from System 7 into the planet, and the planet's computer dies. The player comes back to
+/// System 7 with no client yet. Then the cable of System 7 to the orchestrator is out for some seconds, and the gateway
+/// brings the stick there in that time. The cable is whole again, and `W` moves the player. Before, the player stood still
+/// until the log-out.
+#[test]
+fn g_pause_join_a_body_whose_slot_comes_in_a_pause_obeys_its_stick_behind_it() {
+    let lives = vec![(SESSION, Authority::Owned { fence: Fence(2) }, Some(6))];
+    let mut stand = Vec::new();
+    for kind in [planet_kind(), system_kind()] {
+        for joins in [
+            Joins::BeforeThePause,
+            Joins::WhileItIsPaused,
+            Joins::BehindTheResume,
+        ] {
+            let (copies, named) = joins_beside_a_pause(kind, joins);
+            println!("[G-PAUSE-JOIN] reading: {joins:?}: {copies:?}, still named {named}");
+            stand.extend(((&copies, named) != (&lives, 0)).then_some(joins));
+        }
+    }
+    assert!(stand.is_empty(), "the player stands for good: {stand:?}");
 }
 
 /// ★ G-PAUSE-COST (the step 1 plan's §3.92 item 4; a reading, `#[ignore]`, run alone in a release build): one realm with

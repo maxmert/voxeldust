@@ -80,25 +80,31 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use vd_client_harness::camera::FollowCamera;
 use vd_connection_plane::gateway::{GatewaySessions, GatewayStats};
 use vd_core::entity_kind::EntityKind;
 use vd_core::fence::Fence;
+use vd_core::frame::{FramePlacement, transfer_motion};
+use vd_core::geometry::{Boundary, ContainmentBand, RealmRegion};
 use vd_core::glam::{DQuat, DVec3};
 use vd_core::ids::{EntityId, NodeId, SessionId, TickId, UniverseTick};
-use vd_core::placement::PlacementBook;
+use vd_core::occupant::{EVA_SUIT, Suit};
+use vd_core::placement::{MotionFn, PlacementBook};
 use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose, Tier, frame_for_realm};
 use vd_harness::client::ScriptedClient;
 use vd_harness::fabric::{FaultFabric, LinkPolicy, SentCopy};
 use vd_harness::topology::Topology;
 use vd_sim::io::MsgClass;
-use vd_sim::io::mem::MemStore;
+use vd_sim::io::mem::{MemHub, MemSpawner, MemStore};
+use vd_sim::runtime::OutboundStagingCap;
 use vd_tests::coast::{CoastLine, LegReading, SeamReading, Trace, row_pose, seam, truth_row};
 use vd_tests::rigs::{
     BERTH_M, HULL_SHELL_M, PLANET, PLANET_AT_M, PLANET_SHELL_M, SYSTEM, SYSTEM_8_CENTRE_M,
     SYSTEM_8_SHELL_M, Stick, TICK_S, applied_count, boot_hull_cell, boot_hull_cell_with_store,
     boot_hull_rig, boot_planet_cell, boot_planet_cell_at, boot_planet_rig, crossed_to, fly_on,
-    galaxy, head_of, held, hold_link, hull_body, hull_holders, loose_pose, metres, now_on, report,
-    seed_loose, simulates_on, stats, steered, step_until, tick, with_client, world_of,
+    galaxy, head_of, held, hold_link, hull_body, hull_holders, live_region, loose_pose, metres,
+    now_on, report, seed_loose, simulates_on, stats, steered, step_until, tick, with_client,
+    with_client_on, world_of,
 };
 use vd_tests::{
     DEST, GALAXY, GALAXY_SEED, GATEWAY, HULL_NODE, HandOverCensus, HandOverSets, ORCH, RIG_TICK_HZ,
@@ -107,8 +113,8 @@ use vd_tests::{
     entity_head_node, hand_over_census, hand_over_sets, hull_crossing_cluster_and,
     hull_crossing_cluster_d3, hull_entity, hull_realm, live_saga_views, live_sagas, mesh_redial,
     mesh_redial_without_leases, p2_cluster_cohost, p2_cluster_planet_in_system_and,
-    plant_seed_neighbourhood_held, read_subject, realm_fence, rebuild_orchestrator_as, saga_states,
-    start_shard, transient_refusals_on_orchestrator,
+    p2_cluster_planet_in_system_d3, plant_seed_neighbourhood_held, read_subject, realm_fence,
+    rebuild_orchestrator_as, saga_states, start_shard, transient_refusals_on_orchestrator,
 };
 use vd_wire::channels::SubId;
 use vd_wire::intershard::InterShardFlow;
@@ -484,7 +490,11 @@ fn m3a_a_player_with_no_suit_coasts_across_the_seam_with_its_speed() {
         ],
         &[(
             "[M3a (e)] T3 out of the planet",
-            seam_at(&trace, ("planet", "S7 book", "S7"), t1),
+            seam_from(
+                &trace,
+                ("planet", "S7 book", "S7"),
+                (record_of_a_walker(&mut topo, DEST, t1), t1),
+            ),
         )],
     );
 }
@@ -657,7 +667,9 @@ fn m4_a_player_boards_a_hull_and_its_stick_flies_the_hull_to_the_next_system() {
     // ★ ADDED after the second run (the step 1 plan's §3.49): the verdict on the boarded player's copy. The hull is in
     // System 8, so the copy that System 7's node keeps at the boarding place is near nothing of the player. The claim: once
     // its hull has left the star system, no node keeps a copy of the player there, and the ship shard registers none.
-    // Part 3 does not reach it (a pilot states no reach, and the seam itself moved); REGISTERED as the seam that left.
+    // It was red until F8-16, as "the seam that left" (D-PHYS-1 (aaa)): a pilot was never stepped, so it stated no reach,
+    // and the ship shard kept the copy's registration for ever. Now a player who arrives at the controls flies on until
+    // the old picture has ended, then stands and states a reach of nought (§3.124, rule 4), so the watch ends the copy.
     assert_eq!(
         (
             held(&mut topo, SHARD, subject).map(|h| h.copy),
@@ -816,16 +828,34 @@ fn hop_at(trace: &Trace, arriving: &'static str, after: UniverseTick) -> Univers
 /// statement is later than `T`, and its source states nothing after `T`.
 fn seam_at(
     trace: &Trace,
-    (source, author, receiver): (&'static str, &'static str, &'static str),
+    names: (&'static str, &'static str, &'static str),
     first_at: UniverseTick,
+) -> SeamReading {
+    seam_from(trace, names, (first_at, first_at))
+}
+
+/// The tick of the record that a walker left with, where the computer `node` states the walker first at `first_at` and got no
+/// arrival before: as many ticks before as its own steps over the gap. ★ CORRECTED with F8-16a (the step 1 plan's §3.124
+/// item 2): the source steps the player on behind the record until it hears the order to demote, so its last statement holds
+/// writes that the record does not. The check read that last one and counted the receiver's writes behind it alone, two too
+/// few, and one run passed that bound by a fiftieth.
+fn record_of_a_walker(topo: &mut Topology, node: NodeId, first_at: UniverseTick) -> UniverseTick {
+    UniverseTick(first_at.0 - stats(topo, node).arrival_gap_ticks_max)
+}
+
+/// [`seam_at`] from the `source`'s last statement at or before the tick `record` to the `receiver`'s first one at `first_at`.
+fn seam_from(
+    trace: &Trace,
+    (source, author, receiver): (&'static str, &'static str, &'static str),
+    (record, first_at): (UniverseTick, UniverseTick),
 ) -> SeamReading {
     let first = trace
         .at(receiver, first_at.0)
         .unwrap_or_else(|| panic!("{receiver} holds a statement at {first_at:?}"));
     let from = *trace
-        .statements(source, ..=first_at.0)
+        .statements(source, ..=record.0)
         .last()
-        .unwrap_or_else(|| panic!("{source} holds a statement at or before {first_at:?}"));
+        .unwrap_or_else(|| panic!("{source} holds a statement at or before {record:?}"));
     let book = trace.book(author, from.universe_tick.0).unwrap_or_else(|| {
         panic!(
             "{author} holds a head book at the hop's instant {:?}",
@@ -909,6 +939,7 @@ fn m5_a_loose_thing_coasts_out_of_a_hull_into_its_star_system_and_on_into_the_ga
                 pose,
                 anchor_fence: fence,
                 status: vd_sim::stub::TransientStatus::Held { outbound: None },
+                prev_at: pose.universe_tick,
                 prev_offset: pose.pos,
                 stay: vd_wire::intershard::GENESIS_STAY,
             },
@@ -1578,11 +1609,19 @@ fn m13_a_player_with_no_suit_coasts_through_the_galaxy_into_the_next_star_system
         &[
             (
                 "[M13] T3 into the galaxy",
-                seam_at(&trace, ("S7", "galaxy book", "galaxy"), t1),
+                seam_from(
+                    &trace,
+                    ("S7", "galaxy book", "galaxy"),
+                    (record_of_a_walker(&mut topo, GALAXY, t1), t1),
+                ),
             ),
             (
                 "[M13] T3 into System 8",
-                seam_at(&trace, ("galaxy", "galaxy book", "S8"), t2),
+                seam_from(
+                    &trace,
+                    ("galaxy", "galaxy book", "S8"),
+                    (record_of_a_walker(&mut topo, DEST, t2), t2),
+                ),
             ),
         ],
     );
@@ -2283,8 +2322,9 @@ struct ShipRow {
 fn ship_row(topo: &mut Topology) -> Option<ShipRow> {
     let now = now_on(topo, GALAXY);
     with_client(topo, |client| {
-        let at = client.realm_view.realm_newest_tick(hull_realm())?;
-        let drawn = client.realm_view.realm_pose(hull_realm(), at.0 as f64)?;
+        let realms = client.pictures.newest().realms();
+        let at = realms.realm_newest_tick(hull_realm())?;
+        let drawn = realms.realm_pose(hull_realm(), at.0 as f64)?;
         Some(ShipRow {
             at,
             age: now.0.saturating_sub(at.0),
@@ -3228,6 +3268,11 @@ impl Leaver {
         self.is_at(node) & at_rest
     }
 
+    /// [`loses_its_words`] in this run.
+    fn loses_its_words(&mut self, from: NodeId, to: NodeId, is_lost: bool) {
+        loses_its_words(&self.fabric, &mut self.topo, from, to, is_lost);
+    }
+
     /// Fly out of the home realm until the directory names the far shard: the ticks, and the head's fence then.
     fn fly_to_the_commit(&mut self) -> (Option<u64>, Option<Fence>) {
         let committed = self.until(1_200, |run| {
@@ -3501,7 +3546,11 @@ fn a_player_leaves() -> Leaver {
 
 /// [`a_player_leaves`] in a rig whose orchestrator sends its clock to the numbers `spares` too.
 fn a_player_leaves_system_7(seed: u64, spares: &[NodeId]) -> Leaver {
-    let fabric = FaultFabric::new(seed, 2);
+    a_player_leaves_system_7_on(FaultFabric::new(seed, 2), spares)
+}
+
+/// [`a_player_leaves_system_7`] on the network `fabric`.
+fn a_player_leaves_system_7_on(fabric: FaultFabric, spares: &[NodeId]) -> Leaver {
     let stick = Stick::default();
     let (cluster, _store) = hull_crossing_cluster_and(&fabric, 8, spares);
     let (topo, _session, player) = boot_hull_rig(cluster, &fabric, &stick, 20.0, false);
@@ -3528,11 +3577,21 @@ fn a_player_leaves_its_planet() -> Leaver {
 
 /// [`a_player_leaves_its_planet`] in a rig whose orchestrator sends its clock to the numbers `spares` too.
 fn a_player_leaves_planet_7(seed: u64, spares: &[NodeId]) -> Leaver {
-    let fabric = FaultFabric::new(seed, 2);
-    let stick = Stick::default();
+    a_player_leaves_planet_7_on(FaultFabric::new(seed, 2), spares)
+}
+
+/// [`a_player_leaves_planet_7`] on the network `fabric`.
+fn a_player_leaves_planet_7_on(fabric: FaultFabric, spares: &[NodeId]) -> Leaver {
     let cluster = p2_cluster_planet_in_system_and(&fabric, 8, spares);
+    let run = a_player_in_planet_7(fabric, cluster);
+    run.stick.set(1);
+    run
+}
+
+/// A player who stands still in the realm of the planet 7, on the cluster `cluster` (built on the network `fabric`).
+fn a_player_in_planet_7(fabric: FaultFabric, cluster: Topology) -> Leaver {
+    let stick = Stick::default();
     let (topo, _session, player) = boot_planet_rig(cluster, &fabric, &stick, PLANET_AT_M);
-    stick.set(1);
     Leaver {
         fabric,
         topo,
@@ -3557,8 +3616,17 @@ fn a_player_leaves_planet_7(seed: u64, spares: &[NodeId]) -> Leaver {
 
 /// A hull that its pilot flies out of System 7 (the pilot boarded it first, and that hand-over ended).
 fn a_hull_leaves() -> Leaver {
-    let fabric = FaultFabric::new(0x0051_9319, 2);
+    a_hull_leaves_on(FaultFabric::new(0x0051_9319, 2))
+}
+
+/// [`a_hull_leaves`] on the network `fabric`.
+fn a_hull_leaves_on(fabric: FaultFabric) -> Leaver {
     let (topo, stick, _pilot) = a_piloted_hull(&fabric);
+    a_hull_on_its_way(fabric, topo, stick)
+}
+
+/// The hull of [`a_piloted_hull`], on its way out of System 7.
+fn a_hull_on_its_way(fabric: FaultFabric, topo: Topology, stick: Stick) -> Leaver {
     Leaver {
         fabric,
         topo,
@@ -3576,8 +3644,13 @@ fn a_hull_leaves() -> Leaver {
 /// The hull rig with a pilot that boarded the berthed hull by its stick and holds it outward. The hull's engine is 2 m/s²,
 /// so that the pilot can turn it.
 fn a_piloted_hull(fabric: &FaultFabric) -> (Topology, Stick, EntityId) {
+    a_piloted_hull_on(fabric, hull_crossing_cluster_and(fabric, 8, &[]).0)
+}
+
+/// [`a_piloted_hull`] on the cluster `cluster`, built before.
+fn a_piloted_hull_on(fabric: &FaultFabric, cluster: Topology) -> (Topology, Stick, EntityId) {
     let stick = Stick::default();
-    let (mut topo, _session, pilot) = boot_hull_cell(fabric, &stick, 60.0, true);
+    let (mut topo, _session, pilot) = boot_hull_rig(cluster, fabric, &stick, 60.0, true);
     let mut body = hull_body();
     body.facts.max_push_micro_mps2 = 2_000_000;
     world_of(&mut topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
@@ -3655,6 +3728,117 @@ fn g_rehome_stick_a_player_back_in_its_star_system_obeys_its_stick() {
 #[test]
 fn g_rehome_stick_a_player_back_on_its_planet_obeys_its_stick() {
     a_rehomed_player_obeys_its_stick("G-REHOME-STICK, the planet", a_player_leaves_its_planet);
+}
+
+/// ★ G-SLOT-AGAIN ON THE REAL PATH, A LOST WORD (F8-16c, rule B-3; rulings PH42 and PH83; the step 1 plan's §3.125; D-PHYS-1
+/// (hhhhhhhhhh); written before its run): both shards die at the commit, the home realm lives again on another computer, and the
+/// directory gives the player back to it. In that time each word of the gateway to that computer is lost for good, also the one
+/// that the player's stick comes there. Then the line is whole again. Required, within forty ticks behind that: the hand-over is
+/// at its end, and the stick answers as it did before the player left.
+///
+/// ★ CORRECTED before the cure: the first form let the home shard live on, and it PASSED on the text before. That shard holds the
+/// player's older copy with its client, so the stick needs no word there.
+///
+/// PREDICTED on the text before: FAILS, on both pairs of realms (no key does anything). ★ CORRECTED behind its red run: the
+/// player does not fly on at 2 m/s in the meantime. Their last stick is past its life, so the suit brakes and they stand.
+///
+/// **Example.** The computer of System 7 and the galaxy stops, and System 7 starts again on another one. The cable between the
+/// gateway and that one is broken just then. The cable is whole again, and `W` moves the player at once. Before, the player stood
+/// still until the log-out.
+fn a_player_whose_slot_was_lost_obeys_its_stick(label: &str, boot: fn() -> Leaver) {
+    let mut run = boot();
+    let (old, far) = (run.home.node, run.far.node);
+    let (out, before) = run.stick_at_home();
+    let (committed, _) = run.fly_to_the_commit();
+    run.fabric.kill(far);
+    run.fabric.kill(old);
+    let _ = run.until(60, |_| false);
+    run.home_lives_again(SPARE);
+    run.loses_its_words(GATEWAY, SPARE, true);
+    let back = run.until(1_500, |run| run.is_at(SPARE));
+    let _ = run.until(20, |_| false);
+    let flies_on = run.velocity_on(SPARE).map(|vel| vel.dot(out));
+    let joined = stats(&mut run.topo, SPARE).input_slots_joined;
+    run.loses_its_words(GATEWAY, SPARE, false);
+    let ended = run.until(40, |run| run.is_settled_at(SPARE));
+    let after = run.stick_answers(SPARE, out);
+    println!(
+        "[{label}] reading: out after {committed:?} ticks, back after {back:?}; the player flies at {flies_on:?} m/s outward \
+         behind the cut, slots joined then {joined}; the hand-over at its end {ended:?} ticks behind the heal; the stick \
+         {before:?} before and {after:?} after; the words of the slot said again: {}",
+        gateway_stats(&mut run.topo).slots_said_again,
+    );
+    assert_eq!(
+        (back.is_some(), flies_on, joined),
+        (true, Some(0.0), 0),
+        "[{label}] the fixture: the player is back with no client, because the word was lost"
+    );
+    assert!(ended.is_some(), "[{label}] the hand-over ends");
+    assert_eq!(after, before, "[{label}] the stick answers again");
+}
+
+#[test]
+fn g_slot_again_a_lost_word_in_a_star_system() {
+    let (label, boot) = (
+        "G-SLOT-AGAIN, System 7",
+        a_player_leaves_system_7_with_a_spare,
+    );
+    a_player_whose_slot_was_lost_obeys_its_stick(label, boot);
+}
+
+#[test]
+fn g_slot_again_a_lost_word_on_a_planet() {
+    let (label, boot) = (
+        "G-SLOT-AGAIN, the planet",
+        a_player_leaves_planet_7_with_a_spare,
+    );
+    a_player_whose_slot_was_lost_obeys_its_stick(label, boot);
+}
+
+/// ★ G-SLOT-AGAIN ON THE REAL PATH, A LOST ANSWER (F8-16c, rule B-3; written before its run): a player flies into the next realm. From
+/// the commit until ten ticks behind the take-over each word of that realm's shard to the gateway is lost for good, also the one
+/// that the player is there. Then the line is whole again. Required, forty ticks behind that: the one open picture is the next
+/// realm's, the hand-over is at its end, and the stick answers as it did before.
+///
+/// PREDICTED on the text before: FAILS, on both pairs of realms (the next realm's picture never opens, and the hand-over stays open).
+fn a_player_whose_arrival_was_lost_sees_the_next_realm(label: &str, boot: fn() -> Leaver) {
+    let mut run = boot();
+    let (far, thing) = (run.far.node, run.thing);
+    let (out, before) = run.stick_at_home();
+    let (committed, _) = run.fly_to_the_commit();
+    run.loses_its_words(far, GATEWAY, true);
+    let taken = run.until(60, |run| simulates_on(&mut run.topo, far, thing));
+    let _ = run.until(10, |_| false);
+    run.loses_its_words(far, GATEWAY, false);
+    let ended = run.until(40, |run| run.is_settled_at(far));
+    let (pictures, chain) = pictures_and_chain(&mut run.topo);
+    let shards: Vec<NodeId> = pictures.iter().map(|(shard, _)| *shard).collect();
+    let after = run.stick_answers(far, out);
+    println!(
+        "[{label}] reading: out after {committed:?} ticks, taken over after {taken:?} more; the hand-over at its end {ended:?} \
+         ticks behind the heal; the pictures {pictures:?}, the chain {chain:?}; the stick {before:?} before and {after:?} after; \
+         the words of the slot said again: {}",
+        gateway_stats(&mut run.topo).slots_said_again,
+    );
+    assert!(
+        taken.is_some(),
+        "[{label}] the fixture: the next shard takes the player over"
+    );
+    assert!(ended.is_some(), "[{label}] the hand-over ends");
+    assert_eq!(shards, [far], "[{label}] the one open picture");
+    assert_eq!(after, before, "[{label}] the stick answers");
+}
+
+#[test]
+fn g_slot_again_a_lost_answer_of_the_galaxy() {
+    let label = "G-SLOT-AGAIN, into the galaxy";
+    a_player_whose_arrival_was_lost_sees_the_next_realm(label, a_player_leaves);
+}
+
+#[test]
+fn g_slot_again_a_lost_answer_of_a_star_system() {
+    let label = "G-SLOT-AGAIN, into System 7";
+    a_player_whose_arrival_was_lost_sees_the_next_realm(label, a_player_leaves_its_planet);
 }
 
 /// ★ G-REHOME-PICTURE (ADDED by ruling PH50, F4; the step 1 plan's §3.77 items 1 and 10): the galaxy's shard dies AFTER its
@@ -4504,7 +4688,9 @@ fn realm_above(chain: &[RealmId], realm: RealmId) -> Option<RealmId> {
 /// How old the client's newest row of `realm` is against the clock of `node` (ticks). `None`: no row of it ever came.
 fn row_age(topo: &mut Topology, node: NodeId, realm: RealmId) -> Option<u64> {
     let now = now_on(topo, node);
-    let newest = with_client(topo, |client| client.realm_view.realm_newest_tick(realm))?;
+    let newest = with_client(topo, |client| {
+        client.pictures.newest().realms().realm_newest_tick(realm)
+    })?;
     Some(now.0.saturating_sub(newest.0))
 }
 
@@ -4835,12 +5021,6 @@ fn m25_walk_out(
     with_a_second_player: bool,
     slow: Option<u64>,
 ) -> (Vec<BTreeSet<RealmId>>, BTreeSet<RealmId>) {
-    let drawn_by = |t: &mut Topology, client: NodeId| -> BTreeSet<RealmId> {
-        let node = t.node_mut(client).and_then(|node| node.as_any_mut());
-        let client = node.and_then(|any| any.downcast_mut::<ScriptedClient>());
-        let scene = client.map(|client| client.scene.iter().map(|(realm, _)| realm).collect());
-        scene.unwrap_or_default()
-    };
     let fabric = match slow {
         Some(seed) => FaultFabric::with_lane_order(seed, 2),
         None => FaultFabric::new(0x0051_9325, 2),
@@ -4876,7 +5056,7 @@ fn m25_walk_out(
         at(&mut topo, GALAXY, DVec3::new(0.0, M25_FAR_M, 0.0));
     }
     let _ = both_until(&mut topo, 6 * M18_BEAT_TICKS, |_| false);
-    let second_draws = drawn_by(&mut topo, WATCHER);
+    let second_draws = realms_drawn(&mut topo, WATCHER);
     if slow.is_some() {
         let link = LinkPolicy {
             max_extra_delay_ticks: M25_SLOW_TICKS,
@@ -4890,19 +5070,19 @@ fn m25_walk_out(
         (dot.yaw, dot.pitch) = (0.0, 0.0);
         dot.prev_offset = dot.pose.pos;
     });
-    let mut pictures = vec![drawn_by(&mut topo, vd_tests::rigs::CLIENT)];
+    let mut pictures = vec![realms_drawn(&mut topo, vd_tests::rigs::CLIENT)];
     stick.set(-1);
     let out = both_until(&mut topo, 400, |t| {
-        pictures.push(drawn_by(t, vd_tests::rigs::CLIENT));
+        pictures.push(realms_drawn(t, vd_tests::rigs::CLIENT));
         crossed_to(t, GALAXY, subject)
     });
     stick.set(0);
     let ended = both_until(&mut topo, 600, |t| {
-        pictures.push(drawn_by(t, vd_tests::rigs::CLIENT));
+        pictures.push(realms_drawn(t, vd_tests::rigs::CLIENT));
         live_sagas(t) == 0
     });
     let _ = both_until(&mut topo, 60, |t| {
-        pictures.push(drawn_by(t, vd_tests::rigs::CLIENT));
+        pictures.push(realms_drawn(t, vd_tests::rigs::CLIENT));
         false
     });
     assert!(
@@ -5171,12 +5351,19 @@ fn one_tape_of_the_ways(
     }
 }
 
-/// The realms that the client on `node` draws.
+/// The realms that the client on `node` draws: those of the picture that the player sees now, as long as the picture that the
+/// gateway stated last names them too. So a realm that leaves either of the two for a tick shows.
 fn realms_drawn(topo: &mut Topology, node: NodeId) -> BTreeSet<RealmId> {
     let node = topo.node_mut(node).and_then(|node| node.as_any_mut());
     let client = node.and_then(|any| any.downcast_mut::<ScriptedClient>());
-    let scene = client.map(|client| client.scene.iter().map(|(realm, _)| realm).collect());
-    scene.unwrap_or_default()
+    let Some(client) = client else {
+        return BTreeSet::new();
+    };
+    let newest = client.pictures.newest().level();
+    let seen = client.drawn().map(|drawn| drawn.level());
+    let seen = seen.into_iter().flat_map(|level| level.iter());
+    let seen = seen.map(|(realm, _)| realm);
+    seen.filter(|realm| newest.get(*realm).is_some()).collect()
 }
 
 /// A second player of the same gateway logs in and stands still in the realm of `node`; in the galaxy 60 km from System 7.
@@ -5186,7 +5373,30 @@ fn the_second_player_stands_in(
     subject: EntityId,
     node: NodeId,
 ) {
-    topo.add_node(Box::new(watcher_client(fabric, &Stick::default())));
+    let _ = the_second_player_stands_at(topo, fabric, subject, node, M25_FAR_M);
+}
+
+/// The same, in the galaxy `off_m` metres from System 7's centre. Who the second player is.
+fn the_second_player_stands_at(
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    subject: EntityId,
+    node: NodeId,
+    off_m: f64,
+) -> EntityId {
+    the_second_player_with(&Stick::default(), topo, fabric, subject, node, off_m)
+}
+
+/// The same, with the second player's own `stick`.
+fn the_second_player_with(
+    stick: &Stick,
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    subject: EntityId,
+    node: NodeId,
+    off_m: f64,
+) -> EntityId {
+    topo.add_node(Box::new(watcher_client(fabric, stick)));
     let logged = both_until(topo, 400, |t| {
         the_watcher(t, subject).is_some_and(|w| simulates_on(t, SHARD, w))
     });
@@ -5216,8 +5426,9 @@ fn the_second_player_stands_in(
         "[M26] the fixture: the second player is on {node:?}"
     );
     if node == GALAXY {
-        stands(topo, GALAXY, DVec3::new(0.0, M25_FAR_M, 0.0));
+        stands(topo, GALAXY, DVec3::new(0.0, off_m, 0.0));
     }
+    second
 }
 
 /// ★ M26 (F8-15e part (h); the step 1 plan's §3.123 item 4; written before its run): NOTHING BLINKS ON ANY WAY. Nine tapes
@@ -5325,6 +5536,221 @@ fn m27_nothing_blinks_for_a_player_who_goes_through_three_realms() {
     m27_nothing_blinks_at_a_quick_turn(&[Way::Ashore, Way::Out, Way::In]);
 }
 
+/// How long the next computer's line to the gateway stands still in M28, in ticks.
+const M28_LINE_STANDS_TICKS: u64 = 12;
+
+/// ★ M28 (F8-16a, the end of rule 10 of the step 1 plan's §3.124 item 3b; found by M27; written before its run): NOTHING
+/// BLINKS WHILE THE NEXT COMPUTER IS NOT HEARD. Two players of one gateway are in the galaxy, the first one at the edge of
+/// System 7 and the second one 60 km out, where nobody sees System 7 or the ship in it. The first one flies in, and in the
+/// tick in which System 7's computer has the player its line to the gateway stops for 12 ticks. The galaxy's copy ends
+/// meanwhile, and the galaxy judges for the far player alone. Required:
+/// (1) the fixture: the copy ended while the line stood still, and the client's picture had not changed then;
+/// (2) System 7 and the ship are in each picture;
+/// (3) the client's picture is System 7's at the end.
+///
+/// PREDICTED on the text before: (2) FAILS (both are out of the picture for some seven ticks).
+///
+/// **Example.** Two friends fly at the edge of System 7, one near and one far out. The near one flies in, and System 7's
+/// computer hangs for half a second. For that time the picture stands still, and no planet and no ship leaves it.
+#[test]
+fn m28_nothing_blinks_while_the_next_computer_is_not_heard() {
+    let fabric = FaultFabric::with_lane_order(0x0051_9600, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    arm_the_cluster_s_beat(&mut topo);
+    the_second_player_stands_in(&mut topo, &fabric, subject, GALAXY);
+    let out = [Way::Out];
+    let _ = goes_the_ways(&out, M27_ENGINE, &mut topo, &stick, subject, &mut |_| ());
+    let _ = both_until(&mut topo, 6 * M18_BEAT_TICKS, |_| false);
+    let client = vd_tests::rigs::CLIENT;
+    let epoch = |t: &mut Topology| with_client(t, |client| client.pictures.newest().epoch());
+    let mut pictures = vec![realms_drawn(&mut topo, client)];
+    let galaxy_s = epoch(&mut topo);
+    Way::In.begins(&mut topo, &stick, subject, M27_ENGINE);
+    let has = both_until(&mut topo, 2_000, |t| {
+        pictures.push(realms_drawn(t, client));
+        simulates_on(t, SHARD, subject)
+    });
+    hold_link(&fabric, SHARD, GATEWAY, true);
+    let _ = both_until(&mut topo, M28_LINE_STANDS_TICKS, |t| {
+        pictures.push(realms_drawn(t, client));
+        false
+    });
+    let far_one_sees_the_copy = with_client_on(&mut topo, WATCHER, |client| {
+        client.view.poses.contains_key(&subject)
+    });
+    let fixture = (has.is_some(), far_one_sees_the_copy, epoch(&mut topo));
+    hold_link(&fabric, SHARD, GATEWAY, false);
+    stick.set(0);
+    let _ = both_until(&mut topo, 60, |t| {
+        pictures.push(realms_drawn(t, client));
+        false
+    });
+    let blinked = realms_that_blinked(&pictures);
+    let ends = [pictures.first(), pictures.last()]
+        .map(|picture| picture.is_some_and(|p| p.contains(&SYSTEM) & p.contains(&hull_realm())));
+    println!(
+        "[M28] reading: System 7 had the player after {has:?} ticks; the far one still saw the copy {}; {} pictures, the \
+         ends {ends:?}, blinked {blinked:?}; the epochs {galaxy_s} to {}",
+        fixture.1,
+        pictures.len(),
+        epoch(&mut topo),
+    );
+    assert_eq!(
+        (fixture, ends),
+        ((true, false, galaxy_s), [true; 2]),
+        "[M28] (1) the fixture: System 7 has the player, the far one lost sight of the copy, and the picture had not changed"
+    );
+    assert_eq!(
+        blinked,
+        BTreeMap::new(),
+        "[M28] (2) the realms that blinked"
+    );
+    assert_eq!(
+        epoch(&mut topo),
+        galaxy_s + 1,
+        "[M28] (3) one change of the picture"
+    );
+}
+
+/// How long the cable between the gateway and the galaxy's computer is cut in M31, in ticks of 50 ms: 15 s.
+const M31_CUT_TICKS: u64 = 300;
+
+/// What M31 read in one tick: which computers simulate the player, whom the directory names, the player's speed along the
+/// way out, m/s, and the moment and the epoch of the picture that the player sees.
+#[derive(Clone, Debug)]
+struct M31Tick {
+    simulated: Vec<NodeId>,
+    named: Option<NodeId>,
+    speed_mps: Option<f64>,
+    drawn: Option<(f64, u64)>,
+}
+
+/// One flight of M31 from `from_m` metres on: the suit thrusts for a second and rests for half a second, by turns, and the
+/// cable is cut for [`M31_CUT_TICKS`] ticks. What each tick read, and how long the galaxy took to have the player after it.
+fn m31_flight(from_m: f64) -> (Vec<M31Tick>, Option<u64>, Option<u64>) {
+    let fabric = FaultFabric::with_lane_order(0x0051_9800, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    arm_the_cluster_s_beat(&mut topo);
+    let _ = both_until(&mut topo, 6 * M18_BEAT_TICKS, |_| false);
+    let now = now_on(&mut topo, SHARD);
+    with_player(&mut topo, SHARD, subject, |dot| {
+        dot.pose = StampedPose::at_rest(dot.pose.frame, DVec3::new(0.0, 0.0, from_m), now);
+        (dot.yaw, dot.pitch) = (0.0, 0.0);
+        dot.prev_offset = dot.pose.pos;
+    });
+    let cable = |cut: bool| {
+        hold_link(&fabric, GATEWAY, GALAXY, cut);
+        hold_link(&fabric, GALAXY, GATEWAY, cut);
+    };
+    cable(true);
+    let mut seen = Vec::new();
+    for n in 0..M31_CUT_TICKS {
+        stick.set(-i32::from(n % 30 < 20));
+        step_both(&mut topo);
+        let on = [SHARD, GALAXY].into_iter();
+        let simulated: Vec<NodeId> = on
+            .filter(|on| simulates_on(&mut topo, *on, subject))
+            .collect();
+        let at = simulated
+            .first()
+            .and_then(|on| held(&mut topo, *on, subject));
+        seen.push(M31Tick {
+            simulated,
+            named: entity_head_node(&mut topo, subject),
+            speed_mps: at.map(|held| held.pose.vel.z),
+            drawn: with_client(&mut topo, |client| {
+                client.drawn().map(|drawn| (drawn.at(), drawn.epoch()))
+            }),
+        });
+    }
+    cable(false);
+    stick.set(-1);
+    let took = both_until(&mut topo, 200, |t| crossed_to(t, GALAXY, subject));
+    stick.set(0);
+    let _ = both_until(&mut topo, 60, |_| false);
+    let ends = with_client(&mut topo, |client| {
+        client.drawn().map(|drawn| drawn.epoch())
+    });
+    (seen, took, ends)
+}
+
+/// ★ M31 (F8-16a; rule 8 of the step 1 plan's §3.124 item 3a, the gate G-PREPARE-DEAF on the real path; written before its
+/// run): NO PLAYER IS SENT WHERE ITS GATEWAY HEARS NOBODY. A player flies over the edge of System 7 while the cable between
+/// the gateway and the galaxy's computer is cut for 15 s, one second of thrust and half a second of rest by turns. A second
+/// player makes the same flight deep inside System 7. Required:
+/// (1) in each tick of the cut System 7's computer alone simulates the player, and the directory names it;
+/// (2) the stick works in each tick of the cut: the speed is the second player's, to within 0.1 mm/s;
+/// (3) the picture is System 7's in each tick of the cut, and its moment goes on in each one;
+/// (4) the galaxy has the player within one life of a request (57 ticks) after the cable is back, and the picture changed
+///     once; the second player stays.
+///
+/// PREDICTED on F8-15e's text: (1) FAILS: the hand-over commits, fails and comes back, each 45 ticks.
+///
+/// **Example.** The cable to the galaxy's computer breaks while a pilot flies out of System 7. The pilot flies on, a little
+/// past the edge, the stick and the picture work, and the galaxy takes them over when the cable is back.
+#[test]
+fn m31_no_player_is_sent_where_the_gateway_hears_nobody() {
+    let (seen, took, ends) = m31_flight(57.0);
+    let (inside, never, stays) = m31_flight(0.0);
+    let wrong = |is_wrong: &dyn Fn(usize) -> bool| {
+        (0..seen.len()).filter(|n| is_wrong(*n)).collect::<Vec<_>>()
+    };
+    let sent = wrong(&|n| (seen[n].simulated != [SHARD]) | (seen[n].named != Some(SHARD)));
+    let off_mps = |n: usize| {
+        let both = seen[n].speed_mps.zip(inside[n].speed_mps);
+        both.map_or(f64::INFINITY, |(here, there)| (here - there).abs())
+    };
+    let deaf = wrong(&|n| off_mps(n) > 1.0e-4);
+    let first = seen[0].drawn.map(|(_, epoch)| epoch);
+    let stood: Vec<usize> = wrong(&|n| {
+        let before = n.checked_sub(1).and_then(|n| seen[n].drawn);
+        let now = seen[n].drawn;
+        (now.map(|(_, epoch)| epoch) != first)
+            | before
+                .zip(now)
+                .is_some_and(|((before, _), (now, _))| now <= before)
+    });
+    let fastest = seen
+        .iter()
+        .filter_map(|seen| seen.speed_mps)
+        .fold(0.0, f64::max);
+    println!(
+        "[M31] reading: {} ticks, the fastest {fastest} m/s; sent {sent:?}; the stick did not work {deaf:?}; the picture stood \
+         {stood:?}; the galaxy had the player after {took:?} ticks; the epochs {first:?} to {ends:?}; the second player: \
+         {never:?}, {:?} to {stays:?}",
+        seen.len(),
+        inside[0].drawn,
+    );
+    let none = Vec::<usize>::new();
+    assert_eq!(
+        sent, none,
+        "[M31] (1) the ticks in which another computer had the player, or was named"
+    );
+    assert_eq!(
+        deaf, none,
+        "[M31] (2) the ticks in which the stick did not work"
+    );
+    assert_eq!(
+        stood, none,
+        "[M31] (3) the ticks in which the picture stood or changed"
+    );
+    assert_eq!(
+        (
+            took.is_some_and(|took| took <= u64::from(armed_request_ttl_ticks())),
+            ends
+        ),
+        (true, first.map(|epoch| epoch + 1)),
+        "[M31] (4) the galaxy takes the player soon, and the picture changed once"
+    );
+    assert_eq!(
+        (never, stays),
+        (None, inside[0].drawn.map(|(_, epoch)| epoch)),
+        "[M31] the fixture: the second player stays in System 7"
+    );
+}
+
 #[test]
 fn m26_nothing_blinks_for_a_player_who_flies_out_of_a_star_system() {
     m26_nothing_blinks_on_the_way(Way::Out);
@@ -5353,6 +5779,1838 @@ fn m26_nothing_blinks_for_a_pilot_whose_hull_flies_out_of_a_star_system() {
 #[test]
 fn m26_nothing_blinks_for_a_pilot_whose_hull_flies_into_a_star_system() {
     m26_nothing_blinks_on_the_way(Way::HullIn);
+}
+
+// ── ★ M29, G-EDGE-PICTURE (F8-16a; ruling PH83; the step 1 plan's §3.124 item 4): what is drawn stands where it is ────────
+
+/// Where everything stood at each tick of the universe, by each computer's own word: the books of the two realms that place
+/// others, and the player on each computer that has it, in the frame of that computer's realm.
+#[derive(Default)]
+struct Stood {
+    books: BTreeMap<(u64, RealmId), PlacementBook>,
+    player: BTreeMap<(u64, RealmId), StampedPose>,
+}
+
+impl Stood {
+    /// Reads the books and the player after a tick. Between the demote and the promote no computer holds the player, and
+    /// the copy that goes on at the source says where it is.
+    fn note(&mut self, topo: &mut Topology, subject: EntityId) {
+        for (node, realm) in [(SHARD, SYSTEM), (GALAXY, galaxy())] {
+            if let Some(book) = head_book(topo, node, realm) {
+                self.books.entry((book.at().0, realm)).or_insert(book);
+            }
+        }
+        for (node, realm) in [
+            (SHARD, SYSTEM),
+            (GALAXY, galaxy()),
+            (HULL_NODE, hull_realm()),
+        ] {
+            let held = held(topo, node, subject).filter(|held| held.records.is_some());
+            if let Some(held) = held.filter(|held| held.pose.frame == frame_of(realm)) {
+                let at = (held.pose.universe_tick.0, realm);
+                self.player.entry(at).or_insert(held.pose);
+            }
+        }
+    }
+
+    /// `pose` in the frame `to`, through the books of its own tick: in one hop, or in two over the frame that two books
+    /// share. A hull that crosses stands in two books for some ticks: the one of the first realm in `by` is asked first.
+    fn seen_from(&self, pose: &StampedPose, by: &[RealmId], to: FrameRef) -> Option<StampedPose> {
+        if pose.frame == to {
+            return Some(*pose);
+        }
+        let at = pose.universe_tick.0;
+        let books = by.iter().map(|realm| self.books.get(&(at, *realm)));
+        let books: Vec<&PlacementBook> = books.flatten().collect();
+        let hop = |pose: &StampedPose, to: FrameRef| {
+            let through = |book: &&PlacementBook| transfer_motion(pose, DVec3::ZERO, to, book).ok();
+            books.iter().find_map(through).map(|(pose, _)| pose)
+        };
+        let over = |book: &&PlacementBook| hop(&hop(pose, book.anchor())?, to);
+        hop(pose, to).or_else(|| books.iter().find_map(over))
+    }
+
+    /// How `who` lay at the moment `at` in the frame `to`, between its places at the two ticks `words` round that moment,
+    /// each by the word of the first computer in its list of `by` that has one. `who` is a realm, or `None` for the player.
+    ///
+    /// The player moves on a line in the realm that it stands in, and the hull in the realm round it. So in a picture from
+    /// aboard the hull it is the picture's own frame that moves on a line and turns evenly, in the frame of each other realm:
+    /// the sky round a hull that turns goes on an arc.
+    fn lies(
+        &self,
+        who: Option<RealmId>,
+        by: [&[RealmId]; 2],
+        to: FrameRef,
+        (words, at): (Words, f64),
+    ) -> Option<Lies> {
+        let is_aboard = to == frame_of(hull_realm());
+        let lies = |by: &[RealmId], tick: UniverseTick| {
+            let mut player = by.iter().map(|realm| self.player.get(&(tick.0, *realm)));
+            let centre = |frame: FrameRef| StampedPose::at_rest(frame, DVec3::ZERO, tick);
+            let (pose, to) = match who {
+                None => (*player.find_map(|pose| pose)?, to),
+                Some(realm) if is_aboard => (centre(to), frame_of(realm)),
+                Some(realm) => (centre(frame_of(realm)), to),
+            };
+            let seen = self.seen_from(&pose, by, to)?;
+            Some(Lies {
+                at: seen.pos.delta_m(LatticePos::ORIGIN, to.tier()),
+                facing: seen.orient,
+            })
+        };
+        let (first, next) = (lies(by[0], words.0)?, lies(by[1], words.1)?);
+        #[allow(clippy::cast_precision_loss)]
+        let share = (at - words.0.0 as f64) / apart(words).max(1) as f64;
+        let between = Lies {
+            at: first.at.lerp(next.at, share),
+            facing: first.facing.slerp(next.facing, share),
+        };
+        let turned = who.filter(|_| is_aboard);
+        Some(turned.map_or(between, |_| between.inverse()))
+    }
+}
+
+/// Where a thing stands in a frame, metres, and how it is turned there.
+#[derive(Clone, Copy, Debug)]
+struct Lies {
+    at: DVec3,
+    facing: DQuat,
+}
+
+impl Lies {
+    /// How the frame lies in the thing's own axes.
+    fn inverse(self) -> Lies {
+        let facing = self.facing.inverse();
+        Lies {
+            at: -(facing * self.at),
+            facing,
+        }
+    }
+
+    /// How far two readings of one thing are apart: metres, and radians. (★ CORRECTED by M30's first run: the records keep a
+    /// facing on a grid of its four parts, so its length is one to some parts in 10⁹, and the arc cosine of two such facings
+    /// reads up to 0.06 mrad where they are one. The vector part of the turn between them does not.)
+    fn apart(self, other: Lies) -> [f64; 2] {
+        let turn = self.facing.normalize().inverse() * other.facing.normalize();
+        [
+            self.at.distance(other.at),
+            2.0 * turn.xyz().length().min(1.0).asin(),
+        ]
+    }
+}
+
+/// The ticks of the two words between which the client draws a thing, and how many ticks lie between them.
+type Words = (UniverseTick, UniverseTick);
+
+fn apart(words: Words) -> u64 {
+    words.1.0 - words.0.0
+}
+
+/// What the client drew in one tick: the moment, the realm of the picture, and how each realm and the player (`None`) lay in
+/// it, and between which two words.
+struct DrewNow {
+    at: f64,
+    origin: RealmId,
+    places: BTreeMap<Option<RealmId>, (Lies, Words)>,
+}
+
+/// What the client on the machine `node` draws now.
+fn drew_now(topo: &mut Topology, node: NodeId) -> Option<DrewNow> {
+    with_client_on(topo, node, |client| {
+        let drawn = client.drawn()?;
+        // A thing with no word of its own stands still in the picture: its place at the drawn moment itself.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let tick = UniverseTick(drawn.at().floor() as u64);
+        let words = |who: Option<RealmId>| drawn.words_of(who).unwrap_or((tick, tick));
+        let figures = client.pictures.figures();
+        let own = drawn.figures().into_iter();
+        let own = own.filter(|(entity, ..)| Some(*entity) == figures.own_entity());
+        let own = own.map(|(.., pose)| {
+            let lies = Lies {
+                at: figures.world_pos(&pose),
+                facing: pose.orient,
+            };
+            (None, (lies, words(None)))
+        });
+        let scene = drawn.scene();
+        let realms = scene.iter().map(|(realm, shown)| {
+            let lies = Lies {
+                at: shown.draw_center(),
+                facing: DQuat::from_array(shown.facing),
+            };
+            (Some(realm), (lies, words(Some(realm))))
+        });
+        Some(DrewNow {
+            at: drawn.at(),
+            origin: drawn.origin()?,
+            places: realms.chain(own).collect(),
+        })
+    })
+}
+
+/// What one tape of M29 read.
+#[derive(Debug, Default)]
+struct EdgeSeen {
+    /// How many pictures; and in how many the player's own figure was missing, and the hull.
+    pictures: usize,
+    without_the_player: usize,
+    without_the_hull: usize,
+    /// The realms in whose frames the pictures stood, in the order of the drawn moments.
+    origins: Vec<RealmId>,
+    /// The drawn places with no computer's word, and the farthest place and facing from the words of the computer that speaks
+    /// in the picture: metres and radians, who, the moment.
+    without_truth: usize,
+    worst: [(f64, Option<RealmId>, f64); 2],
+    /// The farthest place and facing from the word of the computer that holds the thing.
+    astray: [(f64, Option<RealmId>, f64); 2],
+    /// The least and the largest way of the moment in one tick, in ticks, and for how many ticks it stood at most.
+    goes: (f64, f64),
+    stands: usize,
+    /// How many ticks lay at most between the two words of one thing.
+    apart: u64,
+    /// For how many ticks the gateway took a computer's last word on, at most: one of a window's, and one of an inside that
+    /// a neighbour relayed.
+    gone_on: [u64; 2],
+    /// The farthest that the thing went back along its way from one picture to the next, metres, and the farthest that it went
+    /// ahead for one tick of the moment: each with its moment (M33).
+    back: (f64, f64),
+    ahead: (f64, f64),
+    /// ★ How far the pilot's hull, which coasts, fell short of its even way from one picture to the next at most, metres, and
+    /// its moment (M33).
+    short: (f64, f64),
+    /// The longest gap between the record of a thing and its landing, ticks.
+    gap: u64,
+    /// How many hand-overs the orchestrator began on the way (M33).
+    begun: u64,
+}
+
+/// One tape of M29, or of M30.
+#[derive(Clone, Copy, Debug)]
+struct AtTheEdge {
+    /// The player goes this way, which ends in the realm `ends`.
+    way: Way,
+    ends: RealmId,
+    /// Whether the pilot's hull turns by 50° a second about its up axis. Then it has no engine and goes on by its speed.
+    turns: bool,
+    /// The seed of a line that brings each word toward the gateway up to [`M25_SLOW_TICKS`] later. `None`: a good line.
+    slow: Option<u64>,
+    /// Whose picture the tape reads: the one of the player who goes the way, or of a second player who stands still in the
+    /// realm of this computer (M30).
+    bystander: Option<NodeId>,
+    /// The orchestrator falls silent for [`M33_SILENT`] ticks, this many ticks behind the one in which it takes up the
+    /// hand-over (M33). `None`: it speaks all the time.
+    silence: Option<(Silence, u64)>,
+}
+
+/// How the orchestrator falls silent (M33).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Silence {
+    /// Its computer hangs: it takes no step, and what comes for it waits in its line.
+    Hangs,
+    /// Its cable is out: it goes on, nobody hears it, and it hears nobody.
+    IsCutOff,
+}
+
+impl AtTheEdge {
+    /// How the thing that goes this way stands in System 7, along the way, metres: `drawn` in the axes of System 7. The thing
+    /// is the player, or the pilot's hull on the hull's own ways. `None` where the picture lacks one of the two.
+    fn along(&self, drawn: &DrewNow) -> Option<f64> {
+        let centre = Lies {
+            at: DVec3::ZERO,
+            facing: DQuat::IDENTITY,
+        };
+        let lies = |who: Option<RealmId>| {
+            let is_the_origin = who == Some(drawn.origin);
+            let place = drawn.places.get(&who).map(|(lies, _)| *lies);
+            place.or_else(|| is_the_origin.then_some(centre))
+        };
+        let is_hull = matches!(self.way, Way::HullOut | Way::HullIn);
+        let (thing, seven) = (lies(is_hull.then_some(hull_realm()))?, lies(Some(SYSTEM))?);
+        let at = seven.facing.inverse() * (thing.at - seven.at);
+        Some(at.z * f64::from(-self.way.stick()))
+    }
+}
+
+/// ★ THE HULL COASTS toward the edge at 7 m/s and turns by 50° a second about its up axis, on the computer that holds it: a
+/// pilot who holds the turn key and lets the engine rest.
+fn the_hull_coasts_and_turns(topo: &mut Topology, way: Way) {
+    let (node, realm, speed) = match way {
+        Way::HullIn => (GALAXY, galaxy(), 7.0),
+        _ => (SHARD, SYSTEM, -7.0),
+    };
+    let at = head_book(topo, node, realm)
+        .expect("the realm places the hull")
+        .at();
+    let world = world_of(topo, node);
+    let mut held = world.resource_mut::<vd_sim::stub::authored::MovingChildren>();
+    let stands = held
+        .motion_of(hull_realm())
+        .expect("this computer holds the hull");
+    let turning = vd_sim::stub::authored::AuthoredMotion::new(
+        stands.place(),
+        DVec3::new(0.0, 0.0, speed),
+        stands.orient(),
+        DVec3::new(0.0, 50_f64.to_radians(), 0.0),
+        stands.tier(),
+    );
+    println!(
+        "[M29] the hull begins at {:?} m, tier {:?}",
+        turning.metres(),
+        stands.tier()
+    );
+    held.adopt(hull_realm(), turning, at);
+}
+
+fn one_tape_at_the_edge(tape: AtTheEdge) -> EdgeSeen {
+    let AtTheEdge {
+        way,
+        ends,
+        turns,
+        slow,
+        bystander,
+        silence,
+    } = tape;
+    let seed = slow.unwrap_or(0x0051_9700);
+    let fabric = match silence {
+        None => FaultFabric::with_lane_order(seed, 2),
+        // (A cut takes the lanes down, and they come back as the shipped link does it.)
+        Some(_) => {
+            let redial = vd_tests::mesh_redial_without_leases(RIG_TICK_HZ);
+            FaultFabric::with_lane_order_and_redial(seed, 2, redial)
+        }
+    };
+    let stick = Stick::default();
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, &stick, 60.0, true);
+    arm_the_cluster_s_beat(&mut topo);
+    let (looks, client) = bystander.map_or((subject, vd_tests::rigs::CLIENT), |node| {
+        let beside = M30_BESIDE_M;
+        let second = the_second_player_stands_at(&mut topo, &fabric, subject, node, beside);
+        (second, WATCHER)
+    });
+    for first in way.before() {
+        let _ = goes_the_ways(
+            &[*first],
+            M26_ENGINE,
+            &mut topo,
+            &stick,
+            subject,
+            &mut |_| (),
+        );
+    }
+    let _ = both_until(&mut topo, 6 * M18_BEAT_TICKS, |_| false);
+    if slow.is_some() {
+        let link = LinkPolicy {
+            max_extra_delay_ticks: M25_SLOW_TICKS,
+            ..LinkPolicy::default()
+        };
+        for from in [SHARD, GALAXY, DEST, HULL_NODE, ORCH] {
+            fabric.set_policy(from, GATEWAY, link);
+        }
+    }
+    let (mut stood, mut drew) = (Stood::default(), Vec::new());
+    if turns {
+        the_hull_coasts_and_turns(&mut topo, way);
+    }
+    // (The test gives a hull its speed at one tick. The words from before it are off the lines and out of the pictures when
+    // the tape begins: a relayed word is one hop and up to four ticks late, and the client draws 2.4 ticks behind. ★ 8 ticks
+    // were too few, M30's first run.)
+    for _ in 0..20 {
+        tick(&mut topo);
+        stood.note(&mut topo, looks);
+    }
+    let engine = if turns { 0 } else { M26_ENGINE };
+    let key = match way {
+        Way::HullOut | Way::HullIn => DirectoryKey::Ship(hull_entity()),
+        _ => DirectoryKey::Entity(subject),
+    };
+    let cut = |is_cut: bool| {
+        for node in [GATEWAY, SHARD, GALAXY, DEST, HULL_NODE] {
+            hold_link(&fabric, ORCH, node, is_cut);
+            hold_link(&fabric, node, ORCH, is_cut);
+        }
+    };
+    let begun = |topo: &mut Topology| -> u64 {
+        let runtime = world_of(topo, ORCH).resource::<vd_node::saga_runtime::SagaRuntimeRes>();
+        runtime.crossings_started() + runtime.exterior_crossings_started()
+    };
+    let before = begun(&mut topo);
+    let (mut silence, mut heals_in) = (silence, None::<u32>);
+    let (mut on_its_way, mut taken_up_at) = (0, usize::MAX);
+    let _ = goes_the_ways(&[way], engine, &mut topo, &stick, subject, &mut |t| {
+        stood.note(t, looks);
+        drew.extend(drew_now(t, client));
+        let taken_up = head_of(t, key).is_some_and(|head| head.in_transfer.is_some());
+        if taken_up {
+            taken_up_at = taken_up_at.min(drew.len());
+        }
+        on_its_way += u64::from(taken_up | (on_its_way > 0));
+        heals_in = heals_in.map(|left| left - 1);
+        if heals_in == Some(0) {
+            cut(false);
+            heals_in = None;
+        }
+        match silence.filter(|(_, behind)| on_its_way > *behind) {
+            None => {}
+            Some((how, _)) => {
+                if how == Silence::Hangs {
+                    t.hang(ORCH, M33_SILENT);
+                } else {
+                    cut(true);
+                    heals_in = Some(M33_SILENT);
+                }
+                silence = None;
+            }
+        }
+    });
+    assert_eq!(
+        silence, None,
+        "[M33] the fixture: the orchestrator fell silent"
+    );
+    let mut seen = EdgeSeen {
+        begun: begun(&mut topo) - before,
+        pictures: drew.len(),
+        goes: (f64::INFINITY, 0.0),
+        ..EdgeSeen::default()
+    };
+    seen.gap = [SHARD, GALAXY, HULL_NODE]
+        .map(|node| stats(&mut topo, node).arrival_gap_ticks_max)
+        .into_iter()
+        .fold(0, u64::max);
+    let is_traced = std::env::var("VD_TRACE").is_ok();
+    // (The way out begins with a step of the fixture, so the way is read from the hand-over's first tick on.)
+    for pair in drew[taken_up_at.min(drew.len())..].windows(2) {
+        let goes = pair[1].at - pair[0].at;
+        let places = tape.along(&pair[0]).zip(tape.along(&pair[1]));
+        let went = places.map_or(0.0, |(from, to)| to - from);
+        let short = goes * M33_WAYS_M[1] - went;
+        if is_traced {
+            println!(
+                "[M33] {:.3} goes {goes:.3} went {went:.4} short {short:.4} at {:?} {:?}",
+                pair[1].at,
+                places.map(|(_, to)| to),
+                pair[1].origin
+            );
+        }
+        if -went > seen.back.0 {
+            seen.back = (-went, pair[1].at);
+        }
+        if (goes > 0.0) & (went / goes.max(1.0) > seen.ahead.0) {
+            seen.ahead = (went / goes.max(1.0), pair[1].at);
+        }
+        if short > seen.short.0 {
+            seen.short = (short, pair[1].at);
+        }
+    }
+    let (mut last, mut stands) = (None::<f64>, 0);
+    let moments = drew.iter().map(|drawn| (drawn.at, drawn.origin));
+    let mut moments: Vec<(f64, RealmId)> = moments.collect();
+    moments.sort_by(|one, other| one.0.total_cmp(&other.0));
+    seen.origins = moments.into_iter().map(|(_, origin)| origin).collect();
+    seen.origins.dedup();
+    for drawn in &drew {
+        seen.without_the_player += usize::from(!drawn.places.contains_key(&None));
+        let has_the_hull = drawn.places.contains_key(&Some(hull_realm()));
+        seen.without_the_hull += usize::from(!has_the_hull & (drawn.origin != hull_realm()));
+        for (who, (lies, words)) in &drawn.places {
+            seen.apart = seen.apart.max(apart(*words));
+            // Whose words are on the screen: the player's by the computer of the picture's realm, another realm's by the book
+            // of either of the two computers that place it. And whose are the true ones: those of the computer that took the
+            // thing.
+            let speaks: Vec<Vec<RealmId>> = match who {
+                None => vec![vec![drawn.origin]],
+                Some(_) => vec![vec![SYSTEM, galaxy()], vec![galaxy(), SYSTEM]],
+            };
+            let holds = [ends, drawn.origin, SYSTEM, galaxy()];
+            let off = |by: [&[RealmId]; 2]| {
+                let word = stood.lies(*who, by, frame_of(drawn.origin), (*words, drawn.at));
+                word.map(|word| lies.apart(word))
+            };
+            let pairs = speaks
+                .iter()
+                .flat_map(|first| speaks.iter().map(move |next| [first, next]));
+            let said = pairs.filter_map(|[first, next]| off([first, next]));
+            let said = said.min_by(|one, other| one[0].total_cmp(&other[0]));
+            seen.without_truth += usize::from(said.is_none());
+            for (farthest, off) in [
+                (&mut seen.worst, said),
+                (&mut seen.astray, off([&holds; 2])),
+            ] {
+                for (farthest, off) in farthest.iter_mut().zip(off.unwrap_or_default()) {
+                    if off > farthest.0 {
+                        *farthest = (off, *who, drawn.at);
+                    }
+                }
+            }
+        }
+        if let Some(last) = last {
+            let goes = drawn.at - last;
+            seen.goes = (seen.goes.0.min(goes), seen.goes.1.max(goes));
+            stands = if goes > 0.0 { 0 } else { stands + 1 };
+            seen.stands = seen.stands.max(stands);
+        }
+        last = Some(drawn.at);
+    }
+    let stats = gateway_stats(&mut topo);
+    seen.gone_on = [
+        stats.window_gone_on_ticks_max,
+        stats.window_relay_moving_skew_ticks,
+    ];
+    seen
+}
+
+/// How far a drawn place may stand from the truth at its moment in M29, metres. The records' grid is 1 µm; a player's
+/// two computers each write one step a tick of the hand-over, and each place is turned into another frame at most twice.
+const M29_OFF_M: f64 = 1.0e-4;
+
+/// How far a drawn place may stand from the word of the computer that holds the thing, on a slow line, metres. The old
+/// computer's copy goes on for three ticks behind the word of the take-over, which is one tick on its way, and it holds the
+/// speed. So a player who walks at 2 m/s and stops in the tick of the take-over is drawn 4 ticks × 0.1 m too far at most.
+const M29_ASTRAY_M: f64 = 0.4;
+
+/// How far a drawn facing may be turned from the truth at its moment in M29, radians: 0.02 mm at one metre, and one pixel of a
+/// 4K screen in 40. The records' grid for a facing is finer.
+const M29_ASKEW: f64 = 2.0e-5;
+
+/// How many ticks apart two words of one thing may lie on a good line in M29: the picture may stand one tick behind the
+/// newest word of the player's own realm, where another computer's word is of that tick (rule 16; `late_ticks` at 20 Hz).
+const M29_APART_TICKS: u64 = 2;
+
+/// How far the push of a hull's engine takes the hull in the ticks in which no computer was heard, metres: a · t² / 2. The
+/// gateway takes the last word on by its own speed and turn (rule 16), and nobody knows a push before it is heard.
+fn unheard_m(way: Way, turns: bool, gone_on: u64) -> f64 {
+    let is_pushed = matches!(way, Way::HullOut | Way::HullIn) & !turns;
+    #[allow(clippy::cast_precision_loss)]
+    let (push, secs) = (M26_ENGINE as f64 * 1.0e-6, gone_on as f64 / 20.0);
+    f64::from(u8::from(is_pushed)) * push * secs * secs / 2.0
+}
+
+/// ★ M29, G-EDGE-PICTURE (F8-16a; the step 1 plan's §3.124 item 4; written before its run): WHAT A PLAYER SEES STANDS WHERE
+/// IT IS, on each of the six ways through the edges of System 7 and of a hull. At each tick the test reads what the shipped
+/// client draws and at which moment, and what the computers of System 7, of the galaxy and of the hull wrote of that
+/// moment. One tape on a good line, and four in which each word toward the gateway comes up to 3 ticks later. Required:
+/// (1) the fixture: in the order of the drawn moments the picture stands in the realm where the way begins, then in the one
+/// where it ends, and in no other;
+/// (2) in each picture, each realm and the player's own figure stand within 0.1 mm of a computer's own words: on the line
+/// between the places of the two words round the drawn moment that came to the client. The player's words are those of the
+/// computer whose realm the picture stands in. A word that the gateway took on by its own speed and turn misses the push of
+/// the ticks in which no computer was heard, and nothing more ([`unheard_m`]);
+/// (3) the player's own figure is in each picture, and no drawn place is without a computer's word;
+/// (4) on the good line the moment goes on by one tick in each tick, and no two words lie farther apart than two ticks;
+/// (5) on the good line each place is also within 0.1 mm of the word of the computer that HOLDS the thing. On a slow line it
+/// is within 0.4 m of it: there the client draws the old computer's copy for some ticks after the take-over, while the
+/// holder already obeys the stick.
+///
+/// PREDICTED: PASSES. On the text before F8-16 (4) FAILS on the good line: the picture stands for 5 to 8 ticks.
+/// ★ RESTATED THREE TIMES, each time before the next run. In each run the good line was exact on each way. For a slow line
+/// (2) first said nothing of three lawful things. A word can come later than the client's buffer of 2.4 ticks: the figure
+/// stands at its newest word. A tick's word can never come: where three words land in one tick, the gateway tells the newest
+/// one alone, and the client draws the straight line over the gap; a hull with a push of 2 m/s² bends off it by 5 mm over
+/// three ticks. And the old computer's copy holds its speed while the holder obeys the stick: 5 cm at most in these tapes,
+/// now claim (5). And (4) said that the moment never goes back on a slow line. It does, by up to 1.4 ticks: the client's own
+/// clock, F8-16b's.
+/// ★ RESTATED A FOURTH TIME with rules 15 and 16, before the first run on them: a late computer's last word goes on, so (2)
+/// counts the push that nobody heard, and (4) lets the picture leave out one tick.
+/// ★ RESTATED A FIFTH TIME: (1) read the pictures in the order of the ticks. Where the client's clock went back by two ticks
+/// over the change (F8-16b's), the old picture was drawn once more, at its own moments.
+///
+/// **Example.** A pilot steps out of a hull that flies past System 7's station. In each frame the station, the hull and
+/// the pilot stand where they stood at one instant, also in the frame in which the picture changes to System 7's.
+fn m29_what_is_drawn_stands_where_it_is(way: Way, begins: RealmId, ends: RealmId) {
+    m29_the_tapes(way, false, begins, ends);
+}
+
+/// ★ THE PILOT'S HULL TURNS WHILE IT CROSSES (ADDED to M29 after its fifth run): the same claims, with a hull that coasts over
+/// the edge at 7 m/s and turns by 50° a second. The whole sky goes round the pilot, and System 8 stands 3 km away.
+///
+/// WHY: in three tapes of the slow lines the client held words that no computer wrote. Between the last word of the old star
+/// system about the hull and the first one of the galaxy, the gateway holds the old rows and moves them by their speed. It does
+/// not turn them.
+///
+/// PREDICTED before its first run: FAILS on the good line too: the sky stands for 2 to 3 ticks while the hull turns by 2.5° a
+/// tick, so System 8 is drawn 130 to 400 m beside its place, and then it jumps. RUN: System 8 stood 7.2 m beside its place and
+/// 4° askew on the good line, up to 122 m and 16.5° on a slow one. PREDICTED with rules 15 and 16: PASSES on each line, at most
+/// 0.1 mm and 0.02 mrad off, because a word goes on by its turn too.
+///
+/// **Example.** A pilot flies out of System 7 and holds the turn key. The stars and the planets go round the hull evenly, also
+/// in the ticks in which the galaxy takes the hull.
+fn m29_the_sky_goes_round_a_hull_that_turns(way: Way) {
+    m29_the_tapes(way, true, hull_realm(), hull_realm());
+}
+
+fn m29_the_tapes(way: Way, turns: bool, begins: RealmId, ends: RealmId) {
+    let lines: Vec<Option<u64>> = [None]
+        .into_iter()
+        .chain((0..4).map(|n| Some(0x0051_9710 + n)))
+        .collect();
+    let into = match way.leads_into() {
+        GALAXY => galaxy(),
+        HULL_NODE => hull_realm(),
+        _ => SYSTEM,
+    };
+    let tape = |slow: Option<u64>| AtTheEdge {
+        way,
+        ends: into,
+        turns,
+        slow,
+        bystander: None,
+        silence: None,
+    };
+    let seen = lines
+        .into_iter()
+        .map(|line| (line, one_tape_at_the_edge(tape(line))));
+    let seen: Vec<(Option<u64>, EdgeSeen)> = seen.collect();
+    for (line, seen) in &seen {
+        println!("[M29] reading, {way:?}, turns {turns}, {line:?}: {seen:?}");
+    }
+    let mut origins = vec![begins, ends];
+    origins.dedup();
+    let without = |fault: &dyn Fn(&Option<u64>, &EdgeSeen) -> bool| {
+        let faulty = seen.iter().filter(|(line, seen)| fault(line, seen));
+        faulty.map(|(line, _)| *line).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        without(&|_, seen| (seen.origins != origins) | (seen.pictures < 60)),
+        [],
+        "[M29, {way:?}] (1) the tapes whose picture did not stand in {origins:?}, one after the other"
+    );
+    assert_eq!(
+        without(&|_, seen| {
+            let may_miss = M29_OFF_M + unheard_m(way, turns, seen.gone_on[0]);
+            (seen.worst[0].0 > may_miss) | (seen.worst[1].0 > M29_ASKEW)
+        }),
+        [],
+        "[M29, {way:?}] (2) the tapes with a drawn place or facing off the truth"
+    );
+    assert_eq!(
+        without(&|_, seen| (seen.without_the_player > 0) | (seen.without_truth > 0)),
+        [],
+        "[M29, {way:?}] (3) the tapes with a picture without the player, or a place without a word"
+    );
+    let goes_wrong = |line: &Option<u64>, seen: &EdgeSeen| {
+        let even = (seen.goes.0 - 1.0).abs().max((seen.goes.1 - 1.0).abs()) <= 1.0e-9;
+        line.is_none() & !(even & (seen.apart <= M29_APART_TICKS))
+    };
+    assert_eq!(
+        without(&goes_wrong),
+        [],
+        "[M29, {way:?}] (4) the good line, where a tick's word is missing or the moment did not go on by one tick"
+    );
+    let may_stand = |line: &Option<u64>| line.map_or(M29_OFF_M, |_| M29_ASTRAY_M);
+    assert_eq!(
+        without(&|line, seen| seen.astray[0].0 > may_stand(line)),
+        [],
+        "[M29, {way:?}] (5) the tapes with a drawn place too far from the word of the computer that holds the thing"
+    );
+}
+
+#[test]
+fn m29_what_a_player_sees_stands_where_it_is_on_the_way_out_of_a_star_system() {
+    m29_what_is_drawn_stands_where_it_is(Way::Out, SYSTEM, galaxy());
+}
+
+#[test]
+fn m29_what_a_player_sees_stands_where_it_is_on_the_way_into_a_star_system() {
+    m29_what_is_drawn_stands_where_it_is(Way::In, galaxy(), SYSTEM);
+}
+
+#[test]
+fn m29_what_a_player_sees_stands_where_it_is_on_the_way_aboard_a_hull() {
+    m29_what_is_drawn_stands_where_it_is(Way::Aboard, SYSTEM, hull_realm());
+}
+
+#[test]
+fn m29_what_a_player_sees_stands_where_it_is_on_the_way_out_of_a_hull() {
+    m29_what_is_drawn_stands_where_it_is(Way::Ashore, hull_realm(), SYSTEM);
+}
+
+#[test]
+fn m29_what_a_pilot_sees_stands_where_it_is_while_the_hull_flies_out_of_a_star_system() {
+    m29_what_is_drawn_stands_where_it_is(Way::HullOut, hull_realm(), hull_realm());
+}
+
+#[test]
+fn m29_what_a_pilot_sees_stands_where_it_is_while_the_hull_flies_into_a_star_system() {
+    m29_what_is_drawn_stands_where_it_is(Way::HullIn, hull_realm(), hull_realm());
+}
+
+#[test]
+fn m29_the_sky_goes_round_a_hull_that_turns_while_it_flies_out_of_a_star_system() {
+    m29_the_sky_goes_round_a_hull_that_turns(Way::HullOut);
+}
+
+#[test]
+fn m29_the_sky_goes_round_a_hull_that_turns_while_it_flies_into_a_star_system() {
+    m29_the_sky_goes_round_a_hull_that_turns(Way::HullIn);
+}
+
+// ── ★ M30 (F8-16a; ruling PH83; the step 1 plan's §3.124 item 4): what a bystander sees of a hull that crosses ────────
+
+/// How far from System 7's centre M30's second player stands in the galaxy, metres: beside the edge that the hull crosses.
+const M30_BESIDE_M: f64 = 90.0;
+
+/// ★ M30, G-EDGE-PICTURE FOR A BYSTANDER (F8-16a, rule 17 of the step 1 plan's §3.124 item 3b; written before its run). A
+/// hull crosses the edge of System 7 while a second player stands still near it, in System 7 or in the galaxy. System 7's
+/// computer names the hull up to the tick before the galaxy takes it, and the galaxy's from the tick behind that one on, so
+/// for one tick at least nobody names it; the two words come over two lines, and
+/// what is inside System 7 reaches a player in the galaxy one hop later. Ten tapes: the hull flies with its engine, or it
+/// coasts and turns by 50° a second; each on a good line and on four slow ones. Required for the second player's picture:
+/// (1) the fixture: it stands in the second player's own realm from the first tick to the last one;
+/// (2) the hull and the player's own figure are in each picture, and no drawn place is without a computer's word;
+/// (3) each realm and the own figure stand within 0.1 mm of a computer's own words round the drawn moment. The hull may miss
+/// the push of the ticks in which no computer was heard, and nothing more ([`unheard_m`]);
+/// (4) no facing is off by more than 0.02 mrad.
+///
+/// PREDICTED: PASSES on each line. On the text of F8-15e (2) FAILS on the slow lines: the hull is out of the picture for some
+/// ticks, because System 7's next word names it no more and the galaxy's is late.
+///
+/// **Example.** A pilot flies out of System 7 past a friend who floats at the edge in a suit. The friend sees the hull fly
+/// on and turn in each frame, also in the tick in which the galaxy takes it.
+fn m30_a_bystander_sees_the_hull_where_it_is(way: Way, bystander: NodeId) {
+    let (into, home) = match (way, bystander) {
+        (Way::HullOut, GALAXY) => (galaxy(), galaxy()),
+        (Way::HullOut, _) => (galaxy(), SYSTEM),
+        (_, GALAXY) => (SYSTEM, galaxy()),
+        (_, _) => (SYSTEM, SYSTEM),
+    };
+    let slow = (0..4).map(|n| Some(0x0051_9730 + n));
+    let lines: Vec<Option<u64>> = std::iter::once(None).chain(slow).collect();
+    let tapes = lines
+        .into_iter()
+        .flat_map(|slow| [false, true].map(|turns| (slow, turns)));
+    let seen = tapes.map(|(slow, turns)| {
+        let tape = AtTheEdge {
+            way,
+            ends: into,
+            turns,
+            slow,
+            bystander: Some(bystander),
+            silence: None,
+        };
+        ((slow, turns), one_tape_at_the_edge(tape))
+    });
+    let seen: Vec<((Option<u64>, bool), EdgeSeen)> = seen.collect();
+    for (tape, seen) in &seen {
+        println!("[M30] reading, {way:?} seen from {home:?}, {tape:?}: {seen:?}");
+    }
+    let without = |fault: &dyn Fn(bool, &EdgeSeen) -> bool| {
+        let faulty = seen.iter().filter(|((_, turns), seen)| fault(*turns, seen));
+        faulty.map(|(tape, _)| *tape).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        without(&|_, seen| (seen.origins != [home]) | (seen.pictures < 60)),
+        [],
+        "[M30, {way:?}] (1) the tapes (the seed, whether the hull turns) whose picture did not stand in {home:?}"
+    );
+    let is_whole = |seen: &EdgeSeen| {
+        let lacks = [
+            seen.without_the_hull,
+            seen.without_the_player,
+            seen.without_truth,
+        ];
+        lacks == [0; 3]
+    };
+    assert_eq!(
+        without(&|_, seen| !is_whole(seen)),
+        [],
+        "[M30, {way:?}] (2) the tapes with a picture without the hull or the player, or a place without a word"
+    );
+    assert_eq!(
+        without(&|turns, seen| {
+            let [windows, relays] = seen.gone_on;
+            seen.worst[0].0 > M29_OFF_M + unheard_m(way, turns, windows.max(relays))
+        }),
+        [],
+        "[M30, {way:?}] (3) the tapes with a drawn place off the truth"
+    );
+    assert_eq!(
+        without(&|_, seen| seen.worst[1].0 > M29_ASKEW),
+        [],
+        "[M30, {way:?}] (4) the tapes with a facing off the truth"
+    );
+}
+
+#[test]
+fn m30_a_player_in_a_star_system_sees_a_hull_fly_out_of_it() {
+    m30_a_bystander_sees_the_hull_where_it_is(Way::HullOut, SHARD);
+}
+
+#[test]
+fn m30_a_player_in_the_galaxy_sees_a_hull_fly_out_of_a_star_system() {
+    m30_a_bystander_sees_the_hull_where_it_is(Way::HullOut, GALAXY);
+}
+
+#[test]
+fn m30_a_player_in_a_star_system_sees_a_hull_fly_into_it() {
+    m30_a_bystander_sees_the_hull_where_it_is(Way::HullIn, SHARD);
+}
+
+#[test]
+fn m30_a_player_in_the_galaxy_sees_a_hull_fly_into_a_star_system() {
+    m30_a_bystander_sees_the_hull_where_it_is(Way::HullIn, GALAXY);
+}
+
+// ── ★ M32, G-WHOLE-BODY (F8-16a; ruling PH83; the step 1 plan's §3.124 items 2, 4 and 14): the body goes over whole ──────
+
+/// ★ THE PLAYER'S WINDOW AND HAND (F8-16a; the step 1 plan's §3.124 item 3b, rule 18): the shipped camera as the window runs it,
+/// one frame a tick. The mouse turns the view at once, and the next input says the same look to the server. What the camera
+/// asks for goes there the same way.
+struct Eyes {
+    camera: FollowCamera,
+    stick: Stick,
+    /// Each look that the camera asked the server for.
+    asked: Vec<[f32; 2]>,
+}
+
+impl Eyes {
+    fn of(stick: &Stick) -> Eyes {
+        Eyes {
+            camera: FollowCamera::new(DVec3::Y),
+            stick: stick.clone(),
+            asked: Vec::new(),
+        }
+    }
+
+    /// The mouse turns by `look`, yaw and pitch, degrees.
+    fn turns(&mut self, look: [f64; 2]) {
+        let look = look.map(f64::to_radians);
+        self.camera.apply_look(look[0], look[1]);
+        self.stick.looks(look);
+    }
+
+    /// One frame: its moment, the realm in whose axes the picture stands, the camera there, and whether the player's own figure
+    /// is in it.
+    fn sees(&mut self, topo: &mut Topology) -> Option<(f64, RealmId, FollowCamera, bool)> {
+        let camera = &mut self.camera;
+        let seen = with_client(topo, |client| {
+            let drawn = client.drawn()?;
+            let own = client.pictures.figures().own_entity();
+            let is_there = drawn.figures().iter().any(|(who, ..)| Some(*who) == own);
+            let seen = camera.follow(&drawn);
+            Some((drawn.at(), drawn.origin()?, seen, is_there))
+        });
+        let word = self.camera.take_word();
+        word.into_iter()
+            .for_each(|word| self.stick.looks(word.map(f64::from)));
+        self.asked.extend(word);
+        seen
+    }
+
+    /// How far the view and the player's body at `node` are turned apart, whole, radians.
+    fn beside_the_body(&self, topo: &mut Topology, node: NodeId, subject: EntityId) -> f64 {
+        let body = held(topo, node, subject).filter(|held| held.simulates);
+        body.map_or(f64::INFINITY, |body| {
+            turned_apart(picture_of(&self.camera), body.pose.orient)
+        })
+    }
+}
+
+/// A camera's picture as one turn: its look, and how the picture lies round it.
+fn picture_of(camera: &FollowCamera) -> DQuat {
+    vd_core::kinematics::orient_in_frame(camera.up, camera.yaw, camera.pitch)
+}
+
+/// How far two facings are turned apart, whole, radians: the look, and the roll round it.
+fn turned_apart(one: DQuat, other: DQuat) -> f64 {
+    let turn = other * one.inverse();
+    2.0 * turn.xyz().length().atan2(turn.w.abs())
+}
+
+/// The angle between two directions, radians.
+fn ways_apart(one: DVec3, other: DVec3) -> f64 {
+    one.cross(other).length().atan2(one.dot(other))
+}
+
+/// What one tape of M32 read.
+#[derive(Debug)]
+struct WholeBody {
+    /// The realms in whose frames the pictures stood, in the order of the drawn moments; how many pictures there were, and in
+    /// how many the player's own figure was missing.
+    origins: Vec<RealmId>,
+    pictures: usize,
+    without_the_player: usize,
+    /// How far the two computers have the player apart, metres: in the tick in which the next one takes the player over, and
+    /// in each of the ticks in which its old computer still states its copy; and how many ticks behind that tick the drawn
+    /// picture changed.
+    apart_m: Vec<f64>,
+    changed: f64,
+    /// How far the two have the player turned apart in the first of these ticks, whole, radians.
+    askew: Option<f64>,
+    /// How far the shipped camera's picture is turned beside the body's own facing at most, whole, radians, and at which moment.
+    beside: (f64, f64),
+    /// How far off the deck's level the eye's up lies at most, and the body's up at the next computer, radians.
+    leans: [f64; 2],
+    /// Each look that the camera asked the server for.
+    asked: Vec<[f32; 2]>,
+}
+
+/// The hull turns at its berth by `degrees` a second about its up axis: its pilot turned it and let the key go, and nothing
+/// brakes a turn in space.
+fn the_berthed_hull_turns(topo: &mut Topology, degrees: f64) {
+    let at = head_book(topo, SHARD, SYSTEM)
+        .expect("System 7 places the hull")
+        .at();
+    let world = world_of(topo, SHARD);
+    let mut held = world.resource_mut::<vd_sim::stub::authored::MovingChildren>();
+    let stands = held
+        .motion_of(hull_realm())
+        .expect("System 7 holds the hull");
+    let turning = vd_sim::stub::authored::AuthoredMotion::new(
+        stands.place(),
+        DVec3::ZERO,
+        stands.orient(),
+        DVec3::new(0.0, degrees.to_radians(), 0.0),
+        stands.tier(),
+    );
+    held.adopt(hull_realm(), turning, at);
+}
+
+/// The cluster of M32 and M36 on the line `seed`: a player who went the `ways`, and a hull at its berth that turns by `degrees` a
+/// second. System 7 tells the hull its row, as in the game.
+fn beside_a_hull_that_turns(
+    seed: u64,
+    stick: &Stick,
+    ways: &[Way],
+    degrees: f64,
+) -> (Topology, EntityId) {
+    let fabric = FaultFabric::with_lane_order(seed, 2);
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, stick, 60.0, true);
+    arm_the_cluster_s_beat(&mut topo);
+    for node in [SHARD, HULL_NODE] {
+        world_of(&mut topo, node).insert_resource(vd_sim::stub::told::WorldTag(1));
+    }
+    for way in ways {
+        let _ = goes_the_ways(&[*way], M26_ENGINE, &mut topo, stick, subject, &mut |_| ());
+    }
+    let _ = both_until(&mut topo, 6 * M18_BEAT_TICKS, |_| false);
+    the_berthed_hull_turns(&mut topo, degrees);
+    (topo, subject)
+}
+
+/// On how many lines M32 is played: each brings the words of one tick that take two lanes in another order.
+const M32_LINES: u64 = 8;
+
+/// One tape of M32: the player goes the `way` from the realm `begins` to the realm `ends`, over the edge of a hull that turns
+/// by `degrees` a second, on the line `line`, and looks `down` degrees down. System 7 tells the hull its row, as in the game. On the way aboard the hull has
+/// its body with an engine, as each built hull of the game has, so whoever is aboard is at its controls; the engine pushes
+/// by nothing.
+fn one_tape_of_a_whole_body(
+    way: Way,
+    (begins, ends): (RealmId, RealmId),
+    (degrees, line, down): (f64, u64, f64),
+) -> WholeBody {
+    let stick = Stick::default();
+    let (mut topo, subject) =
+        beside_a_hull_that_turns(0x0051_9700 + line, &stick, way.before(), degrees);
+    let (mut stood, mut taken_at) = (Stood::default(), None);
+    let mut eyes = Eyes::of(&stick);
+    let mut drew: Vec<(f64, RealmId, FollowCamera, bool)> = Vec::new();
+    // The client draws some ticks behind the words, so the words are read for some ticks before the first picture is. The
+    // player looks down in the eleventh of them.
+    for tick in 0..40 {
+        if (tick == 10) & (down > 0.0) {
+            eyes.turns([0.0, -down]);
+        }
+        step_both(&mut topo);
+        stood.note(&mut topo, subject);
+        let _ = eyes.sees(&mut topo);
+    }
+    let mut leans = [0.0_f64; 2];
+    let mut sees = |t: &mut Topology| {
+        stood.note(t, subject);
+        let holder = held(t, way.leads_into(), subject).filter(|held| held.simulates);
+        if holder.is_some() {
+            with_player(t, way.leads_into(), subject, |dot| {
+                leans[1] = leans[1].max(ways_apart(dot.up, DVec3::Y));
+            });
+        }
+        taken_at = taken_at.or(holder.map(|held| held.pose.universe_tick.0));
+        drew.extend(eyes.sees(t));
+    };
+    let _ = goes_the_ways(&[way], 0, &mut topo, &stick, subject, &mut |t| {
+        let mut body = hull_body();
+        body.facts.max_push_micro_mps2 = 0;
+        let has_its_body = (way == Way::Aboard).then_some(body);
+        world_of(t, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(has_its_body));
+        sees(t);
+    });
+    let taken = taken_at.expect("the fixture: the next computer takes the player over");
+    let word_of = |tick: u64, realm: RealmId| stood.player.get(&(tick, realm));
+    let two = |tick: u64| {
+        let [was, is] = [begins, ends].map(|realm| {
+            let word = word_of(tick, realm)?;
+            stood.seen_from(word, &[SYSTEM], frame_of(SYSTEM))
+        });
+        was.zip(is)
+    };
+    let both = (taken..=taken + vd_wire::channels::COPY_TICKS).filter_map(two);
+    let apart_m = both.map(|(was, is)| was.pos.delta_m(is.pos, was.frame.tier()).length());
+    let askew = two(taken).map(|(was, is)| turned_apart(was.orient, is.orient));
+    // The body's own facing at a moment is the word of the computer that holds the player then.
+    let mut beside = (0.0, 0.0);
+    for (at, origin, seen, _) in &drew {
+        leans[0] = leans[0].max(ways_apart(seen.up, DVec3::Y));
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let words = [at.floor(), at.ceil()].map(|tick| UniverseTick(tick as u64));
+        let by = words.map(|tick| [[begins, ends][usize::from(tick.0 >= taken)], begins, SYSTEM]);
+        let body = stood.lies(
+            None,
+            [&by[0], &by[1]],
+            frame_of(*origin),
+            ((words[0], words[1]), *at),
+        );
+        let off = body.map_or(f64::INFINITY, |body| {
+            turned_apart(body.facing, picture_of(seen))
+        });
+        if off > beside.0 {
+            beside = (off, *at);
+        }
+    }
+    let mut moments: Vec<(f64, RealmId)> = drew.iter().map(|drawn| (drawn.0, drawn.1)).collect();
+    moments.sort_by(|one, other| one.0.total_cmp(&other.0));
+    #[allow(clippy::cast_precision_loss)]
+    let changed = moments
+        .iter()
+        .find(|(_, origin)| *origin == ends)
+        .map_or(f64::INFINITY, |(at, _)| at - taken as f64);
+    let mut origins: Vec<RealmId> = moments.into_iter().map(|(_, origin)| origin).collect();
+    origins.dedup();
+    WholeBody {
+        origins,
+        pictures: drew.len(),
+        without_the_player: drew.iter().filter(|drawn| !drawn.3).count(),
+        apart_m: apart_m.collect(),
+        changed,
+        askew,
+        beside,
+        leans,
+        asked: eyes.asked,
+    }
+}
+
+/// How far the steps in a frame that turns by `degrees` a second leave the straight line, metres: the split step is off by a
+/// sixth of the cube of the turn of one tick, times the way to the axis, in each tick (`vd_core::law::split_step`). A
+/// hand-over here takes at most 12 ticks, and the player is at most 20 m from the hull's axis.
+fn turned_steps_off_m(degrees: f64) -> f64 {
+    let turn = degrees.to_radians() * TICK_S;
+    12.0 * HULL_SHELL_M * turn.powi(3) / 6.0
+}
+
+/// ★ M32, G-WHOLE-BODY (F8-16a; the step 1 plan's §3.124 items 2, 4 and 14; FOUND by two reviews; written before its run):
+/// THE BODY GOES OVER WHOLE, AND THE LOOK WITH IT. A player flies aboard a hull that has its engine, and out of a hull; the
+/// hull is still, or turns by 10° or by 50° a second. Required on each tape:
+/// (1) the fixture: the picture stands in the realm where the way begins, then in the one where it ends, and in no other, and
+/// the player is in each picture;
+/// (2) in the tick in which the next computer takes the player over, the two computers have the player at one place within
+/// 0.1 mm, plus the step's own error in a frame that turns ([`turned_steps_off_m`]), and the player looks one way by both
+/// within 0.02 mrad; in each later tick of the copy they are apart by no more than the way that the holder's suit can have
+/// pushed the player since, `a · t² / 2`; and the drawn picture changes at most two ticks behind the take-over;
+/// (3) in each frame the shipped camera's picture lies as the player's body faces, whole, by the word of the computer that holds
+/// the player, within 0.02 mrad;
+/// (4) (ADDED with rule 18) the eye's up is the deck's in each frame, and the body's up at the next computer in each of its ticks,
+/// within 0.02 mrad, also where the player looks 25° down at the sill; and the camera asks the server for nothing.
+///
+/// WHY M26 TO M29 DO NOT SHOW IT: they take the hull's body away on the ways of a player, and they tell the hull no turn.
+///
+/// PREDICTED on the text before f40 to f50: FAILS aboard: the places 0.3 to 0.6 m apart at the 2 m/s of this rig, and at 50°
+/// a second the looks 2.5° for each tick of the hand-over; out of the hull that turns the places some centimetres.
+/// PREDICTED now: PASSES.
+/// ★ CORRECTED twice, by three faults of the test: it read a picture of a tick before its first word, and (2) asked for one
+/// place in all the ticks of the copy, then up to the change of the picture. Behind the take-over the holder obeys the stick
+/// and the copy holds its speed (M29's claim (5)). RUN: out of a hull that turns by 50° a second the suit brakes the 17 m/s
+/// that the player has round the hull's axis, so the two are 4.8 cm apart one tick behind the take-over, and the picture
+/// changes in that tick. The push itself changes the way of a tick by 10 cm from one tick to the next.
+/// ★ ADDED: each turn on eight lines ([`M32_LINES`]), because one line hid a fault: where the player's first row in the hull
+/// came before the word "the player is here", the gateway dropped it, and the look went over with the turn of the tick after
+/// (0.0087 rad at 10° a second, 0.0436 rad at 50°, for the whole stay). Rule 14 has its cure (`gateway/early.rs`).
+/// PREDICTED for claim (4) on the text before rule 18: FAILS on each tape with a look down: both ups lean by 25°.
+///
+/// **Example.** A pilot turned the ship and let the key go. A friend floats into it, looks at a station through the door, and
+/// takes the controls. The view does not step back, does not roll, and still looks at the station, and `W` pushes the ship
+/// toward it.
+fn m32_the_body_goes_over_whole(way: Way, begins: RealmId, ends: RealmId) {
+    let turns = [0.0, 10.0, 50.0].into_iter();
+    let turns = turns.flat_map(|degrees| [0.0, 25.0].map(|down| (degrees, down)));
+    let tapes =
+        turns.flat_map(|(degrees, down)| (0..M32_LINES).map(move |line| (degrees, line, down)));
+    let tapes = tapes.map(|tape| {
+        let seen = one_tape_of_a_whole_body(way, (begins, ends), tape);
+        let (degrees, line, down) = tape;
+        println!(
+            "[M32] reading, {way:?}, the hull turns by {degrees} degrees a second, line {line}, the player looks {down} degrees \
+             down: {seen:?}"
+        );
+        (tape, seen)
+    });
+    let tapes: Vec<((f64, u64, f64), WholeBody)> = tapes.collect();
+    let wrong = |fault: &dyn Fn(f64, &WholeBody) -> bool| {
+        let faulty = tapes.iter().filter(|(tape, seen)| fault(tape.0, seen));
+        faulty
+            .map(|(tape, _)| *tape)
+            .collect::<Vec<(f64, u64, f64)>>()
+    };
+    let is_whole = |seen: &WholeBody| {
+        (seen.origins == [begins, ends]) & (seen.pictures >= 60) & (seen.without_the_player == 0)
+    };
+    assert_eq!(
+        wrong(&|_, seen| !is_whole(seen)),
+        [],
+        "[M32, {way:?}] (1) the turns of the hull at which the picture changed more than once, or lacked the player"
+    );
+    let ticks = usize::try_from(vd_wire::channels::COPY_TICKS).expect("some ticks") + 1;
+    let push = vd_sim::stub::StubConfig::rig_suit(2.0, TICK_S).push_mps2;
+    let are_one = |degrees: f64, seen: &WholeBody| {
+        let off = M29_OFF_M + turned_steps_off_m(degrees);
+        #[allow(clippy::cast_precision_loss)]
+        let pushed = |tick: usize| push * (tick as f64 * TICK_S).powi(2) / 2.0;
+        let mut apart = seen.apart_m.iter().enumerate();
+        (seen.apart_m.len() == ticks)
+            & apart.all(|(tick, apart)| *apart <= off + pushed(tick))
+            & seen.askew.is_some_and(|askew| askew <= M29_ASKEW)
+            & (seen.changed <= 2.0)
+    };
+    assert_eq!(
+        wrong(&|degrees, seen| !are_one(degrees, seen)),
+        [],
+        "[M32, {way:?}] (2) the turns of the hull at which the two computers have the player at two places, or turned"
+    );
+    assert_eq!(
+        wrong(&|_, seen| seen.beside.0 > M29_ASKEW),
+        [],
+        "[M32, {way:?}] (3) the turns of the hull at which the camera looks beside the body"
+    );
+    let is_level = |seen: &WholeBody| seen.leans.iter().all(|lean| *lean <= M29_ASKEW);
+    assert_eq!(
+        wrong(&|_, seen| !is_level(seen) | !seen.asked.is_empty()),
+        [],
+        "[M32, {way:?}] (4) the turns of the hull at which the eye or the body stands askew, or the camera asks for a look"
+    );
+}
+
+#[test]
+fn m32_the_body_goes_over_whole_on_the_way_aboard_a_hull_with_its_engine() {
+    m32_the_body_goes_over_whole(Way::Aboard, SYSTEM, hull_realm());
+}
+
+#[test]
+fn m32_the_body_goes_over_whole_on_the_way_out_of_a_hull() {
+    m32_the_body_goes_over_whole(Way::Ashore, hull_realm(), SYSTEM);
+}
+
+// ── ★ M36, G-ONE ON THE REAL PATH (F8-16a; rulings PH42 and PH83; the step 1 plan's §3.124 item 3b, rule 18) ───────────
+
+/// What a tape of M36 read.
+#[derive(Debug)]
+struct LooksSeen {
+    /// Each look that the camera asked the server for.
+    asked: Vec<[f32; 2]>,
+    /// How far the view and the body are turned apart, whole, radians: ten ticks behind the mouse's last turn, and at most from two
+    /// and a half seconds behind it on.
+    lands: f64,
+    heals: f64,
+    /// How far the view turned by itself behind the mouse's last turn, whole, radians.
+    strays: f64,
+    /// How far the way that `W` takes the player lies beside the way that the player looks, radians.
+    way: f64,
+}
+
+/// The rest of a tape of M36, from the mouse's last turn on: ten ticks, then forty, then sixty; then `W` for a second.
+fn m36_reads_the_rest(
+    (topo, node, subject): (&mut Topology, NodeId, EntityId),
+    eyes: &mut Eyes,
+) -> LooksSeen {
+    let view = picture_of(&eyes.camera);
+    let mut goes = |eyes: &mut Eyes, ticks: u32| {
+        let apart = (0..ticks).map(|_| {
+            step_both(topo);
+            let _ = eyes.sees(topo);
+            eyes.beside_the_body(topo, node, subject)
+        });
+        apart.collect::<Vec<f64>>()
+    };
+    let lands = goes(eyes, 10)[9];
+    let _ = goes(eyes, 40);
+    let heals = goes(eyes, 60).into_iter().fold(0.0, f64::max);
+    let strays = turned_apart(view, picture_of(&eyes.camera));
+    let place =
+        |topo: &mut Topology| metres(&held(topo, node, subject).expect("the player is here").pose);
+    let from = place(topo);
+    eyes.stick.set(1);
+    let _ = both_until(topo, 20, |t| eyes.sees(t).is_none());
+    let went = place(topo) - from;
+    LooksSeen {
+        asked: eyes.asked.clone(),
+        lands,
+        heals,
+        strays,
+        way: ways_apart(went, eyes.camera.forward()),
+    }
+}
+
+/// ★ M36 (F8-16a; the step 1 plan's §3.124 item 3b, rule 18; written before its run): THE LINE LOSES THREE INPUTS while a player
+/// turns the mouse by 60° to the left and 20° down in half a second. The player floats in System 7, or stands aboard a hull that
+/// turns by 10° a second. Required on each of four lines:
+/// (1) the fixture: ten ticks behind the mouse's last turn the body stands 19° beside the view;
+/// (2) from two and a half seconds behind it on, the view and the body are one, whole, within a pixel; the camera asked for one
+/// look, and the view did not turn by itself (0.02 mrad);
+/// (3) then `W` takes the player the way that they look, within a pixel.
+///
+/// PREDICTED on the text before rule 18: FAILS at (2) and (3): the body stays 19° beside the view for good.
+///
+/// **Example.** A player turns to a station while somebody in the house starts a download. Before, `W` took them 19° beside the
+/// station, and each later loss came on top.
+fn m36_the_line_loses_a_look(aboard: bool) {
+    let tapes = (0..4).map(|line| {
+        let stick = Stick::default();
+        let ways: &[Way] = if aboard { &[Way::Aboard] } else { &[] };
+        let node = [SHARD, HULL_NODE][usize::from(aboard)];
+        let (mut topo, subject) = beside_a_hull_that_turns(0x0051_9736 + line, &stick, ways, 10.0);
+        let mut eyes = Eyes::of(&stick);
+        for tick in 0..30 {
+            if tick >= 20 {
+                eyes.turns([6.0, -2.0]);
+            }
+            if tick == 24 {
+                with_client(&mut topo, |client| client.loses_inputs(3));
+            }
+            step_both(&mut topo);
+            let _ = eyes.sees(&mut topo);
+        }
+        m36_reads_the_rest((&mut topo, node, subject), &mut eyes)
+    });
+    let tapes: Vec<LooksSeen> = tapes.collect();
+    println!("[M36] reading, aboard {aboard}: {tapes:?}");
+    let a_pixel = vd_core::geometry::drawable_theta_min_rad();
+    let lost = [18.0_f64, 6.0].map(f64::to_radians);
+    let lost = lost[0].hypot(lost[1]);
+    assert!(
+        tapes
+            .iter()
+            .all(|seen| (seen.lands - lost).abs() < 0.1 * lost),
+        "[M36, aboard {aboard}] (1) the fixture: the line lost {lost} rad: {tapes:?}"
+    );
+    let is_one = |seen: &LooksSeen| (seen.heals <= a_pixel) & (seen.strays <= M29_ASKEW);
+    assert!(
+        tapes
+            .iter()
+            .all(|seen| is_one(seen) & (seen.asked.len() == 1)),
+        "[M36, aboard {aboard}] (2) the view and the body behind the camera's word: {tapes:?}"
+    );
+    assert!(
+        tapes.iter().all(|seen| seen.way <= a_pixel),
+        "[M36, aboard {aboard}] (3) the way that `W` goes beside the view: {tapes:?}"
+    );
+}
+
+#[test]
+fn m36_the_server_hears_a_look_that_the_line_lost_in_a_star_system() {
+    m36_the_line_loses_a_look(false);
+}
+
+#[test]
+fn m36_the_server_hears_a_look_that_the_line_lost_aboard_a_hull_that_turns() {
+    m36_the_line_loses_a_look(true);
+}
+
+/// ★ M36, A QUICK TURN AT AN EDGE (F8-16a; the step 1 plan's §3.124 item 3b, rule 18; written before its run): the thing's computer
+/// asks for a hand-over, the player turns back at once and turns the mouse by 5° a tick for 20 ticks, and the hand-over ends where
+/// it began. In its cut the gateway keeps the inputs. Required: (1) the fixture: one hand-over is open and stands at its freeze,
+/// and the player stays at home; (2) ten ticks behind the mouse's last turn the view and the body are one, whole (0.02 mrad),
+/// before any word of the camera; (3) the camera asks for nothing, and `W` takes the player the way that they look, within a
+/// pixel.
+///
+/// PREDICTED on the text before the gateway gave the kept inputs back (b33_gw): FAILS at (2): the looks of 2 to 4 ticks, 10° to
+/// 20°, are gone until the camera's word; and at (3), one word.
+///
+/// **Example.** A player floats out of a hull's door by 5 cm, thinks again and turns round. The hull's inside stands where they
+/// look.
+fn m36_a_quick_turn_at_an_edge(label: &str, boot: fn() -> Leaver) {
+    let mut run = boot();
+    let (home, thing) = (run.home.node, run.thing);
+    let mut eyes = Eyes::of(&run.stick);
+    let asked = (0..1_200).find(|_| {
+        let _ = run.until(1, |_| false);
+        let _ = eyes.sees(&mut run.topo);
+        run.request_in_flight().is_some()
+    });
+    run.stick.set(-1);
+    let mut states: Vec<String> = Vec::new();
+    for _ in 0..20 {
+        eyes.turns([5.0, 1.0]);
+        let _ = run.until(1, |_| false);
+        let _ = eyes.sees(&mut run.topo);
+        states.extend(saga_states(&mut run.topo));
+    }
+    run.stick.set(0);
+    let seen = m36_reads_the_rest((&mut run.topo, home, thing), &mut eyes);
+    let freezes = states
+        .iter()
+        .filter(|state| state.starts_with("Freezing"))
+        .count();
+    let stays = run.is_settled_at(home);
+    println!(
+        "[M36, {label}] reading: asked after {asked:?} ticks, {freezes} ticks at the freeze, at home {stays}: {seen:?}"
+    );
+    assert!(
+        asked.is_some() & (freezes > 0) & stays,
+        "[M36, {label}] (1) the fixture: {asked:?}, {freezes}, {stays}: {states:?}"
+    );
+    assert!(
+        seen.lands <= M29_ASKEW,
+        "[M36, {label}] (2) the view beside the body: {seen:?}"
+    );
+    let a_pixel = vd_core::geometry::drawable_theta_min_rad();
+    assert!(
+        seen.asked.is_empty() & (seen.way <= a_pixel),
+        "[M36, {label}] (3) the camera's words, and the way that `W` goes: {seen:?}"
+    );
+}
+
+#[test]
+fn m36_a_quick_turn_at_the_edge_of_a_star_system_loses_no_look() {
+    m36_a_quick_turn_at_an_edge("System 7", a_player_leaves);
+}
+
+#[test]
+fn m36_a_quick_turn_at_the_edge_of_a_planet_loses_no_look() {
+    m36_a_quick_turn_at_an_edge("the planet", a_player_leaves_its_planet);
+}
+
+/// ★ M36, THE MOUSE TURNS THROUGH A HAND-OVER (F8-16a; the step 1 plan's §3.124 item 3b, rule 18; written before its run): a player
+/// goes each of the four ways, through the edge of System 7 and of a hull that turns by 50° a second, and swings the mouse all
+/// the while: 4° to the left and 1° up in each of five ticks, then back. In each tick it goes 0.1° to the left besides, so the
+/// looks of no run of ticks sum to nought. Required: ten ticks behind the mouse's last turn the view and the body are one, whole
+/// (0.02 mrad), and the camera asks for nothing: each look counts once, whichever computer has the player.
+///
+/// PREDICTED for the first run, with no 0.1°: PASSES. RUN: 11 of the 16 tapes FAILED, NOT PREDICTED: one look is lost where the
+/// record left before it came to the old computer, and five to six on each quick way back, where an older copy of the player
+/// stands at the new one. Of the other five, four were right only because the looks that they lost summed to nought; so the
+/// 0.1° was added. PREDICTED with it, on that text: at least 12 of the 16 tapes FAIL: three on the way out of System 7, all on
+/// the two ways back (into System 7, out of the hull), and one or more on the way aboard.
+fn m36_the_mouse_turns_through_a_hand_over(way: Way, node: NodeId) {
+    let tapes = (0..4).map(|line| {
+        let stick = Stick::default();
+        let (mut topo, subject) =
+            beside_a_hull_that_turns(0x0051_9760 + line, &stick, way.before(), 50.0);
+        let mut eyes = Eyes::of(&stick);
+        let _ = both_until(&mut topo, 20, |t| {
+            let _ = eyes.sees(t);
+            false
+        });
+        let mut tick = 0_u32;
+        let _ = goes_the_ways(&[way], M26_ENGINE, &mut topo, &stick, subject, &mut |t| {
+            let _ = eyes.sees(t);
+            let swing = [1.0, -1.0][usize::from(tick % 10 >= 5)];
+            eyes.turns([4.0 * swing + 0.1, swing]);
+            tick += 1;
+        });
+        m36_reads_the_rest((&mut topo, node, subject), &mut eyes)
+    });
+    let tapes: Vec<LooksSeen> = tapes.collect();
+    println!("[M36] reading, the mouse turns, {way:?}: {tapes:?}");
+    assert!(
+        tapes
+            .iter()
+            .all(|seen| (seen.lands <= M29_ASKEW) & seen.asked.is_empty()),
+        "[M36, {way:?}] the view and the body behind a hand-over in which the mouse turned: {tapes:?}"
+    );
+}
+
+#[test]
+fn m36_the_mouse_turns_on_the_way_out_of_a_star_system() {
+    m36_the_mouse_turns_through_a_hand_over(Way::Out, GALAXY);
+}
+
+#[test]
+fn m36_the_mouse_turns_on_the_way_into_a_star_system() {
+    m36_the_mouse_turns_through_a_hand_over(Way::In, SHARD);
+}
+
+#[test]
+fn m36_the_mouse_turns_on_the_way_aboard_a_hull_that_turns() {
+    m36_the_mouse_turns_through_a_hand_over(Way::Aboard, HULL_NODE);
+}
+
+#[test]
+fn m36_the_mouse_turns_on_the_way_out_of_a_hull_that_turns() {
+    m36_the_mouse_turns_through_a_hand_over(Way::Ashore, SHARD);
+}
+
+// ── ★ M33, G-ONE-TIME ON THE SIX WAYS (F8-16b; ruling PH83; the step 1 plan's §3.124 item 4): a silent orchestrator ───────
+
+/// For how many ticks the orchestrator is silent in M33: longer than the window of a hand-over, 57 ticks.
+const M33_SILENT: u32 = 100;
+
+/// How far the player goes in one tick in M33, and the pilot's hull, which coasts, metres.
+const M33_WAYS_M: [f64; 2] = [0.1, 0.35];
+
+/// ★ M33 (F8-16b; ruling PH83; the step 1 plan's §3.124 item 4; written before its run): THE ORCHESTRATOR FALLS SILENT IN
+/// THE MIDDLE OF A HAND-OVER, AND THE THING THAT CROSSES GOES ITS WAY. On each of the six ways through the edges of System 7
+/// and of a hull the orchestrator's computer hangs, or its cable is out, for five seconds, from one of eight ticks on: the
+/// one in which it takes up the hand-over, or up to seven ticks later. The pilot's hull coasts at 7 m/s and turns by 50° a
+/// second. Required on each tape:
+/// (1) the fixture: the picture stands in the realm where the way begins, then in the one where it ends, and in no other;
+/// (2) each drawn place is within 0.1 mm of a computer's own words, and each facing within 0.02 mrad;
+/// (3) the player is in each picture, and no drawn place is without a word;
+/// (4) the moment never goes back, and it stands for at most 60 ticks, while no clock goes on;
+/// (5) the thing never goes back along its way, and in one tick of the moment it goes ahead by at most four ticks of its way.
+/// (Where the window of the hand-over is over, the old computer's copy stands at the edge and the body goes on from the
+/// promote, up to three ticks ahead of it.)
+/// (6) where the orchestrator hung, it began one hand-over: what it waited for lies in its line when it goes on, it reads its
+/// line before it judges anybody, and a deadline counts the ticks that it lived.
+///
+/// PREDICTED for the first text (the hang alone, claims 1 to 5): the four ways of the player PASS, the two of the hull FAIL at
+/// (5) by a step back of 0.35 m to 1.75 m. RUN: all PASS, the hull at most 0.4 µm off its even way: NOT PREDICTED. A hull at
+/// its source has no bound of its own, and it needs none: while the orchestrator is silent the clock of the source stands,
+/// and the word that takes the hull away comes with the clock's next one. The run showed another fault: the orchestrator
+/// gave up each hand-over whose answer lay in its line, because its clock went on by all the ticks of the hang at once.
+/// PREDICTED for claim (6) on that text: FAILS in the tapes in which the hang begins before the commit. (The claim's first
+/// form read the shards' count of cleared latches, which counts the normal end of a hand-over too: CORRECTED.)
+///
+/// **Example.** A pilot flies out of System 7, and in that moment the orchestrator's computer reads a slow disk for five
+/// seconds. The stars stand for two of them. Then the flight goes on from where it stood.
+fn m33_the_orchestrator_is_silent_in_a_hand_over(way: Way, begins: RealmId, ends: RealmId) {
+    let is_hull = matches!(way, Way::HullOut | Way::HullIn);
+    let into = match way.leads_into() {
+        GALAXY => galaxy(),
+        HULL_NODE => hull_realm(),
+        _ => SYSTEM,
+    };
+    let tapes = [Silence::Hangs, Silence::IsCutOff]
+        .into_iter()
+        .flat_map(|how| (0..8).map(move |behind| (how, behind)));
+    let seen = tapes.map(|silence| {
+        let tape = AtTheEdge {
+            way,
+            ends: into,
+            turns: is_hull,
+            slow: None,
+            bystander: None,
+            silence: Some(silence),
+        };
+        (silence, one_tape_at_the_edge(tape))
+    });
+    let seen: Vec<((Silence, u64), EdgeSeen)> = seen.collect();
+    for ((how, behind), seen) in &seen {
+        println!("[M33] reading, {way:?}, {how:?} {behind} ticks behind: {seen:?}");
+    }
+    let without = |fault: &dyn Fn(&EdgeSeen) -> bool| {
+        let faulty = seen.iter().filter(|(_, seen)| fault(seen));
+        faulty.map(|(silence, _)| *silence).collect::<Vec<_>>()
+    };
+    let mut origins = vec![begins, ends];
+    origins.dedup();
+    let none: [(Silence, u64); 0] = [];
+    assert_eq!(
+        without(&|seen| (seen.origins != origins) | (seen.pictures < 60)),
+        none,
+        "[M33, {way:?}] (1) the tapes whose picture did not stand in {origins:?}, one after the other"
+    );
+    assert_eq!(
+        without(&|seen| (seen.worst[0].0 > M29_OFF_M) | (seen.worst[1].0 > M29_ASKEW)),
+        none,
+        "[M33, {way:?}] (2) the tapes with a drawn place or facing off the computers' words"
+    );
+    assert_eq!(
+        without(&|seen| (seen.without_the_player > 0) | (seen.without_truth > 0)),
+        none,
+        "[M33, {way:?}] (3) the tapes with a picture without the player, or a place without a word"
+    );
+    assert_eq!(
+        without(&|seen| (seen.goes.0 < 0.0) | (seen.stands > 60)),
+        none,
+        "[M33, {way:?}] (4) the tapes whose moment went back, or stood for too long"
+    );
+    let goes_m = M33_WAYS_M[usize::from(is_hull)];
+    assert_eq!(
+        without(&|seen| (seen.back.0 > M29_OFF_M) | (seen.ahead.0 > 4.0 * goes_m)),
+        none,
+        "[M33, {way:?}] (5) the tapes in which the thing did not go its way evenly"
+    );
+    let mut began_again = without(&|seen| seen.begun != 1);
+    began_again.retain(|(how, _)| *how == Silence::Hangs);
+    assert_eq!(
+        began_again, none,
+        "[M33, {way:?}] (6) the tapes in which a hang ended a hand-over, so that another one began"
+    );
+}
+
+#[test]
+fn m33_the_orchestrator_is_silent_while_a_player_flies_out_of_a_star_system() {
+    m33_the_orchestrator_is_silent_in_a_hand_over(Way::Out, SYSTEM, galaxy());
+}
+
+#[test]
+fn m33_the_orchestrator_is_silent_while_a_player_flies_into_a_star_system() {
+    m33_the_orchestrator_is_silent_in_a_hand_over(Way::In, galaxy(), SYSTEM);
+}
+
+#[test]
+fn m33_the_orchestrator_is_silent_while_a_player_goes_aboard_a_hull() {
+    m33_the_orchestrator_is_silent_in_a_hand_over(Way::Aboard, SYSTEM, hull_realm());
+}
+
+#[test]
+fn m33_the_orchestrator_is_silent_while_a_player_leaves_a_hull() {
+    m33_the_orchestrator_is_silent_in_a_hand_over(Way::Ashore, hull_realm(), SYSTEM);
+}
+
+#[test]
+fn m33_the_orchestrator_is_silent_while_a_hull_flies_out_of_a_star_system() {
+    m33_the_orchestrator_is_silent_in_a_hand_over(Way::HullOut, hull_realm(), hull_realm());
+}
+
+#[test]
+fn m33_the_orchestrator_is_silent_while_a_hull_flies_into_a_star_system() {
+    m33_the_orchestrator_is_silent_in_a_hand_over(Way::HullIn, hull_realm(), hull_realm());
+}
+
+// ── ★ M34 (F8-16b; rulings PH42, PH55 and PH83; the step 1 plan's §3.124 part A2, rule 7): a realm that flies ─────────
+
+/// System 7's shell in M34, and how fast it flies through the galaxy. In the 57 ticks by which the game leads a hull, that is
+/// 85.5 km, so a place that is led by it lies deep in the shell.
+const M34_SHELL_M: f64 = 100_000.0;
+const M34_FLIES_MPS: f64 = 30_000.0;
+
+/// How far inside System 7's edge the hull stands at the start of M34, and how fast it coasts out.
+const M34_INSIDE_M: f64 = 40.0;
+const M34_COASTS_MPS: f64 = 5.0;
+
+/// ★ M34 (F8-16b; the step 1 plan's §3.124 part A2, rule 7; written before its run): A HULL LEAVES A STAR SYSTEM THAT FLIES
+/// THROUGH THE GALAXY AT 30 km/s, AND ITS PILOT TURNS BACK. The hull coasts out over the edge of System 7's realm at 5 m/s, on
+/// the side behind the star system's way, before it or beside it. From the commit on the pilot pushes back with the engine
+/// (2 m/s²), until the hull is in System 7 again; then it coasts. Required:
+/// (1) System 7 has the hull, then the galaxy, then System 7, and no more changes in 200 ticks after it: two hand-overs begin;
+/// (2) the engine answers: the hull is slower by 1 m/s at most 40 ticks behind the stick.
+///
+/// PREDICTED on the text before rule 7: FAILS on each side. Behind the way the galaxy leads the hull 85.5 km into System 7 and
+/// gives it back at once, again and again. Before the way and beside it the led place is outside System 7 for good, so the
+/// galaxy keeps the hull when it is back inside.
+///
+/// **Example.** A pilot flies out of the third planet's realm to see it whole, and turns home. The ship changes hands twice,
+/// and the engine works on both sides.
+fn m34_a_hull_leaves_a_star_system_that_flies_and_comes_back(label: &str, way: DVec3) {
+    let fabric = FaultFabric::new(0x0051_9834, 2);
+    let (mut topo, stick, _pilot) = a_piloted_hull(&fabric);
+    stick.set(0);
+    let root = live_region(galaxy(), None, DVec3::ZERO, 1.0e12, Tier::Galaxy);
+    let system = live_region(
+        SYSTEM,
+        Some(galaxy()),
+        DVec3::ZERO,
+        M34_SHELL_M,
+        Tier::Galaxy,
+    );
+    let hull = live_region(
+        hull_realm(),
+        Some(SYSTEM),
+        BERTH_M,
+        HULL_SHELL_M,
+        Tier::Fine,
+    );
+    let flies = MotionFn(Arc::new(move |secs| {
+        let centre = LatticePos::from_metres(way * (M34_FLIES_MPS * secs), Tier::Galaxy);
+        FramePlacement {
+            origin_cell: centre.cell(),
+            origin: centre.offset(),
+            velocity: way * M34_FLIES_MPS,
+            orientation: DQuat::IDENTITY,
+            angular_velocity: DVec3::ZERO,
+        }
+    }));
+    for (node, own, regions, moves) in [
+        (SHARD, SYSTEM, vec![root, system, hull], BTreeMap::new()),
+        (
+            GALAXY,
+            galaxy(),
+            vec![root, system],
+            [(SYSTEM, flies)].into(),
+        ),
+    ] {
+        *world_of(&mut topo, node).resource_mut::<vd_sim::stub::RealmRegions>() =
+            vd_sim::stub::RealmRegions::new(regions)
+                .with_own_realm(own)
+                .with_moving_children(moves);
+    }
+    let edge = DVec3::NEG_Z * (M34_SHELL_M - M34_INSIDE_M);
+    let coasts = vd_sim::stub::authored::AuthoredMotion::new(
+        LatticePos::from_metres(edge, Tier::Fine),
+        DVec3::NEG_Z * M34_COASTS_MPS,
+        DQuat::IDENTITY,
+        DVec3::ZERO,
+        Tier::Fine,
+    );
+    let at = head_book(&mut topo, SHARD, SYSTEM)
+        .expect("System 7 places the hull")
+        .at();
+    world_of(&mut topo, SHARD)
+        .resource_mut::<vd_sim::stub::authored::MovingChildren>()
+        .adopt(hull_realm(), coasts, at);
+    let begun = |t: &mut Topology| {
+        let runtime = world_of(t, ORCH).resource::<vd_node::saga_runtime::SagaRuntimeRes>();
+        runtime.exterior_crossings_started()
+    };
+    // How fast the hull flies out of System 7, from the computer that has it.
+    let out_mps = |t: &mut Topology, node: NodeId| {
+        let hulls = world_of(t, node).resource::<vd_sim::stub::authored::MovingChildren>();
+        let motion = hulls.motion_of(hull_realm())?;
+        let system = if node == GALAXY {
+            way * M34_FLIES_MPS
+        } else {
+            DVec3::ZERO
+        };
+        Some((motion.vel_mps() - system).dot(DVec3::NEG_Z))
+    };
+    let before = begun(&mut topo);
+    let mut held_by = vec![SHARD];
+    let (mut turned_at, mut answers) = (None, None);
+    let mut rests = 0;
+    for k in 0..2_400_u64 {
+        tick(&mut topo);
+        let holders = hull_holders(&mut topo);
+        let holds = (holders.len() == 1).then(|| holders[0]);
+        held_by.extend(holds.filter(|node| held_by.last() != Some(node)));
+        if turned_at.is_none() & (held_by.last() == Some(&GALAXY)) {
+            stick.set(-1);
+            turned_at = Some(k);
+        }
+        let last = *held_by.last().expect("System 7 had it first");
+        let mps = out_mps(&mut topo, last).unwrap_or(M34_COASTS_MPS);
+        let is_slower = turned_at.is_some() & (mps < M34_COASTS_MPS - 1.0);
+        answers = answers
+            .or(is_slower.then_some(k))
+            .filter(|_| turned_at.is_some());
+        if held_by.len() > 2 {
+            stick.set(0);
+            rests += 1;
+        }
+        if rests > 200 {
+            break;
+        }
+    }
+    let answers = answers
+        .zip(turned_at)
+        .map(|(answers, turned)| answers - turned);
+    println!(
+        "[M34] reading, {label}: the hull's computers {held_by:?}, {} hand-overs begun; the engine answers {answers:?} ticks \
+         behind the stick",
+        begun(&mut topo) - before,
+    );
+    assert_eq!(
+        (held_by, begun(&mut topo) - before),
+        (vec![SHARD, GALAXY, SHARD], 2),
+        "[M34, {label}] (1) the computers that had the hull, and the hand-overs that began"
+    );
+    assert!(
+        answers.is_some_and(|ticks| ticks <= 40),
+        "[M34, {label}] (2) the engine answers {answers:?} ticks behind the stick"
+    );
+}
+
+#[test]
+fn m34_a_hull_leaves_a_flying_star_system_behind_its_way() {
+    m34_a_hull_leaves_a_star_system_that_flies_and_comes_back("behind the way", DVec3::Z);
+}
+
+#[test]
+fn m34_a_hull_leaves_a_flying_star_system_before_its_way() {
+    m34_a_hull_leaves_a_star_system_that_flies_and_comes_back("before the way", DVec3::NEG_Z);
+}
+
+#[test]
+fn m34_a_hull_leaves_a_flying_star_system_beside_its_way() {
+    m34_a_hull_leaves_a_star_system_that_flies_and_comes_back("beside the way", DVec3::X);
+}
+
+// ── ★ M35 (F8-16a; rulings PH42 and PH83; the step 1 plan's §3.124 item 3a, rule 4): into the game's own ship ──────────
+
+/// Half of the game's own hull, as its builder states it: 12 m wide, 6 m high and 40 m long.
+const M35_HALF_M: DVec3 = DVec3::new(6.0, 3.0, 20.0);
+/// How hard its engine pushes, µm/s².
+const M35_ENGINE: i64 = 5_000_000;
+/// System 7's shell in M35, metres: the ship does not come to it.
+const M35_SHELL_M: f64 = 2_000.0;
+/// How long M35 watches the player in the ship, ticks.
+const M35_ABOARD_TICKS: u64 = 120;
+
+/// ★ M35 (F8-16a; the step 1 plan's §3.124 item 3a, rule 4; written before its run): A PLAYER DIVES INTO THEIR OWN SHIP AND
+/// STAYS IN IT. The player wears the game's own suit and flies at its full stick, 15 m/s, into the game's own hull, which
+/// floats in System 7 with its engine; the stick stays pushed. Each way in is a cell. Required:
+/// (1) one hand-over begins, and from the take-over on the hull's computer has the player in each of 120 ticks;
+/// (2) each picture has the player and the ship. In the ship's axes the player's eye never goes back by more than 1 mm, goes
+/// ahead by no more than its speed and 1 cm, and does not leave the ship again (1 mm);
+/// (3) the ship obeys the stick: it flies at 1 m/s at most 40 ticks behind the take-over.
+///
+/// PREDICTED on the text before rule 4 had its walls: through the roof and through the floor (1) and (2) FAIL: the eye is up to
+/// 3 m past the far side, and the hull asks System 7 to take the player. Through a side and through the stern: PASSES.
+/// RUN: ALL FOUR FAILED. Through the roof and the floor the player never got aboard and flew 353 m past the ship; through a
+/// side the ship gave them back at once; through the stern the eye went 4.4 cm ahead in one picture, because the ship
+/// started before its pilot stood in it. PREDICTED now: PASSES. RUN: so.
+///
+/// **Example.** A player jumps out of a station, dives down on their ship and flies off with it. Before, they flew right
+/// through the ship, and it coasted away.
+fn m35_a_player_dives_into_their_own_ship(label: &str, turned: DQuat) {
+    let fabric = FaultFabric::with_lane_order(0x0051_9835, 2);
+    let stick = Stick::default();
+    let (mut topo, _session, subject) = boot_hull_cell(&fabric, &stick, M35_SHELL_M, true);
+    arm_the_cluster_s_beat(&mut topo);
+    let door = ContainmentBand::for_containment_velocity_safe(0.5, 1.0, 0.0, 1.0, 0.0);
+    let bound = Boundary::Aabb { half: M35_HALF_M };
+    let ship = RealmRegion {
+        shape: bound,
+        look: Some(bound),
+        band: door.expect("a door's band"),
+        ..live_region(
+            hull_realm(),
+            Some(SYSTEM),
+            BERTH_M,
+            HULL_SHELL_M,
+            Tier::Fine,
+        )
+    };
+    let root = live_region(galaxy(), None, DVec3::ZERO, 1.0e12, Tier::Galaxy);
+    let round = |parent| live_region(SYSTEM, parent, DVec3::ZERO, M35_SHELL_M, Tier::Galaxy);
+    for (node, own, regions) in [
+        (SHARD, SYSTEM, vec![root, round(Some(galaxy())), ship]),
+        (HULL_NODE, hull_realm(), vec![round(None), ship]),
+    ] {
+        *world_of(&mut topo, node).resource_mut::<vd_sim::stub::RealmRegions>() =
+            vd_sim::stub::RealmRegions::new(regions).with_own_realm(own);
+    }
+    let mut body = hull_body();
+    body.bound = bound;
+    body.look = bound;
+    body.facts.max_push_micro_mps2 = M35_ENGINE;
+    world_of(&mut topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+    let stands = vd_sim::stub::authored::AuthoredMotion::new(
+        LatticePos::from_metres(BERTH_M, Tier::Fine),
+        DVec3::ZERO,
+        turned,
+        DVec3::ZERO,
+        Tier::Fine,
+    );
+    let at = head_book(&mut topo, SHARD, SYSTEM)
+        .expect("System 7 places the hull")
+        .at();
+    world_of(&mut topo, SHARD)
+        .resource_mut::<vd_sim::stub::authored::MovingChildren>()
+        .adopt(hull_realm(), stands, at);
+    with_player(&mut topo, SHARD, subject, |dot| {
+        let walker = dot.walker.as_mut().expect("the player holds its state");
+        walker.suit = Some(Suit::worn(EVA_SUIT));
+    });
+    let _ = both_until(&mut topo, 6 * M18_BEAT_TICKS, |_| false);
+    let begun = |topo: &mut Topology| -> u64 {
+        let runtime = world_of(topo, ORCH).resource::<vd_node::saga_runtime::SagaRuntimeRes>();
+        runtime.crossings_started() + runtime.exterior_crossings_started()
+    };
+    let speed_mps = |topo: &mut Topology| {
+        let hulls = world_of(topo, SHARD).resource::<vd_sim::stub::authored::MovingChildren>();
+        hulls
+            .motion_of(hull_realm())
+            .map_or(0.0, |ship| ship.vel_mps().length())
+    };
+    let client = vd_tests::rigs::CLIENT;
+    let before = begun(&mut topo);
+    let mut drew = Vec::new();
+    stick.set(1);
+    let took = both_until(&mut topo, 400, |t| {
+        drew.extend(drew_now(t, client));
+        crossed_to(t, HULL_NODE, subject)
+    });
+    let (mut lost, mut answers) = (Vec::new(), None);
+    for k in 0..M35_ABOARD_TICKS {
+        step_both(&mut topo);
+        drew.extend(drew_now(&mut topo, client));
+        lost.extend((!crossed_to(&mut topo, HULL_NODE, subject)).then_some(k));
+        answers = answers.or((speed_mps(&mut topo) >= 1.0).then_some(k));
+    }
+    // Where the player's eye is in the ship's axes, in each picture: the moment and the place.
+    let centre = Lies {
+        at: DVec3::ZERO,
+        facing: DQuat::IDENTITY,
+    };
+    let seen = drew.iter().map(|drawn| {
+        let lies = |who: Option<RealmId>| {
+            let place = drawn.places.get(&who).map(|(lies, _)| *lies);
+            place.or_else(|| (who == Some(drawn.origin)).then_some(centre))
+        };
+        let (eye, ship) = lies(None).zip(lies(Some(hull_realm())))?;
+        Some((drawn.at, ship.facing.inverse() * (eye.at - ship.at)))
+    });
+    let seen: Vec<Option<(f64, DVec3)>> = seen.collect();
+    let blind = seen.iter().filter(|place| place.is_none()).count();
+    let places: Vec<(f64, DVec3)> = seen.into_iter().flatten().collect();
+    let along = turned.inverse() * DVec3::NEG_Z;
+    let (mut back, mut ahead, mut past) = ((0.0, 0.0), (0.0, 0.0), (0.0, 0.0));
+    let mut was_in = false;
+    for pair in places.windows(2) {
+        let [(from_at, from), (at, to)] = [pair[0], pair[1]];
+        let went = (to - from).dot(along);
+        let most = EVA_SUIT.cruise_mps * (at - from_at) * TICK_S;
+        let out = bound.signed_distance(to);
+        was_in |= out < -0.1;
+        for (worst, off) in [
+            (&mut back, -went),
+            (&mut ahead, went - most),
+            (&mut past, if was_in { out } else { 0.0 }),
+        ] {
+            if off > worst.0 {
+                *worst = (off, at);
+            }
+        }
+    }
+    println!(
+        "[M35] reading, {label}: aboard after {took:?} ticks, {} hand-overs begun, lost in {lost:?}; {} pictures, {blind} \
+         with no player or no ship; the eye went back {back:?}, ahead {ahead:?}, out {past:?} (metres, the moment); it ends \
+         at {:?}; the ship flies {answers:?} ticks behind the take-over",
+        begun(&mut topo) - before,
+        places.len(),
+        places.last(),
+    );
+    assert_eq!(
+        (took.is_some(), begun(&mut topo) - before, lost),
+        (true, 1, vec![]),
+        "[M35, {label}] (1) aboard, the hand-overs that began, and the ticks in which the ship did not have the player"
+    );
+    assert_eq!(
+        (
+            blind,
+            was_in,
+            back.0 <= 1.0e-3,
+            ahead.0 <= 1.0e-2,
+            past.0 <= 1.0e-3
+        ),
+        (0, true, true, true, true),
+        "[M35, {label}] (2) the pictures: with no player or no ship, the eye in the ship, back, ahead and out again: \
+         {back:?} {ahead:?} {past:?}"
+    );
+    assert!(
+        answers.is_some_and(|ticks| ticks <= 40),
+        "[M35, {label}] (3) the ship flies {answers:?} ticks behind the take-over"
+    );
+}
+
+#[test]
+fn m35_a_player_dives_into_their_own_ship_through_its_roof() {
+    let turned = DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+    m35_a_player_dives_into_their_own_ship("through the roof", turned);
+}
+
+#[test]
+fn m35_a_player_dives_into_their_own_ship_through_its_floor() {
+    let turned = DQuat::from_rotation_x(-std::f64::consts::FRAC_PI_2);
+    m35_a_player_dives_into_their_own_ship("through the floor", turned);
+}
+
+#[test]
+fn m35_a_player_dives_into_their_own_ship_through_a_side() {
+    let turned = DQuat::from_rotation_y(-std::f64::consts::FRAC_PI_2);
+    m35_a_player_dives_into_their_own_ship("through a side", turned);
+}
+
+#[test]
+fn m35_a_player_dives_into_their_own_ship_through_its_stern() {
+    m35_a_player_dives_into_their_own_ship("through the stern", DQuat::IDENTITY);
 }
 
 // ── ★ G-NEW-SHARD (ADDED after a review of F4; ruling PH50; the step 1 plan's §3.80) ──────────────────────────────────
@@ -5402,33 +7660,11 @@ impl Leaver {
     /// the directory for its realm by its own message.
     fn home_lives_again(&mut self, new: NodeId) {
         let old = self.home.node;
-        let (config, kind, forest) = {
-            let world = world_of(&mut self.topo, old);
-            let forest = std::mem::take(&mut *world.resource_mut::<vd_sim::stub::RealmRegions>());
-            (
-                world.resource::<vd_sim::stub::StubConfig>().clone(),
-                world.resource::<vd_sim::runtime::NodeIdentity>().kind,
-                forest,
-            )
-        };
+        let boot = boot_of(&mut self.topo, old);
         if new != old {
-            let directory = &mut world_of(&mut self.topo, ORCH)
-                .resource_mut::<vd_node::orchestrator::DirectoryRes>()
-                .0;
-            let leases: Vec<(DirectoryKey, Fence)> = directory
-                .entries()
-                .filter(|(key, record)| {
-                    matches!(key, DirectoryKey::Realm(_) | DirectoryKey::Ship(_))
-                        & (record.authority.node() == old)
-                })
-                .map(|(key, record)| (*key, record.fence))
-                .collect();
-            for (key, fence) in leases {
-                let _ = directory.revoke(key, fence);
-            }
+            frees_the_realms_of(&mut self.topo, old);
         }
-        start_shard(&mut self.topo, &self.fabric, new, kind, config);
-        *world_of(&mut self.topo, new).resource_mut::<vd_sim::stub::RealmRegions>() = forest;
+        starts_with(&mut self.topo, &self.fabric, new, boot);
         self.home.node = new;
         if !self.shards.contains(&new) {
             self.shards.push(new);
@@ -6534,6 +8770,8 @@ fn g_lowered_lease_a_hull_still_leaves_the_galaxy() {
 struct LooseWatch {
     topo: Topology,
     thing: EntityId,
+    /// The shards that are read for a copy of the thing.
+    shards: Vec<NodeId>,
     trace: Trace,
     /// The ticks watched so far.
     ticks: u64,
@@ -6545,7 +8783,18 @@ impl LooseWatch {
     /// The hull rig with a loose thing in System 7's book at 15 m from its centre, coasting out at 3 m/s. System 7's shell
     /// is 20 m.
     fn coasting_out(fabric: &FaultFabric, seq: u64) -> LooseWatch {
-        let (mut topo, _session, _player) = boot_hull_cell(fabric, &Stick::default(), 20.0, false);
+        let (topo, _session, _player) = boot_hull_cell(fabric, &Stick::default(), 20.0, false);
+        LooseWatch::on_its_way(topo, seq, (SHARD, SYSTEM), (15.0, 3.0))
+    }
+
+    /// A crate in the book of `realm`, which the shard `node` runs: on the z axis `z_m` metres from System 7's centre, with
+    /// the speed `mps` along that axis.
+    fn on_its_way(
+        mut topo: Topology,
+        seq: u64,
+        (node, realm): (NodeId, RealmId),
+        (z_m, mps): (f64, f64),
+    ) -> LooseWatch {
         let thing = EntityId::pack(
             EntityKind::Debris,
             u32::try_from(SHARD.0).expect("the node id fits"),
@@ -6554,16 +8803,17 @@ impl LooseWatch {
         );
         seed_loose(
             &mut topo,
-            SHARD,
-            SYSTEM,
+            node,
+            realm,
             thing,
-            frame_of(SYSTEM),
-            DVec3::new(0.0, 0.0, 15.0),
-            DVec3::new(0.0, 0.0, 3.0),
+            frame_of(realm),
+            DVec3::new(0.0, 0.0, z_m),
+            DVec3::new(0.0, 0.0, mps),
         );
         LooseWatch {
             topo,
             thing,
+            shards: HULL_RIG_SHARDS.to_vec(),
             trace: Trace::default(),
             ticks: 0,
             lost_at: None,
@@ -6574,7 +8824,7 @@ impl LooseWatch {
     fn copies(&mut self) -> Vec<(NodeId, vd_sim::stub::TransientStatus)> {
         let dead = self.topo.dead_nodes();
         let mut found = Vec::new();
-        for node in HULL_RIG_SHARDS {
+        for node in self.shards.iter().copied() {
             let owned = world_of(&mut self.topo, node).resource::<vd_sim::stub::OwnedTransients>();
             let copy = owned
                 .0
@@ -6585,6 +8835,29 @@ impl LooseWatch {
             }
         }
         found
+    }
+
+    /// The status of the thing's copy on `node`, if that shard has one.
+    fn status_on(&mut self, node: NodeId) -> Option<vd_sim::stub::TransientStatus> {
+        let copies = self.copies().into_iter();
+        copies
+            .filter(|(at, _)| *at == node)
+            .map(|(_, is)| is)
+            .next()
+    }
+
+    /// The shards that step the thing: each one that holds it and whose realm is not paused.
+    fn stepped_on(&mut self) -> Vec<NodeId> {
+        let copies = self.copies();
+        let topo = &mut self.topo;
+        copies
+            .into_iter()
+            .filter(|(node, status)| {
+                let pause = world_of(topo, *node).resource::<vd_sim::stub::pause::RealmPause>();
+                status.is_held() & !pause.is_paused()
+            })
+            .map(|(node, _)| node)
+            .collect()
     }
 
     /// Step at most `max` ticks until `over` holds, and read the thing at each one; the count of ticks, or `None`.
@@ -6745,6 +9018,1707 @@ fn g_loose_dead_dest_d_a_crate_stays_in_its_star_system_until_the_galaxys_shard_
     let holders = run.trace.holders();
     println!("{}", holders.line("G-LOOSE-DEAD-DEST d (iv)"));
     holders.assert_one("G-LOOSE-DEAD-DEST d (iv)");
+}
+
+// ── ★ G-CRATE-CUT (F8-16c, rule B-9; D-PHYS-1 (lllllllllllll); written before the rule) ─────────────────────────────────
+//
+// A loose thing has no record in the directory, so its hand-over alone knows which one of two copies is the old one. In these
+// stories the computer of the realm that a crate leaves loses every line in the tick in which the next realm holds the crate as
+// an arrival. The rig has the shipped lease times, and the mesh's own order and re-dials.
+
+/// B-9's stated limit: for so many ticks behind a heal two computers can step the crate, where the cut was so long that the word
+/// of the old copy's release is gone (a deadline of the hand-over, and the way of its word).
+const TWICE_BEHIND_A_HEAL: usize = 12;
+
+/// ★ THE WAY OF A CRATE over System 7's edge: the computer of the realm that it leaves, that realm, the next computer, and the
+/// crate's place and speed on the z axis at the start. A thing leaves System 7 at 22 m and enters it at 18 m from its centre.
+#[derive(Clone, Copy, Debug)]
+struct CrateWay {
+    source: NodeId,
+    leaves: RealmId,
+    dest: NodeId,
+    z_m: f64,
+    mps: f64,
+}
+
+/// Out of System 7 into the galaxy.
+fn crate_out() -> CrateWay {
+    CrateWay {
+        source: SHARD,
+        leaves: SYSTEM,
+        dest: GALAXY,
+        z_m: 21.0,
+        mps: 1.0,
+    }
+}
+
+/// Out of the galaxy into System 7. The crate is in there for 800 ticks.
+fn crate_in() -> CrateWay {
+    CrateWay {
+        source: GALAXY,
+        leaves: galaxy(),
+        dest: SHARD,
+        z_m: 19.0,
+        mps: -1.0,
+    }
+}
+
+/// ★ A CRATE WHOSE LAST REALM IS CUT OFF behind its batch.
+struct CutCrate {
+    fabric: FaultFabric,
+    store: MemStore,
+    run: LooseWatch,
+    way: CrateWay,
+    /// The ticks at which two computers stepped the crate.
+    twice: Vec<u64>,
+    /// The story's times so far.
+    times: Vec<(&'static str, Option<u64>)>,
+    /// The most ticks by which a word between the crate's last computer and the orchestrator is late behind the heal.
+    late_ticks: u64,
+    /// The computer that is cut off: the one that the crate leaves, or (G-FOLLOWS) the one of its next realm.
+    silent: NodeId,
+}
+
+/// Every line of the computer `node` is cut, or stands again.
+fn cut_off(fabric: &FaultFabric, node: NodeId, is_cut: bool) {
+    for peer in [ORCH, GATEWAY, SHARD, GALAXY, DEST, HULL_NODE, SPARE] {
+        if peer != node {
+            hold_link(fabric, node, peer, is_cut);
+            hold_link(fabric, peer, node, is_cut);
+        }
+    }
+}
+
+/// The realm `realm` of the computer `node` goes to the spare one, which starts now and knows `forest`.
+fn goes_to_the_spare(
+    topo: &mut Topology,
+    fabric: &FaultFabric,
+    node: NodeId,
+    realm: RealmId,
+    forest: vd_sim::stub::RealmRegions,
+) {
+    let (config, kind) = {
+        let world = world_of(topo, node);
+        (
+            world.resource::<vd_sim::stub::StubConfig>().clone(),
+            world.resource::<vd_sim::runtime::NodeIdentity>().kind,
+        )
+    };
+    let key = DirectoryKey::Realm(realm);
+    let old = head_of(topo, key).map(|record| record.fence);
+    let _ = world_of(topo, ORCH)
+        .resource_mut::<vd_node::orchestrator::DirectoryRes>()
+        .0
+        .revoke(key, old.expect("the realm has a record"));
+    start_shard(topo, fabric, SPARE, kind, config);
+    *world_of(topo, SPARE).resource_mut::<vd_sim::stub::RealmRegions>() = forest;
+}
+
+/// Whether the directory names the spare computer as the holder of `realm`.
+fn is_with_the_spare(topo: &mut Topology, realm: RealmId) -> bool {
+    let holder = head_of(topo, DirectoryKey::Realm(realm));
+    holder.is_some_and(|record| record.authority.node() == SPARE)
+}
+
+impl CutCrate {
+    /// The crate at the start of its `way`, in the rig of the shipped lease times.
+    fn on(seed: u64, way: CrateWay) -> CutCrate {
+        let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+        let (cluster, store) = hull_crossing_cluster_d3(
+            &fabric,
+            8,
+            &[SPARE],
+            Some(RigD3::cloud_without_reaper(RIG_TICK_HZ)),
+        );
+        let still = Stick::default();
+        let (topo, _session, _player) = boot_hull_rig(cluster, &fabric, &still, 20.0, false);
+        let from = (way.source, way.leaves);
+        CutCrate {
+            run: LooseWatch::on_its_way(topo, seed & 0xFFFF, from, (way.z_m, way.mps)),
+            fabric,
+            store,
+            way,
+            twice: Vec::new(),
+            times: Vec::new(),
+            late_ticks: 0,
+            silent: way.source,
+        }
+    }
+
+    /// At most `max` ticks until `over` holds, noted as `what`.
+    fn until(
+        &mut self,
+        what: &'static str,
+        max: u64,
+        over: impl Fn(&mut LooseWatch) -> bool,
+    ) -> Option<u64> {
+        let mut took = None;
+        for n in 1..=max {
+            let _ = self.run.until(1, |_| false);
+            if self.run.stepped_on().len() > 1 {
+                self.twice.push(self.run.ticks);
+            }
+            if over(&mut self.run) {
+                took = Some(n);
+                break;
+            }
+        }
+        self.times.push((what, took));
+        took
+    }
+
+    /// [`cut_off`] in this story.
+    fn cut(&self, node: NodeId, is_cut: bool) {
+        cut_off(&self.fabric, node, is_cut);
+    }
+
+    /// The crate flies to the edge, and every line of the computer that it leaves breaks in the tick in which the next one
+    /// holds it as an arrival.
+    fn is_cut_behind_its_batch(&mut self) {
+        let CrateWay { source, dest, .. } = self.way;
+        let _ = self.until("arrives", 400, |run| {
+            let status = run.status_on(dest);
+            status.is_some_and(|is| matches!(is, vd_sim::stub::TransientStatus::Arriving { .. }))
+        });
+        self.cut(source, true);
+    }
+
+    /// The crate flies to the edge, and every line of the computer that it leaves breaks in the tick in which its batch goes
+    /// out, so the next computer never hears of it. The orchestrator gives the silent computer up, and 40 ticks more go by.
+    fn is_cut_before_its_batch_comes(&mut self) {
+        let CrateWay { source, .. } = self.way;
+        let _ = self.until("leaves", 400, |run| {
+            let left = vd_sim::stub::TransientStatus::Held { outbound: None };
+            let status = run.status_on(source);
+            status.is_some_and(|is| is.is_held() & (is != left))
+        });
+        self.cut(source, true);
+        let _ = self.until("the last computer keeps it", 400, |run| {
+            let states = saga_states(&mut run.topo);
+            states.iter().any(|is| is.contains("KeepAtSource"))
+        });
+        let _ = self.until("40 ticks more", 40, |_| false);
+    }
+
+    /// The crate flies to the edge, and every line of the computer that it leaves breaks in the tick in which the orchestrator
+    /// starts the hand-over, so the grant waits on the line. The orchestrator gives the silent computer up, and `more` ticks go
+    /// by.
+    fn is_cut_before_its_grant_comes(&mut self, more: u64) {
+        let _ = self.until("asks", 400, |run| live_sagas(&mut run.topo) > 0);
+        self.cut(self.way.source, true);
+        let _ = self.until("the last computer keeps it", 400, |run| {
+            let states = saga_states(&mut run.topo);
+            states.iter().any(|is| is.contains("KeepAtSource"))
+        });
+        let _ = self.until("some ticks more", more, |_| false);
+    }
+
+    /// The realm `realm` of the computer `node` goes to the spare one, which starts now.
+    fn the_spare_takes(&mut self, node: NodeId, realm: RealmId) {
+        let topo = &mut self.run.topo;
+        goes_to_the_spare(topo, &self.fabric, node, realm, forest_of(realm));
+        self.it_lives_on_the_spare(realm, 40);
+    }
+
+    /// The spare computer, which starts, has the realm `realm`, and `more` ticks go by.
+    fn it_lives_on_the_spare(&mut self, realm: RealmId, more: u64) {
+        self.run.shards.push(SPARE);
+        let _ = self.until("the realm lives on the spare", 200, move |run| {
+            is_with_the_spare(&mut run.topo, realm)
+        });
+        let _ = self.until("some ticks more", more, |_| false);
+    }
+
+    /// The orchestrator gives the computer up that nobody hears, and the next one takes the crate over alone.
+    fn is_taken_over_alone(&mut self) {
+        let dest = self.way.dest;
+        let _ = self.until("taken over alone", 600, |run| {
+            run.status_on(dest).is_some_and(|is| is.is_held())
+        });
+    }
+
+    /// The process on `node` ends, and a new one starts there 20 ticks later with the realms of the old one.
+    fn starts_again(&mut self, node: NodeId) {
+        let boot = boot_of(&mut self.run.topo, node);
+        self.fabric.crash(node);
+        let _ = self.until("20 ticks down", 20, |_| false);
+        starts_with(&mut self.run.topo, &self.fabric, node, boot);
+    }
+
+    /// The lines of the computer that was cut off stand again. The claims of each story: at each tick some computer had a copy
+    /// of the crate; two computers stepped it for at most `twice` ticks; within 400 ticks the crate is free on `node` alone and
+    /// no hand-over is open; and so it stays for 200 ticks more. It gives back the ticks behind the heal until the crate was
+    /// settled, and how many crates the orchestrator counted as lost with their computer.
+    fn heals(mut self, label: &str, node: NodeId, twice: usize) -> (Option<u64>, u64) {
+        let source = self.silent;
+        self.cut(source, false);
+        let late = LinkPolicy {
+            max_extra_delay_ticks: self.late_ticks,
+            ..LinkPolicy::default()
+        };
+        self.fabric.set_policy(ORCH, source, late);
+        self.fabric.set_policy(source, ORCH, late);
+        let _ = self.until("settled", 400, |run| run.is_settled_at(node));
+        let _ = self.until("stirs", 200, |run| !run.is_settled_at(node));
+        let (copies, open) = (self.run.copies(), live_saga_views(&mut self.run.topo));
+        let lost = world_of(&mut self.run.topo, ORCH)
+            .resource::<vd_node::saga_runtime::SagaRuntimeRes>()
+            .batch_lost_source_crash();
+        println!(
+            "[{label}] reading: {:?}; copies {copies:?}; open {open:?}; the first tick with no copy {:?}; two computers \
+             stepped it at {:?}; counted as lost {lost}",
+            self.times, self.run.lost_at, self.twice,
+        );
+        let took = |what: &str| {
+            let at = self.times.iter().find(|(is, _)| *is == what);
+            at.and_then(|(_, took)| *took)
+        };
+        let begins = self.times.first().and_then(|(_, took)| *took);
+        assert!(
+            begins.is_some(),
+            "[{label}] the fixture: the crate came to the edge",
+        );
+        assert_eq!(
+            self.run.lost_at, None,
+            "[{label}] at each tick some computer has a copy of the crate",
+        );
+        assert!(
+            self.twice.len() <= twice,
+            "[{label}] two computers stepped the crate at {:?}",
+            self.twice,
+        );
+        assert_eq!(
+            (took("settled").is_some(), took("stirs")),
+            (true, None),
+            "[{label}] one computer has the crate and no hand-over is open: copies {copies:?}, open {open:?}",
+        );
+        (took("settled"), lost)
+    }
+}
+
+/// (1) The cut is longer than the time in which a silent computer is given up, and then the lines stand again: System 7's
+/// computer lives, and its older words come now. The crate stays where it is, once.
+///
+/// PREDICTED on the text before the rule: FAILS: an old request of System 7 starts the ended hand-over again, and it never ends.
+fn a_crate_leaves_a_computer_that_is_cut_off(label: &str, seed: u64, way: CrateWay) {
+    let mut cell = CutCrate::on(seed, way);
+    cell.is_cut_behind_its_batch();
+    cell.is_taken_over_alone();
+    let _ = cell.until("40 ticks more", 40, |_| false);
+    let _ = cell.heals(label, way.dest, 0);
+}
+
+#[test]
+fn g_crate_cut_1_a_star_system_is_cut_off() {
+    a_crate_leaves_a_computer_that_is_cut_off("G-CRATE-CUT 1, out", 0x0051_9A01, crate_out());
+}
+
+#[test]
+fn g_crate_cut_1_the_galaxy_is_cut_off() {
+    a_crate_leaves_a_computer_that_is_cut_off("G-CRATE-CUT 1, in", 0x0051_9A02, crate_in());
+}
+
+/// (2) The crate flew on into System 8 before the lines stand again, and the galaxy forgot the hand-over (its rows live 256
+/// ticks). There is one crate.
+///
+/// PREDICTED on the text before the rule: FAILS with two crates: System 7's old record lands in the galaxy and is promoted.
+#[test]
+fn g_crate_cut_2_the_crate_went_on_into_the_next_star_system() {
+    let way = CrateWay {
+        z_m: -15.0,
+        mps: -60.0,
+        ..crate_out()
+    };
+    let mut cell = CutCrate::on(0x0051_9A03, way);
+    cell.is_cut_behind_its_batch();
+    cell.is_taken_over_alone();
+    let _ = cell.until("in System 8", 1_200, |run| {
+        let there =
+            run.status_on(DEST) == Some(vd_sim::stub::TransientStatus::Held { outbound: None });
+        there & run.status_on(GALAXY).is_none()
+    });
+    let rows = u64::from(armed_rows_life_ticks());
+    let _ = cell.until("the rows' life", rows, |_| false);
+    let _ = cell.heals("G-CRATE-CUT 2", DEST, 0);
+}
+
+/// (3) The next computer starts again while the last one is cut off, so the only copy is the old one. `forgets`: the cut was so
+/// long that the last computer's requests are gone too. The crate goes on from its old copy.
+///
+/// PREDICTED on the text before the rule: with the old requests one of them starts the hand-over again and saves the crate; without
+/// them it FAILS: nobody holds the crate any more.
+fn the_next_computer_starts_again_in_the_cut(label: &str, seed: u64, way: CrateWay, forgets: bool) {
+    let mut cell = CutCrate::on(seed, way);
+    cell.is_cut_behind_its_batch();
+    let _ = cell.until("20 ticks more", 20, |_| false);
+    cell.starts_again(way.dest);
+    let _ = cell.until("the promote alone is over", 600, |run| {
+        let states = saga_states(&mut run.topo);
+        !states
+            .iter()
+            .any(|is| is.contains("AwaitRelease") | is.contains("PromoteAlone"))
+    });
+    let _ = cell.until("40 ticks more", 40, |_| false);
+    if forgets {
+        let _ = cell.fabric.lose_what_waits(way.source, ORCH);
+    }
+    let _ = cell.heals(label, way.dest, 0);
+}
+
+#[test]
+fn g_crate_cut_3_the_galaxys_computer_starts_again() {
+    let way = crate_out();
+    the_next_computer_starts_again_in_the_cut("G-CRATE-CUT 3, out", 0x0051_9A04, way, false);
+    the_next_computer_starts_again_in_the_cut("G-CRATE-CUT 3, out, long", 0x0051_9A05, way, true);
+}
+
+#[test]
+fn g_crate_cut_3_the_star_systems_computer_starts_again() {
+    let way = crate_in();
+    the_next_computer_starts_again_in_the_cut("G-CRATE-CUT 3, in", 0x0051_9A06, way, false);
+    the_next_computer_starts_again_in_the_cut("G-CRATE-CUT 3, in, long", 0x0051_9A07, way, true);
+}
+
+/// (4) The realm that the crate left goes to another computer in the cut. Behind the heal the old computer hears that, and its old
+/// requests start nothing.
+///
+/// PREDICTED on the text before the rule: FAILS: an old request starts the hand-over again, and the old computer has nothing to say
+/// to it.
+fn the_last_realm_goes_to_another_computer(label: &str, seed: u64, way: CrateWay) {
+    let mut cell = CutCrate::on(seed, way);
+    cell.is_cut_behind_its_batch();
+    cell.is_taken_over_alone();
+    cell.the_spare_takes(way.source, way.leaves);
+    let _ = cell.heals(label, way.dest, 0);
+}
+
+#[test]
+fn g_crate_cut_4_the_star_systems_realm_went_to_another_computer() {
+    the_last_realm_goes_to_another_computer("G-CRATE-CUT 4, out", 0x0051_9A08, crate_out());
+}
+
+#[test]
+fn g_crate_cut_4_the_galaxys_realm_went_to_another_computer() {
+    the_last_realm_goes_to_another_computer("G-CRATE-CUT 4, in", 0x0051_9A09, crate_in());
+}
+
+/// (5) The crate comes back to the realm that it left, `behind` ticks behind the heal, and the cut was so long that the word of the
+/// old copy's release is gone. The crate is there once.
+///
+/// PREDICTED on the text before the rule: FAILS: the old copy keeps its place, and the hand-over that an old request starts never
+/// ends.
+fn the_crate_comes_back_behind_the_heal(label: &str, seed: u64, way: CrateWay, behind: u64) {
+    let mut cell = CutCrate::on(seed, way);
+    cell.is_cut_behind_its_batch();
+    cell.is_taken_over_alone();
+    let _ = cell.until("40 ticks more", 40, |_| false);
+    let _ = cell.fabric.lose_what_waits(ORCH, way.source);
+    // The crate turns round by hand: it is over the edge again `behind` ticks from now.
+    let edge_m = if way.mps > 0.0 { 18.0 } else { 22.0 };
+    let ticks = behind as f64 - 0.5;
+    let thing = cell.run.thing;
+    let mut book =
+        world_of(&mut cell.run.topo, way.dest).resource_mut::<vd_sim::stub::OwnedTransients>();
+    let mut turned = *book
+        .0
+        .get(&thing)
+        .expect("the next computer holds the crate");
+    let z_m = edge_m + way.mps * ticks * TICK_S;
+    let tier = turned.pose.frame.tier();
+    turned.pose.pos = LatticePos::from_metres(DVec3::new(0.0, 0.0, z_m), tier);
+    turned.pose.vel = DVec3::new(0.0, 0.0, -way.mps);
+    (turned.prev_offset, turned.prev_at) = (turned.pose.pos, turned.pose.universe_tick);
+    let _ = book.0.insert(thing, turned);
+    let _ = cell.heals(label, way.source, TWICE_BEHIND_A_HEAL);
+}
+
+#[test]
+fn g_crate_cut_5_the_crate_comes_back_into_the_star_system() {
+    for behind in 0..=16 {
+        let label = format!("G-CRATE-CUT 5, back into System 7 behind {behind} ticks");
+        the_crate_comes_back_behind_the_heal(&label, 0x0051_9A10 + behind, crate_out(), behind);
+    }
+}
+
+#[test]
+fn g_crate_cut_5_the_crate_comes_back_into_the_galaxy() {
+    for behind in 0..=16 {
+        let label = format!("G-CRATE-CUT 5, back into the galaxy behind {behind} ticks");
+        the_crate_comes_back_behind_the_heal(&label, 0x0051_9A30 + behind, crate_in(), behind);
+    }
+}
+
+/// (6) The orchestrator starts again in the cut. It forgot that the computer is silent, says its word, gives the computer up a second
+/// time and waits on.
+///
+/// PREDICTED on the text before the rule: FAILS as (1).
+fn the_orchestrator_starts_again_in_the_cut(label: &str, seed: u64, way: CrateWay) {
+    let mut cell = CutCrate::on(seed, way);
+    cell.is_cut_behind_its_batch();
+    cell.is_taken_over_alone();
+    let _ = cell.until("10 ticks more", 10, |_| false);
+    cell.fabric.crash(ORCH);
+    let _ = cell.until("2 ticks down", 2, |_| false);
+    vd_tests::rebuild_orchestrator_as_d3(
+        &mut cell.run.topo,
+        &cell.fabric,
+        cell.store.clone(),
+        [&HULL_RIG_CLOCK_PEERS[..], &[SPARE]].concat(),
+        &HULL_RIG_SHARDS,
+        Some(RigD3::cloud_without_reaper(RIG_TICK_HZ)),
+    );
+    let _ = cell.until("400 ticks more", 400, |_| false);
+    let _ = cell.heals(label, way.dest, 0);
+}
+
+#[test]
+fn g_crate_cut_6_the_orchestrator_starts_again() {
+    the_orchestrator_starts_again_in_the_cut("G-CRATE-CUT 6, out", 0x0051_9A0A, crate_out());
+    the_orchestrator_starts_again_in_the_cut("G-CRATE-CUT 6, in", 0x0051_9A0B, crate_in());
+}
+
+/// What becomes of the crate's batch and of the next realm in story (7).
+#[derive(Clone, Copy)]
+enum NeverHeard {
+    /// The batch waits on the line until the heal.
+    Waits,
+    /// The cut was so long that the line threw the batch away.
+    IsGone,
+    /// The next realm's computer died in the cut, and another computer runs that realm now.
+    ByAnotherComputer,
+}
+
+/// The most ticks behind the heal in which the crate of story (7) is over the edge: a deadline of the hand-over (8 ticks), the
+/// crate's own dwell (5), a whole hand-over (about 12) and the ways of the words between them.
+const OVER_THE_EDGE_BEHIND_A_HEAL: u64 = 60;
+
+/// (7) The computer is cut off in the tick in which the crate's batch goes out, so the next computer never hears of the crate, and
+/// the only copy is the old one. The orchestrator tells the last computer to keep the crate, and behind the heal the crate goes
+/// over the edge in a new hand-over. Required beside the claims of each story: no crate is counted as lost, and the crate is over
+/// the edge within [`OVER_THE_EDGE_BEHIND_A_HEAL`].
+///
+/// PREDICTED on the text before the rule: FAILS: the orchestrator counts the crate as lost and tells the next computer to refuse it,
+/// so behind the heal the crate stands at the edge for about ten seconds.
+fn the_next_computer_never_hears_of_the_crate(label: &str, seed: u64, way: CrateWay) {
+    for (n, fate) in [
+        NeverHeard::Waits,
+        NeverHeard::IsGone,
+        NeverHeard::ByAnotherComputer,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let label = format!("{label} ({n})");
+        let mut cell = CutCrate::on(seed + n as u64, way);
+        cell.is_cut_before_its_batch_comes();
+        let node = match fate {
+            NeverHeard::Waits => way.dest,
+            NeverHeard::IsGone => {
+                let _ = cell.fabric.lose_what_waits(way.source, way.dest);
+                way.dest
+            }
+            NeverHeard::ByAnotherComputer => {
+                cell.fabric.kill(way.dest);
+                let enters = if way.leaves == SYSTEM {
+                    galaxy()
+                } else {
+                    SYSTEM
+                };
+                cell.the_spare_takes(way.dest, enters);
+                SPARE
+            }
+        };
+        let (settled, lost) = cell.heals(&label, node, 0);
+        assert_eq!(lost, 0, "[{label}] no crate is counted as lost");
+        assert!(
+            settled <= Some(OVER_THE_EDGE_BEHIND_A_HEAL),
+            "[{label}] the crate is over the edge {settled:?} ticks behind the heal",
+        );
+    }
+}
+
+#[test]
+fn g_crate_cut_7_a_star_system_is_cut_off_before_the_galaxy_hears_of_its_crate() {
+    let way = crate_out();
+    the_next_computer_never_hears_of_the_crate("G-CRATE-CUT 7, out", 0x0051_9A50, way);
+}
+
+#[test]
+fn g_crate_cut_7_the_galaxy_is_cut_off_before_the_star_system_hears_of_its_crate() {
+    let way = crate_in();
+    the_next_computer_never_hears_of_the_crate("G-CRATE-CUT 7, in", 0x0051_9A54, way);
+}
+
+/// (8) The computer is cut off in the tick in which the orchestrator starts the crate's hand-over, so the grant waits on the line,
+/// and the crate asks on until its realm pauses. The orchestrator tells the silent computer to keep the crate. At the heal the
+/// computer hears the grant and the keep in its pause, then its realm's head, and then a grant for each of its old requests.
+/// Required as in story (7): one crate at each tick, no crate counted as lost, and the crate over the edge in time. The story is
+/// played at each phase of the hand-over's own deadline (8 ticks), because the keep is said again there, on a good line and on one
+/// whose words come up to five ticks late behind the heal.
+///
+/// (★ FOUND by the wide sweep of faults, hull seed 0x18eed003a7: the crate had two holders for five ticks.)
+///
+/// PREDICTED on the text before the rule "the keep spends the id": FAILS both ways: two computers step the crate for about five
+/// ticks behind the heal. ★ The first run, with one phase: FAILED AS WRITTEN by another face of the same cause: no tick with two
+/// crates, but the crate stood at the edge for 275 ticks, until the next computer forgot the old hand-over (its rows live 256
+/// ticks). RESTATED BEFORE THE NEXT RUN, with more heals: each heal on a good line is red by the crate that stands, and on a late
+/// line some are red by the two crates. RUN on that text over 200 heals each way: the crate stood for 275 to 289 ticks in most of
+/// them, and in 17 of the 384 on a late line two computers stepped it for 5 to 14 ticks. `late`: four of those.
+fn the_grant_and_the_keep_come_at_the_heal(label: &str, seed: u64, way: CrateWay, late: &[u64]) {
+    let good = (0..8).map(|n| (n, 0));
+    for (n, late_ticks) in good.chain(late.iter().map(|n| (*n, 1 + n % 5))) {
+        let label = format!("{label} (heal {n}, {late_ticks} ticks late)");
+        let mut cell = CutCrate::on(seed + n, way);
+        cell.late_ticks = late_ticks;
+        cell.is_cut_before_its_grant_comes(40 + n % 8);
+        let (settled, lost) = cell.heals(&label, way.dest, 0);
+        assert_eq!(lost, 0, "[{label}] no crate is counted as lost");
+        assert!(
+            settled <= Some(OVER_THE_EDGE_BEHIND_A_HEAL),
+            "[{label}] the crate is over the edge {settled:?} ticks behind the heal",
+        );
+    }
+}
+
+#[test]
+fn g_crate_cut_8_a_star_system_is_cut_off_before_its_grant_comes() {
+    let (way, late) = (crate_out(), [19, 37, 54, 69]);
+    the_grant_and_the_keep_come_at_the_heal("G-CRATE-CUT 8, out", 0x0051_9B00, way, &late);
+}
+
+#[test]
+fn g_crate_cut_8_the_galaxy_is_cut_off_before_its_grant_comes() {
+    let (way, late) = (crate_in(), [28, 44, 83, 132]);
+    the_grant_and_the_keep_come_at_the_heal("G-CRATE-CUT 8, in", 0x0051_9D00, way, &late);
+}
+
+/// The forest of `realm` in the rig with a System 7 of 20 m, as `plant_hull_rig` gives it to the realm's shard.
+fn forest_of(realm: RealmId) -> vd_sim::stub::RealmRegions {
+    forest_with(realm, 20.0)
+}
+
+/// [`forest_of`] in the rig with a System 7 of `system_7_shell_m`.
+fn forest_with(realm: RealmId, system_7_shell_m: f64) -> vd_sim::stub::RealmRegions {
+    let root = live_region(galaxy(), None, DVec3::ZERO, 1.0e12, Tier::Galaxy);
+    let star_system = |seed: u64, centre_m: DVec3, r: f64| {
+        live_region(
+            RealmId::System(seed),
+            Some(galaxy()),
+            centre_m,
+            r,
+            Tier::Galaxy,
+        )
+    };
+    let system_7 = star_system(7, DVec3::ZERO, system_7_shell_m);
+    let regions = if realm == SYSTEM {
+        vec![root, system_7]
+    } else {
+        vec![
+            root,
+            system_7,
+            star_system(8, SYSTEM_8_CENTRE_M, SYSTEM_8_SHELL_M),
+        ]
+    };
+    vd_sim::stub::RealmRegions::new(regions).with_own_realm(realm)
+}
+
+// ── ★ G-FOLLOWS 4 (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4): A HAND-OVER FOLLOWS ITS REALM ────────────────
+//
+// A thing is on its way into a realm, and the computer of THAT realm loses every line. The directory gives the realm to another
+// computer in the first moment in which it may: the silent one's lease is over, and it can go on no longer. Then the lines stand
+// again, forty ticks later or at once. The rig has the shipped lease times, and the mesh's own order and re-dials.
+
+/// The first tick behind the last word of a silent computer in which its realm can go to another one: its lease (40 ticks), the
+/// longest time for which it goes on with no answer (100 ticks), and some ticks for the new computer's start.
+const ITS_REALM_IS_FREE: u64 = 148;
+
+/// The ticks from the realm's start on its new computer until the lines stand again, in the usual story: the thing has its way
+/// behind it by then.
+const THE_LINES_STAND_AGAIN: u64 = 40;
+
+/// The most ticks from the realm's start on its new computer until the thing is there alone and no hand-over is open: the time
+/// before the heal, and forty ticks more. Behind the heal the old computer asks for its realm at once and drops what it had at the
+/// answer, some ten ticks.
+const FOLLOWED: u64 = THE_LINES_STAND_AGAIN + 40;
+
+/// The ticks between two deadlines of a hand-over. A word of the old computer that comes between the realm's move and the next
+/// deadline finds a hand-over that still names it.
+const A_DEADLINE: u64 = 8;
+
+/// When a realm goes on with its new computer: how many ticks behind [`ITS_REALM_IS_FREE`] that computer starts, and how many
+/// ticks behind the realm's start there the lines stand again.
+#[derive(Clone, Copy)]
+struct GoesOn {
+    later: u64,
+    heals_at: u64,
+}
+
+impl GoesOn {
+    /// The usual story: at once, and the lines stand again when the thing has its way behind it.
+    const USUAL: GoesOn = GoesOn::healed_at(THE_LINES_STAND_AGAIN);
+
+    /// At once, and the lines stand again `heals_at` ticks behind the realm's start.
+    const fn healed_at(heals_at: u64) -> GoesOn {
+        GoesOn { later: 0, heals_at }
+    }
+}
+
+impl CutCrate {
+    /// The crate flies to the edge, and every line of the computer of the realm that it ENTERS breaks in the tick in which that
+    /// computer holds it: as an arrival, or as its own where the promote came (`promoted`). That realm, `enters`, goes to the
+    /// spare computer as `when` says, up to the tick before the heal. Where the crate lies in the realm's own file
+    /// (`in_its_file`), the spare computer reads it there: it came to rest before the cable broke.
+    fn its_next_realm_goes_on(
+        &mut self,
+        enters: RealmId,
+        promoted: bool,
+        when: GoesOn,
+        in_its_file: bool,
+    ) {
+        let dest = self.way.dest;
+        let _ = self.until("arrives", 400, |run| {
+            let status = run.status_on(dest);
+            status.is_some_and(|is| is.is_held() | !promoted)
+        });
+        self.silent = dest;
+        self.cut(dest, true);
+        let free = ITS_REALM_IS_FREE + when.later;
+        let _ = self.until("its realm is free", free, |_| false);
+        goes_to_the_spare(
+            &mut self.run.topo,
+            &self.fabric,
+            dest,
+            enters,
+            forest_of(enters),
+        );
+        if in_its_file {
+            let file = self.the_realms_file_with_the_crate(dest);
+            world_of(&mut self.run.topo, SPARE).insert_resource(file);
+        }
+        self.it_lives_on_the_spare(enters, when.heals_at);
+    }
+
+    /// The realm's own file, with the crate at rest where the computer `node` has it, in the stay that its last hand-over began.
+    fn the_realms_file_with_the_crate(
+        &mut self,
+        node: NodeId,
+    ) -> vd_sim::stub::exterior::RealmStore {
+        use vd_sim::io::Store as _;
+        use vd_sim::stub::built_store::{StoredRest, encode_rest, rest_key};
+        let thing = self.run.thing;
+        let world = world_of(&mut self.run.topo, node);
+        let book = world.resource::<vd_sim::stub::OwnedTransients>();
+        let crate_there = *book
+            .0
+            .get(&thing)
+            .expect("the fixture: that computer has the crate");
+        let row = StoredRest {
+            thing,
+            pose: StampedPose {
+                vel: DVec3::ZERO,
+                ..crate_there.pose
+            },
+            stay: crate_there.stay,
+            patches: Vec::new(),
+        };
+        let mut file = MemStore::new();
+        file.put(&rest_key(thing), &vd_sim::io::bytes(encode_rest(&row)));
+        file.commit();
+        vd_sim::stub::exterior::RealmStore(Some(Box::new(file)))
+    }
+}
+
+/// ★ G-FOLLOWS 4 for a crate on `way` into the realm `enters`, which goes on with its new computer as `when` says. Required: at
+/// each tick some computer has a copy of the crate; never do two computers step it; within
+/// [`FOLLOWED`] ticks of that start it is free on the realm's new computer alone and no hand-over is open, and so it stays; and
+/// nothing is counted as lost.
+///
+/// **Example.** A crate flies out of System 7 into the galaxy, and the galaxy's computer loses its cable when it takes the crate.
+/// Another computer runs the galaxy. System 7 gives the crate to that computer. Before, the old computer took the crate again
+/// behind the heal, for a realm that it did not have, and nobody moved it any more. (★ The rig moves the realm by hand, seven
+/// seconds behind the last word. The game moves it later, and a hand-over gives the crate up first today: D-PHYS-1 (oooo).)
+///
+/// PREDICTED with the rule off: FAILS in each case: the crate ends on the old computer, or it is nowhere.
+fn a_crate_follows_its_realm(label: &str, seed: u64, way: CrateWay, enters: RealmId, when: GoesOn) {
+    let GoesOn { later, heals_at } = when;
+    for promoted in [false, true] {
+        let label = &format!(
+            "{label}, moved {later} ticks later, healed {heals_at} ticks behind the move, its promote came: {promoted}"
+        );
+        let mut cell = CutCrate::on(seed + u64::from(promoted), way);
+        cell.its_next_realm_goes_on(enters, promoted, when, false);
+        let (settled, lost) = cell.heals(label, SPARE, 0);
+        assert!(
+            settled.is_some_and(|ticks| heals_at + ticks <= FOLLOWED),
+            "[{label}] the crate is on the realm's new computer {settled:?} ticks behind the heal"
+        );
+        assert_eq!(lost, 0, "[{label}] the crates counted as lost");
+    }
+}
+
+/// ★ G-FOLLOWS 4, A CRATE THAT CAME TO REST. It lies in the realm's own file, and the realm's new computer reads it there. Required:
+/// as above, and the crate is there once, at rest where it lay: the copy that the last realm still had is gone.
+///
+/// **Example.** A crate fell from a ship onto the planet and came to rest, and then the planet's cable broke. The planet's new
+/// computer has the crate from the planet's file, and the ship's copy goes.
+///
+/// PREDICTED with the rule off: FAILS. ★ FAILED AS WRITTEN: it PASSES there, because the old computer's late word "it lives here"
+/// ends the hand-over, and the file has the crate. It guards the rule's form: where the source keeps the crate because its next
+/// realm went to another computer, the crate is there twice.
+fn a_crate_at_rest_is_there_once(label: &str, seed: u64, way: CrateWay, enters: RealmId) {
+    let mut cell = CutCrate::on(seed, way);
+    cell.its_next_realm_goes_on(enters, true, GoesOn::USUAL, true);
+    let thing = cell.run.thing;
+    let world = world_of(&mut cell.run.topo, SPARE);
+    let book = world.resource::<vd_sim::stub::OwnedTransients>();
+    let is_at_rest = book.1.get(&thing).is_some();
+    assert!(
+        is_at_rest,
+        "[{label}] the new computer read the crate from the realm's file"
+    );
+    let (settled, lost) = cell.heals(label, SPARE, 0);
+    assert_eq!(
+        (settled.is_some(), lost),
+        (true, 0),
+        "[{label}] (it is there once, counted as lost)"
+    );
+}
+
+#[test]
+fn g_follows_4_a_crate_that_rests_in_the_galaxy_is_there_once() {
+    a_crate_at_rest_is_there_once(
+        "G-FOLLOWS 4, a crate at rest, out",
+        0x0051_9E70,
+        crate_out(),
+        galaxy(),
+    );
+}
+
+#[test]
+fn g_follows_4_a_crate_that_rests_in_a_star_system_is_there_once() {
+    a_crate_at_rest_is_there_once(
+        "G-FOLLOWS 4, a crate at rest, in",
+        0x0051_9E71,
+        crate_in(),
+        SYSTEM,
+    );
+}
+
+/// ★ G-FOLLOWS 4, THE OLD COMPUTER'S LATE WORDS. The lines stand again in each tick from the realm's start on its new computer to
+/// the next deadline of the hand-over, so each word that the old computer said into the broken cable comes while the hand-over
+/// still names it. Required: as above, in each of these ticks.
+///
+/// PREDICTED with the rule off: FAILS; with the address alone and each word counted: FAILS where the crate's promote came (the old
+/// computer's "it lives here" ends the hand-over, and then it drops the crate).
+#[test]
+fn g_follows_4_the_old_computers_late_words_move_no_crate() {
+    for at in 0..=A_DEADLINE {
+        let when = GoesOn::healed_at(at);
+        let label = "G-FOLLOWS 4, late words, a crate out";
+        a_crate_follows_its_realm(label, 0x0051_9E80 + 2 * at, crate_out(), galaxy(), when);
+        let label = "G-FOLLOWS 4, late words, a crate in";
+        a_crate_follows_its_realm(label, 0x0051_9EA0 + 2 * at, crate_in(), SYSTEM, when);
+    }
+}
+
+#[test]
+fn g_follows_4_the_old_computers_late_words_move_no_player() {
+    for at in 0..=A_DEADLINE {
+        let when = GoesOn::healed_at(at);
+        let label = "G-FOLLOWS 4, late words, a player out of System 7";
+        for (acked, seed) in [(false, 0x0051_9EC0 + at), (true, 0x0051_9ED0 + at)] {
+            let forest = forest_of(galaxy());
+            a_thing_follows_its_realm(label, flies_out_of_system_7, seed, (acked, when), forest);
+        }
+    }
+}
+
+/// ★ G-FOLLOWS 4, IN EACH TICK BETWEEN TWO DEADLINES (ADDED: the late words above met one tick of the hand-over's deadline alone,
+/// and a word that comes before it was not seen there). The lines stand again in the tick in which the realm starts on its new
+/// computer, and that start moves over the ticks between two deadlines. So the old computer's words come from one to eight ticks
+/// before the next deadline. Required: as above.
+///
+/// **Example.** A picture of the galaxy waited on the broken cable, and it reaches the player's gateway before the next deadline.
+/// The player is at System 7's edge again at that deadline.
+///
+/// PREDICTED for a player with the gateway's word counted from each computer, and for a ship with the promote's acknowledgement
+/// counted from each one: FAILS at (2) where the deadline comes behind that word: no hand-over is open, and the record names the
+/// old computer.
+#[test]
+fn g_follows_4_a_late_word_in_each_tick_before_a_deadline_moves_no_crate() {
+    for later in 1..A_DEADLINE {
+        let when = GoesOn { later, heals_at: 0 };
+        let label = "G-FOLLOWS 4, each tick, a crate out";
+        a_crate_follows_its_realm(label, 0x0051_A000 + 2 * later, crate_out(), galaxy(), when);
+        let label = "G-FOLLOWS 4, each tick, a crate in";
+        a_crate_follows_its_realm(label, 0x0051_A010 + 2 * later, crate_in(), SYSTEM, when);
+    }
+}
+
+#[test]
+fn g_follows_4_a_late_word_in_each_tick_before_a_deadline_moves_no_player() {
+    for later in 1..A_DEADLINE {
+        let when = (true, GoesOn { later, heals_at: 0 });
+        let label = "G-FOLLOWS 4, each tick, a player out of System 7";
+        let forest = forest_of(galaxy());
+        a_thing_follows_its_realm(
+            label,
+            flies_out_of_system_7,
+            0x0051_A020 + later,
+            when,
+            forest,
+        );
+        let label = "G-FOLLOWS 4, each tick, a player out of the planet";
+        let forest = the_planets_star_system();
+        a_thing_follows_its_realm(
+            label,
+            flies_out_of_planet_7,
+            0x0051_A030 + later,
+            when,
+            forest,
+        );
+    }
+}
+
+#[test]
+fn g_follows_4_a_late_word_in_each_tick_before_a_deadline_moves_no_ship() {
+    for later in 1..A_DEADLINE {
+        let when = (false, GoesOn { later, heals_at: 0 });
+        let label = "G-FOLLOWS 4, each tick, a ship out of System 7";
+        let forest = forest_with(galaxy(), 60.0);
+        let leaves = a_ship_flies_out_of_system_7;
+        a_thing_follows_its_realm(label, leaves, 0x0051_A040 + later, when, forest);
+        let label = "G-FOLLOWS 4, each tick, a ship into System 7";
+        let forest = forest_with(SYSTEM, 60.0);
+        let leaves = a_ship_flies_into_system_7;
+        a_thing_follows_its_realm(label, leaves, 0x0051_A050 + later, when, forest);
+    }
+}
+
+/// What a new computer of System 7 knows in the planet's rig.
+fn the_planets_star_system() -> vd_sim::stub::RealmRegions {
+    let known = vd_tests::rigs::planet_in_system_forest_at(PLANET_AT_M);
+    vd_sim::stub::RealmRegions::new(known).with_own_realm(SYSTEM)
+}
+
+#[test]
+fn g_follows_4_a_crate_leaves_a_star_system_while_the_galaxy_goes_to_another_computer() {
+    a_crate_follows_its_realm(
+        "G-FOLLOWS 4, a crate out",
+        0x0051_9E00,
+        crate_out(),
+        galaxy(),
+        GoesOn::USUAL,
+    );
+}
+
+#[test]
+fn g_follows_4_a_crate_enters_a_star_system_that_goes_to_another_computer() {
+    a_crate_follows_its_realm(
+        "G-FOLLOWS 4, a crate in",
+        0x0051_9E10,
+        crate_in(),
+        SYSTEM,
+        GoesOn::USUAL,
+    );
+}
+
+impl Leaver {
+    /// The living computers that move the thing now: each one that holds it and whose realm is not paused.
+    fn moved_by(&mut self) -> Vec<NodeId> {
+        let holds: Vec<NodeId> = self
+            .live_shards()
+            .into_iter()
+            .filter(|node| self.holds_on(*node))
+            .collect();
+        let topo = &mut self.topo;
+        let moves = holds.into_iter().filter(|node| {
+            let pause = world_of(topo, *node).resource::<vd_sim::stub::pause::RealmPause>();
+            !pause.is_paused()
+        });
+        moves.collect()
+    }
+
+    /// The thing is in its next realm with no hand-over open, and it turns round there: that realm is its home now.
+    fn turns_round_in_its_next_realm(mut self) -> Leaver {
+        let far = self.far.node;
+        let there = self.until(1_200, |run| run.is_settled_at(far));
+        assert!(there.is_some(), "the fixture: the thing is over the edge");
+        self.stick.set(-1);
+        Leaver {
+            home: self.far,
+            far: self.home,
+            ..self
+        }
+    }
+}
+
+/// ★ G-FOLLOWS 4 for the player or the ship that `leaves` sends over an edge, into a realm whose computer loses every line behind
+/// the commit: in the tick in which the promote goes out, or (`acked`) in the tick in which its acknowledgement is known and no
+/// picture of that realm came. The realm goes on with its new computer as `when` says, and `forest` is what that computer knows.
+/// Required:
+/// (1) never do two computers move the thing;
+/// (2) within [`FOLLOWED`] ticks of that start it is on the realm's new computer alone and no hand-over is open;
+/// (3) a player's stick stops them there.
+///
+/// **Example.** A player flies out of System 7 into the galaxy, and the galaxy's computer loses its cable. Thirteen seconds later
+/// another computer runs the galaxy. The player is at System 7's edge again, with their stick held outward, and flies over it.
+/// Before, the player was nowhere for good: the old computer took nobody for a realm that it did not have.
+///
+/// PREDICTED with the rule off: FAILS at (2) in each case.
+fn a_thing_follows_its_realm(
+    label: &str,
+    leaves: fn(u64) -> Leaver,
+    seed: u64,
+    (acked, when): (bool, GoesOn),
+    forest: vd_sim::stub::RealmRegions,
+) {
+    let GoesOn { later, heals_at } = when;
+    let label = &format!(
+        "{label}, moved {later} ticks later, healed {heals_at} ticks behind the move, acknowledged: {acked}"
+    );
+    let mut run = leaves(seed);
+    let (home, far) = (run.home.node, run.far);
+    let (committed, _) = run.fly_to_the_commit();
+    hold_link(&run.fabric, far.node, GATEWAY, acked);
+    let waits = if acked {
+        "promote_acked: true"
+    } else {
+        "Promoting"
+    };
+    let ordered = run.until(60, |run| a_saga_in(&mut run.topo, waits));
+    let open = saga_states(&mut run.topo);
+    cut_off(&run.fabric, far.node, true);
+    let twice = std::cell::Cell::new(0_u64);
+    let watch = |run: &mut Leaver, max: u64, over: &dyn Fn(&mut Leaver) -> bool| {
+        run.until(max, |run| {
+            twice.set(twice.get() + u64::from(run.moved_by().len() > 1));
+            over(run)
+        })
+    };
+    let _ = watch(&mut run, ITS_REALM_IS_FREE + later, &|_| false);
+    goes_to_the_spare(&mut run.topo, &run.fabric, far.node, far.realm, forest);
+    run.shards.push(SPARE);
+    let lives = watch(&mut run, 200, &|run| {
+        is_with_the_spare(&mut run.topo, far.realm)
+    });
+    let mut there = None;
+    for n in 1..=heals_at {
+        let _ = watch(&mut run, 1, &|_| false);
+        there = there.or(run.moved_by().contains(&SPARE).then_some(n));
+    }
+    cut_off(&run.fabric, far.node, false);
+    let settled = watch(&mut run, 400, &|run| run.is_settled_at(SPARE));
+    let head = head_of(&mut run.topo, run.key).map(|r| (r.authority.node(), r.fence));
+    let left_open = saga_states(&mut run.topo);
+    let stops = match (run.key, settled) {
+        (DirectoryKey::Entity(_), Some(_)) => run.stick_to(0, SPARE, DVec3::Z, 0.0),
+        _ => settled,
+    };
+    println!(
+        "[{label}] reading: from {home:?}, over the edge after {committed:?} ticks, the promote {ordered:?} ticks later {open:?}; \
+         the realm lives on the new computer {lives:?} ticks behind its lease's end, and the thing is there {there:?} ticks later; \
+         behind the heal settled after {settled:?}; the record names {head:?}, open {left_open:?}; moved by two at {} ticks; the \
+         stick stops it after {stops:?}",
+        twice.get(),
+    );
+    assert!(
+        committed.is_some() & ordered.is_some() & lives.is_some(),
+        "[{label}] the fixture: over the edge {committed:?}, ordered {ordered:?}, the realm's new computer {lives:?}"
+    );
+    assert_eq!(
+        twice.get(),
+        0,
+        "[{label}] (1) the ticks in which two computers moved the thing"
+    );
+    assert!(
+        settled.is_some_and(|ticks| heals_at + ticks <= FOLLOWED),
+        "[{label}] (2) the thing is on the realm's new computer {settled:?} ticks behind the heal; the record names {head:?}, open \
+         {left_open:?}"
+    );
+    assert!(stops.is_some(), "[{label}] (3) the stick stops the player");
+}
+
+/// A player who flies out of System 7 into the galaxy, with the shipped lease times and a spare computer.
+fn flies_out_of_system_7(seed: u64) -> Leaver {
+    let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+    let leases = RigD3::cloud_without_reaper(RIG_TICK_HZ);
+    let (cluster, _store) = hull_crossing_cluster_d3(&fabric, 8, &[SPARE], Some(leases));
+    let run = a_player_in_system_7_on(fabric, cluster, 20.0, false);
+    run.stick.set(1);
+    run
+}
+
+/// A player who flies from the galaxy into System 7.
+fn flies_into_system_7(seed: u64) -> Leaver {
+    flies_out_of_system_7(seed).turns_round_in_its_next_realm()
+}
+
+/// A player who flies out of the planet's realm into its star system (HR4: the second pair of realms).
+fn flies_out_of_planet_7(seed: u64) -> Leaver {
+    let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+    let leases = RigD3::cloud_without_reaper(RIG_TICK_HZ);
+    let (cluster, _store) = p2_cluster_planet_in_system_d3(&fabric, 8, &[SPARE], Some(leases));
+    let run = a_player_in_planet_7(fabric, cluster);
+    run.stick.set(1);
+    run
+}
+
+/// A ship that its pilot flies out of System 7.
+fn a_ship_flies_out_of_system_7(seed: u64) -> Leaver {
+    let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+    let leases = RigD3::cloud_without_reaper(RIG_TICK_HZ);
+    let (cluster, _store) = hull_crossing_cluster_d3(&fabric, 8, &[SPARE], Some(leases));
+    let (topo, stick, _pilot) = a_piloted_hull_on(&fabric, cluster);
+    a_hull_on_its_way(fabric, topo, stick)
+}
+
+/// A ship that its pilot flies from the galaxy into System 7.
+fn a_ship_flies_into_system_7(seed: u64) -> Leaver {
+    a_ship_flies_out_of_system_7(seed).turns_round_in_its_next_realm()
+}
+
+#[test]
+fn g_follows_4_a_player_leaves_a_star_system_while_the_galaxy_goes_to_another_computer() {
+    let label = "G-FOLLOWS 4, a player out of System 7";
+    for (seed, acked) in [(0x0051_9E20, false), (0x0051_9E21, true)] {
+        let when = (acked, GoesOn::USUAL);
+        a_thing_follows_its_realm(
+            label,
+            flies_out_of_system_7,
+            seed,
+            when,
+            forest_of(galaxy()),
+        );
+    }
+}
+
+#[test]
+fn g_follows_4_a_player_enters_a_star_system_that_goes_to_another_computer() {
+    let label = "G-FOLLOWS 4, a player into System 7";
+    for (seed, acked) in [(0x0051_9E30, false), (0x0051_9E31, true)] {
+        let when = (acked, GoesOn::USUAL);
+        a_thing_follows_its_realm(label, flies_into_system_7, seed, when, forest_of(SYSTEM));
+    }
+}
+
+#[test]
+fn g_follows_4_a_player_leaves_a_planet_whose_star_system_goes_to_another_computer() {
+    let label = "G-FOLLOWS 4, a player out of the planet";
+    for (seed, acked) in [(0x0051_9E40, false), (0x0051_9E41, true)] {
+        let when = (acked, GoesOn::USUAL);
+        let forest = the_planets_star_system();
+        a_thing_follows_its_realm(label, flies_out_of_planet_7, seed, when, forest);
+    }
+}
+
+#[test]
+fn g_follows_4_a_ship_leaves_a_star_system_while_the_galaxy_goes_to_another_computer() {
+    let label = "G-FOLLOWS 4, a ship out of System 7";
+    let forest = forest_with(galaxy(), 60.0);
+    let when = (false, GoesOn::USUAL);
+    a_thing_follows_its_realm(
+        label,
+        a_ship_flies_out_of_system_7,
+        0x0051_9E50,
+        when,
+        forest,
+    );
+}
+
+#[test]
+fn g_follows_4_a_ship_enters_a_star_system_that_goes_to_another_computer() {
+    let label = "G-FOLLOWS 4, a ship into System 7";
+    let forest = forest_with(SYSTEM, 60.0);
+    let when = (false, GoesOn::USUAL);
+    a_thing_follows_its_realm(label, a_ship_flies_into_system_7, 0x0051_9E60, when, forest);
+}
+
+// ── ★ G-ONE-WAY-HEAL (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-5): A LEASE IS AS OLD AS ITS RECORD SAYS ────────
+//
+// Each way between two computers is a line of its own, so behind a cut one of them heals first. A realm's computer loses every line,
+// and the realm goes to another computer. Then the way TOWARD the old computer heals alone, and it brings what waited there: an
+// answer from before the cut, which says "the realm is yours".
+
+/// For how long the way back to the old computer is whole and its own words do not go through: three seconds, the time for which a
+/// computer goes on behind an answer that it believes.
+const ONE_WAY_TICKS: u64 = 60;
+
+/// For how long the two computers are watched behind the heal of both ways.
+const BOTH_WAYS_TICKS: u64 = 100;
+
+/// Whether the computer `node` holds the lease of its realm.
+fn holds_its_realm(topo: &mut Topology, node: NodeId) -> bool {
+    let authority = world_of(topo, node).resource::<vd_sim::stub::RealmAuthority>();
+    authority.0.is_some()
+}
+
+/// What two computers did with one realm behind a heal or a stand: in how many ticks both held it, in how many of them the old one still
+/// moved the thing in it, and how many answers the old one found too old.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct TwoHolders {
+    both: u64,
+    moved: u64,
+    old_answers: u64,
+}
+
+impl Leaver {
+    /// The realm of this run's home goes to the spare computer, which starts now and knows `forest`, and it lives there.
+    fn its_realm_lives_on_the_spare(&mut self, forest: vd_sim::stub::RealmRegions) {
+        let (node, realm) = (self.home.node, self.home.realm);
+        goes_to_the_spare(&mut self.topo, &self.fabric, node, realm, forest);
+        let lives = self.until(200, |run| {
+            is_with_the_spare(&mut run.topo, realm) & holds_its_realm(&mut run.topo, SPARE)
+        });
+        assert!(
+            lives.is_some(),
+            "the fixture: the realm lives on the spare computer"
+        );
+    }
+
+    /// The next tick, and what the old computer and the spare one do with the realm in it.
+    fn notes_two_holders(&mut self, so_far: &mut TwoHolders) {
+        let (node, thing) = (self.home.node, self.thing);
+        let _ = self.until(1, |_| false);
+        let two = holds_its_realm(&mut self.topo, node) & holds_its_realm(&mut self.topo, SPARE);
+        so_far.both += u64::from(two);
+        so_far.moved += u64::from(simulates_on(&mut self.topo, node, thing));
+        so_far.old_answers = stats(&mut self.topo, node).realm_heads_too_old;
+    }
+
+    /// The process of the realm's computer dies, and a new one with its number starts five ticks later.
+    fn its_computer_starts_again(&mut self) {
+        let node = self.home.node;
+        let boot = boot_of(&mut self.topo, node);
+        self.fabric.crash(node);
+        let _ = self.until(5, |_| false);
+        starts_with(&mut self.topo, &self.fabric, node, boot);
+    }
+}
+
+/// ★ G-ONE-WAY-HEAL for the realm of `run`'s home. Its computer is cut off `phase` ticks behind the rig's start, the realm goes to the
+/// spare computer, and the way toward the old one heals alone; where `reborn` says so, the old computer lost its power in the cut and
+/// starts again under its old number before that. At the end the spare one holds the realm, and the old one, where it lived through the
+/// cut, heard so.
+fn the_way_back_heals_alone(
+    mut run: Leaver,
+    phase: u64,
+    reborn: bool,
+    forest: vd_sim::stub::RealmRegions,
+) -> TwoHolders {
+    let node = run.home.node;
+    let _ = run.until(phase, |_| false);
+    cut_off(&run.fabric, node, true);
+    let _ = run.until(ITS_REALM_IS_FREE, |_| false);
+    run.its_realm_lives_on_the_spare(forest);
+    if reborn {
+        run.its_computer_starts_again();
+    }
+    let mut two = TwoHolders::default();
+    for peer in [ORCH, GATEWAY, DEST] {
+        hold_link(&run.fabric, peer, node, false);
+    }
+    for tick in 0..ONE_WAY_TICKS + BOTH_WAYS_TICKS {
+        if tick == ONE_WAY_TICKS {
+            cut_off(&run.fabric, node, false);
+        }
+        run.notes_two_holders(&mut two);
+    }
+    let heard = world_of(&mut run.topo, node)
+        .resource::<vd_sim::stub::pause::RealmPause>()
+        .is_released();
+    let ends = [SPARE, node].map(|node| holds_its_realm(&mut run.topo, node));
+    assert_eq!(
+        (ends, heard),
+        ([true, false], !reborn),
+        "(the spare holds the realm at the end and the old one does not; the old one, where it lived, heard so)"
+    );
+    two
+}
+
+/// ★ G-ONE-WAY-HEAL, on two shard kinds, with the shipped lease times: the cut begins in each tick of the realm's beat, so the answer of
+/// that beat is on its way at some of them. Required, exact:
+/// - at no tick do both computers hold the realm, and at none does the old one move the thing that rests there;
+/// - (ADDED with the causes' clock) in one story at least an old answer came, and the old computer found it too old. So the story is
+///   the one that the rule is for;
+/// - (b) (ADDED) the same where the old computer lost its power in the cut and starts again under its old number. Four old words of the
+///   universe's clock come to it with the old answer, and by them the answer would be fresh.
+///
+/// **Example.** The planet's cable breaks while the orchestrator says "the planet is yours". Thirteen seconds later another computer
+/// runs the planet. The way toward the old computer heals, and it hears that answer. Before, it believed it, and two planets ran for
+/// three seconds.
+///
+/// PREDICTED before the rule: FAILS at the one to three ticks of the beat in which an answer is on its way: both hold the realm for
+/// about 60 ticks. PREDICTED for (b) before the causes' clock: PASSES, because every word of the cut waits, and all of them come in one
+/// tick of this network; with four words in the cut and no causes: FAILS.
+fn no_old_answer_wakes_the_old_computer(
+    label: &str,
+    rests: fn(u64) -> Leaver,
+    seed: u64,
+    forest: fn() -> vd_sim::stub::RealmRegions,
+) {
+    for reborn in [false, true] {
+        let two: Vec<TwoHolders> = (0..10)
+            .map(|phase| the_way_back_heals_alone(rests(seed + phase), phase, reborn, forest()))
+            .collect();
+        println!(
+            "[{label}, the old computer starts again: {reborn}] by the tick of the beat: {two:?}"
+        );
+        let held: Vec<(u64, u64)> = two.iter().map(|two| (two.both, two.moved)).collect();
+        assert_eq!(
+            held,
+            vec![(0, 0); 10],
+            "[{label}, the old computer starts again: {reborn}] (ticks in which both hold the realm, ticks in which the old one moves the \
+             thing), by the tick of the beat"
+        );
+        let old: u64 = two.iter().map(|two| two.old_answers).sum();
+        assert!(
+            old > 0,
+            "[{label}, the old computer starts again: {reborn}] the fixture: no old answer came"
+        );
+    }
+}
+
+/// For how long a machine stands in G-FROZEN, in ticks: twelve seconds, longer than the seven for which its realm is not given away.
+const FROZEN_TICKS: u64 = 240;
+
+/// ★ G-FROZEN (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-5 (d); a reader's finding; written before its run): A MACHINE THAT
+/// STOOD LEARNS IT FROM A WORD. The machine of the realm's computer is suspended `phase` ticks behind the rig's start, for twelve
+/// seconds, with its lines and its own clock. The realm goes to the spare computer. The machine wakes, and nobody tells its first tick
+/// that time passed: its lease looks as young as before. Four old words of the clock wait for it, and the next one is a new word. Required,
+/// at each tick of the beat, on two shard kinds:
+/// - both computers hold the realm in at most four ticks: the one in which the machine wakes, two in which its acknowledgement goes to the
+///   orchestrator and the new word comes, and the one in which it reads that word;
+/// - at the end the spare one holds it, and the old one heard so.
+///
+/// **Example.** The laptop that runs the planet's computer sleeps for twelve seconds and wakes. A fifth of a second later it knows that its
+/// lease is old, and it holds the planet no more. Before, it ran the planet until the answer of its next beat, for up to two thirds of a
+/// second.
+///
+/// PREDICTED before the rule: FAILS at five phases of ten or more, with up to 13 ticks.
+fn a_machine_that_stood_lets_its_realm_go(
+    label: &str,
+    rests: fn(u64) -> Leaver,
+    seed: u64,
+    forest: fn() -> vd_sim::stub::RealmRegions,
+) {
+    let both: Vec<u64> = (0..10)
+        .map(|phase| {
+            let mut run = rests(seed + phase);
+            let node = run.home.node;
+            let _ = run.until(phase, |_| false);
+            cut_off(&run.fabric, node, true);
+            let ticks = u32::try_from(FROZEN_TICKS).expect("a short stand");
+            run.topo.freeze(node, ticks);
+            let wakes_at = run.topo.tick().0 + FROZEN_TICKS;
+            let _ = run.until(ITS_REALM_IS_FREE, |_| false);
+            run.its_realm_lives_on_the_spare(forest());
+            let _ = run.until(FROZEN_TICKS, |run| run.topo.tick().0 == wakes_at);
+            cut_off(&run.fabric, node, false);
+            let mut two = TwoHolders::default();
+            for _ in 0..BOTH_WAYS_TICKS {
+                run.notes_two_holders(&mut two);
+            }
+            let pause = world_of(&mut run.topo, node).resource::<vd_sim::stub::pause::RealmPause>();
+            let heard = pause.is_released();
+            assert_eq!(
+                (holds_its_realm(&mut run.topo, SPARE), heard),
+                (true, true),
+                "[{label}, {phase}] (the spare holds the realm at the end, the old one heard so)"
+            );
+            two.both
+        })
+        .collect();
+    println!(
+        "[{label}] reading, the ticks in which both hold the realm, by the tick of the beat: {both:?}"
+    );
+    assert!(
+        both.iter().all(|ticks| *ticks <= 4),
+        "[{label}] the ticks in which both hold the realm, by the tick of the beat: {both:?}"
+    );
+}
+
+#[test]
+fn g_frozen_a_machine_that_stood_lets_its_star_system_go() {
+    a_machine_that_stood_lets_its_realm_go(
+        "G-FROZEN, a star system",
+        rests_in_system_7,
+        0x0051_9F20,
+        || forest_of(SYSTEM),
+    );
+}
+
+#[test]
+fn g_frozen_a_machine_that_stood_lets_its_planet_go() {
+    a_machine_that_stood_lets_its_realm_go(
+        "G-FROZEN, a planet",
+        rests_in_planet_7,
+        0x0051_9F30,
+        || {
+            let known = vd_tests::rigs::planet_in_system_forest_at(PLANET_AT_M);
+            vd_sim::stub::RealmRegions::new(known).with_own_realm(PLANET)
+        },
+    );
+}
+
+/// For how long a computer hangs in G-HANG-BACK, in ticks: four and a half seconds, longer than the three for which a holder goes on, and
+/// shorter than the five behind which its links are given up.
+const HUNG_TICKS: u32 = 90;
+
+/// ★ G-HANG-BACK (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-5 (e) and (f); a reader's finding; written before its run): HOW SOON
+/// A COMPUTER IS BACK BEHIND A HANG. A player stands in the realm, with the shipped lease times, and one computer hangs for four and a half
+/// seconds from each tick of its beat on: the gateway, or the realm's own one. Required, exact, on two shard kinds: the gateway takes its
+/// player up again two ticks behind its first one, and the realm lives again three ticks behind its computer's first one. (Where that first
+/// tick is a beat, the computer says its two words in it already, and the realm lives one tick sooner: in the last story of ten.)
+///
+/// **Example.** The gateway writes a big file for four and a half seconds with 1 000 players logged in, and a tenth of a second later all of
+/// them play on. Before, its first answers spoke of the renewal before the file, so the players waited for the gateway's next beat too.
+///
+/// PREDICTED before the rule: FAILS: the gateway two to twelve ticks by the tick of the beat, the realm six. (The words about the beat are
+/// a CORRECTION behind the first run of the rule: this gate asked for three ticks in each story, and FAILED AS WRITTEN in the last one.)
+fn a_computer_that_hung_is_back_soon(label: &str, rests: fn(u64) -> Leaver, seed: u64) {
+    let back: Vec<[Option<u64>; 2]> = (0..10)
+        .map(|phase| {
+            let mut run = rests(seed + phase);
+            let _ = run.until(phase, |_| false);
+            let node = run.home.node;
+            let hangs = |run: &mut Leaver, node: NodeId, is_back: fn(&mut Leaver) -> bool| {
+                run.topo.hang(node, HUNG_TICKS);
+                let _ = run.until(u64::from(HUNG_TICKS) + 1, |_| false);
+                assert!(
+                    !is_back(run),
+                    "[{label}] the fixture: it knows that it hung"
+                );
+                run.until(60, is_back)
+            };
+            let gateway = hangs(&mut run, GATEWAY, |run| {
+                let gateway = gateway_stats(&mut run.topo);
+                gateway.sessions_resumed == gateway.sessions_self_fenced_lapsed
+            });
+            let _ = run.until(40, |_| false);
+            let shard = hangs(&mut run, node, |run| {
+                holds_its_realm(&mut run.topo, run.home.node)
+            });
+            [gateway, shard]
+        })
+        .collect();
+    println!(
+        "[{label}] reading, the ticks behind the first tick (the gateway, the realm), by the tick of the beat: {back:?}"
+    );
+    let mut right = vec![[Some(2), Some(3)]; 10];
+    right[9] = [Some(2), Some(2)];
+    assert_eq!(
+        back, right,
+        "[{label}] the ticks behind the first tick (the gateway, the realm), by the tick of the beat"
+    );
+}
+
+#[test]
+fn g_hang_back_in_a_star_system() {
+    a_computer_that_hung_is_back_soon("G-HANG-BACK, a star system", rests_in_system_7, 0x0051_9F40);
+}
+
+#[test]
+fn g_hang_back_on_a_planet() {
+    a_computer_that_hung_is_back_soon("G-HANG-BACK, a planet", rests_in_planet_7, 0x0051_9F50);
+}
+
+/// For how long the orchestrator's words do not come to one computer in G-CLOCK-WAITS 5, in ticks: ten seconds.
+const NO_WORD_TICKS: u64 = 200;
+
+/// ★ G-CLOCK-WAITS 5, THE CLOCK'S WORDS IN A CUT, ON THE REAL PATH (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-5 (a); written
+/// before its run). The way from the orchestrator to the realm's computer is out for ten seconds, and that computer's own words go through.
+/// Required, on two shard kinds:
+/// - no more than four words of the clock wait at the end of the cut (each of them counts 69 bytes);
+/// - four ticks behind the heal at most the clock of that computer reads the universe's tick as before the cut: the computer takes the
+///   old words in the first one, the orchestrator counts its acknowledgement in the second one, it says its next word in the third one,
+///   and that word comes in the fourth. The realm, which paused in the cut, lives again within ten.
+///
+/// **Example.** The cable toward the planet's computer is out for ten seconds. Behind it four old words of the clock come, and then the newest
+/// one. Before, two hundred came, and on a slow line each of them told the planet's computer an older time.
+///
+/// PREDICTED before the rule: FAILS at the first claim: 200 words wait, 13 800 bytes. (The four ticks are a CORRECTION behind the first run
+/// of the rule: this gate asked for three, and FAILED AS WRITTEN. Before the rule it is one, because the newest word waits with the others.)
+fn few_words_of_the_clock_wait(label: &str, rests: fn(u64) -> Leaver, seed: u64) {
+    let mut run = rests(seed);
+    let node = run.home.node;
+    let _ = run.until(30, |_| false);
+    let late = |run: &mut Leaver| {
+        let [ours, theirs] = [ORCH, node].map(|node| {
+            let clock = world_of(&mut run.topo, node).resource::<vd_sim::runtime::ClockSample>();
+            clock.universe_tick.0
+        });
+        ours.saturating_sub(theirs)
+    };
+    let before = late(&mut run);
+    hold_link(&run.fabric, ORCH, node, true);
+    let _ = run.until(NO_WORD_TICKS, |_| false);
+    let waited = run.fabric.waits(ORCH, node, MsgClass::Membership);
+    let in_the_cut = (late(&mut run), holds_its_realm(&mut run.topo, node));
+    hold_link(&run.fabric, ORCH, node, false);
+    let right = run.until(20, |run| late(run) <= before);
+    let lives = run.until(20, |run| holds_its_realm(&mut run.topo, run.home.node));
+    println!(
+        "[{label}] reading: {waited} bytes waited; the clock was {before} ticks late before the cut and {in_the_cut:?} in it (whether the realm \
+         lived); right {right:?} ticks behind the heal, and the realm lives {lives:?} ticks later"
+    );
+    assert!(waited <= 4 * 69, "[{label}] {waited} bytes waited");
+    assert!(
+        right.is_some_and(|ticks| ticks <= 4),
+        "[{label}] the clock is right {right:?} ticks behind the heal"
+    );
+    assert!(
+        !in_the_cut.1 & lives.is_some_and(|ticks| ticks <= 6),
+        "[{label}] the realm paused in the cut, and lives {lives:?} ticks behind the right clock"
+    );
+}
+
+#[test]
+fn g_clock_waits_5_toward_a_star_system() {
+    few_words_of_the_clock_wait(
+        "G-CLOCK-WAITS 5, a star system",
+        rests_in_system_7,
+        0x0051_9F60,
+    );
+}
+
+#[test]
+fn g_clock_waits_5_toward_a_planet() {
+    few_words_of_the_clock_wait("G-CLOCK-WAITS 5, a planet", rests_in_planet_7, 0x0051_9F61);
+}
+
+/// A player who stands still in System 7, with the shipped lease times and a spare computer.
+fn rests_in_system_7(seed: u64) -> Leaver {
+    let run = flies_out_of_system_7(seed);
+    run.stick.set(0);
+    run
+}
+
+/// A player who stands still in the planet's realm.
+fn rests_in_planet_7(seed: u64) -> Leaver {
+    let run = flies_out_of_planet_7(seed);
+    run.stick.set(0);
+    run
+}
+
+#[test]
+fn g_one_way_heal_an_old_answer_wakes_no_star_system() {
+    let forest = || forest_of(SYSTEM);
+    no_old_answer_wakes_the_old_computer(
+        "G-ONE-WAY-HEAL, a star system",
+        rests_in_system_7,
+        0x0051_9F00,
+        forest,
+    );
+}
+
+#[test]
+fn g_one_way_heal_an_old_answer_wakes_no_planet() {
+    let forest = || {
+        let known = vd_tests::rigs::planet_in_system_forest_at(PLANET_AT_M);
+        vd_sim::stub::RealmRegions::new(known).with_own_realm(PLANET)
+    };
+    no_old_answer_wakes_the_old_computer(
+        "G-ONE-WAY-HEAL, a planet",
+        rests_in_planet_7,
+        0x0051_9F10,
+        forest,
+    );
+}
+
+// ── ★ G-ASKED 4 (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-10): AN OLD REQUEST BEHIND A CUT ───────────────────
+//
+// A thing leaves its realm while the line between that realm's computer and the orchestrator is cut, both ways. The words about
+// its hand-over wait on the line and pass each other at the heal. Behind the heal the realm's computer hangs for a second from
+// the tick on in which the directory names the next computer, so that a thing that two computers fly is seen.
+
+/// The two stories of a cut.
+#[derive(Clone, Copy, Debug)]
+enum Asks {
+    /// The hand-over began, and the orchestrator aborted it because no flush came. The realm's computer asked once more
+    /// before it heard so. At the heal the abort and that request pass each other.
+    AgainBehindAnAbort,
+    /// The request never arrived. The thing turned back, so its realm took the request back; then the thing left once more,
+    /// and its realm asked anew. At the heal both requests arrive. (Only the way to the orchestrator is cut: a realm that
+    /// hears no clock for 57 ticks stands still, so with both ways cut nothing turns back and leaves again. ★ CORRECTED after
+    /// the first run, which cut both.)
+    AnewBehindATurn,
+}
+
+/// How long the last computer hangs from the tick on in which the directory names the next one, in ticks.
+const LAST_COMPUTER_HANGS: u32 = 20;
+
+/// The most ticks from the heal until the thing is over the edge and its hand-over ended: the refusal of the old hand-over
+/// (about 9 for a player, whose stick is cut first), the abort's reply (at each eighth tick), a whole hand-over (about 12), and
+/// the hang.
+const OVER_BEHIND_AN_OLD_REQUEST: u64 = 60;
+
+/// The same where the thing's newer request came to the orchestrator while the older hand-over lived: it is dropped there, and
+/// it goes again one life of a request behind its first word (57 ticks). The thing obeys its player until then.
+const OVER_BEHIND_A_REQUEST_MADE_ANEW: u64 = 57 + OVER_BEHIND_AN_OLD_REQUEST;
+
+impl Leaver {
+    /// Whether the home realm's computer waits for the hand-over of the thing that it asked for.
+    fn has_asked(&mut self) -> bool {
+        world_of(&mut self.topo, self.home.node)
+            .resource::<vd_sim::stub::RequestInFlight>()
+            .0
+            .contains_key(&self.thing)
+    }
+
+    /// Whether the home realm's computer moves the thing by the thing's own push: a player by its stick, a hull by its
+    /// pilot's. A thing whose record left here goes on as the record says and does not obey.
+    fn obeys_at_home(&mut self) -> bool {
+        let (node, thing) = (self.home.node, self.thing);
+        let world = world_of(&mut self.topo, node);
+        let hulls = world.resource::<vd_sim::stub::authored::MovingChildren>();
+        let hull = RealmId::Ship(thing);
+        let flies = hulls.moves(hull) & !hulls.is_held(hull);
+        let left = world
+            .resource::<vd_sim::stub::Dots>()
+            .0
+            .copies_of(thing)
+            .any(|(_, dot)| dot.walker.is_some_and(|walker| walker.hands_over.is_some()));
+        flies | (simulates_on(&mut self.topo, node, thing) & !left)
+    }
+
+    /// The line between the home realm's computer and the orchestrator is cut, both ways, or whole again.
+    fn cut_from_the_orchestrator(&self, is_cut: bool) {
+        hold_link(&self.fabric, self.home.node, ORCH, is_cut);
+        hold_link(&self.fabric, ORCH, self.home.node, is_cut);
+    }
+}
+
+/// One tape of G-ASKED 4: the thing that `leaves` flies meets the story `asks`. Required: in no tick the directory names the
+/// next computer while the last one still flies the thing by its own push; and the thing is over the edge, its hand-over ended,
+/// within [`OVER_BEHIND_AN_OLD_REQUEST`] ticks of the heal, or [`OVER_BEHIND_A_REQUEST_MADE_ANEW`]. In the first story one
+/// hand-over begins behind the heal, the one that the realm asks for under its next number.
+///
+/// **Example.** A pilot flies a ship out of System 7 behind a broken cable. When the cable is whole again, the ship goes into the
+/// galaxy once. Before, the galaxy flew it from its record, and System 7's computer flew it on by the pilot's stick.
+///
+/// PREDICTED on the text before the rule: FAILS in both stories for each thing: the last computer flies it by its own push for
+/// about 20 ticks behind the commit (its hang).
+fn an_old_request_takes_nothing(
+    label: &str,
+    leaves: fn(FaultFabric) -> Leaver,
+    seed: u64,
+    asks: Asks,
+) {
+    let label = &format!("{label}, {asks:?}");
+    let mut run = leaves(FaultFabric::with_lane_order(seed, 2));
+    let (home, far) = (run.home.node, run.far.node);
+    let first = run.until(1_200, Leaver::has_asked);
+    let (before, again) = match asks {
+        Asks::AgainBehindAnAbort => {
+            let began = run.until(40, |run| live_sagas(&mut run.topo) == 1);
+            run.cut_from_the_orchestrator(true);
+            let aborted = run.until(100, |run| live_sagas(&mut run.topo) == 0);
+            let said = stats(&mut run.topo, home).crossings_redriven;
+            let again = run.until(100, |run| {
+                stats(&mut run.topo, run.home.node).crossings_redriven > said
+            });
+            (
+                began.zip(aborted).map(|(began, aborted)| began + aborted),
+                again,
+            )
+        }
+        Asks::AnewBehindATurn => {
+            hold_link(&run.fabric, home, ORCH, true);
+            run.stick.set(-1);
+            let back = run.until(400, |run| {
+                stats(&mut run.topo, run.home.node).crossings_taken_back == 1
+            });
+            run.stick.set(1);
+            (back, run.until(400, Leaver::has_asked))
+        }
+    };
+    assert!(
+        first.is_some() & before.is_some() & again.is_some(),
+        "[{label}] the story: asked {first:?}, then {before:?}, once more {again:?}",
+    );
+    let began = begun(&mut run.topo);
+    run.cut_from_the_orchestrator(false);
+    let (mut flown_twice, mut named, mut over) = (0_u64, None, None);
+    for n in 1..=300 {
+        let _ = run.until(1, |_| false);
+        let holder = head_of(&mut run.topo, run.key).map(|record| record.authority.node());
+        let is_far = holder == Some(far);
+        if is_far & named.is_none() {
+            named = Some(n);
+            run.topo.hang(home, LAST_COMPUTER_HANGS);
+        }
+        flown_twice += u64::from(is_far & run.obeys_at_home());
+        if run.is_settled_at(far) {
+            over = Some(n);
+            break;
+        }
+    }
+    println!(
+        "[{label}] asked {first:?}, {before:?}, once more {again:?}; behind the heal: the directory names the next computer \
+         {named:?}, over the edge {over:?}, flown twice {flown_twice} ticks, hand-overs that began {}",
+        begun(&mut run.topo) - began,
+    );
+    assert_eq!(
+        flown_twice, 0,
+        "[{label}] ticks in which the next computer has the thing and the last one flies it by its own push",
+    );
+    let more = begun(&mut run.topo) - began;
+    let (most, at_most) = match asks {
+        Asks::AgainBehindAnAbort => (OVER_BEHIND_AN_OLD_REQUEST, 1),
+        Asks::AnewBehindATurn => (OVER_BEHIND_A_REQUEST_MADE_ANEW, more),
+    };
+    assert_eq!(
+        more, at_most,
+        "[{label}] the hand-overs that began behind the heal"
+    );
+    assert!(
+        over.is_some() & (over <= Some(most)),
+        "[{label}] over the edge {over:?} ticks behind the heal, at most {most}",
+    );
+}
+
+/// The hand-overs of players and hulls that began since the orchestrator's start.
+fn begun(topo: &mut Topology) -> u64 {
+    let sagas = world_of(topo, ORCH).resource::<vd_node::saga_runtime::SagaRuntimeRes>();
+    sagas.crossings_started() + sagas.exterior_crossings_started()
+}
+
+#[test]
+fn g_asked_4_a_player_leaves_a_star_system_behind_its_old_request() {
+    let leaves = |fabric| a_player_leaves_system_7_on(fabric, &[]);
+    for (seed, asks) in [
+        (0x0051_9B00, Asks::AgainBehindAnAbort),
+        (0x0051_9B01, Asks::AnewBehindATurn),
+    ] {
+        an_old_request_takes_nothing("G-ASKED 4, a player out of System 7", leaves, seed, asks);
+    }
+}
+
+#[test]
+fn g_asked_4_a_player_leaves_a_planet_behind_its_old_request() {
+    let leaves = |fabric| a_player_leaves_planet_7_on(fabric, &[]);
+    for (seed, asks) in [
+        (0x0051_9B10, Asks::AgainBehindAnAbort),
+        (0x0051_9B11, Asks::AnewBehindATurn),
+    ] {
+        an_old_request_takes_nothing("G-ASKED 4, a player out of a planet", leaves, seed, asks);
+    }
+}
+
+#[test]
+fn g_asked_4_a_ship_leaves_a_star_system_behind_its_old_request() {
+    for (seed, asks) in [
+        (0x0051_9B20, Asks::AgainBehindAnAbort),
+        (0x0051_9B21, Asks::AnewBehindATurn),
+    ] {
+        an_old_request_takes_nothing(
+            "G-ASKED 4, a ship out of System 7",
+            a_hull_leaves_on,
+            seed,
+            asks,
+        );
+    }
 }
 
 // ── ★ G-BURST b (ADDED by slice 2's part 2g; the step 1 plan's §3.75 item 5): a burst of hand-overs by the shipped path ──
@@ -7163,6 +11137,10 @@ fn along_the_line(topo: &mut Topology, node: NodeId, thing: EntityId) -> Option<
 ///
 /// Predicted on `c19c2eac`: (a) (1) PASSES and (2) FAILS (System 7's picture stays open); (b) (1) holds, (2) and (3) FAIL
 /// (H1 waits for ever, and System 7's picture stays open).
+///
+/// ★ CORRECTED BY F8-16a (rule 8 of the step 1 plan's §3.124 item 3a; NOT PREDICTED BY NAME): the line was cut before H1 began,
+/// and a computer that the gateway does not hear gets no player any more, so H1 never committed. Now the line is cut in the
+/// tick in which H1's prepare is answered; the claims are the same.
 fn an_overtaken_hand_over(label: &str, seed: u64, later: Later) {
     let fabric = FaultFabric::new(seed, 2);
     let stick = Stick::default();
@@ -7181,10 +11159,10 @@ fn an_overtaken_hand_over(label: &str, seed: u64, later: Later) {
         dot.prev_offset = dot.pose.pos;
     });
     let (first_pictures, _) = pictures_and_chain(&mut topo);
-    // The gateway hears nothing of the galaxy's shard.
-    hold_link(&fabric, GALAXY, GATEWAY, true);
     stick.set(1);
-    // H1: out of System 7 into the galaxy, past its commit.
+    // H1: out of System 7 into the galaxy, past its commit. The gateway hears nothing of the galaxy's shard after its answer.
+    let _ = step_until(&mut topo, 400, is_past_its_prepare);
+    hold_link(&fabric, GALAXY, GATEWAY, true);
     let h1_committed = step_until(&mut topo, 400, |t| {
         entity_head_node(t, subject) == Some(GALAXY)
     });
@@ -7403,22 +11381,1033 @@ fn g_dest_restart_a_player_whose_destination_starts_again_keeps_its_stick() {
     );
 }
 
+/// What the boot of a shard's process gives it: its realm's config, the shard's kind and the realm's forest.
+struct Boot {
+    config: vd_sim::stub::StubConfig,
+    kind: vd_sim::capability::NodeKind,
+    forest: vd_sim::stub::RealmRegions,
+}
+
+/// The boot of the process on `node`, whose forest it takes: that process steps nothing any more.
+fn boot_of(topo: &mut Topology, node: NodeId) -> Boot {
+    let world = world_of(topo, node);
+    let forest = std::mem::take(&mut *world.resource_mut::<vd_sim::stub::RealmRegions>());
+    Boot {
+        config: world.resource::<vd_sim::stub::StubConfig>().clone(),
+        kind: world.resource::<vd_sim::runtime::NodeIdentity>().kind,
+        forest,
+    }
+}
+
+/// A new process starts on `node` with `boot`, and it gets nothing else.
+fn starts_with(topo: &mut Topology, fabric: &FaultFabric, node: NodeId, boot: Boot) {
+    start_shard(topo, fabric, node, boot.kind, boot.config);
+    *world_of(topo, node).resource_mut::<vd_sim::stub::RealmRegions>() = boot.forest;
+}
+
 /// A shard's process crashes, and a new process with its number starts 20 ticks later, with the realms that the
 /// rig's forest names (G-DEST-RESTART).
 fn a_shard_starts_again(run: &mut Leaver, node: NodeId) {
-    let (config, kind, forest) = {
-        let world = world_of(&mut run.topo, node);
-        let forest = std::mem::take(&mut *world.resource_mut::<vd_sim::stub::RealmRegions>());
-        (
-            world.resource::<vd_sim::stub::StubConfig>().clone(),
-            world.resource::<vd_sim::runtime::NodeIdentity>().kind,
-            forest,
-        )
-    };
+    let boot = boot_of(&mut run.topo, node);
     run.fabric.crash(node);
     let _ = run.until(20, |_| false);
-    start_shard(&mut run.topo, &run.fabric, node, kind, config);
-    *world_of(&mut run.topo, node).resource_mut::<vd_sim::stub::RealmRegions>() = forest;
+    starts_with(&mut run.topo, &run.fabric, node, boot);
+}
+
+/// The process on `node` runs no more, and the launcher says so: the directory frees the realms and the ships that it held, as
+/// the lifecycle manager does it (`RlmReconcilerRes::reap_retired_heads`; that manager is inert in these rigs).
+fn frees_the_realms_of(topo: &mut Topology, node: NodeId) {
+    let directory = &mut world_of(topo, ORCH)
+        .resource_mut::<vd_node::orchestrator::DirectoryRes>()
+        .0;
+    let leases: Vec<(DirectoryKey, Fence)> = directory
+        .entries()
+        .filter(|(key, record)| {
+            matches!(key, DirectoryKey::Realm(_) | DirectoryKey::Ship(_))
+                & (record.authority.node() == node)
+        })
+        .map(|(key, record)| (*key, record.fence))
+        .collect();
+    for (key, fence) in leases {
+        let _ = directory.revoke(key, fence);
+    }
+}
+
+// ── ★ G-LONG-CUT (F8-16c; ruling PH83; the step 1 plan's §3.125, rules B-1 and B-2): A FRIEND IS GONE, AND NOBODY SAYS SO ────
+//
+// A computer names each figure in a player's reach at each tick, so five seconds of pictures that leave a figure out say that
+// it is gone. No word has to arrive for it.
+
+/// The longest time that a friend who left stands on the screen behind the heal (ticks): five seconds of pictures, and the
+/// film's own delay with one word on its way.
+const GONE_BEHIND_A_HEAL: u64 = 100 + 5;
+
+/// Whether the client on [`vd_tests::rigs::CLIENT`] draws `figure` now.
+fn draws(topo: &mut Topology, figure: EntityId) -> bool {
+    with_client_on(topo, vd_tests::rigs::CLIENT, |client| {
+        client.drawn().is_some_and(|drawn| {
+            let mut figures = drawn.figures().into_iter();
+            figures.any(|(entity, ..)| entity == figure)
+        })
+    })
+}
+
+/// ★ Two players stand in one realm, on the computer `node`, and the first one's client draws the second. The line from the
+/// gateway to that client is cut, and the second player logs out. The word that says so waits on the line, and the line
+/// throws it away for good. Required: (1) the friend stands on the screen as long as the line is cut, because nobody knows
+/// more there; (2) behind the heal it is gone within [`GONE_BEHIND_A_HEAL`] ticks and stays gone; (3) the player's own figure
+/// is drawn at each tick behind the heal's first pictures.
+///
+/// PREDICTED: PASSES. Its control (the client never forgets a figure): FAILS at (2).
+fn a_friend_is_gone_and_nobody_says_so(
+    label: &str,
+    fabric: &FaultFabric,
+    mut topo: Topology,
+    own: EntityId,
+    node: NodeId,
+) {
+    let client = vd_tests::rigs::CLIENT;
+    topo.add_node(Box::new(watcher_client(fabric, &Stick::default())));
+    let both = both_until(&mut topo, 400, |topo| {
+        the_watcher(topo, own).is_some_and(|friend| draws(topo, friend))
+    });
+    let friend = the_watcher(&mut topo, own).expect("the friend's player");
+    hold_link(fabric, GATEWAY, client, true);
+    with_client_on(&mut topo, WATCHER, ScriptedClient::send_bye);
+    let left = both_until(&mut topo, 60, |topo| held(topo, node, friend).is_none());
+    let _ = both_until(&mut topo, 40, |_| false);
+    let stood = draws(&mut topo, friend);
+    let lost = fabric.lose_what_waits(GATEWAY, client);
+    hold_link(fabric, GATEWAY, client, false);
+    let gone = both_until(&mut topo, 400, |topo| !draws(topo, friend));
+    let mut later = [0_u32; 2];
+    for _ in 0..60 {
+        step_both(&mut topo);
+        later[0] += u32::from(draws(&mut topo, friend));
+        later[1] += u32::from(draws(&mut topo, own));
+    }
+    println!(
+        "[{label}] reading: both players after {both:?} ticks; the friend left the computer after {left:?}; {lost} words \
+         lost; the friend stood in the cut {stood}, and was gone {gone:?} ticks behind the heal; in the 60 ticks behind \
+         that the client drew the friend and the player itself {later:?} times"
+    );
+    assert!(
+        both.is_some() & left.is_some() & (lost > 0),
+        "[{label}] the fixture: the friend logs in and out, and the line loses words"
+    );
+    assert!(
+        stood,
+        "[{label}] (1) the friend stands while the line is cut"
+    );
+    assert!(
+        gone.is_some_and(|ticks| ticks <= GONE_BEHIND_A_HEAL),
+        "[{label}] (2) the friend is gone within {GONE_BEHIND_A_HEAL} ticks of the heal: {gone:?}"
+    );
+    assert_eq!(
+        later,
+        [0, 60],
+        "[{label}] (2), (3) the friend stays gone, and the player itself stands"
+    );
+}
+
+/// ★ G-LONG-CUT in a star system. **Example.** A player's line is out for some minutes, and a friend beside them logs out.
+/// Before the cure the friend stood there until the player left the star system.
+#[test]
+fn g_long_cut_a_friend_who_left_a_star_system_in_the_cut_is_gone() {
+    let fabric = FaultFabric::with_lane_order(0x0051_9490, 2);
+    let (topo, _, own) = boot_hull_cell(&fabric, &Stick::default(), 1.0e6, false);
+    a_friend_is_gone_and_nobody_says_so("G-LONG-CUT, a star system", &fabric, topo, own, SHARD);
+}
+
+/// ★ G-LONG-CUT on a planet (HR4).
+#[test]
+fn g_long_cut_a_friend_who_left_a_planet_in_the_cut_is_gone() {
+    let fabric = FaultFabric::with_lane_order(0x0051_9491, 2);
+    let (topo, _, own) = boot_planet_cell(&fabric, &Stick::default());
+    a_friend_is_gone_and_nobody_says_so("G-LONG-CUT, a planet", &fabric, topo, own, SHARD);
+}
+
+/// ★ EACH WORD of `from` TO `to` IS LOST FOR GOOD from now on (`is_lost`), or each one arrives again (F8-16c): the line takes
+/// nothing, and `from` has no room for what waits. That is the end of a cut of some minutes, when the room is full.
+fn loses_its_words(
+    fabric: &FaultFabric,
+    topo: &mut Topology,
+    from: NodeId,
+    to: NodeId,
+    is_lost: bool,
+) {
+    let policy = LinkPolicy {
+        send_reject_p: f64::from(u8::from(is_lost)),
+        ..LinkPolicy::default()
+    };
+    fabric.set_policy(from, to, policy);
+    let room = if is_lost {
+        OutboundStagingCap(0)
+    } else {
+        OutboundStagingCap::default()
+    };
+    world_of(topo, from).insert_resource(room);
+}
+
+/// The longest time until a star system knows what its ship became in the cut, behind the heal (ticks): one beat of the ship
+/// (the rig's is 4 ticks) and the word's way.
+const KNOWS_THE_MASS: u64 = 4 + 5;
+
+/// ★ G-LONG-CUT (3) (rule B-4 (iii)): A FREIGHTER'S MASS CHANGES WHILE ITS LINE TO ITS STAR SYSTEM IS OUT. The line throws each
+/// word of the freighter's computer away, also the one of the new mass. The freighter flies past nobody and says nothing new
+/// behind it. Required: (1) while the line is out, System 7 reads the older mass; (2) behind the heal it reads the new one
+/// within [`KNOWS_THE_MASS`] ticks.
+///
+/// PREDICTED: PASSES. On the text before the rule: FAILS at (2) (a ship says a change once).
+///
+/// **Example.** A freighter in orbit takes 2 000 tonnes of ore aboard, while the cable between its computer and System 7's is
+/// out for some minutes. The cable is whole again, and System 7 lets the air slow down a ship of 3 000 tonnes. Before the
+/// cure it slowed down one of 1 000 tonnes, until the freighter's next change.
+#[test]
+fn g_long_cut_a_ship_whose_mass_changed_in_the_cut_says_it_again() {
+    let label = "G-LONG-CUT, a ship's mass";
+    let fabric = FaultFabric::with_lane_order(0x0051_9492, 2);
+    let (mut topo, _, _) = boot_hull_cell(&fabric, &Stick::default(), 1.0e6, true);
+    let mass_kg = |topo: &mut Topology| {
+        let hulls = world_of(topo, SHARD).resource::<vd_sim::stub::authored::MovingChildren>();
+        let ship = hulls.integrator_book().0.get(&hull_realm());
+        ship.and_then(|ship| ship.facts).map(|facts| facts.mass_kg)
+    };
+    let weighs = |topo: &mut Topology, tonnes: u64| {
+        let mut body = hull_body();
+        body.facts.mass_g = tonnes * 1_000_000;
+        world_of(topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+    };
+    weighs(&mut topo, 1_000);
+    let first = both_until(&mut topo, 60, |topo| mass_kg(topo) == Some(1.0e6));
+    loses_its_words(&fabric, &mut topo, HULL_NODE, SHARD, true);
+    let _ = both_until(&mut topo, 5, |_| false);
+    weighs(&mut topo, 3_000);
+    let in_the_cut = both_until(&mut topo, 100, |topo| mass_kg(topo) != Some(1.0e6));
+    loses_its_words(&fabric, &mut topo, HULL_NODE, SHARD, false);
+    let behind = both_until(&mut topo, 200, |topo| mass_kg(topo) == Some(3.0e6));
+    println!(
+        "[{label}] reading: System 7 knew the first mass after {first:?} ticks; a change of what it reads in the 100 ticks \
+         of the cut {in_the_cut:?}; the new mass {behind:?} ticks behind the heal"
+    );
+    assert!(
+        first.is_some(),
+        "[{label}] the fixture: System 7 knows the ship"
+    );
+    assert_eq!(in_the_cut, None, "[{label}] (1) nothing arrives in the cut");
+    assert!(
+        behind.is_some_and(|ticks| ticks <= KNOWS_THE_MASS),
+        "[{label}] (2) System 7 reads the new mass within {KNOWS_THE_MASS} ticks of the heal: {behind:?}"
+    );
+}
+
+/// For how long the player is looked at behind the heal (ticks): a copy whose owner is gone asks for its thing once in five
+/// seconds, and a copy that is over stays for the life of a hand-over's rows (256).
+const LOOKED_AT_BEHIND: u64 = 100 + 256 + 20;
+
+/// ★ G-LONG-CUT (4): A PLAYER STEPS ABOARD A SHIP AND OUT OF IT AGAIN WHILE THE LINE BETWEEN THE SHIP'S COMPUTER AND ITS STAR
+/// SYSTEM'S IS OUT, and each word between the two is lost for good. The orchestrator and the gateway hear both computers. A
+/// friend floats 40 m beside the way. Required: (1) both hand-overs end while the line is out; (2) at each tick behind the heal
+/// ([`LOOKED_AT_BEHIND`]) the friend's client and the player's own one draw the player once; (3) System 7's computer alone steps
+/// the player at each of them; (4) the player steps aboard once more by the stick.
+///
+/// PREDICTED: PASSES (a hand-over's record goes through the orchestrator). ★ (3) asked at first that no other copy stands
+/// anywhere, and FAILED AS WRITTEN: the player waits at the ship's door, so the ship's computer keeps its copy at the seam.
+///
+/// **Example.** The cable between a freighter's computer and System 7's is out for minutes. A pilot walks aboard, forgets a tool
+/// and walks out again. The cable is whole again. The friend on the pier sees one pilot, and the pilot walks aboard.
+#[test]
+fn g_long_cut_a_player_steps_aboard_and_out_again_in_the_cut() {
+    let label = "G-LONG-CUT, aboard and out again";
+    let fabric = FaultFabric::with_lane_order(0x0051_9493, 2);
+    let stick = Stick::default();
+    let leases = RigD3::cloud_without_reaper(RIG_TICK_HZ);
+    let (cluster, _store) = hull_crossing_cluster_d3(&fabric, 8, &[SPARE], Some(leases));
+    let (mut topo, _, player) = boot_hull_rig(cluster, &fabric, &stick, 60.0, true);
+    let _ = the_second_player_stands_at(&mut topo, &fabric, player, SHARD, 0.0);
+    let is_out = |topo: &mut Topology, is_lost: bool| {
+        for (from, to) in [(SHARD, HULL_NODE), (HULL_NODE, SHARD)] {
+            loses_its_words(&fabric, topo, from, to, is_lost);
+        }
+    };
+    let drawn = |topo: &mut Topology| {
+        [vd_tests::rigs::CLIENT, WATCHER].map(|node| {
+            with_client_on(topo, node, |client| {
+                let figures = client.drawn().map(|drawn| drawn.figures());
+                let figures = figures.unwrap_or_default().into_iter();
+                figures.filter(|(entity, ..)| *entity == player).count()
+            })
+        })
+    };
+    let steps = |topo: &mut Topology| {
+        let shards = HULL_RIG_SHARDS.into_iter();
+        shards
+            .filter(|node| simulates_on(topo, *node, player))
+            .collect::<Vec<NodeId>>()
+    };
+    is_out(&mut topo, true);
+    let ways = [Way::Aboard, Way::Ashore];
+    let in_the_cut = goes_the_ways(&ways, 0, &mut topo, &stick, player, &mut |_| ());
+    is_out(&mut topo, false);
+    let mut wrong = Vec::new();
+    for tick in 0..LOOKED_AT_BEHIND {
+        step_both(&mut topo);
+        let now = (drawn(&mut topo), steps(&mut topo));
+        (now != ([1, 1], vec![SHARD])).then(|| wrong.push((tick, now)));
+    }
+    let again = goes_the_ways(&[Way::Aboard], 0, &mut topo, &stick, player, &mut |_| ());
+    println!(
+        "[{label}] reading: the ways in the cut took {in_the_cut:?} ticks; the ticks of the {LOOKED_AT_BEHIND} behind the heal \
+         in which the two clients did not draw the player once, or another computer than {SHARD:?} stepped the player \
+         {wrong:?}; aboard again after {again:?}"
+    );
+    assert_eq!(wrong, [], "[{label}] (2), (3) one player, drawn once");
+}
+
+// ── ★ G-DEMAND-CUT 5 and 6 (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-6): THE PARENT'S CABLE IS OUT ─────────────
+//
+// A parent says twice a second that it wants the realms in a player's range, and a realm that nobody wants and nobody is in
+// stops after some four seconds. A parent whose cable is out cannot say it. Each gate was written before its run.
+
+/// How long the cable is out (ticks, 8 s): longer than the life of a demand (4 s) and than the time after which the directory
+/// takes the computer's players for lost (7 s), and shorter than the time after which its realm goes to another computer
+/// (about 12 s).
+const CABLE_OUT: u64 = 160;
+
+/// ★ A player stands in the realm of the computer `parent`, beside the realm `child`, which runs at its own computer with nobody
+/// in it. The orchestrator's realm manager runs with the shipped cloud times. The cable between the parent's computer and the
+/// orchestrator is out for [`CABLE_OUT`] ticks. Required: (1) the realm `child` is held by the same computer at the same fence
+/// at each tick: six seconds before, in the cut, and ten seconds behind the heal; (2) its demand was held, so the cut was a
+/// story of this rule; (3) the player logs out, and then the realm stops: a hold is no life for good.
+///
+/// PREDICTED on the text before the rule: FAILS at (1), about 90 ticks into the cut. ★ (3) FAILED at the first run, NOT
+/// PREDICTED, with rule B-6 built: an older fault locked the player for good ([`a_player_behind_a_cut`], rule B-11).
+fn an_empty_realm_outlives_the_silence_of_its_parent(
+    label: &str,
+    run: Leaver,
+    parent: NodeId,
+    child: RealmId,
+) {
+    let Leaver {
+        fabric, mut topo, ..
+    } = run;
+    // No launcher starts a process in this rig: each computer runs from the start.
+    let launcher = MemSpawner::new(MemHub::new(), NodeId(1_000_000), 8);
+    world_of(&mut topo, ORCH).insert_resource(vd_node::rlm_runtime::RlmReconcilerRes::new(
+        vd_sim::rlm::RlmTuning::cloud(RIG_TICK_HZ),
+        Box::new(launcher),
+    ));
+    let holder = |topo: &mut Topology| {
+        let head = head_of(topo, DirectoryKey::Realm(child));
+        head.map(|record| (record.authority.node(), record.fence))
+    };
+    let first = holder(&mut topo);
+    let mut changes = |ticks: u64| step_until(&mut topo, ticks, |topo| holder(topo) != first);
+    let cable = |is_out: bool| {
+        for (from, to) in [(ORCH, parent), (parent, ORCH)] {
+            hold_link(&fabric, from, to, is_out);
+        }
+    };
+    let before = changes(120);
+    cable(true);
+    let in_the_cut = changes(CABLE_OUT);
+    cable(false);
+    let behind = changes(200);
+    let manager = world_of(&mut topo, ORCH).resource::<vd_node::rlm_runtime::RlmReconcilerRes>();
+    let demands_held = manager.demands_held;
+    with_client(&mut topo, ScriptedClient::send_bye);
+    let stops = step_until(&mut topo, 300, |topo| holder(topo) != first);
+    println!(
+        "[{label}] reading: {first:?} holds {child:?}; its first change in the 6 s before the cut {before:?}, in the cut \
+         {in_the_cut:?}, in the 10 s behind the heal {behind:?}; {demands_held} demands were held; the realm stopped \
+         {stops:?} ticks behind the player's log-out"
+    );
+    assert_eq!(
+        (first.is_some(), [before, in_the_cut, behind]),
+        (true, [None; 3]),
+        "[{label}] (1) the empty realm runs on at its computer"
+    );
+    assert!(demands_held > 0, "[{label}] (2) a demand was held");
+    assert!(
+        stops.is_some(),
+        "[{label}] (3) nobody wants the realm any more, so it stops"
+    );
+}
+
+/// ★ G-DEMAND-CUT 5: an empty ship in a star system. **Example.** A pilot stands beside their parked ship, and the cable of
+/// System 7's computer is out for eight seconds. The pilot walks aboard behind the heal. Before, the ship's computer was
+/// stopped, and the pilot waited until it had started again.
+#[test]
+fn g_demand_cut_5_an_empty_ship_outlives_the_silence_of_its_star_system() {
+    let leases = RigD3::cloud(RIG_TICK_HZ);
+    let (run, _store) = a_player_in_system_7_with(0x0051_94A0, leases, 1.0e6, true);
+    an_empty_realm_outlives_the_silence_of_its_parent("G-DEMAND-CUT 5", run, SHARD, hull_realm());
+}
+
+/// ★ G-DEMAND-CUT 6: an empty star system in the galaxy (HR4). **Example.** A pilot flies out of System 7, looks back, and the
+/// cable of the galaxy's computer breaks for eight seconds. System 7 runs on, and the pilot flies back in.
+#[test]
+fn g_demand_cut_6_an_empty_star_system_outlives_the_silence_of_the_galaxy() {
+    let leases = RigD3::cloud(RIG_TICK_HZ);
+    let (mut run, _store) = a_player_in_system_7_with(0x0051_94A1, leases, 20.0, false);
+    run.stick.set(1);
+    let settled = run.until(600, |run| run.is_settled_at(GALAXY));
+    run.stick.set(0);
+    assert!(
+        settled.is_some(),
+        "the fixture: the player stands in the galaxy beside System 7"
+    );
+    an_empty_realm_outlives_the_silence_of_its_parent("G-DEMAND-CUT 6", run, GALAXY, SYSTEM);
+}
+
+// ── ★ G-NOT-LOST (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-11): THE CABLE WAS OUT, THE PLAYER IS NOT LOST ────────
+//
+// Where a computer says nothing for seven seconds, the directory takes each of its players for lost and marks them, until a
+// saved record can bring them back (P7). A computer whose cable was out lived all the time and holds its players. The mark must
+// then hold nobody. Each gate was written before its run.
+
+/// What a player does whose computer had no cable for [`CABLE_OUT`] ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BehindACut {
+    /// They fly out behind the heal.
+    FliesOut,
+    /// The cable breaks a second time for as long, and they fly out behind that heal.
+    FliesOutBehindTwo,
+    /// They log out while the cable is out.
+    LogsOutInIt,
+}
+
+/// The most ticks that a flight out can take longer behind a heal than with no cut: the paused computer hears its realm's head
+/// at its beat, and then each player's own (10 ticks each), the stick reaches it, and the hand-over ends. A request that waits for
+/// its next turn (57 ticks) is over the bound.
+const LATER_BEHIND_A_HEAL: u64 = 40;
+
+/// The most ticks behind the heal in which a player who logged out in the cut is gone.
+const GONE_BEHIND_THE_HEAL: u64 = 40;
+
+/// ★ One story: the cable between the computer of the player's realm and the orchestrator is out ([`BehindACut`]), with the
+/// shipped leases and their reaper. `calm` flies the same player out with no cut. Required: (0) the directory took the player for
+/// lost in each cut, or the tape tells nothing; (1) a player who flies out is in the next realm, with no hand-over open, at most
+/// [`LATER_BEHIND_A_HEAL`] ticks later than with no cut; (2) of a player who logged out, no computer keeps a body and the directory
+/// keeps no record [`GONE_BEHIND_THE_HEAL`] ticks behind the heal, and no hand-over is open.
+///
+/// **Example.** A pilot floats in System 7, and somebody pulls the cable of System 7's computer for eight seconds. The pilot
+/// stands still for that time. Then they fly out into the galaxy. Before, they flew on in System 7 for good: the orchestrator
+/// dropped each request to cross without a word, and behind a log-out their body stayed there.
+///
+/// PREDICTED on the text before the rule: FAILS in each story, at (1) or at (2), for good.
+fn a_player_behind_a_cut(label: &str, rig: fn(u64) -> Leaver, story: BehindACut) {
+    let flies_out = |run: &mut Leaver| {
+        let far = run.far.node;
+        run.stick.set(1);
+        run.until(900, |run| run.is_settled_at(far))
+    };
+    let mut calm = rig(0x0051_94B0);
+    let with_no_cut = flies_out(&mut calm).expect("the fixture: the player flies out");
+    let mut run = rig(0x0051_94B0);
+    let cuts = 1 + u32::from(story == BehindACut::FliesOutBehindTwo);
+    let mut taken_for_lost = 0;
+    for _ in 0..cuts {
+        let _ = run.until(120, |_| false);
+        run.cut_from_the_orchestrator(true);
+        let _ = run.until(CABLE_OUT / 2, |_| false);
+        if story == BehindACut::LogsOutInIt {
+            with_client(&mut run.topo, ScriptedClient::send_bye);
+        }
+        let _ = run.until(CABLE_OUT / 2, |_| false);
+        let states = saga_states(&mut run.topo);
+        taken_for_lost += u32::from(states.iter().any(|state| state.starts_with("ReHoming")));
+        run.cut_from_the_orchestrator(false);
+    }
+    assert_eq!(
+        taken_for_lost, cuts,
+        "[{label}] (0) the directory took the player for lost in each cut"
+    );
+    if story == BehindACut::LogsOutInIt {
+        let gone = run.until(400, |run| run.is_gone());
+        println!(
+            "[{label}] reading: the player who logged out in the cut is gone {gone:?} ticks behind the heal"
+        );
+        assert!(
+            gone.is_some_and(|ticks| ticks <= GONE_BEHIND_THE_HEAL),
+            "[{label}] (2) the player is gone within {GONE_BEHIND_THE_HEAL} ticks of the heal: {gone:?}"
+        );
+        return;
+    }
+    let out = flies_out(&mut run);
+    println!(
+        "[{label}] reading: the player is over the edge {out:?} ticks behind the heal, and {with_no_cut} with no cut; {:?}",
+        saga_states(&mut run.topo)
+    );
+    assert!(
+        out.is_some_and(|ticks| ticks <= with_no_cut + LATER_BEHIND_A_HEAL),
+        "[{label}] (1) the player is over the edge at most {LATER_BEHIND_A_HEAL} ticks later than with no cut: {out:?}, \
+         {with_no_cut}"
+    );
+}
+
+/// A player who stands still in System 7, with the shipped leases and their reaper.
+fn floats_in_system_7(seed: u64) -> Leaver {
+    a_player_in_system_7_with(seed, RigD3::cloud(RIG_TICK_HZ), 20.0, false).0
+}
+
+/// A player who stands still in the realm of the planet 7, with the shipped leases and their reaper (HR4: a second pair).
+fn floats_beside_planet_7(seed: u64) -> Leaver {
+    let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+    let leases = RigD3::cloud(RIG_TICK_HZ);
+    let (cluster, _store) = p2_cluster_planet_in_system_d3(&fabric, 8, &[], Some(leases));
+    a_player_in_planet_7(fabric, cluster)
+}
+
+/// ★ G-NOT-LOST 1: out of a star system behind a cut.
+#[test]
+fn g_not_lost_1_a_player_flies_out_of_a_star_system_behind_a_cut() {
+    a_player_behind_a_cut("G-NOT-LOST 1", floats_in_system_7, BehindACut::FliesOut);
+}
+
+/// ★ G-NOT-LOST 2: out of a planet's realm behind a cut.
+#[test]
+fn g_not_lost_2_a_player_flies_out_of_a_planets_realm_behind_a_cut() {
+    a_player_behind_a_cut("G-NOT-LOST 2", floats_beside_planet_7, BehindACut::FliesOut);
+}
+
+/// ★ G-NOT-LOST 3: out of a star system behind two cuts.
+#[test]
+fn g_not_lost_3_a_player_flies_out_of_a_star_system_behind_two_cuts() {
+    a_player_behind_a_cut(
+        "G-NOT-LOST 3",
+        floats_in_system_7,
+        BehindACut::FliesOutBehindTwo,
+    );
+}
+
+/// ★ G-NOT-LOST 4: out of a planet's realm behind two cuts.
+#[test]
+fn g_not_lost_4_a_player_flies_out_of_a_planets_realm_behind_two_cuts() {
+    a_player_behind_a_cut(
+        "G-NOT-LOST 4",
+        floats_beside_planet_7,
+        BehindACut::FliesOutBehindTwo,
+    );
+}
+
+/// ★ G-NOT-LOST 5: a log-out in a star system in the cut.
+#[test]
+fn g_not_lost_5_a_player_who_logs_out_in_the_cut_leaves_their_star_system() {
+    a_player_behind_a_cut("G-NOT-LOST 5", floats_in_system_7, BehindACut::LogsOutInIt);
+}
+
+/// ★ G-NOT-LOST 6: a log-out in a planet's realm in the cut.
+#[test]
+fn g_not_lost_6_a_player_who_logs_out_in_the_cut_leaves_their_planet() {
+    a_player_behind_a_cut(
+        "G-NOT-LOST 6",
+        floats_beside_planet_7,
+        BehindACut::LogsOutInIt,
+    );
+}
+
+// ── ★ G-WAITING-LOGIN 3 (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-12): THE LOGIN WAITED, THE CABLE WAS OUT ──────
+
+/// How long the client of a login may wait for the word that its session is over, behind the heal (ticks, 1 s): the cable
+/// dials again within three ticks here, the gateway renews each ten, and the refusal comes back in a few.
+const TOLD_BEHIND_A_HEAL: u64 = 20;
+
+/// ★ G-WAITING-LOGIN 3 (written before its run; its unit gates give each word by hand): the login, the cable, the lease reaper and
+/// the client are the shipped ones. A player logs in while the line from the gateway to System 7's computer is out, so the login
+/// waits for that computer's answer. In that time the gateway's cable to the orchestrator is out for [`CABLE_OUT`] ticks, and the
+/// reaper takes the session's record. Required: (1) the client reads that its session is over at most [`TOLD_BEHIND_A_HEAL`]
+/// ticks behind the heal of the cable, while the line to System 7 is still out; (2) when that line is whole too, no body of the
+/// login stays in System 7; (3) the same player logs in again and stands there.
+///
+/// PREDICTED on the text before: FAILS at (1), for good: a login of a static cluster renews nothing, and nobody reads the head of
+/// a login that waits.
+///
+/// **Example.** A player waits at the loading screen, because their star system's computer does not answer. In that time the
+/// gateway's cable to the orchestrator is out for eight seconds. Half a second behind the heal the player reads that the
+/// session ended, and logs in again.
+#[test]
+fn g_waiting_login_3_a_login_whose_session_ended_in_the_cut_is_told_and_comes_again() {
+    use vd_harness::client::ClientPhase;
+    let mut run = floats_in_system_7(0x5EED_12A0);
+    let fabric = run.fabric.clone();
+    let phase = |topo: &mut Topology| with_client_on(topo, WATCHER, |client| client.phase());
+    let cable = |is_out: bool| {
+        hold_link(&fabric, GATEWAY, ORCH, is_out);
+        hold_link(&fabric, ORCH, GATEWAY, is_out);
+    };
+    hold_link(&fabric, GATEWAY, SHARD, true);
+    run.topo
+        .add_node(Box::new(watcher_client(&fabric, &Stick::default())));
+    let waits = step_until(&mut run.topo, 40, |topo| {
+        phase(topo) == ClientPhase::AwaitingSubscription
+    });
+    assert!(waits.is_some(), "the fixture: the login is welcomed");
+    cable(true);
+    for _ in 0..CABLE_OUT {
+        tick(&mut run.topo);
+    }
+    assert_eq!(
+        phase(&mut run.topo),
+        ClientPhase::AwaitingSubscription,
+        "the fixture: the login waits through the whole cut"
+    );
+    cable(false);
+    let told = step_until(&mut run.topo, 200, |topo| {
+        phase(topo) == ClientPhase::Closed
+    });
+    let reason = with_client_on(&mut run.topo, WATCHER, |client| {
+        client.close_reason().map(str::to_owned)
+    });
+    println!("G-WAITING-LOGIN 3: told {told:?} ticks behind the heal: {reason:?}");
+    assert!(
+        told.is_some_and(|ticks| ticks <= TOLD_BEHIND_A_HEAL),
+        "(1) the client reads that its session is over within {TOLD_BEHIND_A_HEAL} ticks: {told:?}"
+    );
+    assert_eq!(reason.as_deref(), Some("the session's lease ended"), "(1)");
+
+    hold_link(&fabric, GATEWAY, SHARD, false);
+    for _ in 0..TOLD_BEHIND_A_HEAL {
+        tick(&mut run.topo);
+    }
+    let bodies = world_of(&mut run.topo, SHARD)
+        .resource::<vd_sim::stub::Dots>()
+        .0
+        .len();
+    assert_eq!(
+        bodies, 0,
+        "(2) the login that is over leaves no body, and the reaper took the first player's session too"
+    );
+
+    let again = NodeId(WATCHER.0 + 1);
+    run.topo.add_node(Box::new(vd_tests::p1_client(
+        &fabric,
+        again,
+        WATCHER_ACCOUNT,
+        |_view| None,
+    )));
+    let first = run.thing;
+    let stands = step_until(&mut run.topo, 100, |topo| {
+        the_watcher(topo, first).is_some_and(|player| simulates_on(topo, SHARD, player))
+    });
+    println!(
+        "G-WAITING-LOGIN 3: the player stands in System 7 {stands:?} ticks behind the new login"
+    );
+    assert!(stands.is_some(), "(3) the player logs in again");
+}
+
+// ── ★ G-LATE-GRANT 5 to 11 (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-16): THE LOG-OUT CAME BEFORE THE ANSWER ─────
+//
+// A login asks the directory for its player's record. Where the player logs out before the answer comes, the computer of their
+// realm must give that record back, or the directory names it as the player's for good. A second player logs in to the realm where
+// the first one stands. Each gate was written before its run.
+
+/// What is left of the second player, who logged out: the players whom the directory names, the players who stand in the realm of
+/// `home`, the sessions at the gateway and the open hand-overs.
+fn left_beside_the_first_player(run: &mut Leaver) -> (Vec<EntityId>, Vec<EntityId>, usize, usize) {
+    let named = world_of(&mut run.topo, ORCH)
+        .resource::<vd_node::orchestrator::DirectoryRes>()
+        .0
+        .entries()
+        .filter_map(|(key, _)| match key {
+            DirectoryKey::Entity(who) => Some(*who),
+            _ => None,
+        })
+        .collect();
+    let bodies = world_of(&mut run.topo, run.home.node)
+        .resource::<vd_sim::stub::Dots>()
+        .0
+        .values()
+        .map(|dot| dot.entity)
+        .collect();
+    let sessions = world_of(&mut run.topo, GATEWAY)
+        .resource::<GatewaySessions>()
+        .len();
+    (named, bodies, sessions, live_sagas(&mut run.topo))
+}
+
+/// Whether nothing is left of the second player: the first one is as they were.
+fn the_first_player_is_alone(run: &mut Leaver) -> bool {
+    let first = run.thing;
+    left_beside_the_first_player(run) == (vec![first], vec![first], 1, 0)
+}
+
+/// The second player logs in; the story goes on until the gateway welcomed them.
+fn a_second_player_logs_in(run: &mut Leaver) {
+    use vd_harness::client::ClientPhase;
+    let client = watcher_client(&run.fabric, &Stick::default());
+    run.topo.add_node(Box::new(client));
+    let welcomed = run.until(40, |run| {
+        with_client_on(&mut run.topo, WATCHER, |client| client.phase())
+            == ClientPhase::AwaitingSubscription
+    });
+    assert!(welcomed.is_some(), "the fixture: the login is welcomed");
+}
+
+/// ★ G-LATE-GRANT 5 and 6 (written before their run): the line from the gateway to the computer of the realm is out. The second
+/// player logs in and gives up, so the login and the log-out come there together when the line heals. Required: (0) the directory
+/// named the second player at some tick, or the tape tells nothing; (1) at most [`TOLD_BEHIND_A_HEAL`] ticks behind the heal
+/// nothing is left of them (two round trips to the orchestrator and the line's own turn: about 12 ticks).
+///
+/// PREDICTED on the text before: FAILS at (1), for good: the directory names the second player as the realm's.
+///
+/// **Example.** A player clicks Play while the cable between the gateway and the home planet's computer is out. They wait for a
+/// second at the loading screen and close the window. When the cable is whole again, the planet's computer hears both words at once.
+fn a_login_and_its_log_out_come_together(label: &str, rig: fn(u64) -> Leaver, seed: u64) {
+    let mut run = rig(seed);
+    let home = run.home.node;
+    hold_link(&run.fabric, GATEWAY, home, true);
+    a_second_player_logs_in(&mut run);
+    let _ = run.until(20, |_| false);
+    with_client_on(&mut run.topo, WATCHER, ScriptedClient::send_bye);
+    let _ = run.until(10, |_| false);
+    hold_link(&run.fabric, GATEWAY, home, false);
+    let mut was_named = false;
+    let gone = (1..=200_u64).find(|_| {
+        tick(&mut run.topo);
+        was_named |= left_beside_the_first_player(&mut run).0.len() == 2;
+        was_named & the_first_player_is_alone(&mut run)
+    });
+    println!(
+        "[{label}] reading: nothing is left of the second player {gone:?} ticks behind the heal; {:?}",
+        left_beside_the_first_player(&mut run)
+    );
+    assert!(
+        was_named,
+        "[{label}] (0) the directory named the second player"
+    );
+    assert!(
+        gone.is_some_and(|ticks| ticks <= TOLD_BEHIND_A_HEAL),
+        "[{label}] (1) nothing is left of the second player within {TOLD_BEHIND_A_HEAL} ticks: {gone:?}"
+    );
+}
+
+/// ★ G-LATE-GRANT 5: in a star system.
+#[test]
+fn g_late_grant_5_a_login_and_its_log_out_come_to_a_star_system_together() {
+    a_login_and_its_log_out_come_together("G-LATE-GRANT 5", floats_in_system_7, 0x0051_9B16);
+}
+
+/// ★ G-LATE-GRANT 6: in a planet's realm (HR4).
+#[test]
+fn g_late_grant_6_a_login_and_its_log_out_come_to_a_planet_together() {
+    a_login_and_its_log_out_come_together("G-LATE-GRANT 6", floats_beside_planet_7, 0x0051_9B17);
+}
+
+/// When the second player logs out beside the cable that breaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LogsOut {
+    /// While the cable is out.
+    InTheCut,
+    /// Just before it breaks: the login and the log-out came together, from behind a broken line to the gateway.
+    JustBefore,
+}
+
+/// ★ G-LATE-GRANT 7 to 10 (written before their run): the second player logs in, and behind the ask for their record the cable
+/// between the realm's computer and the orchestrator breaks for [`CABLE_OUT`] ticks. The player logs out ([`LogsOut`]). With the
+/// shipped leases the directory takes each player of that computer for lost and marks them. Required: (0) it marked both players, or
+/// the tape tells nothing; (1) at most [`GONE_BEHIND_THE_HEAL`] ticks behind the heal nothing is left of the second player, and no
+/// mark stands (the realm hears its own head within 10 ticks, the record goes in one round trip, and a mark looks once in 8 ticks).
+///
+/// PREDICTED on the text before: FAILS at (1), for good: the record of a player whom nobody holds, and its mark. RUN: the record stands
+/// in each case. Its mark stands for good where the player logged out just before the cut; where they logged out in it, the asks that
+/// the login had repeated until the pause came at the heal and renewed the record, so its mark went (NOT PREDICTED). (FOUND by the
+/// sweep of random faults: the hull rig's seed 0x19eed00092.)
+///
+/// **Example.** A player closes the window in the moment in which the cable of their planet's computer breaks. Eight seconds later the
+/// cable is whole. Before, the orchestrator waited for good for a saved player to bring back, whom nobody had lost.
+fn the_cable_breaks_behind_a_login(
+    label: &str,
+    rig: fn(u64) -> Leaver,
+    seed: u64,
+    logs_out: LogsOut,
+) {
+    let mut run = rig(seed);
+    let home = run.home.node;
+    if logs_out == LogsOut::JustBefore {
+        hold_link(&run.fabric, GATEWAY, home, true);
+        a_second_player_logs_in(&mut run);
+        with_client_on(&mut run.topo, WATCHER, ScriptedClient::send_bye);
+        let _ = run.until(10, |_| false);
+        hold_link(&run.fabric, GATEWAY, home, false);
+        let named = run.until(40, |run| left_beside_the_first_player(run).0.len() == 2);
+        assert!(
+            named.is_some(),
+            "[{label}] the fixture: the directory made the second player's record"
+        );
+        run.cut_from_the_orchestrator(true);
+        let _ = run.until(CABLE_OUT, |_| false);
+    } else {
+        a_second_player_logs_in(&mut run);
+        let asked = run.until(40, |run| left_beside_the_first_player(run).1.len() == 2);
+        assert!(
+            asked.is_some(),
+            "[{label}] the fixture: the realm asked for the second player's record"
+        );
+        hold_link(&run.fabric, ORCH, home, true);
+        let _ = run.until(6, |_| false);
+        hold_link(&run.fabric, home, ORCH, true);
+        let _ = run.until(CABLE_OUT / 2, |_| false);
+        with_client_on(&mut run.topo, WATCHER, ScriptedClient::send_bye);
+        let _ = run.until(CABLE_OUT / 2, |_| false);
+    }
+    let states = saga_states(&mut run.topo);
+    let marks = states.iter().filter(|state| state.starts_with("ReHoming"));
+    assert_eq!(
+        marks.count(),
+        2,
+        "[{label}] (0) the directory marked both players: {states:?}"
+    );
+    run.cut_from_the_orchestrator(false);
+    let gone = run.until(400, the_first_player_is_alone);
+    println!(
+        "[{label}] reading: nothing is left of the second player {gone:?} ticks behind the heal; {:?}; {:?}",
+        left_beside_the_first_player(&mut run),
+        saga_states(&mut run.topo)
+    );
+    assert!(
+        gone.is_some_and(|ticks| ticks <= GONE_BEHIND_THE_HEAL),
+        "[{label}] (1) nothing is left of the second player within {GONE_BEHIND_THE_HEAL} ticks: {gone:?}"
+    );
+}
+
+/// ★ G-LATE-GRANT 7: in a star system, in the cut.
+#[test]
+fn g_late_grant_7_the_cable_of_a_star_system_breaks_behind_a_login() {
+    let rig = floats_in_system_7;
+    the_cable_breaks_behind_a_login("G-LATE-GRANT 7", rig, 0x0051_9B18, LogsOut::InTheCut);
+}
+
+/// ★ G-LATE-GRANT 8: in a planet's realm (HR4), in the cut.
+#[test]
+fn g_late_grant_8_the_cable_of_a_planet_breaks_behind_a_login() {
+    let rig = floats_beside_planet_7;
+    the_cable_breaks_behind_a_login("G-LATE-GRANT 8", rig, 0x0051_9B19, LogsOut::InTheCut);
+}
+
+/// ★ G-LATE-GRANT 9: in a star system, just before the cut.
+#[test]
+fn g_late_grant_9_the_cable_of_a_star_system_breaks_behind_a_log_out() {
+    let rig = floats_in_system_7;
+    the_cable_breaks_behind_a_login("G-LATE-GRANT 9", rig, 0x0051_9B1A, LogsOut::JustBefore);
+}
+
+/// ★ G-LATE-GRANT 10: in a planet's realm (HR4), just before the cut.
+#[test]
+fn g_late_grant_10_the_cable_of_a_planet_breaks_behind_a_log_out() {
+    let rig = floats_beside_planet_7;
+    the_cable_breaks_behind_a_login("G-LATE-GRANT 10", rig, 0x0051_9B1B, LogsOut::JustBefore);
+}
+
+/// ★ G-LATE-GRANT 11 (written before its run): ordinary play on a good line. The second player logs out n ticks behind their first
+/// word, for each n from 1 to 12, on one and the same tape until then. Required: [`GONE_BEHIND_THE_HEAL`] ticks later nothing is left
+/// of them, whatever n is; and at least one of the log-outs came before the directory's answer, or the tapes tell nothing.
+///
+/// PREDICTED on the text before: FAILS for two to four of the twelve. RUN: for two of them, 4 and 5 ticks behind the first word.
+///
+/// **Example.** A player clicks Play, sees that they are on the wrong account, and closes the window within half a second.
+#[test]
+fn g_late_grant_11_who_logs_out_in_the_first_moment_of_a_login_leaves_nothing() {
+    let mut left = Vec::new();
+    let mut before_the_answer = 0;
+    for ticks in 1..=12_u64 {
+        let mut run = floats_in_system_7(0x0051_9B20);
+        let client = watcher_client(&run.fabric, &Stick::default());
+        run.topo.add_node(Box::new(client));
+        let _ = run.until(ticks, |_| false);
+        with_client_on(&mut run.topo, WATCHER, ScriptedClient::send_bye);
+        let _ = run.until(GONE_BEHIND_THE_HEAL, |_| false);
+        before_the_answer += stats(&mut run.topo, SHARD).ended_logins_heard;
+        if !the_first_player_is_alone(&mut run) {
+            left.push((ticks, left_beside_the_first_player(&mut run)));
+        }
+    }
+    println!(
+        "G-LATE-GRANT 11: {before_the_answer} of 12 log-outs came before the directory's answer; left: {left:?}"
+    );
+    assert!(
+        left.is_empty(),
+        "something is left of the second player: {left:?}"
+    );
+    assert!(before_the_answer > 0, "a log-out came before the answer");
+}
+
+// ── ★ G-CHILD-SAYS 7 to 9 (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-4): A PARENT'S COMPUTER STARTS AGAIN ────────
+//
+// A realm says once what it is and how far it is seen, and its parent keeps both words in its computer's memory. A parent
+// that starts again knows neither, and a child that runs on does not know that. Each gate was written before its run.
+
+/// How long a parent may take to know its child again (ticks, 3 s).
+const KNOWS_ITS_CHILD: u64 = 60;
+
+/// The forest that a new process of `realm` builds: the realms of `of`, each one (its name, its parent, its centre in the
+/// parent's frame, the size of its shell and the parent's tier).
+fn a_new_forest(
+    realm: RealmId,
+    of: &[(RealmId, Option<RealmId>, DVec3, f64, Tier)],
+) -> vd_sim::stub::RealmRegions {
+    let regions = of.iter().map(|(name, parent, centre_m, shell_m, tier)| {
+        live_region(*name, *parent, *centre_m, *shell_m, *tier)
+    });
+    vd_sim::stub::RealmRegions::new(regions.collect()).with_own_realm(realm)
+}
+
+/// One machine runs the computers of System 7 and of a ship that is parked there, and the machine stops. System 7's computer
+/// starts again 20 ticks later with its number and its ships. A player logs in beside the berth, so System 7 asks for the
+/// ship's computer at each shipped beat (10 ticks). `later` ticks behind the login that computer starts, with a new number,
+/// as each process that the launcher starts. The orchestrator stands far from System 7's computer, so each of its words
+/// there comes up to 5 ticks later. The ticks from the ship's start until System 7 took what the ship is and how far it is
+/// seen, or `None` where it did not within [`KNOWS_ITS_CHILD`].
+fn a_ship_starts_behind_its_star_system(later: u64) -> Option<u64> {
+    let fabric = FaultFabric::with_lane_order(0x0051_9470 + later, 2);
+    let leases = RigD3::cloud_without_reaper(RIG_TICK_HZ);
+    let (cluster, _store) = hull_crossing_cluster_d3(&fabric, 8, &[SPARE], Some(leases));
+    let shell_m = 1.0e6;
+    let (mut topo, _, first) = boot_hull_rig(cluster, &fabric, &Stick::default(), shell_m, true);
+    let [mut system_7, ship] = [SHARD, HULL_NODE].map(|node| {
+        let boot = boot_of(&mut topo, node);
+        fabric.crash(node);
+        boot
+    });
+    system_7.forest = a_new_forest(
+        SYSTEM,
+        &[
+            (galaxy(), None, DVec3::ZERO, 1.0e12, Tier::Galaxy),
+            (SYSTEM, Some(galaxy()), DVec3::ZERO, shell_m, Tier::Galaxy),
+            (
+                hull_realm(),
+                Some(SYSTEM),
+                BERTH_M,
+                HULL_SHELL_M,
+                Tier::Fine,
+            ),
+        ],
+    );
+    frees_the_realms_of(&mut topo, HULL_NODE);
+    let _ = both_until(&mut topo, 20, |_| false);
+    starts_with(&mut topo, &fabric, SHARD, system_7);
+    topo.add_node(Box::new(watcher_client(&fabric, &Stick::default())));
+    let logged = both_until(&mut topo, 400, |topo| {
+        the_watcher(topo, first).is_some_and(|player| simulates_on(topo, SHARD, player))
+    });
+    assert!(
+        logged.is_some(),
+        "[G-CHILD-SAYS 7] the fixture: a player logs in on System 7's new process"
+    );
+    let _ = both_until(&mut topo, later, |_| false);
+    let far = LinkPolicy {
+        max_extra_delay_ticks: 5,
+        ..LinkPolicy::default()
+    };
+    fabric.set_policy(ORCH, SHARD, far);
+    starts_with(&mut topo, &fabric, SPARE, ship);
+    world_of(&mut topo, SPARE).insert_resource(vd_sim::stub::drive::OwnBody(Some(hull_body())));
+    both_until(&mut topo, KNOWS_ITS_CHILD, |topo| {
+        let system_7 = stats(topo, SHARD);
+        (system_7.child_facts_received > 0) & (system_7.reach_received > 0)
+    })
+}
+
+/// ★ G-CHILD-SAYS 7 (rule B-4): the ship's computer starts at each tick of the half second in which System 7 asks for it.
+/// The ship asks for its parent's computer at the same beat, so in some of them its first words come before System 7 hears
+/// the new number. Required in each one: System 7 takes the ship's facts and its reach within three seconds. PREDICTED on
+/// the text before the rule: FAILS in at least one of the ten (System 7 refuses the facts, takes them all the same as the
+/// sign that the ship heard where it stands, and never asks again).
+///
+/// **Example.** The machine that runs the computers of System 7 and of a freighter stops and starts again. A pilot walks
+/// aboard and pushes the stick. Before the cure the freighter stood still for good, because System 7 did not know its mass.
+#[test]
+fn g_child_says_7_a_ship_that_starts_behind_its_star_system_says_what_it_is() {
+    let told: Vec<Option<u64>> = (0..10).map(a_ship_starts_behind_its_star_system).collect();
+    println!(
+        "[G-CHILD-SAYS 7] reading: the ticks until System 7 knows the ship, by the ticks between the player's login and the \
+         start of the ship's computer: {told:?}"
+    );
+    assert!(
+        told.iter().all(Option::is_some),
+        "[G-CHILD-SAYS 7] System 7 knows the ship within {KNOWS_ITS_CHILD} ticks of its start: {told:?}"
+    );
+}
+
+/// ★ G-CHILD-SAYS 8 and 9 (rule B-4 (i)): the computer of the far realm starts again with its number, 20 ticks after its
+/// death, and the realm in it that holds the player runs on. Required: the new process takes how far that realm is seen
+/// within three seconds. Both realms run with the forest that `forest` gives, so the new process knows no word that the old
+/// one heard. PREDICTED on the text before the rule: FAILS in both (a planet and a star system say their reach once, and
+/// nobody asks them again).
+fn a_parent_that_starts_again_knows_its_child(
+    label: &str,
+    mut run: Leaver,
+    forest: fn(RealmId) -> vd_sim::stub::RealmRegions,
+) {
+    run.stick.set(0);
+    let parent = run.far.node;
+    for side in [run.home, run.far] {
+        *world_of(&mut run.topo, side.node).resource_mut::<vd_sim::stub::RealmRegions>() =
+            forest(side.realm);
+    }
+    let _ = run.until(60, |_| false);
+    let before = stats(&mut run.topo, parent).reach_received;
+    let mut boot = boot_of(&mut run.topo, parent);
+    boot.forest = forest(run.far.realm);
+    run.fabric.crash(parent);
+    let _ = run.until(20, |_| false);
+    starts_with(&mut run.topo, &run.fabric, parent, boot);
+    let took = run.until(KNOWS_ITS_CHILD, |run| {
+        stats(&mut run.topo, parent).reach_received > 0
+    });
+    let child = run.home.node;
+    let (up, down) = (stats(&mut run.topo, parent), stats(&mut run.topo, child));
+    println!(
+        "[{label}] reading: the old process took {before} reaches; the new one its first after {took:?} ticks; it owed \
+         {} children their lineage by their computer, said it {} times and refused {} reaches; the child said its reach \
+         {} times and heard its lineage {} times ({} live bits of it refused, {} taken)",
+        up.lineage_owed_at_computer,
+        up.lineage_stated,
+        up.reach_unattested + up.reach_misrouted,
+        down.reach_sent,
+        down.lineage_applied,
+        up.child_live_unattested + up.child_live_misrouted,
+        up.child_live_received,
+    );
+    assert!(
+        took.is_some(),
+        "[{label}] the new process knows how far its child is seen within {KNOWS_ITS_CHILD} ticks"
+    );
+}
+
+/// ★ G-CHILD-SAYS 8. **Example.** Players built a lamp on a station in System 7 that is seen from another star. The galaxy's
+/// computer starts again. System 7 tells it again how far its light goes, and the lamp stays in the far sky.
+#[test]
+fn g_child_says_8_a_galaxy_that_starts_again_hears_how_far_its_star_system_is_seen() {
+    a_parent_that_starts_again_knows_its_child(
+        "G-CHILD-SAYS 8",
+        a_player_leaves_system_7_on(FaultFabric::with_lane_order(0x0051_9480, 2), &[]),
+        forest_of,
+    );
+}
+
+/// ★ G-CHILD-SAYS 9: the second pair of realms (HR4), a planet in its star system.
+#[test]
+fn g_child_says_9_a_star_system_that_starts_again_hears_how_far_its_planet_is_seen() {
+    a_parent_that_starts_again_knows_its_child(
+        "G-CHILD-SAYS 9",
+        a_player_leaves_planet_7_on(FaultFabric::with_lane_order(0x0051_9481, 2), &[]),
+        |realm| {
+            a_new_forest(
+                realm,
+                &[
+                    (SYSTEM, None, DVec3::ZERO, 1.0e9, Tier::Galaxy),
+                    (
+                        PLANET,
+                        Some(SYSTEM),
+                        PLANET_AT_M,
+                        PLANET_SHELL_M,
+                        Tier::Fine,
+                    ),
+                ],
+            )
+        },
+    );
 }
 
 /// Step at most 1 500 ticks until the thing is at `node` with no hand-over open: each head of the thing that the steps
@@ -7741,17 +12730,36 @@ fn granted_on(topo: &mut Topology, node: NodeId, thing: EntityId) -> bool {
 /// after its last confirmation, and the orchestrator gives the player to another computer only 7 s after the first
 /// failed message.
 fn a_player_leaves_system_7_on_the_cloud_mesh(seed: u64) -> (Leaver, MemStore) {
+    let leases = RigD3::cloud_without_reaper(RIG_TICK_HZ);
+    let (run, store) = a_player_in_system_7_with(seed, leases, 20.0, false);
+    run.stick.set(1);
+    (run, store)
+}
+
+/// A player who stands still in System 7 (its shell `shell_m` metres), with the shipped re-dials and the leases `leases`. An
+/// empty ship is parked beside them where `berth` says so.
+fn a_player_in_system_7_with(
+    seed: u64,
+    leases: RigD3,
+    shell_m: f64,
+    berth: bool,
+) -> (Leaver, MemStore) {
     let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+    let (cluster, store) = hull_crossing_cluster_d3(&fabric, 8, &[], Some(leases));
+    let run = a_player_in_system_7_on(fabric, cluster, shell_m, berth);
+    (run, store)
+}
+
+/// [`a_player_in_system_7_with`] on the cluster `cluster` (built on the network `fabric`).
+fn a_player_in_system_7_on(
+    fabric: FaultFabric,
+    cluster: Topology,
+    shell_m: f64,
+    berth: bool,
+) -> Leaver {
     let stick = Stick::default();
-    let (cluster, store) = hull_crossing_cluster_d3(
-        &fabric,
-        8,
-        &[],
-        Some(RigD3::cloud_without_reaper(RIG_TICK_HZ)),
-    );
-    let (topo, _session, player) = boot_hull_rig(cluster, &fabric, &stick, 20.0, false);
-    stick.set(1);
-    let run = Leaver {
+    let (topo, _session, player) = boot_hull_rig(cluster, &fabric, &stick, shell_m, berth);
+    Leaver {
         fabric,
         topo,
         stick,
@@ -7762,8 +12770,7 @@ fn a_player_leaves_system_7_on_the_cloud_mesh(seed: u64) -> (Leaver, MemStore) {
         shards: HULL_RIG_SHARDS.to_vec(),
         trace: Trace::default(),
         most: 0,
-    };
-    (run, store)
+    }
 }
 
 /// The readings of M17's tape up to the re-home's commit.
@@ -7790,13 +12797,25 @@ impl M17Window {
     }
 }
 
+/// Whether a hand-over is live and the gateway answered its prepare.
+fn is_past_its_prepare(topo: &mut Topology) -> bool {
+    let states = saga_states(topo);
+    states.iter().any(|state| !state.starts_with("Preparing"))
+}
+
 /// M17's tape up to the re-home's commit. After it, both links between the galaxy and the orchestrator are cut, and the
 /// stick turns inward, so that the player stays at System 7.
+///
+/// ★ CORRECTED BY F8-16a (rule 8; NOT PREDICTED BY NAME): the gateway's link to the galaxy was cut before the hand-over began,
+/// and a computer that the gateway does not hear gets no player any more. Now it is cut in the tick in which the prepare is
+/// answered, some ticks before the commit; the claims of M17 and M17b are the same.
 fn m17_to_the_re_homes_commit(run: &mut Leaver) -> M17Window {
     let (home, far, thing, key) = (run.home.node, run.far.node, run.thing, run.key);
-    hold_link(&run.fabric, GATEWAY, far, true);
     run.fabric.keep_sent(MsgClass::Saga);
-    let (committed, _) = run.fly_to_the_commit();
+    let ready = run.until(1_200, |run| is_past_its_prepare(&mut run.topo));
+    hold_link(&run.fabric, GATEWAY, far, true);
+    let (more, _) = run.fly_to_the_commit();
+    let committed = ready.zip(more).map(|(ready, more)| ready + more);
     let answered = run.until(400, |run| stats(&mut run.topo, far).promotes_no_copy >= 4);
     hold_link(&run.fabric, GATEWAY, far, false);
     let granted = run.until(100, |run| granted_on(&mut run.topo, far, thing));
@@ -7834,7 +12853,7 @@ fn rehomes_by_a_run(run: &mut Leaver) -> (u64, u64) {
 
 /// ★ M17 (F8-11 part A; §3.110 item 4 (8); written before its run; ★ CORRECTED BY §3.110 item 9): THE RED RUN OF
 /// (nnnnnn) ON THE MESH. A player flies out of System 7 into the galaxy with its stick held outward. The gateway's link
-/// to the galaxy is cut from before the commit, so the galaxy holds no copy and answers "no copy" to each promote; the
+/// to the galaxy is cut some ticks before the commit, so the galaxy holds no copy and answers "no copy" to each promote; the
 /// orchestrator keeps its saga lane's copies. When the galaxy has answered "no copy" 4 times, the gateway's link heals.
 /// When the galaxy's copy is granted, the galaxy's link to the orchestrator is cut (its acknowledgement waits), and the
 /// newest kept promote goes again. When the galaxy simulates the player, the orchestrator's link to the galaxy is cut
@@ -7985,5 +13004,891 @@ fn m17b_a_long_cut_ends_the_wait_after_the_first_destination_paused() {
         (deaths, paused_then >= 1),
         (1, true),
         "[{label}] (4) one rule of a death ends the wait, and the galaxy paused its copy first",
+    );
+}
+
+// ── ★ M37 to M39 (F8-16c, rule B-13; ruling PH83; the step 1 plan's §3.125): a realm knows where its flying ships are ────
+
+/// Where the pilot of these cells stops the ship: so far from System 7's centre, metres. The ship's row on its parent's roster
+/// names its berth, 270 m from there, or the place where it came into the galaxy, about 240 m from there.
+const STOPS_AT_M: f64 = 300.0;
+
+/// How long a thing may take to be aboard or out again, ticks (15 s): it begins 12 m before the door, at 2 m/s.
+const THROUGH_THE_DOOR: u64 = 300;
+
+/// The hull's rig with a pilot aboard, who flew the ship from its berth to [`STOPS_AT_M`] in the realm of `parent` and stopped it
+/// there. The ship has no engine from then on, so each player aboard walks by their stick.
+struct ShipThatStopped {
+    fabric: FaultFabric,
+    topo: Topology,
+    /// The pilot's stick, and the friend's.
+    sticks: [Stick; 2],
+    pilot: EntityId,
+    parent: Side,
+}
+
+impl ShipThatStopped {
+    /// The rig with the pilot aboard, before the flight. The ship stands at its berth, in System 7, and has its engine.
+    fn at_its_berth(seed: u64, parent: Side) -> ShipThatStopped {
+        let fabric = FaultFabric::new(seed, 2);
+        let sticks = [Stick::default(), Stick::default()];
+        let stick = &sticks[0];
+        // (System 7 is large enough for the whole flight, or the ship leaves it on the way.)
+        let shell_m = if parent.node == SHARD { 1_000.0 } else { 60.0 };
+        // (SPARE is the computer of the second ship that comes in M38 and M39.)
+        let (cluster, _store) = hull_crossing_cluster_and(&fabric, 8, &[SPARE]);
+        let (mut topo, _session, pilot) = boot_hull_rig(cluster, &fabric, stick, shell_m, true);
+        let mut body = hull_body();
+        body.facts.max_push_micro_mps2 = 2_000_000;
+        world_of(&mut topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+        stick.set(1);
+        fly_on(&mut topo, "the pilot boards", |t| {
+            crossed_to(t, HULL_NODE, pilot)
+        });
+        ShipThatStopped {
+            fabric,
+            topo,
+            sticks,
+            pilot,
+            parent,
+        }
+    }
+
+    fn new(label: &str, seed: u64, parent: Side) -> ShipThatStopped {
+        let mut ship = ShipThatStopped::at_its_berth(seed, parent);
+        let (topo, stick) = (&mut ship.topo, &ship.sticks[0]);
+        // Out until the way that is left is the way in which the engine stops the ship; then it brakes.
+        fly_on(topo, "the pilot flies the ship out", |t| {
+            hull_on_the_way_out(t).is_some_and(|(out_m, out_mps)| {
+                out_m + out_mps * out_mps / (2.0 * 2.0) >= STOPS_AT_M
+            })
+        });
+        stick.set(-1);
+        fly_on(topo, "the pilot stops the ship", |t| {
+            hull_on_the_way_out(t).is_some_and(|(_, out_mps)| out_mps <= 0.0)
+        });
+        stick.set(0);
+        world_of(topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(None));
+        let _ = step_until(topo, 10, |_| false);
+        let (at_z_m, by_its_row_m) = ship.stands();
+        println!(
+            "[{label}] reading: the ship stands at {at_z_m:.1} m; the roster of its parent names a place {by_its_row_m:.1} m \
+             from there"
+        );
+        assert!(
+            (hull_holders(&mut ship.topo) == [parent.node]) & (by_its_row_m > 200.0),
+            "[{label}] the fixture: the ship stands in {:?}, far from where it came in: {:?}, {by_its_row_m} m",
+            parent.realm,
+            hull_holders(&mut ship.topo),
+        );
+        ship
+    }
+
+    /// Where the ship is on the way (its Z in its parent's frame), and how far that is from the place that the parent's roster
+    /// names for it, metres.
+    fn stands(&mut self) -> (f64, f64) {
+        let world = world_of(&mut self.topo, self.parent.node);
+        let place = world
+            .resource::<vd_sim::stub::authored::MovingChildren>()
+            .motion_of(hull_realm())
+            .expect("the parent holds the ship")
+            .place();
+        let roster = world.resource::<vd_sim::stub::RealmRegions>();
+        let row = roster.direct_child(self.parent.realm, hull_realm());
+        let row = row.expect("the parent's roster names the ship");
+        let tier = frame_of(self.parent.realm).tier();
+        let away = place.delta_m(row.center.in_parents_frame(), tier);
+        (place.delta_m(LatticePos::ORIGIN, tier).z, away.length())
+    }
+
+    /// The friend logs in and stands in the realm of the ship's parent, 30 m behind the ship on its line. Who the friend is.
+    fn a_friend_stands_behind_it(&mut self) -> EntityId {
+        let (stick, parent) = (&self.sticks[1], self.parent.node);
+        let (pilot, far_m) = (self.pilot, 200.0);
+        let friend =
+            the_second_player_with(stick, &mut self.topo, &self.fabric, pilot, parent, far_m);
+        let behind = DVec3::new(0.0, 0.0, self.stands().0 + 30.0);
+        let now = now_on(&mut self.topo, parent);
+        with_player(&mut self.topo, parent, friend, |dot| {
+            dot.pose = StampedPose::at_rest(dot.pose.frame, behind, now);
+            (dot.yaw, dot.pitch) = (0.0, 0.0);
+            dot.prev_offset = dot.pose.pos;
+        });
+        friend
+    }
+
+    /// The player `who` pushes the stick `at` by `value` until the computer `to` steps them and no hand-over is open, and lets go
+    /// of it. The ticks that it took.
+    fn goes(&mut self, at: usize, value: i32, who: EntityId, to: NodeId) -> Option<u64> {
+        self.sticks[at].set(value);
+        let took = both_until(&mut self.topo, THROUGH_THE_DOOR, |t| {
+            crossed_to(t, to, who) && live_sagas(t) == 0
+        });
+        self.sticks[at].set(0);
+        took
+    }
+}
+
+/// ★ M37, G-ABOARD-AGAIN (rule B-13 (a); D-PHYS-1 (xxxxxxxxxxxxx); written before its run): A SHIP IS BOARDED WHERE IT IS. A pilot
+/// flies the ship 270 m and stops it. Required, each within 15 s:
+/// (1) a friend who floats behind the ship flies aboard;
+/// (2) the friend flies out again;
+/// (3) the pilot flies out of the ship, and (4) aboard again.
+///
+/// PREDICTED on the text before: FAILS at (1), and at (4) alike: no realm asks about a ship that is not where it came in.
+///
+/// **Example.** Two friends meet at a rock in System 7. The one flew their ship there. The other one floats over to it and
+/// goes aboard. Before, the ship stood open, and the friend flew right through it into the dark.
+fn m37_a_ship_is_boarded_where_it_is(label: &str, seed: u64, parent: Side) {
+    let mut ship = ShipThatStopped::new(label, seed, parent);
+    let friend = ship.a_friend_stands_behind_it();
+    let pilot = ship.pilot;
+    let took = [
+        ship.goes(1, 1, friend, HULL_NODE),
+        ship.goes(1, -1, friend, parent.node),
+        ship.goes(0, -1, pilot, parent.node),
+        ship.goes(0, 1, pilot, HULL_NODE),
+    ];
+    let asked = stats(&mut ship.topo, parent.node);
+    println!(
+        "[{label}] reading: aboard, out, the pilot out and aboard again after {took:?} ticks; the parent asked about the ship \
+         {} times, and it held the thing {} times",
+        asked.containment_ship_asked, asked.containment_ship_member,
+    );
+    assert!(
+        took.iter().all(Option::is_some),
+        "[{label}] (1) the friend aboard, (2) the friend out, (3) the pilot out, (4) the pilot aboard again: {took:?}"
+    );
+}
+
+#[test]
+fn m37_a_ship_that_flew_through_its_star_system_is_boarded_where_it_is() {
+    m37_a_ship_is_boarded_where_it_is("M37 System 7", 0x0051_9b37, FROM_SYSTEM_7);
+}
+
+#[test]
+fn m37_a_ship_that_flew_through_the_galaxy_is_boarded_where_it_is() {
+    m37_a_ship_is_boarded_where_it_is("M37 the galaxy", 0x0051_9b38, INTO_THE_GALAXY);
+}
+
+/// The second ship of M38 and M39.
+fn second_ship() -> EntityId {
+    EntityId::pack(EntityKind::Ship, 1, 2, 0)
+}
+
+/// The computers that move the ship `ship` now, of `among`.
+fn movers_of_ship(topo: &mut Topology, ship: EntityId, among: &[NodeId]) -> Vec<NodeId> {
+    let moves = |node: &NodeId| {
+        world_of(topo, *node)
+            .resource::<vd_sim::stub::authored::MovingChildren>()
+            .moves(RealmId::Ship(ship))
+    };
+    among.iter().copied().filter(moves).collect()
+}
+
+/// ★ A second ship comes: a ball of `shell_m` metres with a computer of its own (SPARE), nobody aboard and no engine. It waits at
+/// rest 500 m beside the star until its parent knows what it is. Then it comes in at `at_z_m` on the line of the first ship, as a ship
+/// that crossed an edge there, at `mps` along +Z.
+fn a_second_ship_comes(ship: &mut ShipThatStopped, at_z_m: f64, mps: f64, shell_m: f64) {
+    let (topo, parent) = (&mut ship.topo, ship.parent);
+    let realm = RealmId::Ship(second_ship());
+    let tier = frame_of(parent.realm).tier();
+    let region_at = |at_m: DVec3| live_region(realm, Some(parent.realm), at_m, shell_m, tier);
+    let region = region_at(DVec3::Y * 500.0);
+    let config_of = |topo: &mut Topology, node| {
+        let world = world_of(topo, node);
+        world.resource::<vd_sim::stub::StubConfig>().clone()
+    };
+    let round_it = config_of(topo, parent.node).own_coord;
+    let boot = Boot {
+        config: vd_sim::stub::StubConfig {
+            realm,
+            own_coord: round_it.child(vd_core::worldgen::level_of(realm)),
+            held_realms: vd_sim::stub::StubConfig::single_realm(realm),
+            frame: region.frame,
+            mint_seed: 31,
+            ..config_of(topo, HULL_NODE)
+        },
+        kind: world_of(topo, HULL_NODE)
+            .resource::<vd_sim::runtime::NodeIdentity>()
+            .kind,
+        forest: vd_sim::stub::RealmRegions::new(vec![
+            live_region(parent.realm, None, DVec3::ZERO, 1.0e12, tier),
+            region,
+        ])
+        .with_own_realm(realm),
+    };
+    starts_with(topo, &ship.fabric, SPARE, boot);
+    let bound = Boundary::Shell { r: shell_m };
+    let mut body = vd_core::built::BuiltBody {
+        realm,
+        bound,
+        look: bound,
+        ..hull_body()
+    };
+    body.facts.max_push_micro_mps2 = 0;
+    world_of(topo, SPARE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+    let stands_at = |topo: &mut Topology, region: RealmRegion, mps: f64| {
+        let at = head_book(topo, parent.node, parent.realm)
+            .expect("the parent publishes its head book")
+            .at();
+        let motion = vd_sim::stub::authored::AuthoredMotion::new(
+            region.center.in_parents_frame(),
+            DVec3::Z * mps,
+            DQuat::IDENTITY,
+            DVec3::ZERO,
+            tier,
+        );
+        let world = world_of(topo, parent.node);
+        world
+            .resource_mut::<vd_sim::stub::RealmRegions>()
+            .adopt_child(region);
+        world
+            .resource_mut::<vd_sim::stub::authored::MovingChildren>()
+            .adopt(realm, motion, at);
+        // (The scan reads it for the first time where it comes in.)
+        world
+            .resource_mut::<vd_sim::stub::ExteriorScan>()
+            .0
+            .remove(&second_ship());
+    };
+    stands_at(topo, region, 0.0);
+    world_of(topo, parent.node)
+        .resource_mut::<vd_sim::stub::ChildRealmNodes>()
+        .0
+        .insert(realm, SPARE);
+    let knows = step_until(topo, 100, |t| {
+        knows_what_it_is(t, parent.node, second_ship())
+            && head_of(t, DirectoryKey::Ship(second_ship())).is_some()
+            && head_of(t, DirectoryKey::Realm(realm)).is_some()
+    });
+    assert!(
+        knows.is_some(),
+        "the fixture: the parent holds the second ship and knows what it is"
+    );
+    stands_at(topo, region_at(DVec3::Z * at_z_m), mps);
+}
+
+/// Whether the computer `node` moves `ship` and knows what it is (its mass).
+fn knows_what_it_is(topo: &mut Topology, node: NodeId, ship: EntityId) -> bool {
+    let world = world_of(topo, node);
+    let children = world.resource::<vd_sim::stub::authored::MovingChildren>();
+    let child = children.integrator_book().0.get(&RealmId::Ship(ship));
+    child.is_some_and(|child| child.facts.is_some())
+}
+
+/// ★ M38, G-FITS on the real path (rule B-13 (b); D-PHYS-1 (yyyyyyyyyyyyy); written before its run): TWO SHIPS THAT MEET STAY
+/// WHERE THEY ARE. The first ship stands, and its pilot is aboard. A second ship of the same size flies right through it at
+/// 20 m/s (no ship touches another one yet: physics, step 3). Required over the whole pass, at each tick: the parent moves both,
+/// and no hand-over begins.
+///
+/// PREDICTED on the text before: FAILS: the second ship goes into the first one. ★ FAILED AS WRITTEN: the two ships are far from
+/// where they came in, so that text finds neither of them, and the cell passes there. It stands for part (b) beside part (a): without
+/// (b) each one goes into the other one. The loss on the text before is
+/// [`m38_a_ship_that_comes_in_where_another_one_stands_stays_there`].
+///
+/// **Example.** Two freighters pass each other at System 7's spaceport, and each one flies on with its crew.
+fn m38_two_ships_meet(label: &str, seed: u64, parent: Side) {
+    let mut ship = ShipThatStopped::new(label, seed, parent);
+    let from_m = ship.stands().0 - 250.0;
+    a_second_ship_comes(&mut ship, from_m, 20.0, HULL_SHELL_M);
+    m38_the_ships_pass(label, ship);
+}
+
+/// The pass of [`m38_two_ships_meet`], for 18 s, and what it requires.
+fn m38_the_ships_pass(label: &str, mut ship: ShipThatStopped) {
+    let (pilot, parent) = (ship.pilot, ship.parent);
+    let topo = &mut ship.topo;
+    let begun_before = begun_by_ships(topo);
+    let shards = [SHARD, GALAXY, HULL_NODE, SPARE];
+    let (mut astray, mut nearest_m) = (0_u64, f64::MAX);
+    for _ in 0..360 {
+        tick(topo);
+        let holders = [hull_entity(), second_ship()].map(|it| movers_of_ship(topo, it, &shards));
+        astray += u64::from(holders != [vec![parent.node], vec![parent.node]]);
+        let book = world_of(topo, parent.node).resource::<vd_sim::stub::authored::MovingChildren>();
+        let places = [hull_entity(), second_ship()]
+            .map(|it| book.motion_of(RealmId::Ship(it)).map(|m| m.metres()));
+        if let [Some(one), Some(other)] = places {
+            nearest_m = nearest_m.min((one - other).length());
+        }
+    }
+    let begun = begun_by_ships(topo) - begun_before;
+    let moved_by = [hull_entity(), second_ship()].map(|it| movers_of_ship(topo, it, &shards));
+    println!(
+        "[{label}] reading: the ships' centres came as near as {nearest_m:.2} m; {begun} hand-overs of a ship began; ticks with \
+         another holder than the parent {astray}; at the end the two ships are moved by {moved_by:?}"
+    );
+    assert_eq!(
+        (begun, astray, crossed_to(topo, HULL_NODE, pilot)),
+        (0, 0, true),
+        "[{label}] (the hand-overs of a ship that began, the ticks with another holder than the parent, the pilot aboard); the two \
+         ships are moved by {moved_by:?}"
+    );
+    assert!(
+        nearest_m < 2.0,
+        "[{label}] the fixture: the second ship flies through the first one: {nearest_m} m"
+    );
+}
+
+/// How many hand-overs of a ship the orchestrator began.
+fn begun_by_ships(topo: &mut Topology) -> u64 {
+    world_of(topo, ORCH)
+        .resource::<vd_node::saga_runtime::SagaRuntimeRes>()
+        .exterior_crossings_started()
+}
+
+#[test]
+fn m38_two_ships_that_meet_in_a_star_system_stay_there() {
+    m38_two_ships_meet("M38 System 7", 0x0051_9b39, FROM_SYSTEM_7);
+}
+
+#[test]
+fn m38_two_ships_that_meet_in_the_galaxy_stay_there() {
+    m38_two_ships_meet("M38 the galaxy", 0x0051_9b3a, INTO_THE_GALAXY);
+}
+
+/// ★ M38 (3) (ADDED after the first run on the text before; written before its own runs): A SHIP COMES IN WHERE ANOTHER ONE STANDS. The
+/// first ship stands at its berth with its pilot aboard, and the second one comes in 15 m from it, at 5 m/s toward it. Required as
+/// in [`m38_two_ships_meet`].
+///
+/// PREDICTED on the text before: FAILS: each of the two goes into the other one, both hand-overs commit, and neither System 7 nor
+/// the galaxy moves a ship any more. (RUN there: six hand-overs of a ship in 18 s, and at the end each ship was moved by its own
+/// computer alone: each one left the other one into the realm round it, which was itself.)
+///
+/// **Example.** A freighter waits at the door of System 7, and a second one of the same size comes in through that door. Before,
+/// each freighter was taken into the other one, and then into itself. No star system knew them any more, and both crews were lost.
+#[test]
+fn m38_a_ship_that_comes_in_where_another_one_stands_stays_there() {
+    let mut ship = ShipThatStopped::at_its_berth(0x0051_9b3d, FROM_SYSTEM_7);
+    ship.sticks[0].set(0);
+    world_of(&mut ship.topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(None));
+    let from_m = ship.stands().0 - 15.0;
+    a_second_ship_comes(&mut ship, from_m, 5.0, HULL_SHELL_M);
+    m38_the_ships_pass("M38 the door", ship);
+}
+
+/// ★ M39 (rule B-13 (a); rulings PH42 and PH55; written before its run): A SMALL SHIP FLIES THROUGH A BIG ONE. A shuttle of 5 m with
+/// nobody aboard coasts at 4 m/s through the ship that stands, 40 m wide. Required:
+/// (1) it goes into the ship's realm, and out of it on the other side, each hand-over ended;
+/// (2) while it is inside, the ship's computer knows what it is, and the shuttle's own computer names the ship as the realm round
+///     it; when it is out, its parent and its own computer know the same of each other;
+/// (3) at each instant one realm states where it is;
+/// (4) at the end its place is on its line within 1 mm, and its speed is the same within 1 mm/s.
+///
+/// PREDICTED on the text before: FAILS at (1): nobody asks about the ship where it is.
+///
+/// **Example.** A shuttle flies through a freighter's hangar while the freighter waits at a rock. The freighter's realm takes it, and
+/// gives it back on the other side.
+fn m39_a_shuttle_flies_through_a_ship(label: &str, seed: u64, parent: Side) {
+    let mut ship = ShipThatStopped::new(label, seed, parent);
+    let mps = 4.0;
+    let from_m = ship.stands().0 - 80.0;
+    a_second_ship_comes(&mut ship, from_m, mps, 5.0);
+    let topo = &mut ship.topo;
+    let shuttle = RealmId::Ship(second_ship());
+    let frame = FrameRef::ShipLocal {
+        ship: second_ship(),
+    };
+    let motion_at = |t: &mut Topology| {
+        let world = world_of(t, parent.node);
+        let book = world.resource::<vd_sim::stub::authored::MovingChildren>();
+        let motion = book
+            .motion_of(shuttle)
+            .expect("the parent moves the shuttle");
+        (motion.metres(), motion.vel_mps())
+    };
+    let (start, start_at) = (motion_at(topo), now_on(topo, parent.node));
+    let round = |t: &mut Topology| {
+        let world = world_of(t, SPARE);
+        let config = world.resource::<vd_sim::stub::StubConfig>();
+        config.own_coord.parent().map(|round| round.lowered())
+    };
+    let mut trace = Trace::default();
+    let mut legs = Vec::new();
+    for (to, realm) in [(HULL_NODE, hull_realm()), (parent.node, parent.realm)] {
+        let took = step_until(topo, 600, |t| {
+            trace.note_book("outside", head_book(t, parent.node, parent.realm));
+            trace.note_book("the ship", head_book(t, HULL_NODE, hull_realm()));
+            let head = head_of(t, DirectoryKey::Ship(second_ship()));
+            (head.map(|record| record.authority.node()) == Some(to))
+                && live_sagas(t) == 0
+                && knows_what_it_is(t, to, second_ship())
+                && round(t) == Some(realm)
+        });
+        legs.push(took);
+    }
+    assert!(
+        legs.iter().all(Option::is_some),
+        "[{label}] (1), (2) the shuttle is in the ship's realm, and out of it, and each computer knows it: {legs:?}; its \
+         record {:?}, the hand-overs {:?}, round it {:?}",
+        head_of(topo, DirectoryKey::Ship(second_ship())),
+        saga_states(topo),
+        round(topo),
+    );
+    let one_parent = trace.row_authors(&["outside", "the ship"], frame);
+    let (end, end_at) = (motion_at(topo), now_on(topo, parent.node));
+    let lasts_s = (end_at.0 - start_at.0) as f64 * TICK_S;
+    let off_m = (end.0 - start.0 - start.1 * lasts_s).length();
+    let off_mps = (end.1 - start.1).length();
+    println!(
+        "[{label}] reading: in and out after {legs:?} ticks; {lasts_s:.2} s later {:.3} mm off its line, its speed {:.3} mm/s off; {}",
+        off_m * 1.0e3,
+        off_mps * 1.0e3,
+        one_parent.line(label),
+    );
+    one_parent.assert_one(label);
+    assert!(
+        (off_m < 1.0e-3) & (off_mps < 1.0e-3),
+        "[{label}] (4) {off_m} m off its line, {off_mps} m/s off its speed"
+    );
+}
+
+#[test]
+fn m39_a_shuttle_flies_through_a_ship_in_a_star_system() {
+    m39_a_shuttle_flies_through_a_ship("M39 System 7", 0x0051_9b3b, FROM_SYSTEM_7);
+}
+
+#[test]
+fn m39_a_shuttle_flies_through_a_ship_in_the_galaxy() {
+    m39_a_shuttle_flies_through_a_ship("M39 the galaxy", 0x0051_9b3c, INTO_THE_GALAXY);
+}
+
+/// ★ M40, G-STARTS-AGAIN 3 (rule B-14 (2); D-PHYS-1 (bbbbbbbbbbbbbb); written before its run): A SHUTTLE'S COMPUTER STARTS AGAIN IN
+/// THE SHIP THAT CARRIES IT. A shuttle of 5 m coasts at 1 m/s into the ship that stands. There its computer stops, and starts again
+/// with its number, with the forest that its program builds: its lineage names the ship, but its own row stands in the realm round
+/// both, because the seed made no ship. Required:
+/// (1) within 60 ticks the ship's computer hears again what the shuttle is and how far it is seen;
+/// (2) the pilot, who is aboard the ship, flies aboard the shuttle, and (3) out of it again, into the ship;
+/// (4) a crate that floats toward the shuttle goes in, and out of it on the other side, and one computer steps it at each tick.
+///
+/// PREDICTED: PASSES (each word that goes up, and each thing that leaves, takes the name of the realm round it from the lineage).
+/// ★ FAILED in the galaxy (NOT PREDICTED) at (2): the ship had flown into the galaxy, of which it has no row, and it found no way down
+/// into the shuttle. Rule B-15 is its cure (D-PHYS-1 (cccccccccccccc)); (4) is ADDED with it.
+///
+/// **Example.** A shuttle stands in a freighter's hangar, and the shuttle's computer stops. When it runs again, the freighter's pilot
+/// steps aboard the shuttle and out again, and stands in the hangar.
+fn m40_a_shuttles_computer_starts_again_in_its_ship(label: &str, seed: u64, parent: Side) {
+    let mut ship = ShipThatStopped::new(label, seed, parent);
+    let from_m = ship.stands().0 - 30.0;
+    a_second_ship_comes(&mut ship, from_m, 1.0, 5.0);
+    let shuttle = RealmId::Ship(second_ship());
+    let topo = &mut ship.topo;
+    let is_in = step_until(topo, 600, |t| {
+        let head = head_of(t, DirectoryKey::Ship(second_ship()));
+        (head.map(|record| record.authority.node()) == Some(HULL_NODE))
+            && live_sagas(t) == 0
+            && knows_what_it_is(t, HULL_NODE, second_ship())
+    });
+    assert!(
+        is_in.is_some(),
+        "[{label}] the fixture: the shuttle flies into the ship"
+    );
+
+    let mut boot = boot_of(topo, SPARE);
+    let lineage = boot.config.own_coord.lineage_realms();
+    assert_eq!(
+        lineage.iter().rev().take(3).collect::<Vec<_>>(),
+        [&shuttle, &hull_realm(), &parent.realm],
+        "[{label}] the fixture: the shuttle's computer names the ship as the realm round it"
+    );
+    boot.forest = vd_sim::stub::RealmRegions::new(vec![
+        live_region(parent.realm, None, DVec3::ZERO, 1.0e12, Tier::Galaxy),
+        live_region(shuttle, Some(parent.realm), DVec3::ZERO, 5.0, Tier::Fine),
+    ])
+    .with_own_realm(shuttle);
+    let heard = |topo: &mut Topology| {
+        let ship = stats(topo, HULL_NODE);
+        (ship.child_facts_received, ship.reach_received)
+    };
+    let before = heard(topo);
+    ship.fabric.crash(SPARE);
+    let _ = step_until(topo, 20, |_| false);
+    starts_with(topo, &ship.fabric, SPARE, boot);
+    let bound = Boundary::Shell { r: 5.0 };
+    let mut body = vd_core::built::BuiltBody {
+        realm: shuttle,
+        bound,
+        look: bound,
+        ..hull_body()
+    };
+    body.facts.max_push_micro_mps2 = 0;
+    world_of(topo, SPARE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+    let knows = step_until(topo, 60, |t| {
+        let now = heard(t);
+        (now.0 > before.0) & (now.1 > before.1)
+    });
+
+    // (No engine: whoever is aboard the shuttle walks by their stick. The pilot stands 9 m before it, on its line.)
+    world_of(topo, SPARE).insert_resource(vd_sim::stub::drive::OwnBody(None));
+    let shuttle_z_m = world_of(topo, HULL_NODE)
+        .resource::<vd_sim::stub::authored::MovingChildren>()
+        .motion_of(shuttle)
+        .expect("the ship moves the shuttle")
+        .metres()
+        .z;
+    let (pilot, now) = (ship.pilot, now_on(topo, HULL_NODE));
+    with_player(topo, HULL_NODE, pilot, |dot| {
+        let before_it = DVec3::new(0.0, 0.0, shuttle_z_m + 9.0);
+        dot.pose = StampedPose::at_rest(dot.pose.frame, before_it, now);
+        (dot.yaw, dot.pitch) = (0.0, 0.0);
+        dot.prev_offset = dot.pose.pos;
+    });
+    // (The rig has one player, so `goes` steps the pilot alone.)
+    let aboard = ship.goes(0, 1, pilot, SPARE);
+    let out = ship.goes(0, -1, pilot, HULL_NODE);
+
+    // (4) The crate begins 9 m before the shuttle, and it floats at 2 m/s toward it.
+    let topo = &mut ship.topo;
+    let crate_ = EntityId::pack(EntityKind::Debris, 1, 40, 1);
+    let children = world_of(topo, HULL_NODE).resource::<vd_sim::stub::authored::MovingChildren>();
+    let shuttle_at = children.motion_of(shuttle).expect("the ship moves it");
+    let before_it = DVec3::new(0.0, 0.0, shuttle_at.metres().z + 9.0);
+    let (frame, to_it) = (frame_of(hull_realm()), DVec3::NEG_Z * 2.0);
+    let _ = seed_loose(
+        topo,
+        HULL_NODE,
+        hull_realm(),
+        crate_,
+        frame,
+        before_it,
+        to_it,
+    );
+    // (The ticks in which two computers step it, and the ones in which none has a copy. A copy that waits for the last word of its
+    // hand-over is not stepped.)
+    let (mut twice, mut nowhere) = (0_u32, 0_u32);
+    let mut floats_to = |topo: &mut Topology, node: NodeId| {
+        step_until(topo, THROUGH_THE_DOOR, |t| {
+            let copies = [HULL_NODE, SPARE, parent.node]
+                .into_iter()
+                .filter_map(|node| {
+                    let things = world_of(t, node).resource::<vd_sim::stub::OwnedTransients>();
+                    let copy = things.0.get(&crate_)?;
+                    Some((node, copy.status.is_held()))
+                });
+            let copies: Vec<(NodeId, bool)> = copies.collect();
+            twice += u32::from(copies.iter().filter(|(_, held)| *held).count() > 1);
+            nowhere += u32::from(copies.is_empty());
+            (copies == [(node, true)]) && live_sagas(t) == 0
+        })
+    };
+    let crate_way = [SPARE, HULL_NODE].map(|node| floats_to(topo, node));
+    println!(
+        "[{label}] reading: the shuttle was in the ship after {is_in:?} ticks; behind its start the ship heard it after {knows:?} ticks; \
+         the shuttle stood at {shuttle_z_m:.1} m in the ship; the pilot aboard it after {aboard:?} ticks, and out again after {out:?}; \
+         a crate in and out after {crate_way:?} ticks, stepped by two computers in {twice} ticks and nowhere in {nowhere}"
+    );
+    assert_eq!(
+        (crate_way.iter().all(Option::is_some), twice, nowhere),
+        (true, 0, 0),
+        "[{label}] (4) the crate in and out {crate_way:?}, one computer at each tick"
+    );
+    assert!(
+        knows.is_some() & aboard.is_some() & out.is_some(),
+        "[{label}] (1) the ship hears it: {knows:?}; (2) the pilot aboard it: {aboard:?}; (3) out of it into the ship: {out:?}"
+    );
+}
+
+#[test]
+fn m40_a_shuttles_computer_starts_again_in_a_ship_in_a_star_system() {
+    m40_a_shuttles_computer_starts_again_in_its_ship("M40 System 7", 0x0051_9b40, FROM_SYSTEM_7);
+}
+
+#[test]
+fn m40_a_shuttles_computer_starts_again_in_a_ship_in_the_galaxy() {
+    m40_a_shuttles_computer_starts_again_in_its_ship(
+        "M40 the galaxy",
+        0x0051_9b41,
+        INTO_THE_GALAXY,
+    );
+}
+
+/// A shuttle with a computer of its own (SPARE) flies into the ship and stands there from now on: the shuttle's realm, and where it
+/// stands in the ship, metres.
+fn a_shuttle_stands_in_it(label: &str, ship: &mut ShipThatStopped) -> (RealmId, DVec3) {
+    let from_m = ship.stands().0 - 30.0;
+    a_second_ship_comes(ship, from_m, 1.0, 5.0);
+    let shuttle = RealmId::Ship(second_ship());
+    let is_in = step_until(&mut ship.topo, 600, |t| {
+        movers_of_ship(t, second_ship(), &[HULL_NODE]) == [HULL_NODE] && live_sagas(t) == 0
+    });
+    assert!(
+        is_in.is_some(),
+        "[{label}] (1) the fixture: the shuttle flies into the ship"
+    );
+    let now = now_on(&mut ship.topo, HULL_NODE);
+    let world = world_of(&mut ship.topo, HULL_NODE);
+    let mut children = world.resource_mut::<vd_sim::stub::authored::MovingChildren>();
+    let motion = children
+        .motion_of(shuttle)
+        .expect("the ship moves the shuttle");
+    let still = vd_sim::stub::authored::AuthoredMotion::new(
+        motion.place(),
+        DVec3::ZERO,
+        motion.orient(),
+        DVec3::ZERO,
+        motion.tier(),
+    );
+    children.adopt(shuttle, still, now);
+    (shuttle, still.metres())
+}
+
+/// ★ M41 (F8-16c, rule B-15; ruling PH42's condition; written before its run): A PASSENGER IN THE HANGAR'S SHUTTLE FLIES WITH THE SHIP OVER
+/// AN EDGE. A shuttle stands in the ship, and the pilot of before sits in it. A friend flies the ship out of the realm of `parent` and into
+/// the one of `next`. Required:
+/// (1) the fixture: both are aboard, and the ship goes into the next realm;
+/// (2) at each tick of the flight the shuttle's computer steps the passenger, and no hand-over begins but the ship's one;
+/// (3) within 40 ticks of the ship's commit the passenger's chain of realms names the next realm round the ship, and the ship round
+///     the shuttle;
+/// (4) from 20 ticks later on, for 60 ticks, the client's rows of the ship and of the star system `seen` (which the galaxy says) are
+///     never older than 10 ticks;
+/// (5) the passenger steps out of the shuttle into the ship, and aboard again.
+///
+/// PREDICTED: PASSES.
+///
+/// **Example.** A freighter flies from the galaxy into System 8 with a player in the shuttle in its hangar. The player looks out and
+/// sees the sky go by, and in System 8 they step out of the shuttle, and aboard again.
+fn m41_a_passenger_in_the_hangar_flies_over_an_edge(
+    label: &str,
+    seed: u64,
+    (parent, next): (Side, Side),
+    seen: RealmId,
+) {
+    let mut ship = ShipThatStopped::new(label, seed, parent);
+    let (shuttle, stands_m) = a_shuttle_stands_in_it(label, &mut ship);
+    // (The pilot stands 9 m before it.)
+    let (pilot, now) = (ship.pilot, now_on(&mut ship.topo, HULL_NODE));
+    with_player(&mut ship.topo, HULL_NODE, pilot, |dot| {
+        let before_it = DVec3::new(0.0, 0.0, stands_m.z + 9.0);
+        dot.pose = StampedPose::at_rest(dot.pose.frame, before_it, now);
+        (dot.yaw, dot.pitch) = (0.0, 0.0);
+        dot.prev_offset = dot.pose.pos;
+    });
+    // (No engine: whoever is aboard the shuttle walks by their stick.)
+    world_of(&mut ship.topo, SPARE).insert_resource(vd_sim::stub::drive::OwnBody(None));
+    let in_the_shuttle = ship.goes(0, 1, pilot, SPARE);
+    let friend = ship.a_friend_stands_behind_it();
+    let aboard = ship.goes(1, 1, friend, HULL_NODE);
+    assert!(
+        in_the_shuttle.is_some() & aboard.is_some(),
+        "[{label}] (1) the fixture: the passenger in the shuttle {in_the_shuttle:?}, the friend aboard the ship {aboard:?}"
+    );
+
+    let mut body = hull_body();
+    body.facts.max_push_micro_mps2 = 2_000_000;
+    world_of(&mut ship.topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+    ship.sticks[1].set(1);
+    let topo = &mut ship.topo;
+    let begun = |t: &mut Topology| {
+        let sagas = world_of(t, ORCH).resource::<vd_node::saga_runtime::SagaRuntimeRes>();
+        [
+            sagas.crossings_started(),
+            sagas.exterior_crossings_started(),
+        ]
+    };
+    let begun_before = begun(topo);
+    let mut astray = 0_u32;
+    let crossed = both_until(topo, 1_400, |t| {
+        astray += u32::from(!simulates_on(t, SPARE, pilot));
+        hull_holders(t) == [next.node]
+    });
+    let names = |t: &mut Topology| {
+        let chain = pictures_and_chain(t).1;
+        [hull_realm(), shuttle].map(|realm| realm_above(&chain, realm))
+    };
+    let told = both_until(topo, 200, |t| {
+        astray += u32::from(!simulates_on(t, SPARE, pilot));
+        names(t) == [Some(next.realm), Some(hull_realm())]
+    });
+    let begun_after = begun(topo);
+    let begun_in_the_flight = [0, 1].map(|k| begun_after[k] - begun_before[k]);
+    let oldest = [(HULL_NODE, hull_realm()), (GALAXY, seen)]
+        .map(|(node, realm)| oldest_row(topo, node, realm));
+    ship.sticks[1].set(0);
+    world_of(&mut ship.topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(None));
+    let steps = [
+        ship.goes(0, -1, pilot, HULL_NODE),
+        ship.goes(0, 1, pilot, SPARE),
+    ];
+    println!(
+        "[{label}] reading: the ship went into {:?} after {crossed:?} ticks; the passenger was astray in {astray} ticks; hand-overs begun \
+         [of players, of ships] {begun_in_the_flight:?}; the chain names the new realm after {told:?} ticks: {:?}; the oldest rows of \
+         the ship and of {seen:?}: {oldest:?} ticks; out of the shuttle and aboard again after {steps:?} ticks",
+        next.realm,
+        names(&mut ship.topo),
+    );
+    assert!(
+        crossed.is_some(),
+        "[{label}] (1) the ship goes into {:?}",
+        next.realm
+    );
+    assert_eq!(
+        (astray, begun_in_the_flight),
+        (0, [0, 1]),
+        "[{label}] (2) the ticks in which the shuttle's computer did not step the passenger; the hand-overs begun [of players, of ships]"
+    );
+    assert!(
+        told.is_some_and(|ticks| ticks <= 40),
+        "[{label}] (3) the passenger's chain names {:?} round the ship within 40 ticks: {told:?}",
+        next.realm
+    );
+    assert!(
+        oldest
+            .iter()
+            .all(|age| age.is_some_and(|age| age <= FRESH_ROW_TICKS)),
+        "[{label}] (4) the oldest rows of the ship and of {seen:?}: {oldest:?}"
+    );
+    assert!(
+        steps.iter().all(Option::is_some),
+        "[{label}] (5) out of the shuttle into the ship, and aboard again: {steps:?}"
+    );
+}
+
+#[test]
+fn m41_a_passenger_in_the_hangar_flies_out_of_a_star_system() {
+    m41_a_passenger_in_the_hangar_flies_over_an_edge(
+        "M41 out of System 7",
+        0x0051_9b42,
+        (FROM_SYSTEM_7, INTO_THE_GALAXY),
+        RealmId::System(8),
+    );
+}
+
+#[test]
+fn m41_a_passenger_in_the_hangar_flies_into_another_star_system() {
+    let system_8 = Side {
+        node: DEST,
+        realm: RealmId::System(8),
+        ..INTO_THE_GALAXY
+    };
+    m41_a_passenger_in_the_hangar_flies_over_an_edge(
+        "M41 into System 8",
+        0x0051_9b43,
+        (INTO_THE_GALAXY, system_8),
+        SYSTEM,
+    );
+}
+
+// ── ★ M42 (F8-16c, rule C-6; ruling PH83; the step 1 plan's §3.126): what stands in a ship goes with the ship ────────────
+
+/// How many ticks behind the crossing the onlooker of M42 looks on. (In that time the ship of the second cell flies through System
+/// 7's 60 m and out of it again.)
+const M42_LOOKS_ON_TICKS: u64 = 100;
+
+/// How far the shuttle may stand off its place in the ship of the same picture, metres: a millimetre.
+const M42_OFF_M: f64 = 1.0e-3;
+
+/// ★ M42, G-INSIDE-GOES-ALONG on the real path (rule C-6; D-PHYS-1 (oooooooooooooo); its trial ran before the rule was written): WHAT
+/// STANDS IN A SHIP GOES WITH THE SHIP IN THE EYES OF WHO LOOKS ON. A shuttle with a computer of its own stands in the ship's hangar. The
+/// pilot of before floats in System 7 and looks on, while a friend flies the ship from the realm of `parent` into the one of `next`.
+/// Required:
+/// (1) the fixture: the onlooker is in System 7, the friend is aboard, and the ship goes into the next realm;
+/// (2) each picture that shows the ship shows the shuttle in it, from the start to [`M42_LOOKS_ON_TICKS`] ticks behind the crossing;
+/// (3) and in each one the shuttle stands in the ship where it stands, to a millimetre.
+///
+/// PREDICTED on the text before: FAILS at (2). RUN then: 5 pictures without the shuttle out of System 7, and 4 and 4 on the way in and
+/// out again; the ship was in each one.
+///
+/// **Example.** A freighter with a shuttle in its open hangar flies out of System 7. A player who floats beside its way sees the shuttle
+/// go with it. Before, the hangar was empty for a quarter of a second.
+fn m42_what_stands_in_a_ship_goes_with_it(label: &str, seed: u64, (parent, next): (Side, Side)) {
+    let mut ship = ShipThatStopped::new(label, seed, parent);
+    let (shuttle, stands_m) = a_shuttle_stands_in_it(label, &mut ship);
+    let pilot = ship.pilot;
+    let out = ship.goes(0, -1, pilot, parent.node);
+    let friend = ship.a_friend_stands_behind_it();
+    let aboard = ship.goes(1, 1, friend, HULL_NODE);
+    let mut at_home = Some(0);
+    if parent.node != SHARD {
+        // (The pilot floats home: into System 7, 30 m beside the ship's way.)
+        let now = now_on(&mut ship.topo, parent.node);
+        with_player(&mut ship.topo, parent.node, pilot, |dot| {
+            let beside = DVec3::new(30.0, 0.0, 58.0);
+            dot.pose = StampedPose::at_rest(dot.pose.frame, beside, now);
+            (dot.yaw, dot.pitch) = (0.0, 0.0);
+            dot.prev_offset = dot.pose.pos;
+        });
+        at_home = ship.goes(0, 1, pilot, SHARD);
+    }
+    assert!(
+        out.is_some() & aboard.is_some() & at_home.is_some(),
+        "[{label}] (1) the fixture: the pilot out {out:?} and in System 7 {at_home:?}, the friend aboard {aboard:?}"
+    );
+    let _ = both_until(&mut ship.topo, 60, |_| false);
+    let mut body = hull_body();
+    body.facts.max_push_micro_mps2 = 2_000_000;
+    world_of(&mut ship.topo, HULL_NODE).insert_resource(vd_sim::stub::drive::OwnBody(Some(body)));
+    ship.sticks[1].set(if parent.node == SHARD { 1 } else { -1 });
+
+    // Of each picture that shows the ship: how far the shuttle stands off its place there; none where it is not shown.
+    let looks = |t: &mut Topology| -> Option<Option<f64>> {
+        let drawn = realms_drawn(t, vd_tests::rigs::CLIENT);
+        let off_m = with_client(t, |client| {
+            let realms = client.pictures.newest().realms();
+            let place = |realm| {
+                let at = realms.realm_newest_tick(realm)?;
+                let row = realms.realm_pose(realm, at.0 as f64)?;
+                Some((LatticePos::at(row.cell, row.pos), row.orient, row.tier))
+            };
+            let (ship, facing, tier) = place(hull_realm())?;
+            let (inside, ..) = place(shuttle)?;
+            let there = facing.inverse() * inside.delta_m(ship, tier);
+            Some(there.distance(stands_m))
+        });
+        let off_m = off_m.filter(|_| drawn.contains(&shuttle));
+        drawn.contains(&hull_realm()).then_some(off_m)
+    };
+    let topo = &mut ship.topo;
+    let mut seen = Vec::new();
+    let crossed = both_until(topo, 1_400, |t| {
+        seen.push(looks(t));
+        hull_holders(t) == [next.node]
+    });
+    let before = seen.len();
+    let _ = both_until(topo, M42_LOOKS_ON_TICKS, |t| {
+        seen.push(looks(t));
+        false
+    });
+    let shows = seen.iter().flatten();
+    let (shown, without) = (shows.clone().count(), shows.clone().filter(|o| o.is_none()));
+    let without = without.count();
+    let widest_m = shows.flatten().copied().fold(0.0, f64::max);
+    println!(
+        "[{label}] reading: the ship went into {:?} after {crossed:?} ticks; the onlooker had {} pictures ({before} up to then), {shown} \
+         with the ship, {without} of them without the shuttle; it stood off its place by {widest_m:.6} m at most",
+        next.realm,
+        seen.len(),
+    );
+    assert!(
+        crossed.is_some(),
+        "[{label}] (1) the ship goes into {:?}",
+        next.realm
+    );
+    assert_eq!(
+        (shown, without),
+        (seen.len(), 0),
+        "[{label}] (2) the pictures with the ship, and those of them without the shuttle"
+    );
+    assert!(
+        widest_m <= M42_OFF_M,
+        "[{label}] (3) the shuttle stood off its place in the ship by {widest_m} m"
+    );
+}
+
+#[test]
+fn m42_what_stands_in_a_ship_goes_with_it_out_of_a_star_system() {
+    m42_what_stands_in_a_ship_goes_with_it(
+        "M42 out of System 7",
+        0x0051_9b60,
+        (FROM_SYSTEM_7, INTO_THE_GALAXY),
+    );
+}
+
+#[test]
+fn m42_what_stands_in_a_ship_goes_with_it_into_a_star_system() {
+    m42_what_stands_in_a_ship_goes_with_it(
+        "M42 into System 7",
+        0x0051_9b61,
+        (INTO_THE_GALAXY, FROM_SYSTEM_7),
     );
 }

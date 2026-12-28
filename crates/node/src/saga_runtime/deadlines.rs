@@ -9,8 +9,8 @@
 //! by a missing arm here.
 
 use super::{
-    Deaths, NoCopyRun, PendingAbortReply, SagaRuntimeRes, StoreKey, deliver, rehome_event_for,
-    select_rehome_target,
+    BatchGo, Deaths, HeldBy, NoCopyRun, PendingAbortReply, SagaRuntimeRes, StoreKey, deliver,
+    goes_on_with_its_realm, note_go, rehome_event_for, rehome_transfer_id, select_rehome_target,
 };
 use vd_core::{EpochId, Fence, NodeId, SessionId, TransferId, UniverseTick};
 use vd_sim::capability::CapRequest;
@@ -19,7 +19,7 @@ use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
 use vd_sim::saga::{self, SagaCtx, SagaEvent, SagaState, SagaTuning};
 use vd_wire::intershard::{InterShardFlow, TRANSIENT_RELEASE_STEP};
-use vd_wire::seams::directory::DirectoryKey;
+use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 
 /// The deadline a saga's CURRENT phase fires its `Timeout` at (Slice 2a). Pre-freeze/freeze/aborting
 /// phases use the LARGE `abort_deadline_ticks` (their Timeout is DESTRUCTIVE — an abort — or re-drives
@@ -217,6 +217,43 @@ pub(crate) fn overtaken_event(
     }
 }
 
+/// ★ THE MARK OF A LOST THING AT ITS DEADLINE (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-11). The reaper takes each
+/// player of a silent computer for lost and marks it with a standing re-home
+/// ([`process_rehome_starts`](super::process_rehome_starts)), which waits for the player's saved record (D-37's Slice 4, P7). The
+/// player is not lost, and the event is [`SagaEvent::NotLost`]:
+/// - where its record went (a log-out);
+/// - where its record stands at another fence (a hand-over took it on);
+/// - where its lease runs again: only the computer that holds a player renews the player's lease.
+///
+/// A computer that starts again under the same number holds nothing and renews nothing, so its players' marks stay. The mark is
+/// named by its own number: a crossing's re-home can rest in the same state, and that one is no mark. No new read: the scan reads
+/// the record for D-37's rules already.
+///
+/// **Example.** The cable between System 7's computer and the orchestrator is out for eight seconds. At seven the reaper marks
+/// each player of System 7. Then the cable is whole again, System 7 renews its players' leases, and their marks go.
+#[must_use]
+pub(crate) fn mark_event(
+    state: &SagaState,
+    ctx: &SagaCtx,
+    head: Option<OwnerRecord>,
+    now: UniverseTick,
+    event: SagaEvent,
+) -> SagaEvent {
+    let marked_at = match *state {
+        SagaState::ReHoming { prev_fence, .. } => Some(prev_fence),
+        _ => None,
+    };
+    let mark = marked_at.filter(|fence| ctx.transfer == rehome_transfer_id(ctx.subject, *fence));
+    let is_lost = |fence: Fence| {
+        head.is_some_and(|record| (record.fence == fence) & (record.lease_expires < now))
+    };
+    if mark.is_some_and(|fence| !is_lost(fence)) {
+        SagaEvent::NotLost
+    } else {
+        event
+    }
+}
+
 /// THE Slice 2a TIMEOUT PRODUCER (the R1 cure): inject `SagaEvent::Timeout` into every live saga whose
 /// `now - since` reached its phase deadline, so a lost saga-ack RE-DRIVES (post-commit) or ABORTS
 /// (pre-freeze) instead of PARKING forever. Phase-agnostic — ONE scan, ONE injected event; the FSM's
@@ -275,6 +312,8 @@ pub(crate) fn scan_deadlines_with(
     let mut due: Vec<(TransferId, SagaEvent)> = Vec::new();
     // ★ F7-1: the hand-overs that a run of "no copy" answers re-homes at this scan.
     let mut no_copy_rehomes = 0_u64;
+    // ★ F8-16c (rule C-4): the loose hand-overs that go on with their realm's next computer at this scan, each as its new go.
+    let mut followed: Vec<BatchGo> = Vec::new();
     for (transfer, live) in runtime.sagas.iter_mut() {
         if now.0.saturating_sub(live.since.0) >= deadline_for(&live.state, &tuning) {
             live.since = now; // re-arm BEFORE delivery — one fire per window, never a per-tick storm
@@ -294,6 +333,20 @@ pub(crate) fn scan_deadlines_with(
                 .map(|p| p.frame.realm())
                 .and_then(|realm| dir.head(DirectoryKey::Realm(realm)))
                 .map(|r| r.authority.node());
+            // ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): who holds the realm that a loose thing left.
+            let left_realm_owner = matches!(live.state, SagaState::BatchHandoff { .. })
+                .then_some(DirectoryKey::Realm(live.ctx.from_realm))
+                .and_then(|realm| dir.head(realm))
+                .map(|r| r.authority.node());
+            // ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): who holds the realm that the thing goes into.
+            let entered = dir.head(DirectoryKey::Realm(live.ctx.to_realm));
+            followed.extend(goes_on_with_its_realm(live, entered));
+            let held = HeldBy {
+                thing: subject_owner,
+                place: pose_realm_owner,
+                left: left_realm_owner,
+                entered: entered.map(|r| r.authority.node()),
+            };
             // ★ F8-2 PART (c) (ruling PH61; §3.91 item 3 (c)): the launcher's order of a stop latches each party that
             // still closes, before any rule below reads the latch. `liveness` is a field of `runtime` disjoint from
             // `sagas` (a sound partial borrow, as `roster`'s).
@@ -326,9 +379,7 @@ pub(crate) fn scan_deadlines_with(
                 now,
                 roster,
                 &req,
-                subject_owner,
-                pose_realm_owner,
-                live.adopt.is_some(),
+                &held,
             );
             // ★ F7-1 (ruling PH60; §3.90 item 3 (c)): a run of "no copy" answers re-homes the thing to the live owner of
             // the realm of its flushed place (the lower realm of the crossing: the source when the thing goes up, the
@@ -350,16 +401,24 @@ pub(crate) fn scan_deadlines_with(
             // ★ F6-2: a hand-over whose session ended takes its end in place of the deadline event (a run's re-home
             // too: a log-out ends the thing's stay).
             let ended = session_event(&live.state, &live.ctx, dir, ran);
-            // ★ F7-1 PART (d) (ruling PH60; §3.90 item 3 (d)): the overtaken end, the scan's last rule (no new read).
+            // ★ F7-1 PART (d) (ruling PH60; §3.90 item 3 (d)): the overtaken end (no new read).
             let last = overtaken_event(&live.state, head.map(|r| r.fence), ended);
             no_copy_rehomes += u64::from((ran != event) & (ended == ran) & (last == ended));
+            // ★ F8-16c (ruling PH83; §3.125, rule B-11): the mark of a thing that is not lost goes (no new read).
+            let last = mark_event(&live.state, &live.ctx, head, now, last);
             due.push((*transfer, last));
         }
     }
     runtime.promote_no_copy_rehomes += no_copy_rehomes;
+    runtime.hand_overs_followed += followed.len() as u64;
+    // Before the deadlines act: where one of them ends a hand-over in this tick, its token's delete comes behind this write.
+    for go in followed {
+        note_go(runtime, go);
+    }
     for (transfer, event) in due {
         // Count the resolution (orchestrator-side anti-vacuity) BEFORE delivery; the resolution arm is
-        // terminal-on-first-fire (the saga tombstones), so each resolved batch counts exactly once.
+        // terminal-on-first-fire (the saga tombstones), so each resolved batch counts exactly once. (★ F8-16c: a dead
+        // source counts once for the promote alone, and once more for the end where it can hold no copy.)
         match event {
             SagaEvent::SourceUnreachable => runtime.source_unreachable_resolutions += 1,
             SagaEvent::DestUnreachable => runtime.dest_unreachable_resolutions += 1,
@@ -367,11 +426,15 @@ pub(crate) fn scan_deadlines_with(
             // HERE — this `_ => {}` wildcard is the ONE place a missing counter arm would compile green
             // (unlike every other new SagaEvent/SagaAction, which the total FSM/executor match rejects).
             SagaEvent::SourceUnreachablePreAdopt => runtime.batch_lost_source_crash += 1,
+            // ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): a loose thing's source that says nothing.
+            SagaEvent::SourceSilent => runtime.source_silent_deadlines += 1,
             // ★ F6-2 (ruling PH56): the end of a hand-over whose session ended (terminal on its first fire).
             SagaEvent::SessionEnded => runtime.sessions_ended += 1,
             // ★ F7-1 part (d) (ruling PH60): the overtaken end (it leaves `Promoting` on its first fire; ★ F6-5: for a
             // release, ruling PH68).
             SagaEvent::Overtaken => runtime.hand_overs_overtaken += 1,
+            // ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-11): the mark of a thing that is not lost.
+            SagaEvent::NotLost => runtime.standing_rehomes_ended += 1,
             _ => {}
         }
         deliver(runtime, dir, outbox, epoch, now, transfer, event);

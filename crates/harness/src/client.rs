@@ -18,11 +18,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use vd_client::artifact_book::{ArtifactIngest, ArtifactReceiver};
-use vd_client::realm_scene::RealmScene;
-use vd_client::view::DeliveredView;
-// Re-exported so the vd-tests render-capture sites can name a `RealmView` without a direct
-// vd-client dependency. The client below now FEEDS one (see `realm_view`).
-pub use vd_client::realm_view::RealmView;
+use vd_client::pictures::{Drawn, Pictures};
+use vd_client::render_clock::RenderClock;
+use vd_client::tuning::ClientInterpTuning;
+use vd_core::kinematics::secs_since_epoch;
 use vd_core::pose::{RealmId, StampedPose};
 use vd_core::{EntityId, NodeId, SessionId, TickId};
 use vd_node::TickReport;
@@ -99,23 +98,17 @@ pub struct ScriptedClient {
     /// avatar is then composited to ONE sub via `AuthorityChanged` on the render layer).
     held_subs: BTreeSet<SubId>,
     pub view: DeliveredWorldView,
-    /// The REAL composited render view (1d.3c) — the SAME `vd_client::view::DeliveredView` the
-    /// production client renders. Fed from the SINGLE shared decode below (two sinks, never two
-    /// decodes, so the flat `view` and this cannot diverge in what they admit). Per-`(sub, entity)`
-    /// tracks survive the cross-shard overlap, so the capstone can prove the avatar renders EXACTLY
-    /// ONCE from the dest sub during the two-holder window — which the flat last-writer-wins `view`
-    /// physically cannot represent. The flat `view` stays for the D-28 conservation gate.
-    pub delivered_view: DeliveredView,
-    /// The REAL realm-placement view (`vd_client::realm_view::RealmView`), fed from the SAME realm
-    /// datagrams the production client consumes.
+    /// ★ WHAT THE SHIPPED CLIENT HOLDS OF THE WORLD (1d.3c; F8-16a, rule 13): the figures, the picture and, at a crossing,
+    /// the pictures before it. It is `vd_client::pictures::Pictures` itself, fed from the SAME decode as the flat `view`,
+    /// so the two cannot diverge in what they admit. `Pictures::drawn_at` says what a player sees at a moment, and
+    /// `Pictures::newest` says what the gateway said last.
     ///
-    /// It used to be absent, and the class was simply refused at the dispatch below ("unexpected class
-    /// toward a client") — which meant no harness scenario could ever have a MOVING realm in it, because
-    /// the first realm frame would panic the client. That is exactly the case the frame-conversion work
-    /// exists for, so the gate proving a realm box and the occupant standing in it draw at ONE point had
-    /// nowhere to read the box from. Now both lanes land in the two production consumers, and the drawn
-    /// point of each is `DeliveredView::world_pos` over a `RenderPose` sampled at ONE cursor.
-    pub realm_view: RealmView,
+    /// A level or a change that the shipped client refuses ends the test. The flat `view` stays for the D-28 conservation
+    /// gate.
+    pub pictures: Pictures,
+    /// The shipped client's own clock: it says which moment is drawn ([`ScriptedClient::drawn`]). This client's tick is its
+    /// wall clock.
+    clock: RenderClock,
     /// ★ THE GROUND THAT CAME (F8-15d, G-GROUND-ARRIVES): each part of a realm's solved ground as the realm's computer
     /// sent it, in the order that they came.
     pub ground: Vec<Vec<u8>>,
@@ -125,9 +118,6 @@ pub struct ScriptedClient {
     /// ★ THE REALMS THAT LEFT THE PICTURE, each with this client's tick, in the order that the gateway said so (F8-15e, M24):
     /// the shipped client takes a realm out of its scene at this word alone.
     pub left: Vec<(TickId, RealmId)>,
-    /// ★ THE REALMS THAT THE PICTURE DRAWS (F8-15e, M25): the shipped client's own scene. A whole level replaces it, and a
-    /// delta of its epoch adds to it and takes from it. A level or a delta that the shipped client refuses ends the test.
-    pub scene: RealmScene,
     /// The shipped client's own receiver of those parts: it says when a realm's head and pyramid are whole.
     artifacts: ArtifactReceiver,
     next_input_seq: u64,
@@ -141,6 +131,8 @@ pub struct ScriptedClient {
     /// The seq the client stamped its CUT_MARKER on — the one value the conservation gate
     /// threads end-to-end (client marker → gateway emit → dest seed). `None` until it emits one.
     marker_seq: Option<u64>,
+    /// How many of the next inputs the line loses ([`ScriptedClient::loses_inputs`]).
+    loses: u32,
     tick: TickId,
 }
 
@@ -162,12 +154,11 @@ impl ScriptedClient {
             session: None,
             held_subs: BTreeSet::new(),
             view: DeliveredWorldView::default(),
-            delivered_view: DeliveredView::default(),
-            realm_view: RealmView::default(),
+            pictures: Pictures::default(),
+            clock: RenderClock::new(ClientInterpTuning::DEFAULT),
             ground: Vec::new(),
             ground_left: 0,
             left: Vec::new(),
-            scene: RealmScene::default(),
             artifacts: ArtifactReceiver::default(),
             next_input_seq: 0,
             sent_inputs: Vec::new(),
@@ -175,6 +166,7 @@ impl ScriptedClient {
             paused: false,
             emit_marker_next: false,
             marker_seq: None,
+            loses: 0,
             tick: TickId(0),
         }
     }
@@ -214,6 +206,40 @@ impl ScriptedClient {
         self.marker_seq
     }
 
+    /// ★ WHAT THE PLAYER SEES NOW (F8-16a, rule 13): the picture that the shipped client draws, at the moment that its clock
+    /// says, some 120 ms behind the newest tick that came. `None` before anything came.
+    ///
+    /// Example: the player steps out of a hull, and the star system's level is here. For two ticks more the player still sees
+    /// the hull's picture. A test that reads [`Pictures::newest`] would miss a sky that stands still in those ticks.
+    #[must_use]
+    pub fn drawn(&self) -> Option<Drawn<'_>> {
+        let cursor = self.clock.cursor(self.now_s())?;
+        Some(self.pictures.drawn_at(cursor))
+    }
+
+    /// This client's wall clock: one tick of the cluster a step.
+    fn now_s(&self) -> f64 {
+        secs_since_epoch(self.tick.0, self.clock.tuning().tick_hz)
+    }
+
+    /// The clock follows what one step brought, as the shipped client's does.
+    fn follow(&mut self) {
+        let now_s = self.now_s();
+        if let Some(tick) = self.pictures.newest_tick() {
+            let whole = self.pictures.whole_tick().unwrap_or(tick);
+            self.clock.observe(tick, whole, now_s);
+            self.pictures.stands_at(self.clock.cursor(now_s));
+        }
+    }
+
+    /// ★ THE LINE LOSES THE NEXT `inputs` OF THIS CLIENT (F8-16a, M36): each takes its number, and nobody hears it. An input is a
+    /// datagram, so the real network loses one now and then. The fault fabric loses none: it brings each word later.
+    ///
+    /// Example: three datagrams are lost while a player turns the mouse, and with them 18° of the turn.
+    pub fn loses_inputs(&mut self, inputs: u32) {
+        self.loses = inputs;
+    }
+
     /// Politely end the session on the next step.
     pub fn send_bye(&mut self) {
         let bytes =
@@ -237,6 +263,7 @@ impl ScriptedClient {
             }
             ServerControlMsg::SubscriptionOpened { sub, .. } => {
                 self.held_subs.insert(sub);
+                self.pictures.on_held(&self.held_subs);
                 if self.phase == ClientPhase::AwaitingSubscription {
                     self.phase = ClientPhase::Active;
                 }
@@ -247,23 +274,25 @@ impl ScriptedClient {
             // the REAL view (per-entity eviction is EventMsg::EntityRemoved now — S6).
             ServerControlMsg::SubscriptionClosing { sub } => {
                 self.held_subs.remove(&sub);
-                self.delivered_view.drop_sub(sub);
+                self.pictures.drop_sub(sub);
             }
             // THE pure-renderer own-entity signal (minor 2): name the avatar by EntityId alone — no
             // sub, no owning node. A node-agnostic client renders every entity latest-wins by
             // EntityId; this just marks which one is itself.
             ServerControlMsg::OwnEntity { entity } => {
                 self.view.own_entity = Some(entity);
-                self.delivered_view.set_own_entity(entity);
+                self.pictures.set_own_entity(entity);
             }
             ServerControlMsg::Close { reason } => {
                 self.close_reason = Some(reason);
                 self.phase = ClientPhase::Closed;
             }
-            // The cluster tick rate (minor 1): this scripted test client does not
-            // interpolate, so it has nothing to apply — ignore it (the real client
-            // learns its render rate from this; vd-client net.rs).
-            ServerControlMsg::UniverseRate { .. } => {}
+            // The cluster's tick rate (minor 1): the clock and the figures take it, as in the shipped client (vd-client net.rs).
+            ServerControlMsg::UniverseRate { tick_hz } => {
+                let hz = f64::from(tick_hz);
+                self.clock.set_tick_hz(hz);
+                self.pictures.set_tick_hz(hz);
+            }
             // Node-AWARE legacy `AuthorityChanged` (superseded by `OwnEntity` + EntityId-keyed
             // latest-wins render): the gateway still emits it to OLD (minor<2) clients, so a
             // pure-renderer test client IGNORES it (inert, not a protocol regression).
@@ -272,35 +301,29 @@ impl ScriptedClient {
             // so this marker is INERT server-side — but the harness still stamps it (harmless) to
             // exercise the pause/resume input-partition primitive the input-conservation gates use.
             ServerControlMsg::RequestCut { .. } => self.emit_marker_next = true,
-            // The composed scene lane (proto_minor 18): this conservation/render test client
-            // draws its world from the ENTITY-snapshot lane, but it MUST
-            // track the scene EPOCH — the composed realm datagrams carry it, and a client that
-            // ignored the level would hold every post-swap datagram forever (§2.7). Adopt the
-            // level's epoch (the same swap the shipped net.rs runs) and replay the one-beat hold.
-            // This client forgets its
-            // realm tracks on every swap (the shipped client keeps them when the origin holds).
+            // The composed scene lane (proto_minor 18), taken as the shipped client takes it: a level in another realm's
+            // frame begins another picture, and the one before it is played to its end.
             ServerControlMsg::RealmRegistry {
-                origin_epoch, rows, ..
+                origin,
+                origin_epoch,
+                rows,
             } => {
-                self.scene = RealmScene::from_scene_rows(&rows)
+                let _was_taken = self
+                    .pictures
+                    .on_level(origin, origin_epoch, &rows)
                     .expect("the shipped client takes each whole level");
-                if let Some(held) = self.realm_view.swap_epoch(origin_epoch, false) {
-                    let standing = self.delivered_view.own_location_frame();
-                    let _ = self.realm_view.on_realm_snapshot(standing, held);
-                }
             }
-            // The composed delta carries no pose feed. The scene takes it as the shipped client does, at its own epoch
-            // alone. A realm that leaves the picture can send its ground once more.
+            // A change of the picture. A realm that leaves it can send its ground once more.
             ServerControlMsg::RealmSceneDelta {
                 origin_epoch,
                 added,
                 removed,
                 ..
             } => {
-                if origin_epoch == self.realm_view.epoch() {
-                    let scene = self.scene.with_delta(&added, &removed);
-                    self.scene = scene.expect("the shipped client takes each delta");
-                }
+                let _was_taken = self
+                    .pictures
+                    .on_change(origin_epoch, &added, &removed)
+                    .expect("the shipped client takes each delta");
                 let has_left = usize::from(!removed.is_empty());
                 self.ground_left = [self.ground_left, self.ground.len()][has_left];
                 let now = self.tick;
@@ -309,12 +332,12 @@ impl ScriptedClient {
             }
             // THE REMOVE MESSAGE (proto_minor 14, D-4(a)): the reliable per-entity eviction. Both
             // stores this scripted client holds evict — the raw pose map (conservation probes) and
-            // the production `DeliveredView` (whose resurrect guard also arms, exactly as in the
+            // the shipped client's figures (whose resurrect guard also arms, exactly as in the
             // real client). Gameplay-event variants beyond the removal are ignored here.
             ServerControlMsg::Event(event) => {
                 if let vd_wire::channels::EventMsg::EntityRemoved { entity, at } = event {
                     self.view.poses.remove(&entity);
-                    self.delivered_view.remove_entity(entity, at);
+                    self.pictures.remove_entity(entity, at);
                 }
             }
             ServerControlMsg::ArtifactPart { bytes } => self.on_ground(bytes),
@@ -348,17 +371,11 @@ impl ScriptedClient {
             .snapshot_rows
             .entry(snap.entities.len())
             .or_default() += 1;
-        // SINGLE shared decode, TWO sinks (1d.3c): feed the SAME decoded `snap` into the REAL
-        // composited `DeliveredView` AND the flat conservation `view`, so they cannot diverge in
-        // what they admit (both run the SAME §6.3 `classify_snapshot` gate over the SAME held set).
-        // The real view keeps per-(sub, entity) tracks (the cross-shard overlap shape); the flat
-        // view is last-writer-wins (the D-28 conservation surface).
-        // (The old space-flip INFERENCE that ran here is GONE — §2.7: the composed level's epoch
-        // swap, consumed in `on_control`, is the one scene-change signal, exactly as in the
-        // shipped net.rs. The one-space row filter inside `RealmView` stays alive through C1.)
-        let _delivered_verdict = self
-            .delivered_view
-            .on_snapshot(&self.held_subs, snap.clone());
+        // SINGLE shared decode, TWO sinks (1d.3c): the shipped client's figures AND the flat conservation `view`, so they
+        // cannot diverge in what they admit (both run the SAME §6.3 `classify_snapshot` gate over the SAME held set). The
+        // shipped client holds one track for each figure in each realm; the flat view is last-writer-wins (the D-28
+        // conservation surface).
+        let _delivered_verdict = self.pictures.on_figures(&self.held_subs, snap.clone());
 
         // THE §6.3 gate (shared with the real client via vd_wire, so they cannot
         // drift): a strictly-older frame is stale; an EQUAL one is a sibling
@@ -379,28 +396,25 @@ impl ScriptedClient {
         }
     }
 
-    /// Fold one delivered REALM datagram into the production [`RealmView`] — the ambient world-observation
-    /// lane that carries where each MOVING realm's own centre sits, already measured from the centre of
-    /// the realm this session is standing in. The GATEWAY does not do that: it routes the shard's bytes
-    /// without opening them. Each parent shard on the chain restates the value from its child's centre,
-    /// subtracting the one placement it authored, so what lands here is finished.
+    /// One delivered REALM datagram, into the picture whose epoch it carries: where each moving realm's own centre stands,
+    /// in the frame of the realm that the player stands in. The client does no arithmetic on it.
     ///
-    /// Sub-agnostic and un-fenced by design (see `RealmView`): a realm box is world observation, not
-    /// per-session authority. The gate is the per-`RealmId` strictly-older check inside `RealmView`, the
-    /// same one the shipped client runs, so the harness cannot admit a frame the real client would drop.
+    /// The shipped client's own gate decides what it takes, so the harness cannot admit a frame that the real client drops.
     fn on_realm_snapshot(&mut self, bytes: &[u8]) {
         let Ok(snap) = postcard::from_bytes::<RealmSnapshotDatagram>(bytes) else {
             panic!("client received undecodable realm snapshot bytes from its gateway");
         };
-        // The one-space ingress rule, identical to the shipped client's net.rs (see RealmView).
-        self.realm_view
-            .on_realm_snapshot(self.delivered_view.own_location_frame(), snap);
+        let _verdict = self.pictures.on_poses(snap);
     }
 
     fn send_input(&mut self, cmd: InputCmd) {
         let session = self.session.expect("active implies welcomed");
         self.next_input_seq += 1;
         let seq = self.next_input_seq;
+        if self.loses > 0 {
+            self.loses -= 1;
+            return;
+        }
         // Stamp the CUT_MARKER on the input that follows a RequestCut (PEEK, not take — a refused
         // send must leave the request armed so it retries on the next tick's higher seq).
         let is_cut_marker = self.emit_marker_next;
@@ -473,6 +487,7 @@ impl SteppableNode for ScriptedClient {
                 Inbound::NodeReachable { .. } => {}
             }
         }
+        self.follow();
 
         let mut sent = 0usize;
         match self.phase {
@@ -762,11 +777,12 @@ mod tests {
             send_control(&mut gw, &star(epoch));
             fabric.pump(TickId(10 + epoch));
             let _ = client.step();
-            assert_eq!(client.scene.len(), drawn, "a delta of epoch {epoch}");
+            let level = client.pictures.newest().level();
+            assert_eq!(level.len(), drawn, "a delta of epoch {epoch}");
         }
         assert_eq!(client.phase(), ClientPhase::Active);
         assert_eq!(
-            client.realm_view.epoch(),
+            client.pictures.newest().epoch(),
             3,
             "the level's epoch was adopted — post-swap composed datagrams stay applicable"
         );
@@ -826,6 +842,22 @@ mod tests {
             client.view.stale_frames_dropped, 2,
             "only the strictly-older frame and the foreign sub dropped"
         );
+    }
+
+    /// ★ F8-16a, M36: an input that the line loses took its number, so the next one that comes says how many are missing.
+    #[test]
+    fn an_input_that_the_line_loses_takes_its_number() {
+        let (fabric, mut gw, mut client) = rig(|_| {
+            Some(InputCmd {
+                movement: [1.0, 0.0, 0.0],
+                look: [0.0, 0.0],
+            })
+        });
+        activate(&fabric, &mut gw, &mut client);
+        client.loses_inputs(2);
+        let _ = [(); 3].map(|()| client.step());
+        let took = client.inspect().sent_inputs;
+        assert_eq!(took, vec![(SessionId(9), 1), (SessionId(9), 4)]);
     }
 
     #[test]
@@ -963,9 +995,9 @@ mod tests {
     #[test]
     fn the_client_admits_frames_on_both_held_subs_and_renders_latest_wins() {
         // Multi-realm AoI: after a second SubscriptionOpened (the dest sub of a re-home overlap) the
-        // client holds BOTH subs, so a frame on EITHER is admitted (neither dropped as foreign). A
-        // pure-renderer client keys tracks by EntityId, so the SAME avatar arriving on both subs
-        // folds into ONE track (latest-wins) — it never learns which node owns it.
+        // client holds BOTH subs, so a frame on EITHER is admitted (neither dropped as foreign). The
+        // SAME avatar arriving on both subs in ONE realm's frame folds into ONE track (latest-wins) —
+        // the client never learns which node owns it.
         let (fabric, mut gw, mut client) = rig(|_| None);
         activate(&fabric, &mut gw, &mut client); // SubId(0) held
         send_control(
@@ -998,7 +1030,7 @@ mod tests {
 
         // The REAL view received the SAME bytes (single shared decode). Per-entity latest-wins: the
         // avatar renders EXACTLY ONCE, at the dest-sub pose x=2.0 (the last-delivered) — node-agnostic.
-        let rendered = client.delivered_view.rendered(10.0);
+        let rendered = client.pictures.drawn_at(10.0).figures();
         assert_eq!(rendered.len(), 1, "one track per entity");
         let (rid, _rsub, rpose) = rendered[0];
         assert_eq!(rid, EntityId(7));
@@ -1021,7 +1053,7 @@ mod tests {
         fabric.pump(TickId(3));
         let _ = client.step();
         assert_eq!(
-            client.delivered_view.rendered(10.0).len(),
+            client.pictures.drawn_at(10.0).figures().len(),
             1,
             "rendered from its per-entity track"
         );
@@ -1033,7 +1065,7 @@ mod tests {
         fabric.pump(TickId(4));
         let _ = client.step();
         assert_eq!(
-            client.delivered_view.rendered(10.0).len(),
+            client.pictures.drawn_at(10.0).figures().len(),
             1,
             "the entity track survives a SubscriptionClosing (EntityId-keyed)",
         );
@@ -1041,7 +1073,7 @@ mod tests {
 
     /// THE REMOVE MESSAGE at the scripted client (proto_minor 14, D-4(a)): a wire-delivered
     /// `ServerControlMsg::Event(EntityRemoved)` evicts BOTH stores — the raw pose map the
-    /// conservation probes read and the production `DeliveredView` — and a Notice event (the
+    /// conservation probes read and the shipped client's figures — and a Notice event (the
     /// non-removal variant) is a clean no-op, never a panic.
     #[test]
     fn a_wire_delivered_entity_removed_evicts_both_stores_and_a_notice_is_inert() {
@@ -1050,7 +1082,7 @@ mod tests {
         send_snapshot(&mut gw, &snapshot_of(SubId(0), 1, EntityId(7), 5.0));
         fabric.pump(TickId(3));
         let _ = client.step();
-        assert_eq!(client.delivered_view.rendered(10.0).len(), 1);
+        assert_eq!(client.pictures.drawn_at(10.0).figures().len(), 1);
         assert!(client.view.poses.contains_key(&EntityId(7)));
         // A Notice is ignored (the non-removal Event variant) — both stores untouched.
         send_control(
@@ -1059,7 +1091,7 @@ mod tests {
         );
         fabric.pump(TickId(4));
         let _ = client.step();
-        assert_eq!(client.delivered_view.rendered(10.0).len(), 1);
+        assert_eq!(client.pictures.drawn_at(10.0).figures().len(), 1);
         // The removal evicts both stores.
         send_control(
             &mut gw,
@@ -1070,8 +1102,11 @@ mod tests {
         );
         fabric.pump(TickId(5));
         let _ = client.step();
+        // (★ RESTATED by F8-16a: the figure stands there up to its last row, at tick 10. And by F8-16b: it is the client's own
+        // one, so the picture ends there, and the newest state says that it is gone.)
+        assert_eq!(client.pictures.drawn_at(10.0).figures().len(), 1);
         assert!(
-            client.delivered_view.rendered(10.0).is_empty(),
+            client.pictures.newest().figures().is_empty(),
             "the production view evicted the track"
         );
         assert!(
@@ -1240,131 +1275,159 @@ mod tests {
         let _ = client.step();
     }
 
-    /// The REALM lane lands in the production `RealmView`. It used to panic the client outright
-    /// ("unexpected class toward a client"), which meant no harness scenario could contain a moving
-    /// realm — the one case the frame-conversion work exists for.
-    #[test]
-    fn an_epoch_swap_forgets_the_realm_scene_exactly_like_the_shipped_client() {
-        // THE FLAG DAY's rewrite of the old frame-flip inference (Slice C1, §2.7): the crossing
-        // is STATED by the server as a composed LEVEL with a bumped epoch — never inferred from
-        // the entity feed. The harness client mirrors the shipped net.rs: adopting the level's
-        // epoch forgets every stored placement (positions in the OLD origin's frame), an
-        // old-epoch straggler is dropped counted, and the feed refills at the new epoch.
-        let (fabric, mut gw, mut client) = rig(|_| None);
-        activate(&fabric, &mut gw, &mut client);
-        send_snapshot(&mut gw, &snapshot(SubId(0), 5, 1.0));
-        fabric.pump(TickId(3));
-        let _ = client.step();
-        // A realm placement at the boot epoch (0), held by the production realm view.
-        let dg = RealmSnapshotDatagram {
-            sub: SubId(0),
-            frame_id: 0,
-            source_tick: TickId(1),
-            universe_tick: UniverseTick(10),
-            origin_epoch: 0,
-            sky_anchor: None,
-            realms: vec![vd_wire::channels::RealmSnap {
-                realm: vd_core::pose::RealmId::Planet(7),
-                frame: FrameRef::PlanetCentered { planet_seed: 7 },
-                pose: StampedPose::at_rest(
-                    FrameRef::SystemSpace { system_seed: 1 },
-                    DVec3::new(20.0, 0.0, 0.0),
-                    UniverseTick(10),
-                ),
-            }],
+    /// A whole level in `origin`'s frame at `tick`, with the origin's own row alone.
+    fn level(origin: RealmId, origin_epoch: u64, tick: u64) -> ServerControlMsg {
+        let frame = vd_core::pose::frame_for_realm(origin, None).expect("a seeded realm resolves");
+        let outline = vd_core::geometry::Boundary::Shell { r: 5.0 };
+        let own = vd_wire::channels::SceneRow {
+            realm: origin,
+            parent: None,
+            pose: StampedPose::at_rest(frame, DVec3::ZERO, UniverseTick(tick)),
+            bag: vd_core::look::look_bag(&outline),
         };
-        let bytes = postcard::to_allocvec(&dg).expect("encode");
-        gw.send(CLIENT, MsgClass::RealmSnapshot, bytes.into())
-            .expect("sent");
-        fabric.pump(TickId(4));
-        let _ = client.step();
-        assert!(
-            client
-                .realm_view
-                .realm_pose(vd_core::pose::RealmId::Planet(7), 10.0)
-                .is_some(),
-            "the placement is held before the swap"
-        );
-        // An EARLY next-epoch datagram (racing its own level on the reliable lane): held one
-        // beat, invisible now, REPLAYED by the swap below (§2.7's one-beat hold).
-        let early = RealmSnapshotDatagram {
-            sub: SubId(0),
-            frame_id: 1,
-            source_tick: TickId(2),
-            universe_tick: UniverseTick(11),
-            origin_epoch: 1,
-            sky_anchor: None,
-            realms: vec![vd_wire::channels::RealmSnap {
-                realm: vd_core::pose::RealmId::Station(9),
-                frame: FrameRef::StationLocal { station_seed: 9 },
-                pose: StampedPose::at_rest(
-                    // Stated in the avatar's standing space (the one-space ingress rule the
-                    // replay rides through — a foreign-space row would be skipped, not held).
-                    FrameRef::SystemSpace { system_seed: 1 },
-                    DVec3::new(3.0, 0.0, 0.0),
-                    UniverseTick(11),
-                ),
-            }],
-        };
-        let early_bytes = postcard::to_allocvec(&early).expect("encode");
-        gw.send(CLIENT, MsgClass::RealmSnapshot, early_bytes.into())
-            .expect("sent");
-        fabric.pump(TickId(5));
-        let _ = client.step();
-        assert!(
-            client
-                .realm_view
-                .realm_pose(vd_core::pose::RealmId::Station(9), 11.0)
-                .is_none(),
-            "a next-epoch datagram is HELD, not applied"
-        );
-        // THE SWAP: the composed LEVEL lands with a bumped epoch (the crossing's one signal) —
-        // and the held datagram REPLAYS through the same production ingest.
-        send_control(
-            &mut gw,
-            &ServerControlMsg::RealmRegistry {
-                origin: vd_core::pose::RealmId::Planet(7),
-                origin_epoch: 1,
-                rows: vec![],
-            },
-        );
-        fabric.pump(TickId(6));
-        let _ = client.step();
-        assert!(
-            client
-                .realm_view
-                .realm_pose(vd_core::pose::RealmId::Planet(7), 12.0)
-                .is_none(),
-            "the swap forgot every stored placement — the old epoch's space is unrepresentable"
-        );
-        assert_eq!(client.realm_view.epoch(), 1);
-        assert!(
-            client
-                .realm_view
-                .realm_pose(vd_core::pose::RealmId::Station(9), 11.0)
-                .is_some(),
-            "the held next-epoch datagram REPLAYED at the swap (the one-beat hold, §2.7)"
-        );
-
-        // An OLD-epoch straggler (the swapped-away scene's feed still draining) drops counted.
-        let stale = postcard::to_allocvec(&dg).expect("encode");
-        gw.send(CLIENT, MsgClass::RealmSnapshot, stale.into())
-            .expect("sent");
-        fabric.pump(TickId(7));
-        let _ = client.step();
-        assert!(
-            client
-                .realm_view
-                .realm_pose(vd_core::pose::RealmId::Planet(7), 12.0)
-                .is_none(),
-            "an old-epoch row never re-creates the stale track"
-        );
-        // ≥ 1, not == 1: the fabric is at-least-once, and this pump's retry window also
-        // redelivers the PRE-swap epoch-0 datagram — every copy is an old-epoch straggler and
-        // every one must be counted (the measurement fails at 0: a swallowed straggler).
-        assert!(client.realm_view.stale_epoch_rows() >= 1);
+        ServerControlMsg::RealmRegistry {
+            origin,
+            origin_epoch,
+            rows: vec![own],
+        }
     }
 
+    /// The place of `realm` at `tick` in the picture `origin_epoch`: 20 m from the centre of `origin`.
+    fn send_place(
+        gw: &mut crate::fabric::FabricTransport,
+        (origin, origin_epoch): (RealmId, u64),
+        tick: u64,
+        realm: RealmId,
+    ) {
+        let frame = |realm| vd_core::pose::frame_for_realm(realm, None).expect("a seeded realm");
+        let datagram = RealmSnapshotDatagram {
+            sub: SubId(0),
+            frame_id: tick,
+            source_tick: TickId(tick),
+            universe_tick: UniverseTick(tick),
+            origin_epoch,
+            sky_anchor: None,
+            realms: vec![vd_wire::channels::RealmSnap {
+                realm,
+                frame: frame(realm),
+                pose: StampedPose::at_rest(
+                    frame(origin),
+                    DVec3::new(20.0, 0.0, 0.0),
+                    UniverseTick(tick),
+                ),
+            }],
+        };
+        let bytes = postcard::to_allocvec(&datagram).expect("encode");
+        gw.send(CLIENT, MsgClass::RealmSnapshot, bytes.into())
+            .expect("sent");
+    }
+
+    /// ★ A LEVEL IN ANOTHER REALM'S FRAME BEGINS ANOTHER PICTURE, as in the shipped client (F8-16a, rule 13): this client
+    /// folds what it gets through the same `Pictures`. The gateway STATES the crossing with a level of the next epoch.
+    ///
+    /// Example: the player steps out of System 1 onto Planet 7 at tick 11. System 1's picture is drawn up to that tick. The
+    /// planet's holds nothing of it, and it takes the place of the station that came before its level.
+    #[test]
+    fn a_level_in_another_frame_begins_another_picture_as_in_the_shipped_client() {
+        let (fabric, mut gw, mut client) = rig(|_| None);
+        activate(&fabric, &mut gw, &mut client);
+        let takes = |client: &mut ScriptedClient, tick: u64| {
+            fabric.pump(TickId(tick));
+            let _ = client.step();
+        };
+        let (here, next) = (RealmId::System(1), RealmId::Planet(7));
+        let (old_one, new_one) = (RealmId::Planet(6), RealmId::Station(9));
+        let holds = |client: &ScriptedClient, realm: RealmId| {
+            let newest = client.pictures.newest();
+            let is_there = newest.realms().realm_pose(realm, 11.0).is_some();
+            (newest.epoch(), is_there)
+        };
+        send_control(&mut gw, &level(here, 0, 10));
+        takes(&mut client, 3);
+        send_snapshot(&mut gw, &snapshot(SubId(0), 5, 1.0));
+        takes(&mut client, 4);
+        send_place(&mut gw, (here, 0), 10, old_one);
+        takes(&mut client, 5);
+        assert_eq!(holds(&client, old_one), (0, true));
+
+        send_place(&mut gw, (next, 1), 11, new_one);
+        takes(&mut client, 6);
+        assert_eq!(
+            holds(&client, new_one),
+            (0, false),
+            "it waits for its level"
+        );
+        send_control(&mut gw, &level(next, 1, 11));
+        takes(&mut client, 7);
+        assert_eq!(holds(&client, new_one), (1, true), "what waited came in");
+        assert_eq!(
+            holds(&client, old_one),
+            (1, false),
+            "nothing of the old picture"
+        );
+        let at = |client: &ScriptedClient, moment: f64| client.pictures.drawn_at(moment).epoch();
+        assert_eq!(
+            at(&client, 11.0),
+            0,
+            "the player's own figure is not there yet"
+        );
+
+        send_control(
+            &mut gw,
+            &ServerControlMsg::SubscriptionOpened {
+                sub: SubId(1),
+                frame: FrameRef::PlanetCentered { planet_seed: 7 },
+            },
+        );
+        takes(&mut client, 8);
+        let mut own = snapshot(SubId(1), 6, 2.0);
+        own.universe_tick = UniverseTick(11);
+        own.entities[0].pose.frame = FrameRef::PlanetCentered { planet_seed: 7 };
+        own.entities[0].pose.universe_tick = UniverseTick(11);
+        send_snapshot(&mut gw, &own);
+        takes(&mut client, 9);
+        assert_eq!((at(&client, 10.9), at(&client, 11.0)), (0, 1));
+
+        // A late place of the old picture goes into that one. When that one is played out, a late place is counted.
+        send_place(&mut gw, (here, 0), 10, old_one);
+        takes(&mut client, 10);
+        assert_eq!(holds(&client, old_one), (1, false));
+        assert_eq!(client.pictures.counts().stale_epoch_rows, 0);
+        send_place(&mut gw, (next, 1), 40, new_one);
+        own.frame_id = 7;
+        own.universe_tick = UniverseTick(40);
+        own.entities[0].pose.universe_tick = UniverseTick(40);
+        send_snapshot(&mut gw, &own);
+        takes(&mut client, 11);
+        send_place(&mut gw, (here, 0), 10, old_one);
+        takes(&mut client, 12);
+        assert!(client.pictures.counts().stale_epoch_rows >= 1);
+    }
+
+    /// ★ WHAT THE PLAYER SEES IS SOME 120 ms OLD: this client draws at the moment that the shipped client's clock says.
+    ///
+    /// Example: at 50 ticks a second the picture of tick 100 is drawn six ticks after it came.
+    #[test]
+    fn the_scripted_client_draws_the_moment_that_the_shipped_client_draws() {
+        let (fabric, mut gw, mut client) = rig(|_| None);
+        assert!(client.drawn().is_none(), "nothing came");
+        activate(&fabric, &mut gw, &mut client);
+        send_control(&mut gw, &ServerControlMsg::UniverseRate { tick_hz: 50 });
+        fabric.pump(TickId(3));
+        let _ = client.step();
+        send_place(&mut gw, (RealmId::System(1), 0), 100, RealmId::Planet(6));
+        fabric.pump(TickId(4));
+        let mut moments = Vec::new();
+        for _ in 0..3 {
+            let _ = client.step();
+            moments.push(client.drawn().map(|drawn| drawn.at().round()));
+        }
+        assert_eq!(moments, [Some(94.0), Some(95.0), Some(96.0)]);
+    }
+
+    /// The REALM lane lands in the shipped client's `Pictures`. It used to panic the client outright
+    /// ("unexpected class toward a client"), which meant no harness scenario could contain a moving
+    /// realm — the one case the frame-conversion work exists for.
     #[test]
     fn a_realm_datagram_lands_in_the_production_realm_view() {
         let (fabric, mut gw, mut client) = rig(|_| None);
@@ -1391,13 +1454,15 @@ mod tests {
             .expect("sent");
         fabric.pump(TickId(1));
         let _ = client.step();
-        assert_eq!(client.realm_view.frames_applied(), 1);
+        assert_eq!(client.pictures.counts().frames_applied, 1);
         let drawn = client
-            .realm_view
+            .pictures
+            .newest()
+            .realms()
             .realm_pose(realm, 10.0)
             .expect("the realm the feed just streamed");
         assert_eq!(
-            client.delivered_view.world_pos(&drawn),
+            client.pictures.figures().world_pos(&drawn),
             DVec3::new(20.0, 0.0, 0.0),
         );
     }
@@ -1461,10 +1526,12 @@ mod tests {
 
         let drawn = |realm| {
             let p = client
-                .realm_view
+                .pictures
+                .newest()
+                .realms()
                 .realm_pose(realm, 10.0)
                 .expect("the feed streamed this realm");
-            client.delivered_view.world_pos(&p)
+            client.pictures.figures().world_pos(&p)
         };
         assert_eq!(drawn(fine), DVec3::new(FINE_CELL_EDGE_M, 0.0, 0.0));
         assert_eq!(

@@ -277,6 +277,19 @@ impl PlacementLedger {
                 span: self.span_back,
             })
     }
+
+    /// ★ The first book for `anchor` at `stamp` or after it (F8-16a; the step 1 plan's §3.124 item 4), for a tick that a
+    /// reader COMPUTED. The writer authors a book for each tick of the window (F8-16b), so it is the book of `stamp` itself,
+    /// but in the first window of a shard that booted a moment ago. `None` where each book is older, or the anchor has none. A
+    /// tick that a message carries keeps the exact selection ([`Self::at`]).
+    ///
+    /// **Example.** A star system's computer starts at tick 1 000. A player's record counts as one of tick 990: the planet
+    /// that the player left is read in the book of tick 1 000.
+    #[must_use]
+    pub fn first_from(&self, anchor: RealmId, stamp: UniverseTick) -> Option<&PlacementBook> {
+        let held = self.books.get(&anchor)?;
+        held.get(held.partition_point(|book| book.at() < stamp))
+    }
 }
 
 #[cfg(test)]
@@ -409,6 +422,27 @@ mod tests {
                 head: None,
                 span: 2,
             })
+        );
+    }
+
+    #[test]
+    fn the_first_book_from_a_tick_is_the_exact_one_or_the_next_one_after_a_hole() {
+        let mut ledger = PlacementLedger::new(9);
+        for t in [10, 11, 14] {
+            assert!(ledger.publish(anchor_realm(), book_at(t)));
+        }
+        let first = |t| ledger.first_from(anchor_realm(), UniverseTick(t));
+        assert_eq!(
+            first(3),
+            Some(&book_at(10)),
+            "older than each book: the oldest"
+        );
+        assert_eq!(first(11), Some(&book_at(11)), "the exact one");
+        assert_eq!(first(12), Some(&book_at(14)), "the hole of ticks 12 and 13");
+        assert_eq!(first(15), None, "after each book");
+        assert_eq!(
+            ledger.first_from(RealmId::System(99), UniverseTick(3)),
+            None
         );
     }
 

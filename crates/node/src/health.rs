@@ -88,14 +88,15 @@ pub fn is_live(staleness: Duration, stall_deadline: Duration) -> bool {
 }
 
 /// The D-3-shaped confirmed-staleness readiness predicate: the holder's last ownership-affirming round-trip
-/// (`confirmed`) is no staler than `grace` LOCAL ticks. This is the SAME monotone staleness
+/// (`confirmed`) is no staler than `grace` ticks of its computer's own time (★ F8-16b, rule 8:
+/// `vd_sim::runtime::ClockSample::own_time`, which counts the periods of a hang too). This is the SAME monotone staleness
 /// `lease_self_fence_due` uses (its non-lapsed side), so readiness inherits the D-3 grace as its debounce and
 /// does NOT snap back to Ready on a single lucky re-grant under an intermittent partition (the ~3 s Service
 /// add/remove flap the raw authority bit would cause). `grace == 0` (disarmed) ⇒ never fresh. Bitwise `&`
 /// (HR5). Saturating so a future-stamped `confirmed` reads fresh.
 #[must_use]
-pub fn is_confirmed_fresh(local_tick: u64, confirmed: u64, grace: u64) -> bool {
-    (grace != 0) & (local_tick.saturating_sub(confirmed) <= grace)
+pub fn is_confirmed_fresh(own_time: u64, confirmed: u64, grace: u64) -> bool {
+    (grace != 0) & (own_time.saturating_sub(confirmed) <= grace)
 }
 
 /// Shard realm-authority readiness, correct in BOTH D-3 modes — ALWAYS gated on actually HOLDING the realm
@@ -111,8 +112,8 @@ pub fn is_confirmed_fresh(local_tick: u64, confirmed: u64, grace: u64) -> bool {
 /// | grace == 0)` — the `grace == 0` disjunct restores the inert `held`-only path since `is_confirmed_fresh`
 /// is vacuously false when disarmed.
 #[must_use]
-pub fn shard_authority_ready(held: bool, local_tick: u64, confirmed: u64, grace: u64) -> bool {
-    held & (is_confirmed_fresh(local_tick, confirmed, grace) | (grace == 0))
+pub fn shard_authority_ready(held: bool, own_time: u64, confirmed: u64, grace: u64) -> bool {
+    held & (is_confirmed_fresh(own_time, confirmed, grace) | (grace == 0))
 }
 
 /// Orchestrator readiness = its OWN serving capability (boot complete + tick loop running), NOT the
@@ -137,7 +138,7 @@ pub fn shard_ready(clock_synced: bool, authority_ready: bool) -> bool {
 /// Gateway session-servicing liveness (S4 — closes the S3 partition-blind gap). The gateway's directory path is
 /// proven live iff it has NO session carrying a meaningful confirmation, OR its FRESHEST session confirmation
 /// (`GatewaySessions::freshest_session_confirmed` — the max `Session::confirmed_at` over `Active` sessions,
-/// re-armed each recheck, AND `SelfFenced` sessions, frozen at the self-fence) is within `grace` LOCAL ticks. A
+/// re-armed each recheck, AND `SelfFenced` sessions, frozen at the self-fence) is within `grace` ticks of its own time. A
 /// TOTAL gateway↔orchestrator(directory) partition freezes EVERY session's confirmation in lock-step (the
 /// proactive self-fence flips them `Active → SelfFenced` at the SAME `> grace` threshold, retaining the frozen
 /// confirmed), so the freshest going stale ⇒ the gateway can renew NO session lease ⇒ de-route. `SelfFenced`
@@ -150,12 +151,12 @@ pub fn shard_ready(clock_synced: bool, authority_ready: bool) -> bool {
 #[must_use]
 pub fn gateway_sessions_live(
     freshest_session_confirmed: Option<u64>,
-    local_tick: u64,
+    own_time: u64,
     grace: u64,
 ) -> bool {
     match freshest_session_confirmed {
         None => true,
-        Some(confirmed) => is_confirmed_fresh(local_tick, confirmed, grace) | (grace == 0),
+        Some(confirmed) => is_confirmed_fresh(own_time, confirmed, grace) | (grace == 0),
     }
 }
 

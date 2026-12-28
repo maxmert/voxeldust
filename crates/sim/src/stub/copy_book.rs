@@ -3,7 +3,10 @@
 //!
 //! Owns: the map of the copies and the index from each thing to its copies; the changes of the keys (`insert`, `remove`,
 //! `clear`, a book built from a list), each of which keeps the index; the search by the thing ([`CopyBook::copies_of`]);
-//! and the check of the index ([`CopyBook::copies_are_indexed_by_thing`]).
+//! ★ the record of each copy that waits for its promote, as its source shipped it (F8-16a; the step 1 plan's §3.124 item
+//! 4), which leaves with the copy; ★ the inputs of each copy that wait for their steps (F8-16b; `stub::late_inputs`), which
+//! leave with it too; and the check of the index, of the records and of the inputs
+//! ([`CopyBook::copies_are_indexed_by_thing`]).
 //!
 //! Does NOT own: what a copy is ([`Dot`]), nor any rule of a hand-over or of the law. A change of a copy goes through
 //! `get_mut`, `iter_mut` and `values_mut`, which cannot change a key. A read goes through [`Deref`] to the map, which is
@@ -17,7 +20,8 @@
 //! Cost: one pair for each copy, and one more change of a tree at each change of a key. Crash: the index is in RAM, as
 //! the book is, and a restart drops both.
 
-use crate::stub::Dot;
+use crate::stub::late_inputs::{LateInput, LateInputs};
+use crate::stub::{Dot, Handed};
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::ops::Deref;
 use vd_core::{EntityId, SessionId};
@@ -29,6 +33,10 @@ pub struct CopyBook {
     copies: BTreeMap<SessionId, Dot>,
     /// One pair for each copy: its thing, then its session. Ordered by the thing, then by the session.
     by_thing: BTreeSet<(EntityId, SessionId)>,
+    /// ★ The record of the crossing that landed on a copy, by the copy's session, until its promote (F8-16a).
+    records: BTreeMap<SessionId, Handed>,
+    /// ★ The inputs that wait for their steps, by the copy's session (F8-16b, rule 6).
+    late: LateInputs,
 }
 
 impl CopyBook {
@@ -40,6 +48,8 @@ impl CopyBook {
             self.by_thing.remove(&(old.entity, session));
         }
         self.by_thing.insert((dot.entity, session));
+        self.records.remove(&session);
+        self.late.forget(&session);
         replaced
     }
 
@@ -49,13 +59,45 @@ impl CopyBook {
         if let Some(old) = &removed {
             self.by_thing.remove(&(old.entity, *session));
         }
+        self.records.remove(session);
+        self.late.forget(session);
         removed
     }
 
-    /// Empties the book and its index.
+    /// Empties the book, its index, its records and its inputs.
     pub fn clear(&mut self) {
         self.copies.clear();
         self.by_thing.clear();
+        self.records.clear();
+        self.late.clear();
+    }
+
+    /// ★ AN INPUT OF THE COPY OF `session` WAITS FOR ITS STEP (F8-16b, rule 6); the copy keeps `most` of them.
+    pub(crate) fn keep_input(&mut self, session: SessionId, late: LateInput, most: usize) {
+        self.late.keep(session, late, most);
+    }
+
+    /// ★ Whether an input of the copy of `session` waits for its step.
+    pub(crate) fn an_input_waits(&self, session: &SessionId) -> bool {
+        self.late.waits(session)
+    }
+
+    /// ★ Each copy with its session, to change, in the order of the sessions; and the inputs that wait.
+    pub(crate) fn with_their_inputs(
+        &mut self,
+    ) -> (btree_map::IterMut<'_, SessionId, Dot>, &mut LateInputs) {
+        (self.copies.iter_mut(), &mut self.late)
+    }
+
+    /// ★ A CROSSING LANDED ON THE COPY of `session`, which waits for its promote now (F8-16a; the step 1 plan's §3.124
+    /// item 4): the book keeps its record `came`, in the place of an older one.
+    pub(crate) fn keep_record(&mut self, session: SessionId, came: Handed) {
+        self.records.insert(session, came);
+    }
+
+    /// ★ The record of the crossing that landed on the copy of `session`, out of the book: its promote or its re-home came.
+    pub(crate) fn take_record(&mut self, session: &SessionId) -> Option<Handed> {
+        self.records.remove(session)
     }
 
     /// The copy of `session`, to change. A change of a copy cannot change its key, and no code changes its thing.
@@ -83,13 +125,19 @@ impl CopyBook {
     }
 
     /// ★ THE CHECK OF THE RIG AND OF THE HARNESS: whether the index holds exactly one pair for each copy, and nothing
-    /// else. A full pass, for a test and for the harness only.
+    /// else, and whether each record and each input that waits belongs to a copy of the book. A full pass, for a test and
+    /// for the harness only.
     pub fn copies_are_indexed_by_thing(&self) -> bool {
         (self.by_thing.len() == self.copies.len())
             & self
                 .copies
                 .iter()
                 .all(|(session, dot)| self.by_thing.contains(&(dot.entity, *session)))
+            & self
+                .records
+                .keys()
+                .chain(self.late.sessions())
+                .all(|session| self.copies.contains_key(session))
     }
 
     /// A book built from a map, with its index.
@@ -98,7 +146,12 @@ impl CopyBook {
             .iter()
             .map(|(session, dot)| (dot.entity, *session))
             .collect();
-        Self { copies, by_thing }
+        Self {
+            copies,
+            by_thing,
+            records: BTreeMap::new(),
+            late: LateInputs::default(),
+        }
     }
 }
 

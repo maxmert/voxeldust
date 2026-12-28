@@ -187,49 +187,74 @@ fn g_copy_edge_the_copy_goes_at_the_first_sweep_past_the_things_own_reach() {
     );
 }
 
-/// ★ G-COPY-UNSTATED (§3.48 gate 5): on a ship profile with a body (the seat's interim), the dot of a promoted player is
-/// never stepped and states no reach. Its copy stays for 500 ticks, and the sweep counts `ghost_band_unstated` once each
-/// tick (the promote's tick and the 500 after it).
+/// ★ G-COPY-CONTROLS (§3.48 gate 5, RESTATED by F8-16a; its name was G-COPY-UNSTATED): on a ship profile with a body (the
+/// seat's interim) a promoted player flies on for as long as the old picture can show its copy, `COPY_TICKS` + 1 ticks, and
+/// states no reach there (counted). Then the player stands at the controls and goes nowhere, so the player states a reach of
+/// nought, and the copy's edge is where the player stands.
+/// - A player who landed 0.1 m past the line (as nearly every crossing does): one delete, in that tick.
+/// - One who landed 0.1 m before it: no delete in 500 ticks, because the player never leaves that place.
 ///
-/// **Example.** A player walks aboard a berthed hull and takes its stick. The hull's shard steps no walker, so the
-/// player states no reach there, and the star system keeps its copy of the player.
+/// Before F8-16a the player stated no reach there, so each star system kept its copy of each pilot for ever ((aaa) of the
+/// registry, the matrix's M4).
+///
+/// **Example.** A player walks aboard a parked ship and takes its stick. The star system's copy of the player goes some ticks
+/// after the take-over, and not when the ship is in another star system.
 #[test]
-fn g_copy_unstated_a_dot_that_states_no_reach_keeps_its_copy_and_is_counted() {
-    let mut rig = rig_of(
-        NodeKind::Shard(crate::capability::profiles::ship().expect("ship profile")),
-        config(),
-    );
-    rig.world
-        .insert_resource(OwnBody(Some(super::pilot::a_built_hull())));
-    cross_in(&mut rig);
-    assert_eq!(
-        rig.world.resource::<StubStats>().ghost_band_unstated,
-        1,
-        "the promote's tick"
-    );
-    for n in 1..=500_u64 {
-        let sent = rig.tick(vec![input_for(SESSION, 5 + n, GATEWAY)]);
+fn g_copy_controls_a_player_at_the_controls_goes_nowhere_and_its_copy_ends() {
+    let stands = crate::stub::COPY_TICKS + 1;
+    for (past_m, gone_at) in [(0.1, Some(stands)), (-0.1, None)] {
+        let mut rig = rig_of(
+            NodeKind::Shard(crate::capability::profiles::ship().expect("ship profile")),
+            config(),
+        );
+        rig.world
+            .insert_resource(OwnBody(Some(super::pilot::a_built_hull())));
+        // The realm's own bound: its line lies 50 m inside it, and the player lands `past_m` past that line.
+        let from_centre = landing()
+            .pos
+            .delta_m(LatticePos::ORIGIN, landing().frame.tier());
+        let bound_m = from_centre.length() + band().inset() + past_m;
+        *rig.world.resource_mut::<RealmRegions>() = RealmRegions::new(vec![
+            root_region(),
+            region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, bound_m),
+        ]);
+        let _ = rig.tick(vec![open_input_slot(SESSION, GATEWAY, 5)]);
+        let _ = rig.tick(vec![adopted_head(Fence(2))]);
+        let _ = rig.tick(vec![crossing_msg(TransferId(7), Fence(2), landing())]);
+        let mut deletes = Vec::new();
+        for n in 0..=500_u64 {
+            rig.world.resource_mut::<ClockSample>().universe_tick = UniverseTick(100 + n);
+            let promote = (n == 0).then(|| promote_msg(Fence(2), FIRST));
+            let word = promote.unwrap_or_else(|| input_for(SESSION, 5 + n, GATEWAY));
+            let sent = flows_to(&rig.tick(vec![word]), FIRST);
+            let gone = sent
+                .iter()
+                .filter(|flow| **flow == delete(SUBJECT, Fence(2)));
+            deletes.extend(gone.map(|_| n));
+        }
         assert_eq!(
-            flows_to(&sent, FIRST),
-            Vec::<InterShardFlow>::new(),
-            "tick {n}: no delete"
+            deletes,
+            Vec::from_iter(gone_at),
+            "{past_m} m past the line: the ticks behind the promote with a delete"
+        );
+        let dot = rig.world.resource::<Dots>().0[&SESSION];
+        assert_eq!(
+            (dot.walker().window_travel_m, dot.pose.vel, dot.pose.pos),
+            (Some(0.0), DVec3::ZERO, landing().pos),
+            "at the controls nobody walks"
+        );
+        assert_eq!(
+            copy_of(&rig).map(|copy| copy.edge_m),
+            gone_at.is_none().then_some(Some(0.0)),
+            "the edge is where the player stands"
+        );
+        let stats = rig.world.resource::<StubStats>();
+        assert_eq!(
+            (stats.ghost_band_unstated, stats.ghost_band_exits),
+            (stands, 0),
+            "{past_m} m past the line: the ticks with no reach, and no edge was passed"
         );
     }
-    let copy = copy_of(&rig).expect("the copy stays registered");
-    assert_eq!(copy.edge_m, None, "no edge: the dot states no reach");
-    assert_eq!(
-        rig.world.resource::<Dots>().0[&SESSION]
-            .walker()
-            .window_travel_m,
-        None,
-        "the dot was never stepped"
-    );
-    let stats = rig.world.resource::<StubStats>();
-    assert_eq!(
-        (stats.ghost_band_unstated, stats.ghost_band_exits),
-        (501, 0),
-        "counted once each tick; no band exit"
-    );
 }
 
 /// What one run of G-COPY-OWNER-LEFT read (the counts of the shard at each part's end).
@@ -365,10 +390,28 @@ struct LateDeleteRun {
 /// `Fence(2)` and returns. The return crossing (`Fence(3)`) lands on the copy; the first crossing's late delete
 /// (`Fence(2)`) arrives and is refused; a delete with another fence removes no copy; the return's promote flips the dot
 /// with the landed records and the landed place. ★ ADDED at the build (the track's decision under PH30; §3.48 item 5 as
-/// the build CORRECTS it): after the promote the dot's fence is the return's.
-fn late_delete_run(kind: NodeKind) -> LateDeleteRun {
+/// the build CORRECTS it): after the promote the dot's fence is the return's. ★ RESTATED by F8-16a (f44): the late delete
+/// comes behind the end of the source's hold, as in the game; where it `is_early` it comes while the hold is open, it goes
+/// with the hold, and it is refused there, because the return landed meanwhile.
+fn late_delete_run(kind: NodeKind, is_early: bool) -> LateDeleteRun {
     let mut rig = Rig::with_config_and_kind(config(), kind);
     let entity = make_retained_ghost(&mut rig, Fence(2));
+    let the_hold_ends = |rig: &mut Rig| {
+        let now = rig.world.resource::<ClockSample>().local_tick.0;
+        rig.set_local_tick(now + COPY_TICKS);
+        let _ = rig.tick(vec![]);
+        assert_eq!(rig.world.resource::<HandoffHolds>().0.len(), 0, "the hold");
+    };
+    let taken = ghost_lifecycle(GhostFlow::SpawnV2 {
+        entity,
+        source_fence: Fence(2),
+    });
+    if is_early {
+        let _ = rig.tick(vec![delete_in(DEST_OWNER, entity, Fence(2))]);
+    } else {
+        let _ = rig.tick(vec![taken]);
+        the_hold_ends(&mut rig);
+    }
     let landed = Records {
         suit: Some(Suit {
             engaged: Some(true),
@@ -394,7 +437,11 @@ fn late_delete_run(kind: NodeKind) -> LateDeleteRun {
         1,
         "the return lands on the copy"
     );
-    let _ = rig.tick(vec![delete_in(DEST_OWNER, entity, Fence(2))]);
+    if is_early {
+        the_hold_ends(&mut rig);
+    } else {
+        let _ = rig.tick(vec![delete_in(DEST_OWNER, entity, Fence(2))]);
+    }
     assert_ne!(
         rig.world.resource::<Dots>().0.get(&SESSION),
         None,
@@ -439,12 +486,14 @@ fn late_delete_run(kind: NodeKind) -> LateDeleteRun {
 /// the return's, so Planet 7 keeps the copy and the return's promote finds it.
 #[test]
 fn g_copy_late_delete_a_late_delete_never_removes_a_copy_that_a_return_landed_on() {
-    let run = late_delete_run(system_kind());
-    assert_eq!(
-        (run.refused, run.no_copy, run.despawns, run.promotes),
-        (1, 1, 0, 1),
-        "the late delete refused and counted; the other fence found no copy; nothing removed; one promote"
-    );
+    for is_early in [false, true] {
+        let run = late_delete_run(system_kind(), is_early);
+        assert_eq!(
+            (run.refused, run.no_copy, run.despawns, run.promotes),
+            (1, 1, 0, 1),
+            "the late delete refused and counted; the other fence found no copy; nothing removed; one promote ({is_early})"
+        );
+    }
 }
 
 /// ★ G-IDENTICAL (HR4; §3.48 gate 9): gates 4, 6 and 7 on a star system's shard and on a planet's shard give equal
@@ -461,22 +510,24 @@ fn g_identical_the_copy_gates_give_the_same_bits_on_a_star_systems_shard_and_a_p
         owner_left_run(planet_kind()),
         "gate 6"
     );
-    let (system, planet) = (
-        late_delete_run(system_kind()),
-        late_delete_run(planet_kind()),
-    );
-    assert_eq!(
-        (
-            system.dot.pose.pos,
-            system.dot.pose.vel.to_array().map(f64::to_bits)
-        ),
-        (
-            planet.dot.pose.pos,
-            planet.dot.pose.vel.to_array().map(f64::to_bits)
-        ),
-        "gate 7: the place and the velocity"
-    );
-    assert_eq!(system, planet, "gate 7");
+    for is_early in [false, true] {
+        let (system, planet) = (
+            late_delete_run(system_kind(), is_early),
+            late_delete_run(planet_kind(), is_early),
+        );
+        assert_eq!(
+            (
+                system.dot.pose.pos,
+                system.dot.pose.vel.to_array().map(f64::to_bits)
+            ),
+            (
+                planet.dot.pose.pos,
+                planet.dot.pose.vel.to_array().map(f64::to_bits)
+            ),
+            "gate 7: the place and the velocity"
+        );
+        assert_eq!(system, planet, "gate 7");
+    }
 }
 
 // ── G-COPY-SOURCES and G-COPY-SAME-SOURCE (F7-5; the step 1 plan's §3.97 item 5): one entry for each copy ──────────
@@ -777,7 +828,7 @@ fn sweep_rig(n: usize, sources: &[NodeId]) -> Rig {
                         session,
                         fence: Fence(2),
                         edge_m: None,
-                        late_m: None,
+                        seam: None,
                     },
                 );
         }

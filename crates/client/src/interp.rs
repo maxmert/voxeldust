@@ -213,6 +213,21 @@ impl EntityTrack {
         None
     }
 
+    /// Whether the thing rests: its newest two poses state one place. (Only places are read here. Nothing is carried on.)
+    #[must_use]
+    pub fn rests(&self) -> bool {
+        let before = self.slot(self.len.saturating_sub(2));
+        (self.len > 1) & (before.pos == self.newest().pos)
+    }
+
+    /// The first kept tick that is not before `tick`; `None` where every kept pose is older.
+    #[must_use]
+    pub fn first_from(&self, tick: UniverseTick) -> Option<UniverseTick> {
+        (0..self.len)
+            .map(|i| self.slot(i).universe_tick)
+            .find(|kept| *kept >= tick)
+    }
+
     /// THE SIBLING'S BLEND (item 21, the refutation's owed form): this row blended as ITS
     /// PLACEMENT IN ITS PARENT'S FRAME — `X = q_p⁻¹ (c − c_p)`, `R = q_p⁻¹ q` at each bracket
     /// tick, lerped and slerped — and recomposed through the parent row's arc at the cursor:
@@ -222,12 +237,7 @@ impl EntityTrack {
     /// window lacks a pose at either bracket tick (a parent that arrived later than its child).
     #[must_use]
     pub fn sample_via_parent(&self, parent: &EntityTrack, cursor: f64) -> RenderPose {
-        let start = self.bracket_start(cursor);
-        let (prev, current) = match start {
-            None => (self.slot(0), self.slot(0)),
-            Some(i) if i + 1 < self.len => (self.slot(i), self.slot(i + 1)),
-            Some(i) => (self.slot(i), self.slot(i)),
-        };
+        let (prev, current) = self.round(cursor);
         let parents = (
             parent.pose_at_tick(prev.universe_tick),
             parent.pose_at_tick(current.universe_tick),
@@ -279,12 +289,27 @@ impl EntityTrack {
         }
     }
 
-    /// Append a strictly-newer pose, evicting the oldest once full.
-    fn push(&mut self, pose: StampedPose) {
+    /// [`EntityTrack::observe_at`] while nothing is drawn.
+    #[cfg(test)]
+    pub(crate) fn observe(&mut self, pose: StampedPose) {
+        self.observe_at(pose, None);
+    }
+
+    /// Append a strictly-newer pose. A full ring lets its oldest pose go. ★ But the picture can stand at the oldest one: the
+    /// other feed is silent, and this one goes on (F8-16b, [`crate::pictures`]). Then the pose behind it goes.
+    ///
+    /// **Example.** A realm goes on behind a pause, and its player's own lease comes half a second later. The planet's poses
+    /// come at each tick meanwhile. The picture stands at the last tick of the player, so the planet's pose of that tick
+    /// stays.
+    fn push(&mut self, pose: StampedPose, moment: Option<f64>) {
         if self.len < TRACK_POSES {
             self.poses[(self.head + self.len) % TRACK_POSES] = pose;
             self.len += 1;
             return;
+        }
+        let second = tick_to_f64(self.slot(1).universe_tick);
+        if moment.is_some_and(|moment| second > moment) {
+            self.poses[(self.head + 1) % TRACK_POSES] = self.slot(0);
         }
         // Full: overwrite the oldest slot and advance the head — it becomes the newest.
         self.poses[self.head] = pose;
@@ -313,6 +338,31 @@ impl EntityTrack {
         None
     }
 
+    /// The two kept poses round `cursor`: the newest one at or before it, and the one after it. Both are the oldest pose where
+    /// the cursor stands before the whole ring, and the newest pose where it stands past it.
+    #[must_use]
+    fn round(&self, cursor: f64) -> (StampedPose, StampedPose) {
+        let first = self.bracket_start(cursor);
+        let next = first.map_or(0, |first| (first + 1).min(self.len - 1));
+        (self.slot(first.unwrap_or(0)), self.slot(next))
+    }
+
+    /// The kept pose before the two round `cursor`, and the two ([`EntityTrack::round`]). The oldest pose stands for one that the
+    /// track does not hold.
+    #[must_use]
+    pub(crate) fn three_round(&self, cursor: f64) -> [StampedPose; 3] {
+        let before = self.bracket_start(cursor).unwrap_or(0).saturating_sub(1);
+        let (first, next) = self.round(cursor);
+        [self.slot(before), first, next]
+    }
+
+    /// The ticks of the two poses between which this track is drawn at `cursor`: a diagnosis read, as [`EntityTrack::window_at`].
+    #[must_use]
+    pub fn words_round(&self, cursor: f64) -> (UniverseTick, UniverseTick) {
+        let (first, next) = self.round(cursor);
+        (first.universe_tick, next.universe_tick)
+    }
+
     /// Fold in a delivered pose. A STRICTLY newer `universe_tick` shifts
     /// `current → prev` and advances the window; an equal tick (a sibling chunk of
     /// the same tick) updates `current` in place WITHOUT collapsing the window, so
@@ -321,14 +371,13 @@ impl EntityTrack {
     /// THE FRAME-STABILITY GUARD (crossing-render review, CRITICAL finding): a non-strictly-newer
     /// row whose FRAME differs from the newest is IGNORED, never folded. The in-place update exists
     /// for sibling chunks of one tick, which are by definition one shard's one emission — one frame.
-    /// A same-or-older-tick row in a DIFFERENT frame is the other side of a crossing's grace window:
-    /// the demoted source keeps emitting the avatar (its retained ghost, frozen at the demote pose,
-    /// old stamp) on the still-open old sub, and per-sub `frame_id` gates cannot order across subs —
-    /// so without this guard every interleaved old-sub row overwrote the newest slot's FRAME,
-    /// flipping the delivered location backward per datagram (the forget-space storm + the drawn
-    /// avatar snapping between two spaces). The old comment's premise ("stale poses never reach
-    /// here — the §6.3 gate drops them upstream") was true per sub and false across two.
-    pub fn observe(&mut self, pose: StampedPose) {
+    /// A same-or-older-tick row in a DIFFERENT frame is no motion of this track. (★ F8-16a: a thing has a track for each
+    /// realm that states it ([`crate::view`]), so the copy that the last computer still states at a crossing goes into its
+    /// own track, and no two computers write one. The guard was found where one track took both, and the drawn figure
+    /// jumped between two frames at each datagram.)
+    ///
+    /// `moment` is the one that is drawn when the pose comes, and `None` where nothing is drawn yet.
+    pub fn observe_at(&mut self, pose: StampedPose, moment: Option<f64>) {
         if stated_tier(pose.frame) != stated_tier(self.newest().frame) {
             // A UNIT CHANGE (Fine <-> Coarse, i.e. in-system <-> galaxy at P10). The test is on the
             // UNIT and not on the frame NAME, because what makes two delivered poses blendable is
@@ -360,14 +409,18 @@ impl EntityTrack {
                 // reached this fold; the one-space filter now keeps those out upstream.
                 *self = EntityTrack::new(pose);
             } else {
-                self.push(pose);
+                self.push(pose, moment);
                 self.last_universe_tick = pose.universe_tick;
             }
-        } else if pose.frame == self.newest().frame {
+        } else if (pose.universe_tick == self.last_universe_tick)
+            & (pose.frame == self.newest().frame)
+        {
             self.replace_newest(pose);
         }
         // else: a non-newer row in another frame — the old feed's grace-window straggler; ignored
-        // (see the frame-stability guard above). The newest pose, its frame, and the window survive.
+        // (see the frame-stability guard above). The newest pose, its frame, and the window survive. ★ And a row of an OLDER
+        // tick (F8-16a): a word that comes late states a realm where it stood some ticks ago, and two computers of one
+        // realm speak on two lanes. Before, such a row took the newest one's place.
     }
 
     /// The pose to render at `cursor` (a continuous f64 in universe-tick units).
@@ -381,12 +434,7 @@ impl EntityTrack {
         // newest pose at-or-before the cursor and `current` the one after it, and the blend below runs
         // for real. `lerp_at_game_time` is UNCHANGED; it simply now receives a window that contains the
         // cursor instead of one that is always ahead of it.
-        let start = self.bracket_start(cursor);
-        let (prev, current) = match start {
-            None => (self.slot(0), self.slot(0)),
-            Some(i) if i + 1 < self.len => (self.slot(i), self.slot(i + 1)),
-            Some(i) => (self.slot(i), self.slot(i)),
-        };
+        let (prev, current) = self.round(cursor);
         let prev_time = tick_to_f64(prev.universe_tick);
         let current_time = tick_to_f64(current.universe_tick);
         // Rebase-before-lerp (S1): re-express `prev`'s offset in `current`'s CELL before blending, so the
@@ -453,12 +501,7 @@ impl EntityTrack {
     /// it 6 371 km away, where the ground stays.
     #[must_use]
     pub fn sample_arc(&self, cursor: f64) -> RenderPose {
-        let start = self.bracket_start(cursor);
-        let (prev, current) = match start {
-            None => (self.slot(0), self.slot(0)),
-            Some(i) if i + 1 < self.len => (self.slot(i), self.slot(i + 1)),
-            Some(i) => (self.slot(i), self.slot(i)),
-        };
+        let (prev, current) = self.round(cursor);
         // The plain blend where it is exact: nothing turned, or one pose alone (a degenerate
         // window recomposed through a rotation would round its own centre).
         let unturned = (prev.orient == DQuat::IDENTITY) & (current.orient == DQuat::IDENTITY);
@@ -562,12 +605,29 @@ mod tests {
         )
     }
 
+    /// ★ A ROW OF AN OLDER TICK NEVER TAKES THE NEWEST ONE'S PLACE (F8-16a; the red run first). Two computers of one realm speak
+    /// on two lanes, and a level's own row comes on a third one.
+    ///
+    /// Example: a friend stands at 13 m in tick 13. The row of tick 11 comes on another lane, at 11 m. At tick 13 he is still at
+    /// 13 m, and between the ticks 12 and 13 he goes on as before.
+    #[test]
+    fn a_row_of_an_older_tick_never_takes_the_newest_ones_place() {
+        let mut track = EntityTrack::new(pose_at(12, 12.0));
+        track.observe(pose_at(13, 13.0));
+        track.observe(pose_at(11, 11.0));
+        assert_eq!(track.newest_tick(), UniverseTick(13));
+        for moment in [12.0, 12.5, 13.0, 14.0] {
+            let at = wp(&track.sample(moment)).x;
+            assert_eq!(at, f64::min(moment, 13.0), "at {moment}");
+        }
+    }
+
     /// THE FRAME-STABILITY GUARD (crossing-render review, the CRITICAL finding's root fix): a
     /// non-strictly-newer row in a DIFFERENT frame is IGNORED — the newest pose, its frame, and the
-    /// window all survive. During a crossing's grace window the demoted source keeps emitting the
-    /// avatar (its retained ghost, frozen stamp, old frame) on the still-open old sub; before this
-    /// guard every such row overwrote the newest slot's FRAME and flipped the delivered location
-    /// backward per datagram. A same-frame equal-tick sibling chunk still updates in place.
+    /// window all survive. Before this guard a crossing's old computer, which still states its copy,
+    /// overwrote the newest slot's FRAME and flipped the delivered location backward per datagram
+    /// (★ since F8-16a its rows go into a track of their own). A same-frame equal-tick sibling chunk
+    /// still updates in place.
     #[test]
     fn a_non_newer_row_in_another_frame_is_ignored_never_folded() {
         let planet = FrameRef::PlanetCentered { planet_seed: 7 };
@@ -588,7 +648,7 @@ mod tests {
             "an equal-tick old-frame row never flips the frame back"
         );
         assert_eq!(wp(&track.sample(11.0)), DVec3::new(2.0, 0.0, 0.0));
-        // OLDER tick, old frame — ignored too (the frozen retained-ghost row).
+        // OLDER tick, old frame — ignored too.
         track.observe(pose_at(10, 9.0));
         assert_eq!(track.current_frame(), planet);
         // A same-frame equal-tick sibling chunk still updates in place (the replace_newest arm).
@@ -686,6 +746,39 @@ mod tests {
         // A blend ACROSS the wrap point still interpolates correctly.
         let mid = oldest as f64 + 0.5;
         assert!((wp(&track.sample(mid)).x - mid).abs() < 1e-9);
+    }
+
+    /// ★ THE POSE AT WHICH THE PICTURE STANDS STAYS (F8-16b, rule 4's second half): the player's own figure is silent from tick 3
+    /// on, and the planet's poses come for two seconds more. The planet stands where it was at tick 3. Its newest poses are
+    /// there too, for the moment when the picture goes on. With the next pose behind that the old one goes.
+    #[test]
+    fn a_full_track_keeps_the_pose_at_which_the_picture_stands() {
+        let mut track = EntityTrack::new(pose_at(0, 0.0));
+        for t in 1..=5 {
+            track.observe_at(pose_at(t, t as f64), None);
+        }
+        for t in 6..=45 {
+            track.observe_at(pose_at(t, t as f64), Some(3.0));
+        }
+        let x = |track: &EntityTrack, at: f64| wp(&track.sample(at)).x;
+        assert_eq!([3.0, 42.5, 45.0].map(|at| x(&track, at)), [3.0, 42.5, 45.0]);
+        track.observe_at(pose_at(46, 46.0), Some(43.6));
+        assert_eq!([3.0, 43.5].map(|at| x(&track, at)), [35.0, 43.5]);
+    }
+
+    /// Whether a thing rests is read off the places of its newest two poses, and of nothing else.
+    #[test]
+    fn a_thing_rests_where_its_last_two_poses_say_one_place() {
+        let mut track = EntityTrack::new(pose_at(0, 7.0));
+        let mut then = |tick: u64, x: f64| {
+            track.observe(pose_at(tick, x));
+            track.rests()
+        };
+        assert_eq!([then(0, 7.0), then(1, 7.0)], [false, true]);
+        assert_eq!(
+            [then(2, 7.1), then(3, 7.1), then(3, 7.2)],
+            [false, true, false]
+        );
     }
 
     /// SLICE 6 S2 — a sibling chunk of the SAME tick replaces the newest pose IN PLACE and does NOT

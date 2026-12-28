@@ -44,7 +44,7 @@ use vd_wire::seams::directory::{AuthorityRef, DirectoryKey};
 
 const CLIENT: NodeId = NodeId(100);
 
-/// The render-trace cursor: a large finite value so `DeliveredView::rendered` clamps to (freezes
+/// The render-trace cursor: a large finite value so the shipped client's `Pictures::drawn_at` clamps to (freezes
 /// at) the FRESHEST delivered pose every tick — the actual last-delivered crossing pose, sampled
 /// deterministically (no interpolation ambiguity in the capture).
 const TRACE_CURSOR: f64 = 1.0e9;
@@ -59,15 +59,17 @@ struct CapturedTick {
     subs_holding: Vec<SubId>,
 }
 
-/// Capture the subject's render sample + held-subs from the client's REAL `DeliveredView` this tick.
+/// Capture the subject's render sample + held-subs from the shipped client's own pictures this tick.
 /// The subject is the client's OWN entity (set by the node-agnostic `OwnEntity` signal). Built from
 /// delivered bytes only — never node internals.
 fn capture_subject(topo: &mut Topology) -> CapturedTick {
     let tick = topo.tick();
     with_client(topo, |c| {
-        let view = &c.delivered_view;
+        let view = c.pictures.figures();
         let sample = view.own_entity().and_then(|own| {
-            view.rendered(TRACE_CURSOR)
+            let drawn = c.pictures.drawn_at(TRACE_CURSOR);
+            drawn
+                .figures()
                 .into_iter()
                 .find(|(e, _, _)| *e == own)
                 .map(|(_, sub, pose)| RenderSample {

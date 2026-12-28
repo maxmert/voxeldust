@@ -8,16 +8,16 @@
 //! code selection, decides what a deployment does.
 
 use super::{
-    GatewayConfig, GatewaySessions, GatewayStats, Parents, SessionMint, compose_scenes,
-    drive_pending_sessions, drive_windows, end_sessions_that_lost_a_word, expire_home_bootstrap,
-    is_routable_shard, on_client_control, on_client_input, on_directory_reply, on_peer_gone,
-    on_shard_control, on_shard_frame, on_shard_presence, on_shard_realm_frame, on_shard_roster,
-    on_transfer_control, recompute_delivery_watermarks, refuse_unknown_sender,
-    renew_and_recheck_sessions, self_fence_lapsed_sessions,
+    GatewayConfig, GatewaySessions, GatewayStats, Parents, SessionMint, answer_the_prepares,
+    compose_scenes, drive_pending_sessions, drive_windows, end_sessions_that_lost_a_word,
+    expire_home_bootstrap, is_routable_shard, on_client_control, on_client_input,
+    on_directory_reply, on_peer_gone, on_shard_control, on_shard_frame, on_shard_presence,
+    on_shard_realm_frame, on_shard_roster, on_transfer_control, recompute_delivery_watermarks,
+    refuse_unknown_sender, renew_and_recheck_sessions, self_fence_lapsed_sessions,
 };
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Schedule, World};
 use vd_sim::io::{Inbound, MsgClass};
-use vd_sim::runtime::{ClockSample, EndedPeers, InboundBox, NodeIdentity, OutboundBox};
+use vd_sim::runtime::{ClockSample, EndedPeers, InboundBox, LeaseClock, NodeIdentity, OutboundBox};
 use vd_wire::intershard::InterShardFlow;
 
 /// Install the gateway's systems and resources onto a node's world and schedule.
@@ -36,6 +36,8 @@ pub fn register_gateway(
     let mut sessions = GatewaySessions::of(life);
     // ★ Who stands in whom, as the world itself says it (F8-15e): the realms that this gateway booted with.
     sessions.parents = Parents::of_world(config.seed_injector.world.regions());
+    // ★ F8-16c (the step 1 plan's §3.126, rule C-5): the clock's follower gives it its beat, where the node has one.
+    world.init_resource::<LeaseClock>();
     world.insert_resource(config);
     world.insert_resource(sessions);
     world.insert_resource(SessionMint::new(life, session_seed));
@@ -94,6 +96,8 @@ fn process_gateway_inbound(
     mut config: ResMut<GatewayConfig>,
     identity: Res<NodeIdentity>,
     clock: Res<ClockSample>,
+    // ★ F8-16c (the step 1 plan's §3.126, rule C-5): the age of a session's lease is read on it.
+    leases: Res<LeaseClock>,
     inbox: Res<InboundBox>,
     mut sessions: ResMut<GatewaySessions>,
     mut mint: ResMut<SessionMint>,
@@ -105,6 +109,8 @@ fn process_gateway_inbound(
     // routable through the rest of this tick's batch (its straggler is drained), then is swept
     // at the START of the next tick — the one-tick grace (C2 / X1).
     sessions.sweep_draining();
+    // ★ The silence of everybody is counted in this gateway's ticks too (F8-16a, `words.rs`).
+    sessions.windows.spoken.is_now(clock.local_tick.0);
     for msg in &inbox.0 {
         let (from, class, bytes) = match msg {
             Inbound::Wire { from, class, bytes } => (*from, class, bytes),
@@ -166,7 +172,7 @@ fn process_gateway_inbound(
                         reply,
                         &config,
                         &identity,
-                        &clock,
+                        (&clock, &leases),
                         &mut sessions,
                         &mut stats,
                         &mut outbox,
@@ -259,4 +265,7 @@ fn process_gateway_inbound(
     // forwarded a frame after its commit (★ F6-4, the step 1 plan's §3.104; 1d.5a's pass over every watcher before it).
     // Run once per tick, NOT per frame — no 20Hz regression (D-24).
     recompute_delivery_watermarks(&mut sessions, &config, &mut outbox);
+    // ★ And answer each prepare whose destination this gateway hears now (F8-16a, rule 8): after the inbound, because a level
+    // of this tick can be the first one.
+    answer_the_prepares(&config, &clock, &mut sessions, &mut outbox);
 }

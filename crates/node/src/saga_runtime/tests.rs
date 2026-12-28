@@ -83,6 +83,30 @@ mod probe;
 /// realm wants that realm alive, and a missing record reads as no owner.
 mod wait;
 
+/// ★ F8-16b (ruling PH83; the step 1 plan's §3.124 part A2): the orchestrator reads its line before it judges, and a
+/// deadline counts the ticks that it lived.
+mod line_first;
+
+/// ★ F8-16b (ruling PH83; the step 1 plan's §3.124 part A2): a computer that fell silent is noticed, however far apart its
+/// notices come.
+mod silent;
+
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): a loose thing's hand-over ends only where its source holds no
+/// copy of it, or can hold none.
+mod crate_ends;
+
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-10): a request whose hand-over was aborted starts nothing until its
+/// source heard the abort.
+mod asked;
+
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-11): the mark of a lost player locks nothing, and it goes where the
+/// player is not lost.
+mod mark;
+
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): a hand-over follows the realm that its thing goes into, not that
+/// realm's old computer.
+mod follows;
+
 const FROM_REALM: RealmId = RealmId::System(7);
 const TO_REALM: RealmId = RealmId::System(8);
 
@@ -227,16 +251,6 @@ fn flow_inbound(flow: &InterShardFlow) -> Inbound {
     }
 }
 
-/// ★ D10's sender's rule (the step 1 plan's §3.62 item 6.2): the wire form of a shard→orchestrator `InterShardFlow`
-/// that the node `from` sent. Example: System 8's acknowledgement of its copy, as the orchestrator's inbox holds it.
-fn inbound_from(from: NodeId, flow: &InterShardFlow) -> Inbound {
-    Inbound::Wire {
-        from,
-        class: MsgClass::Saga,
-        bytes: postcard::to_allocvec(flow).expect("encode").into(),
-    }
-}
-
 /// ★ D10 (ruling PH48; wire minor 54): the adopt id that the rig's destination names in its acknowledgements (the
 /// first id of a shard's life whose draw is the test rig's).
 const DEST_ADOPT: u64 = 0x5eed_0000_0000_0001;
@@ -294,7 +308,7 @@ struct Rig {
 fn orch_config() -> OrchestratorConfig {
     OrchestratorConfig {
         epoch: EpochId(1),
-        reserve_chunk: 1024,
+        clock: crate::universe_clock::GAME,
         clock_peers: vec![],
         directory: DirectoryTuning {
             lease_ttl_ticks: 10_000,
@@ -476,6 +490,16 @@ impl Rig {
         self.settle();
     }
 
+    /// ★ The destination has the realm that the thing goes into (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4): its words
+    /// about the hand-over count only so. Each test whose destination speaks states it (RESTATED where the test is older).
+    fn dest_has_its_realm(&mut self) {
+        self.grant_key(
+            DirectoryKey::Realm(TO_REALM),
+            AuthorityRef::Shard(DEST),
+            Fence(1),
+        );
+    }
+
     /// Revoke an arbitrary directory key at its exact fence (the logout / departed path; the D-alpha
     /// oracle uses it to drive the DELETE arm of the incremental reconcile).
     fn revoke_key(&mut self, key: DirectoryKey, fence: Fence) {
@@ -508,7 +532,9 @@ impl Rig {
                             transfer_id: XFER,
                             step_id: FLUSH_SOURCE_STEP,
                             pose: flushed_pose(),
-                            drained_seq: 0,
+                            // ★ RESTATED (F8-16a, rule 18): the record holds each input that the gateway gave. (It said 0,
+                            // and nobody read it.)
+                            drained_seq: 42,
                             state: vec![],
                         },
                     ))
@@ -749,18 +775,24 @@ impl Rig {
         self.settle();
     }
 
+    ///
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): the source holds the realm that the thing leaves, at the
+    /// request's fence. A request of any other computer starts nothing.
     fn transient_crossing_request(&mut self, req: TransientCrossingRequest) {
-        self.source
-            .send(
-                ORCH,
-                MsgClass::Saga,
-                vd_sim::io::bytes(
-                    postcard::to_allocvec(&InterShardFlow::TransientCrossingRequest(req))
-                        .expect("encode"),
-                ),
-            )
-            .expect("sent");
-        self.settle();
+        self.source_holds_the_realm_left(&req);
+        self.transient_crossing_request_by(false, req);
+    }
+
+    /// ★ F8-16c: the directory names the source as the holder of the realm that `req` says its thing leaves, at the
+    /// request's fence. No message goes to the source, and a record that stands already is left alone.
+    fn source_holds_the_realm_left(&mut self, req: &TransientCrossingRequest) {
+        let world = self.orch.world_mut();
+        let now = world.resource::<ClockSample>().universe_tick;
+        let dir = &mut world.resource_mut::<DirectoryRes>().0;
+        let (realm, fence) = (DirectoryKey::Realm(req.from_realm), req.src_realm_fence);
+        if dir.head(realm).is_none_or(|record| record.fence != fence) {
+            let _ = dir.grant(realm, AuthorityRef::Shard(SOURCE), fence, now);
+        }
     }
 
     /// The immutable ctx of the ONE live saga keyed on `transfer` — the crossing tests assert its
@@ -816,6 +848,7 @@ fn crossing_req(subject_fence: Fence) -> CrossingRequest {
 #[test]
 fn durable_happy_path_drives_the_gateway_through_the_direct_commit() {
     let mut rig = Rig::new();
+    rig.dest_has_its_realm();
     rig.grant_subject(Fence(1));
     rig.trigger(ctx(DurabilityClass::Durable, Fence(1)));
     rig.settle(); // process the start → PrepareSubscribe
@@ -984,6 +1017,7 @@ fn early_delivery_in_demoting_is_carried_into_promoting_and_never_lost() {
     // `Demoting.dest_delivered` and carries it into `Promoting`, so the release gate can never
     // lose it (no park). This drives the full Demoting→Promoting→Releasing→Done tail end-to-end.
     let mut rig = Rig::new();
+    rig.dest_has_its_realm();
     rig.grant_subject(Fence(1));
     let new_fence = Fence(1).next();
     // Inject a live saga already in Demoting (the post-RouteSwapped entry state).
@@ -1078,6 +1112,7 @@ fn g_head_before_release_the_head_goes_first_at_each_release() {
     };
     // (a) The move to `Releasing`.
     let mut rig = Rig::new();
+    rig.dest_has_its_realm();
     rig.grant_subject(Fence(1));
     {
         let mut runtime = rig.orch.world_mut().resource_mut::<SagaRuntimeRes>();
@@ -1244,6 +1279,7 @@ fn transient_subject_commits_via_the_go_token_not_a_cas() {
     // `BatchHandoff` TAIL (the saga stays LIVE owning the adopt-before-drop choreography — so a
     // stranded handoff is visible to `scan_deadlines`), tombstoning only at `SourceRetired`.
     let mut rig = Rig::new();
+    rig.dest_has_its_realm();
     rig.trigger(transient_ctx(Fence(9)));
     rig.settle(); // process_starts: no lock (Transient) → start → BatchCommitting → go-token → CasWon → BatchHandoff{AwaitAdopt}
 
@@ -1548,6 +1584,7 @@ fn orchestrator_rehydrates_a_transient_saga_mid_await_release() {
     // `batch` with `SessionId::NONE` INTACT, re-drives its pending `TransientRelease` on the next tick,
     // and its go-token is restored — locking the newly-reachable transient persistence path.
     let mut rig = Rig::new();
+    rig.dest_has_its_realm();
     rig.trigger(transient_ctx(Fence(9)));
     rig.settle(); // → BatchHandoff{AwaitAdopt}, go-token committed
     rig.batch_adopted(XFER); // dest adopts → AwaitRelease, source told to TransientRelease
@@ -1877,8 +1914,6 @@ fn rehydrate_keeps_the_configured_liveness_margin() {
     rig.settle();
     rig.rebuild_with_liveness(LivenessTuning {
         n_consecutive_unreachable: 3,
-        unreachable_window_ticks: 64,
-        retry_delay_ticks_hint: 2,
     });
     // The recovered runtime confirms a peer dead only after 3 notices (the n = 1 default would confirm
     // on the first) — proving the configured margin survived the kill-9 recover.
@@ -2100,14 +2135,13 @@ fn should_reap_requires_quiesced_past_deadline_and_latched_dead() {
 }
 
 #[test]
-fn confirmed_dead_latch_sets_at_n_and_survives_a_window_reset_until_ack() {
-    // The MONOTONE latch: set the tick consecutive reaches `n`, PRESERVED across a window reset, cleared only
+fn confirmed_dead_latch_sets_at_n_and_stands_until_ack() {
+    // The MONOTONE latch: set the tick consecutive reaches `n`, cleared only
     // by a live inbound. This is what lets `should_reap` gate on it at the ttl+max horizon. ★ CORRECTED by F8-1
-    // (ruling PH59; the step 1 plan's §3.89): the freshness-gated pulse is gone, so its asserts are gone.
+    // (ruling PH59; the step 1 plan's §3.89): the freshness-gated pulse is gone, so its asserts are gone. ★ RESTATED by
+    // F8-16b (§3.124 part A2, rule 1): a run has no window of time.
     let tuning = LivenessTuning {
         n_consecutive_unreachable: 3,
-        unreachable_window_ticks: 10,
-        retry_delay_ticks_hint: 2,
     };
     let mut lv = LivenessTracker::new(tuning);
     let node = NodeId(5);
@@ -2115,39 +2149,33 @@ fn confirmed_dead_latch_sets_at_n_and_survives_a_window_reset_until_ack() {
     lv.record_unreachable(node, UniverseTick(0));
     lv.record_unreachable(node, UniverseTick(1));
     assert!(!lv.is_latched_dead(node), "2 < n=3: not yet latched");
-    // The 3rd consecutive within the window → LATCHED.
+    // The 3rd consecutive → LATCHED.
     lv.record_unreachable(node, UniverseTick(2));
     assert!(
         lv.is_latched_dead(node),
         "consecutive reached n=3 → latched"
     );
-    // A notice FAR past the window RESETS the run (100 - 2 > window 10 ⇒ consecutive back to 1) — but the
-    // monotone latch stays set (the whole point).
+    // A notice far behind leaves the latch and its anchor as they are.
     lv.record_unreachable(node, UniverseTick(100));
-    assert!(
-        lv.is_latched_dead(node),
-        "the monotone latch survives the reset"
-    );
+    assert_eq!(lv.latched_since(node), Some(UniverseTick(0)));
     // A live inbound CLEARS the whole entry → un-latched.
     lv.record_ack(node);
     assert!(!lv.is_latched_dead(node), "record_ack un-latches");
 }
 
 /// ★ G-LATCH-ANCHOR (F8-1; ruling PH59; the step 1 plan's §3.89 item 4): the latch keeps the anchor of its death — the
-/// first notice of the run that set it — through the resets of the run and through a later run that reaches `n` again;
+/// first notice of the run that set it — through each later notice;
 /// an inbound removes both; a new death takes its own anchor; the reassign horizon is strict. PREDICTED before the run:
-/// no anchor before the latch; the anchor 7 at the latch (tick 31), after the resets at ticks 63 and 127, and after a
-/// second full run (ticks 127, 135, 151); not past a horizon of 140 at tick 147, past it at tick 148; after the inbound
+/// no anchor before the latch; the anchor 7 at the latch (tick 31) and after the notices at the ticks 63 to 151; not past
+/// a horizon of 140 at tick 147, past it at tick 148; after the inbound
 /// no latch and no horizon; the next death anchored at its own first notice, tick 207.
 ///
 /// **Example.** The galaxy's shard dies: its first notice comes at tick 7 and its latch at tick 31. The later notices
-/// start new runs, but the death stays anchored at tick 7, so a hand-over's rules may act from tick 148.
+/// leave the death anchored at tick 7, so a hand-over's rules may act from tick 148.
 #[test]
 fn g_latch_anchor_is_the_first_notice_of_the_latching_run() {
     let mut lv = LivenessTracker::new(LivenessTuning {
         n_consecutive_unreachable: 3,
-        unreachable_window_ticks: 30,
-        retry_delay_ticks_hint: 10,
     });
     let node = NodeId(5);
     for t in [7, 15] {
@@ -2210,8 +2238,6 @@ fn g_latch_named_the_tracker_names_each_node_whose_latch_changed_once() {
     let (dead, live, unknown) = (NodeId(5), NodeId(6), NodeId(7));
     let mut lv = LivenessTracker::new(LivenessTuning {
         n_consecutive_unreachable: 2,
-        unreachable_window_ticks: 10,
-        retry_delay_ticks_hint: 2,
     });
     let mut seen: Vec<(&str, Vec<u64>)> = Vec::new();
     // ★ F8-14c: a horizon that never ends here (its end has its own gate, G-HORIZON-NAMED).
@@ -2266,12 +2292,10 @@ fn should_reap_reaps_at_ttl_plus_max_after_the_pulse_expires_never_before() {
     // The Strong-AND split-brain guarantee + attack-1 orphan cure, together: (a) the reassign deadline is
     // `lease_expires + max` (NOT the old lapse@ttl that raced the holder's `grace` self-fence), so a
     // lapsed+latched owner is NOT reaped anywhere in (lease_expires, lease_expires+max]; (b) at the horizon
-    // the run has long gone stale, but the MONOTONE latch persists, so failover COMPLETES (the key IS reaped)
+    // the MONOTONE latch stands, so failover COMPLETES (the key IS reaped)
     // — no permanent orphan. ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89): the pulse is gone.
     let tuning = LivenessTuning {
         n_consecutive_unreachable: 1,
-        unreachable_window_ticks: 10,
-        retry_delay_ticks_hint: 2,
     };
     let mut lv = LivenessTracker::new(tuning);
     let dead = NodeId(5);
@@ -2296,8 +2320,7 @@ fn should_reap_reaps_at_ttl_plus_max_after_the_pulse_expires_never_before() {
         !should_reap_with(&rec, UniverseTick(350), &lv, quiesced, max, &|_n| false),
         "not reaped AT the horizon (<=)"
     );
-    // At horizon+1 the run is long stale (351 - 5 = 346 ≫ window 10), but the LATCH persists ⇒ should_reap
-    // reaps (failover completes, no orphan).
+    // At horizon+1 the latch stands ⇒ should_reap reaps (failover completes, no orphan).
     assert!(should_reap_with(
         &rec,
         UniverseTick(351),
@@ -2438,8 +2461,9 @@ fn reap_in_freezing_orphan_enqueues_a_pending_rehome_and_arms_a_parked_saga() {
     // D-37 Slice 3 (CELL 3): a confirmed-dead + lapsed + UNLOCKED Entity orphan (the post-abort residual
     // of a SOURCE killed in Freezing) is DETECTED by the reaper (ENQUEUED, not revoked) and ARMED by
     // process_rehome_starts — a fresh re-home saga PARKS in ReHoming{target} (the lowest live capable
-    // shard), the key is LOCKED (so the next sweep skips it), authority STAYS at the dead owner
+    // shard), authority STAYS at the dead owner
     // (conservative — no CAS), and NOTHING is emitted (HR1: no fabricated pose/adopt — owed Slice 4).
+    // ★ RESTATED (F8-16c; the step 1 plan's §3.125, rule B-11): the key is NOT locked (G-MARK).
     // Proves detection + capability-matched target selection + the durable parked saga + no fabrication.
     // Reverting the reaper Entity arm / process_rehome_starts / start_rehome turns this RED.
     let dead = NodeId(5);
@@ -2480,7 +2504,7 @@ fn reap_in_freezing_orphan_enqueues_a_pending_rehome_and_arms_a_parked_saga() {
         "the reaper enqueues the orphan for a standing re-home (does NOT revoke it)"
     );
 
-    // ARM: a fresh re-home saga parks in ReHoming; the key is locked; authority STAYS at the
+    // ARM: a fresh re-home saga parks in ReHoming; authority STAYS at the
     // corpse — and so does the parked TARGET (Stage-C fix): a pre-flush death has no pose, so
     // no live node can be named placeable; Slice 4 selects pose-aware at adopt time.
     let mut outbox = OutboundBox::default();
@@ -2521,9 +2545,10 @@ fn reap_in_freezing_orphan_enqueues_a_pending_rehome_and_arms_a_parked_saga() {
         Fence(3),
         "no fence bump (no ReHomeCommit until Slice 4)"
     );
-    assert!(
-        head.in_transfer.is_some(),
-        "the key is LOCKED by the armed re-home saga (the next reaper sweep skips it)"
+    assert_eq!(
+        (head.in_transfer, runtime.sagas.owns(entity)),
+        (None, true),
+        "the armed re-home saga locks nothing, and the next reaper sweep finds it by its key"
     );
     assert!(
         outbox.0.is_empty(),
@@ -2610,7 +2635,7 @@ fn reaper_leaves_a_dead_entity_a_live_post_commit_saga_still_owns() {
 #[test]
 fn process_rehome_parks_when_no_live_target() {
     // D-37 Slice 3 → Stage-C fix: the standing re-home parks UNCONDITIONALLY (even at whole-pool
-    // death) — the park names the dead owner, the key LOCKS (no reaper churn), and the future
+    // death) — the park names the dead owner (★ it locks nothing: F8-16c, rule B-11), and the future
     // Slice-4 adopt selects its target pose-aware. Nothing waits for a roster node any more,
     // because no roster node can be named placeable without a pose.
     let dead = NodeId(5);
@@ -2649,19 +2674,16 @@ fn process_rehome_parks_when_no_live_target() {
         "the standing re-home parks unconditionally — even with an empty roster"
     );
     assert!(
-        dir.head(entity)
-            .expect("record present")
-            .in_transfer
-            .is_some(),
-        "the key LOCKS with the park (no reaper re-detection churn)"
+        runtime.sagas.owns(entity),
+        "the reaper finds the park by its key (no re-detection churn)"
     );
 }
 
 #[test]
-fn process_rehome_skips_an_already_locked_key() {
-    // D-37 Slice 3: if the orphan key is ALREADY locked (a concurrent arm / a prior sweep's saga) when
-    // process_rehome_starts drains it, lock_transfer returns false and the entry is skipped — one key,
-    // one re-home saga. Covers the lock-false arm.
+fn the_reaper_never_marks_a_player_whose_key_a_hand_over_locked() {
+    // D-37 Slice 3: one key, one owner of its recovery. ★ RESTATED (F8-16c; the step 1 plan's §3.125, rule B-11): the drain
+    // asked the key's lock, and a queued orphan with a locked key was skipped there. The mark takes no lock now, so the
+    // question is the reaper's alone, and the drain runs right behind it.
     let dead = NodeId(5);
     let target = NodeId(9);
     let entity = DirectoryKey::Entity(subject_eid());
@@ -2684,12 +2706,15 @@ fn process_rehome_skips_an_already_locked_key() {
         .into_iter()
         .collect(),
     );
-    runtime.pending_rehome.push(PendingReHome {
-        subject: entity,
-        dead_owner: dead,
-        prev_fence: Fence(3),
-    });
+    runtime.liveness.record_unreachable(dead, UniverseTick(50));
     let mut outbox = OutboundBox::default();
+    reap_lapsed_leases(
+        &mut runtime,
+        &mut dir,
+        UniverseTick(100),
+        &|_n| false,
+        &mut outbox,
+    );
     process_rehome_starts(
         &mut runtime,
         &mut dir,
@@ -2700,7 +2725,7 @@ fn process_rehome_skips_an_already_locked_key() {
     assert_eq!(
         runtime.live(),
         0,
-        "the already-locked key is skipped — no second re-home saga"
+        "the already-locked key is left to its hand-over — no re-home saga"
     );
 }
 
@@ -3127,6 +3152,17 @@ fn session_head(dir: &mut DirectoryCore) {
     );
 }
 
+/// Who holds what a test's hand-over names ([`HeldBy`]): its thing, the realm of its flushed place and the realm that it left.
+/// The realm that it goes into is with its destination.
+fn held_by(thing: Option<NodeId>, place: Option<NodeId>, left: Option<NodeId>) -> HeldBy {
+    HeldBy {
+        thing,
+        place,
+        left,
+        entered: Some(DEST),
+    }
+}
+
 /// ★ F8-14c: what a hand-over's rules read where no launcher says a word and the renewals are off (a horizon of 0).
 fn wire_only(liveness: &LivenessTracker) -> Deaths<'_> {
     Deaths {
@@ -3134,6 +3170,16 @@ fn wire_only(liveness: &LivenessTracker) -> Deaths<'_> {
         ended: &|_node| false,
         horizon: 0,
     }
+}
+
+/// A directory that names the holder of each of these realms, at the fence 1.
+fn realms_held_by(holders: &[(RealmId, NodeId)]) -> DirectoryCore {
+    let mut dir = DirectoryCore::new(DirectoryTuning::default());
+    for (realm, node) in holders {
+        let (key, holder) = (DirectoryKey::Realm(*realm), AuthorityRef::Shard(*node));
+        let _ = dir.grant(key, holder, Fence(1), UniverseTick(0));
+    }
+    dir
 }
 
 fn flows_to_node(outbox: &OutboundBox, node: NodeId) -> Vec<InterShardFlow> {
@@ -3435,9 +3481,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         UniverseTick(30),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(dos, None, "a healthy dest clears the stale abort budget");
@@ -3455,9 +3499,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         UniverseTick(0),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(
@@ -3474,9 +3516,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         UniverseTick(10),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(
         ev,
@@ -3494,9 +3534,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         UniverseTick(24),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(
         ev,
@@ -3516,9 +3554,7 @@ fn rehome_event_for_promoting_dead_dest_rehomes_past_budget_else_redrives() {
         UniverseTick(24),
         &roster,
         &req,
-        Some(DEST),
-        None,
-        false,
+        &held_by(Some(DEST), None, None),
     );
     assert_eq!(
         ev,
@@ -3799,12 +3835,17 @@ fn g_own_promote_ack_only_the_promoter_moves_its_saga() {
     };
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
     inject_saga(&mut runtime, promoting(Some(NodeId(9))), UniverseTick(0));
+    // ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4): each of the two computers has the realm that it speaks
+    // for: the hand-over's realm is with the first destination, and System 7, where the flushed place stands, with the target.
+    stash_flush(&mut runtime, XFER, flushed_pose(), Vec::new());
+    let dir = realms_held_by(&[(TO_REALM, DEST), (FROM_REALM, NodeId(9))]);
     assert_eq!(
         (
-            ack_moves_its_saga(&mut runtime, DEST, &promote_ack),
-            ack_moves_its_saga(&mut runtime, NodeId(9), &promote_ack),
+            ack_moves_its_saga(&mut runtime, &dir, DEST, &promote_ack),
+            ack_moves_its_saga(&mut runtime, &dir, NodeId(9), &promote_ack),
             ack_moves_its_saga(
                 &mut runtime,
+                &dir,
                 DEST,
                 &TransferControlAck::DemoteAck { transfer: XFER }
             ),
@@ -3815,8 +3856,8 @@ fn g_own_promote_ack_only_the_promoter_moves_its_saga() {
     inject_saga(&mut runtime, promoting(None), UniverseTick(0));
     assert_eq!(
         (
-            ack_moves_its_saga(&mut runtime, DEST, &promote_ack),
-            ack_moves_its_saga(&mut runtime, NodeId(9), &promote_ack),
+            ack_moves_its_saga(&mut runtime, &dir, DEST, &promote_ack),
+            ack_moves_its_saga(&mut runtime, &dir, NodeId(9), &promote_ack),
         ),
         (true, false),
         "(the first destination's PromoteAck, another node's): a saga that did not re-home moves on its first \
@@ -3832,9 +3873,10 @@ fn g_own_promote_ack_only_the_promoter_moves_its_saga() {
     );
     assert_eq!(
         (
-            ack_moves_its_saga(&mut runtime, NodeId(9), &promote_ack),
+            ack_moves_its_saga(&mut runtime, &dir, NodeId(9), &promote_ack),
             ack_moves_its_saga(
                 &mut runtime,
+                &dir,
                 DEST,
                 &TransferControlAck::PromoteAck {
                     transfer: TransferId(5)
@@ -4081,7 +4123,7 @@ fn g_flush_reject_b_to_e_another_refusal_changes_nothing() {
             transfer_id: transfer,
             step_id: FLUSH_SOURCE_STEP,
             pose: flushed_pose(),
-            drained_seq: 0,
+            drained_seq: 41,
             state: vec![],
         }),
     );
@@ -4097,8 +4139,9 @@ fn g_flush_reject_b_to_e_another_refusal_changes_nothing() {
     );
     let e = (rig.saga_state(transfer), rig.drain_gateway().is_empty());
     let e_counts = flush_refusal_counts(&mut rig);
+    // ★ RESTATED (F8-16a, rule 18): the hand-over holds the number of the record that landed.
     let flushed = SagaState::Freezing {
-        marker_seq: 42,
+        marker_seq: 41,
         frozen_drained: None,
         flushed: true,
     };
@@ -4385,7 +4428,8 @@ fn scan_deadlines_resolves_a_batch_handoff_with_a_dead_participant() {
         "a POST-adopt source death is a zero-loss self-promote, NOT a counted loss"
     );
     // ★ ADDED by D2b: the next deadline (the redrive deadline, 8 ticks) sends the promote again and counts no
-    // second resolution; the dest's proof then ends the saga.
+    // second resolution. ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9): the dest's proof tells the
+    // source that its copy is over (it ended the saga with no word to the source), and the source's word ends the saga.
     let after = UniverseTick(8 + saga::DEFAULT_ABORT_DEADLINE_TICKS + 8);
     let mut outbox = OutboundBox::default();
     scan_deadlines(&mut runtime, &mut dir, &mut outbox, EpochId(1), after);
@@ -4407,7 +4451,26 @@ fn scan_deadlines_resolves_a_batch_handoff_with_a_dead_participant() {
         XFER,
         SagaEvent::DestDropApplied,
     );
-    assert_eq!(runtime.live(), 0, "the dest's proof ends the saga");
+    let is_over = InterShardFlow::ReleaseComplete(TransientHandoff {
+        transfer: XFER,
+        step_id: TRANSIENT_RELEASE_STEP,
+        fence: Fence(2),
+    });
+    assert_eq!(
+        (flows_to_node(&outbox, SOURCE), runtime.live()),
+        (vec![is_over], 1),
+        "behind the dest's proof the source is told that its copy is over, and the saga waits for its word"
+    );
+    deliver(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        after,
+        XFER,
+        SagaEvent::SourceRetired,
+    );
+    assert_eq!(runtime.live(), 0, "the source's word ends the saga");
 
     // DEST dead → abandon the source copy — but the DESTRUCTIVE abandon (irreversible accounted loss)
     // is gated behind the LARGE abort budget from the FIRST confirmed-dead observation (the CSCALE-1
@@ -4496,9 +4559,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         UniverseTick(30),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(dos, None, "a healthy source clears the stale budget");
@@ -4516,9 +4577,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         UniverseTick(0),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(
@@ -4535,9 +4594,7 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         UniverseTick(10),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(
         ev,
@@ -4546,21 +4603,31 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
     );
 
     // (iii) source DEAD, PAST budget, PRE-adopt (AwaitAdopt) → SourceUnreachablePreAdopt (accounted
-    // loss, discard-to-dest — NEVER self-promote an empty dest).
-    let ev = rehome_event_for(
-        &await_adopt,
-        &c,
-        &wire_only(&liveness),
-        &mut dos,
-        &tuning,
-        UniverseTick(24),
-        &roster,
-        &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+    // loss, discard-to-dest — NEVER self-promote an empty dest). ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's
+    // §3.125, rule B-9): the loss comes only where the source can hold no copy any more (here another node holds the realm
+    // that the batch left). While nobody knows that, the source is silent, and the budget stays anchored.
+    let mut ev_where = |left_realm_owner: Option<NodeId>| {
+        rehome_event_for(
+            &await_adopt,
+            &c,
+            &wire_only(&liveness),
+            &mut dos,
+            &tuning,
+            UniverseTick(24),
+            &roster,
+            &req,
+            &held_by(Some(DEST), Some(NodeId(9)), left_realm_owner),
+        )
+    };
+    assert_eq!(
+        [None, Some(SOURCE), Some(NodeId(9))].map(&mut ev_where),
+        [
+            SagaEvent::SourceSilent,
+            SagaEvent::SourceSilent,
+            SagaEvent::SourceUnreachablePreAdopt
+        ],
+        "no record of the realm that the batch left, its record names the source, and another node"
     );
-    assert_eq!(ev, SagaEvent::SourceUnreachablePreAdopt);
     assert_eq!(dos, None, "the resolution clears the budget");
 
     // (iv) source DEAD, PAST budget, POST-adopt (AwaitPromote) → SourceUnreachable (NOT PreAdopt) —
@@ -4580,44 +4647,12 @@ fn rehome_event_for_await_adopt_source_dead_emits_pre_adopt_past_budget_else_red
         UniverseTick(24),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(
         ev,
         SagaEvent::SourceUnreachable,
         "a post-adopt phase resolves as a zero-loss self-promote, NOT a PreAdopt discard"
-    );
-
-    // (v) CA-1 S3/S4 OVER-DISCARD SAFETY: source DEAD, PAST budget, AwaitAdopt, an adopt id latched,
-    // and the dest is ALIVE (not confirmed dead) → `defer_to_dest` skips the source resolution and,
-    // since the dest is alive, falls to the neutral re-drive → Timeout, NOT the discard. The batch the
-    // dest actually holds is never over-discarded; the same-tick drain advances the phase off the
-    // latched `BatchAdopted` and the post-adopt self-promote then handles the dead source. Deferring to
-    // a LIVE dest clears the (now-moot) source budget anchor.
-    let mut dos = Some((SOURCE, UniverseTick(0)));
-    let ev = rehome_event_for(
-        &await_adopt,
-        &c,
-        &wire_only(&liveness),
-        &mut dos,
-        &tuning,
-        UniverseTick(24),
-        &roster,
-        &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        true,
-    );
-    assert_eq!(
-        ev,
-        SagaEvent::Timeout,
-        "a latched adopt id + live dest suppresses the pre-adopt discard (defer to the dest, re-drive)"
-    );
-    assert_eq!(
-        dos, None,
-        "deferring to a live dest clears the moot source budget anchor"
     );
 }
 
@@ -4648,9 +4683,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         UniverseTick(24),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(
         (ev, dos),
@@ -4668,9 +4701,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         UniverseTick(30),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     let past = rehome_event_for(
         &promote_alone,
@@ -4681,9 +4712,7 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         UniverseTick(54),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(
         (first, past),
@@ -4698,14 +4727,12 @@ fn rehome_event_for_promote_alone_never_resolves_the_dead_source_again() {
         BatchHandoffPhase::PromoteAlone,
     ]
     .into_iter()
-    .flat_map(|phase| [false, true].map(|adopted| dest_holds_the_batch(phase, adopted)))
+    .map(dest_holds_the_batch)
     .collect();
     assert_eq!(
         held,
-        vec![
-            false, true, false, false, false, false, false, false, true, true
-        ],
-        "the dest holds the batch in AwaitAdopt once adopted, and always in PromoteAlone"
+        vec![false, false, false, false, true],
+        "the dest decides alone in PromoteAlone, and in no other phase"
     );
 }
 
@@ -4726,7 +4753,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
     let empty = ShardProfile::build(CapRequest::default()).expect("empty profile");
     let roster: BTreeMap<NodeId, ShardProfile> = [(NodeId(9), empty)].into_iter().collect();
     let req = CapRequest::default();
-    let mut liveness = LivenessTracker::new(LivenessTuning::default()); // n = 1, window = 64
+    let mut liveness = LivenessTracker::new(LivenessTuning::default()); // n = 1
     let mut dos = None;
 
     // DEST confirmed dead at tick 0 → the budget anchors on DEST, within budget → Timeout.
@@ -4740,9 +4767,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         UniverseTick(0),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(ev, SagaEvent::Timeout);
     assert_eq!(
@@ -4765,9 +4790,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         UniverseTick(30),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(
         ev,
@@ -4790,9 +4813,7 @@ fn rehome_event_for_reanchors_the_budget_on_a_source_dest_cause_switch() {
         UniverseTick(54),
         &roster,
         &req,
-        Some(DEST),
-        Some(NodeId(9)),
-        false,
+        &held_by(Some(DEST), Some(NodeId(9)), None),
     );
     assert_eq!(
         ev,
@@ -4857,11 +4878,19 @@ fn scan_deadlines_resolves_an_await_adopt_batch_as_accounted_loss_and_counts_it(
     // budget, resolves as an ACCOUNTED loss — it emits `TransientDiscard` to the DEST, tombstones, and
     // increments `batch_lost_source_crash` (NOT the zero-loss `source_unreachable_resolutions`). A late
     // `BatchAdopted` for the tombstoned saga is then absorbed as a no-op (M1 — no second resolution).
+    // ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9): the realm that the batch left lives on another
+    // node now, so its first node can hold no copy any more. The last part is the twin where nobody knows that.
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default()); // redrive=8, abort=24
     let mut dir = DirectoryCore::new(DirectoryTuning {
         lease_ttl_ticks: 10_000,
         ..DirectoryTuning::default()
     });
+    let _ = dir.grant(
+        DirectoryKey::Realm(FROM_REALM),
+        AuthorityRef::Shard(THIRD),
+        Fence(3),
+        UniverseTick(0),
+    );
     inject_saga(
         &mut runtime,
         SagaState::BatchHandoff {
@@ -4963,14 +4992,51 @@ fn scan_deadlines_resolves_an_await_adopt_batch_as_accounted_loss_and_counts_it(
         outbox.0.is_empty(),
         "no second egress on the late BatchAdopted"
     );
+
+    // ★ F8-16c: the twin. Nobody knows that the source can hold no copy (it can be a living computer behind a broken
+    // cable), so it keeps the batch: the keep goes to it, the saga waits, and nothing is counted as lost.
+    let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
+    let mut dir = DirectoryCore::new(DirectoryTuning {
+        lease_ttl_ticks: 10_000,
+        ..DirectoryTuning::default()
+    });
+    inject_saga(
+        &mut runtime,
+        SagaState::BatchHandoff {
+            phase: BatchHandoffPhase::AwaitAdopt,
+            new_fence: Fence(2),
+        },
+        UniverseTick(0),
+    );
+    runtime.liveness.record_unreachable(SOURCE, UniverseTick(8));
+    let [_, said] = [8, 8 + saga::DEFAULT_ABORT_DEADLINE_TICKS].map(|due| {
+        let mut outbox = OutboundBox::default();
+        scan_deadlines(
+            &mut runtime,
+            &mut dir,
+            &mut outbox,
+            EpochId(1),
+            UniverseTick(due),
+        );
+        flows_to_node(&outbox, SOURCE)
+    });
+    assert_eq!(
+        (
+            said,
+            runtime.live(),
+            runtime.batch_lost_source_crash(),
+            runtime.source_silent_deadlines()
+        ),
+        (vec![n9::keep()], 1, 0, 1),
+        "(the word to the silent source, live sagas, the counted losses, the deadlines that waited)"
+    );
 }
 
 #[test]
-fn latch_adopted_from_inbox_latches_only_a_present_sagas_batch_adopted() {
-    // CA-1 S3/S4 — the pre-scan latch pass sets the adopt id ONLY for a `CopyAdopted` (in a Saga-class
-    // Wire) whose transfer names a LIVE saga. Covers every branch: a non-Saga inbound is skipped; a
-    // Saga-class non-`BatchAdopted` arm is skipped; a `BatchAdopted` for an ABSENT saga is a no-op; a
-    // `BatchAdopted` for the PRESENT XFER saga latches it.
+fn only_its_own_destination_gives_a_hand_over_its_adopt_id() {
+    // ★ D10's sender's rule (§3.62 item 6.2), RESTATED by F8-16b (ruling PH83; the step 1 plan's §3.124 part A2): the
+    // orchestrator reads its line before it judges a deadline, so the one arm of the line keeps the id (`adopt_for`). Before,
+    // a pass of its own read each word of the line once more, ahead of the scan.
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
     inject_saga(
         &mut runtime,
@@ -4980,212 +5046,40 @@ fn latch_adopted_from_inbox_latches_only_a_present_sagas_batch_adopted() {
         },
         UniverseTick(0),
     );
-    // ★ CORRECTED by D10's sender's rule (§3.62 item 6.2): the acknowledgements come from a named node; only the
-    // saga's destination's sets the id (they came from the orchestrator's own id before, which no saga names).
-    let batch_adopted = |from, t, adopt| {
-        inbound_from(
-            from,
-            &InterShardFlow::TransferAck(TransferAck::CopyAdopted {
-                transfer_id: t,
-                step_id: vd_wire::intershard::TRANSIENT_BATCH_STEP,
-                adopt,
-            }),
-        )
-    };
-    let inbox = InboundBox(vec![
-        // (1-false) a non-Saga-Wire inbound → skipped.
-        Inbound::NodeUnreachable {
-            to: SOURCE,
-            class: MsgClass::Saga,
-            undelivered: MsgId(0),
-        },
-        // (2-false) a Saga-class Wire that is NOT a BatchAdopted → skipped.
-        demote_wire(Fence(2)),
-        // (3-false) a BatchAdopted for an ABSENT saga → no-op (no such saga).
-        batch_adopted(DEST, TransferId(999), DEST_ADOPT),
-        // ★ (4-false) a BatchAdopted for the PRESENT saga from a node that is not its destination → no latch.
-        batch_adopted(SOURCE, XFER, DEST_ADOPT_AGAIN),
-        // (all-true) a BatchAdopted for the PRESENT XFER saga from its destination → latch it.
-        batch_adopted(DEST, XFER, DEST_ADOPT),
-    ]);
-    latch_adopted_from_inbox(&mut runtime, &inbox);
+    let mut outbox = OutboundBox::default();
+    // ★ RESTATED (F8-16c; the step 1 plan's §3.126, rule C-4): the destination has the realm that it speaks for.
+    let dir = realms_held_by(&[(TO_REALM, DEST)]);
+    let moves = [
+        (DEST, TransferId(999), DEST_ADOPT), // no such hand-over
+        (SOURCE, XFER, DEST_ADOPT_AGAIN),    // not from its destination
+        (DEST, XFER, DEST_ADOPT),
+    ]
+    .map(|(from, transfer, adopt)| {
+        adopt_for(&mut runtime, &dir, &mut outbox, from, transfer, adopt)
+    });
     assert_eq!(
-        runtime.sagas.get(&XFER).expect("saga present").adopt,
-        Some(DEST_ADOPT),
-        "the present saga's adopt id latched from its CopyAdopted"
+        (moves, runtime.sagas[&XFER].adopt),
+        ([false, false, true], Some(DEST_ADOPT)),
+        "(which word moves the hand-over, the id that it keeps)"
+    );
+    assert_eq!(
+        (flows_to_node(&outbox, DEST), flows_to_node(&outbox, SOURCE)),
+        (
+            vec![discard_copy(TransferId(999), DEST_ADOPT)],
+            vec![discard_copy(XFER, DEST_ADOPT_AGAIN)]
+        ),
+        "each other word gets the discard of the copy that it names"
     );
 }
 
 #[test]
-fn pre_scan_latch_suppresses_the_await_adopt_over_discard_on_the_maturity_tick() {
-    // CA-1 S3/S4 the HARD over-discard guarantee, end-to-end in the intra-tick order `drive_sagas`
-    // performs (latch pre-scan → scan). On the EXACT budget-maturity tick, a racing `BatchAdopted` in the
-    // inbox is latched BEFORE `scan_deadlines`, so the destructive pre-adopt discard is SUPPRESSED (the
-    // saga survives + keeps probing). The CONTROL (no adopt evidence) fires the discard on the SAME tick
-    // — proving the latch is precisely what averts the over-discard, not a budget accident.
-    let mk = || {
-        let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default()); // redrive=8, abort=24
-        inject_saga(
-            &mut runtime,
-            SagaState::BatchHandoff {
-                phase: BatchHandoffPhase::AwaitAdopt,
-                new_fence: Fence(2),
-            },
-            UniverseTick(0),
-        );
-        runtime.liveness.record_unreachable(SOURCE, UniverseTick(8)); // source confirmed dead (n = 1)
-        runtime
-    };
-    let mk_dir = || {
-        DirectoryCore::new(DirectoryTuning {
-            lease_ttl_ticks: 10_000,
-            ..DirectoryTuning::default()
-        })
-    };
-    // The budget anchors on the FIRST due scan and elapses `abort_deadline_ticks` later (dead_budget_
-    // elapsed returns 0 on the anchoring call) — so, exactly like the accounted-loss test, an ANCHOR scan
-    // at tick 8 precedes the MATURITY scan at 8 + abort_deadline where the discard is reachable.
-    let anchor = UniverseTick(8);
-    let maturity = UniverseTick(8 + saga::DEFAULT_ABORT_DEADLINE_TICKS);
-
-    // --- WITH a racing BatchAdopted: the pre-scan latch suppresses the discard on the maturity tick ---
-    let mut runtime = mk();
-    let mut dir = mk_dir();
-    scan_deadlines(
-        &mut runtime,
-        &mut dir,
-        &mut OutboundBox::default(),
-        EpochId(1),
-        anchor,
-    );
-    // ★ CORRECTED by D10's sender's rule (§3.62 item 6.2): the racing acknowledgement comes from the saga's destination.
-    let inbox = InboundBox(vec![inbound_from(
-        DEST,
-        &InterShardFlow::TransferAck(TransferAck::CopyAdopted {
-            transfer_id: XFER,
-            step_id: vd_wire::intershard::TRANSIENT_BATCH_STEP,
-            adopt: DEST_ADOPT,
-        }),
-    )]);
-    latch_adopted_from_inbox(&mut runtime, &inbox); // the pre-scan pass drive_sagas runs FIRST
-    let mut outbox = OutboundBox::default();
-    scan_deadlines(&mut runtime, &mut dir, &mut outbox, EpochId(1), maturity);
-    assert_eq!(
-        runtime.live(),
-        1,
-        "the racing CopyAdopted latched the adopt id → the discard is suppressed, the saga survives"
-    );
-    assert_eq!(runtime.batch_lost_source_crash(), 0, "NO over-discard");
-    assert!(
-        flows_to_node(&outbox, DEST).is_empty(),
-        "no discard (indeed no egress at all) to the dest — the batch it holds is untouched: {:?}",
-        outbox.0
-    );
-    assert!(
-        flows_to_node(&outbox, SOURCE).contains(&InterShardFlow::TransientReSolicit(
-            vd_wire::intershard::TransientReSolicit {
-                transfer: XFER,
-                step_id: RE_SOLICIT_STEP,
-                subject: subject(),
-                dest: DEST,
-                to_realm: TO_REALM,
-                dst_realm_fence: Fence(2),
-            }
-        )),
-        "the suppressed tick still re-drives the source's re-solicit (★ CORRECTED by part 2d): {:?}",
-        outbox.0
-    );
-
-    // --- CONTROL: no adopt evidence in the inbox → the GENUINE pre-adopt discard fires the same tick ---
-    let mut runtime = mk();
-    let mut dir = mk_dir();
-    scan_deadlines(
-        &mut runtime,
-        &mut dir,
-        &mut OutboundBox::default(),
-        EpochId(1),
-        anchor,
-    );
-    latch_adopted_from_inbox(&mut runtime, &InboundBox::default()); // empty inbox → nothing latched
-    let mut outbox = OutboundBox::default();
-    scan_deadlines(&mut runtime, &mut dir, &mut outbox, EpochId(1), maturity);
-    assert_eq!(
-        runtime.live(),
-        0,
-        "no adopt evidence → the pre-adopt loss discard fires + tombstones"
-    );
-    assert_eq!(
-        runtime.batch_lost_source_crash(),
-        1,
-        "the accounted loss is counted"
-    );
-    assert!(
-        flows_to_node(&outbox, DEST).contains(&InterShardFlow::TransientDiscard(
-            TransientHandoff {
-                transfer: XFER,
-                step_id: TRANSIENT_DISCARD_STEP,
-                fence: Fence(2),
-            }
-        )),
-        "discard-to-dest poisons a late replay: {:?}",
-        outbox.0
-    );
-
-    // --- DOUBLE-CRASH (dest adopted THEN crashed + source also dead): resolve as the dest-dead abandon,
-    // NOT a wedge. This is the regression the post-impl review caught: making the source probe live must
-    // NOT let source-death preempt the dest-dead terminal into a perpetual Timeout loop. `defer_to_dest`
-    // routes the adopted-then-dead dest to the budget-gated `DestUnreachable` abandon + tombstone.
-    let mut runtime = mk();
-    runtime.liveness.record_unreachable(DEST, UniverseTick(8)); // the dest is ALSO confirmed dead
-    runtime.sagas.get_mut(&XFER).expect("saga present").adopt = Some(DEST_ADOPT); // it had adopted before dying
-    let mut dir = mk_dir();
-    scan_deadlines(
-        &mut runtime,
-        &mut dir,
-        &mut OutboundBox::default(),
-        EpochId(1),
-        anchor,
-    ); // anchors the DEST budget
-    let mut outbox = OutboundBox::default();
-    scan_deadlines(&mut runtime, &mut dir, &mut outbox, EpochId(1), maturity);
-    assert_eq!(
-        runtime.live(),
-        0,
-        "both dead → the dest-dead abandon terminates the saga (no wedge)"
-    );
-    assert_eq!(
-        runtime.dest_unreachable_resolutions(),
-        1,
-        "counted as a dest-dead resolution (admin-visible), NOT a silent park"
-    );
-    assert_eq!(
-        runtime.batch_lost_source_crash(),
-        0,
-        "an adopted-then-dead dest is NOT a source-crash discard"
-    );
-    assert!(
-        flows_to_node(&outbox, SOURCE).contains(&InterShardFlow::TransientAbandon(
-            TransientHandoff {
-                transfer: XFER,
-                step_id: TRANSIENT_ABANDON_STEP,
-                fence: Fence(2),
-            }
-        )),
-        "abandon-to-source (the promote target is gone): {:?}",
-        outbox.0
-    );
-}
-
-#[test]
-fn liveness_tracker_confirms_only_after_n_consecutive_within_the_window() {
-    // D-3 CSCALE-1: a peer is CONFIRMED dead only after `n_consecutive_unreachable` notices within the
-    // window — a single blip never confirms. Covers: not-in-seen, not-enough, enough→latched, the latch past
-    // the window, and clear-on-ack. ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89): the latch, never
-    // the freshness-gated pulse, is the one death that a rule reads.
+fn liveness_tracker_confirms_only_after_n_consecutive_notices() {
+    // D-3 CSCALE-1: a peer is CONFIRMED dead only after `n_consecutive_unreachable` notices
+    // — a single blip never confirms. Covers: not-in-seen, not-enough, enough→latched, the horizon, and
+    // clear-on-ack. ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89): the latch, never
+    // the freshness-gated pulse, is the one death that a rule reads. (How far apart the notices may come: G-SILENT.)
     let mut t = LivenessTracker::new(LivenessTuning {
         n_consecutive_unreachable: 3,
-        unreachable_window_ticks: 10,
-        retry_delay_ticks_hint: 2,
     });
     let n = NodeId(5);
     // Not in the tracker → not latched (the None arm).
@@ -5193,12 +5087,12 @@ fn liveness_tracker_confirms_only_after_n_consecutive_within_the_window() {
     // One notice → consecutive 1 < 3 → not enough.
     t.record_unreachable(n, UniverseTick(1));
     assert!(!t.is_latched_dead(n));
-    // Two more within the window → consecutive 3 >= 3 → latched (the existing-entry increment), anchored at
+    // Two more → consecutive 3 >= 3 → latched (the existing-entry increment), anchored at
     // the run's first notice.
     t.record_unreachable(n, UniverseTick(2));
     t.record_unreachable(n, UniverseTick(3));
     assert_eq!(t.latched_since(n), Some(UniverseTick(1)));
-    // Far past the window from the run's first notice: the latch has no freshness term, it stands.
+    // The latch has no freshness term, it stands; and the horizon is strict.
     assert!(!t.past_reassign_horizon(n, UniverseTick(1 + 11), 11));
     assert!(t.past_reassign_horizon(n, UniverseTick(1 + 12), 11));
     // CLEAR-ON-ACK: a successful inbound un-marks the recovered peer.
@@ -5206,30 +5100,6 @@ fn liveness_tracker_confirms_only_after_n_consecutive_within_the_window() {
     assert!(!t.is_latched_dead(n));
     // record_ack is idempotent (clearing an absent node is a no-op).
     t.record_ack(n);
-}
-
-#[test]
-fn liveness_tracker_resets_a_run_whose_window_elapsed() {
-    // A notice arriving AFTER the window since the run's first notice STARTS a fresh run (consecutive
-    // 1), not an extension — a long-ago blip is not evidence of a current death (the RESET arm).
-    let mut t = LivenessTracker::new(LivenessTuning {
-        n_consecutive_unreachable: 2,
-        unreachable_window_ticks: 5,
-        retry_delay_ticks_hint: 2,
-    });
-    let n = NodeId(7);
-    // ★ CORRECTED by F8-1 (ruling PH59; the step 1 plan's §3.89): the latch, never the pulse, so the reset is read
-    // on a run that has not latched yet.
-    t.record_unreachable(n, UniverseTick(1)); // run starts: consecutive 1, first = 1
-    // A notice at tick 10 (10 - 1 = 9 > window 5) RESETS the run to consecutive 1, first = 10.
-    t.record_unreachable(n, UniverseTick(10));
-    assert!(
-        !t.is_latched_dead(n),
-        "the reset run has only 1 notice (< 2) — a stale run is not a confirmation"
-    );
-    // The reset run's second notice latches the death, anchored at the reset run's first notice.
-    t.record_unreachable(n, UniverseTick(12));
-    assert_eq!(t.latched_since(n), Some(UniverseTick(10)));
 }
 
 #[test]
@@ -5241,8 +5111,6 @@ fn set_liveness_tuning_raises_the_confirmation_threshold() {
     assert_eq!(runtime.liveness_notices(), 0);
     runtime.set_liveness_tuning(LivenessTuning {
         n_consecutive_unreachable: 3,
-        unreachable_window_ticks: 64,
-        retry_delay_ticks_hint: 2,
     });
     runtime
         .liveness
@@ -5887,6 +5755,7 @@ fn g_echo_a_live_hand_over_answers_each_request_of_its_id_with_its_own_destinati
     let own = grant_toward(b, DEST, TO_REALM, realm_fence, Some(FROM_REALM));
 
     // (c) Two requests of one stay in one tick of the orchestrator.
+    rig.source_holds_the_realm_left(&transient_req(Fence(2)));
     for req in [
         transient_req(Fence(2)),
         request_toward(THIRD_REALM, GENESIS_STAY),
@@ -6554,7 +6423,7 @@ fn rehydrate_restores_a_persisted_abort_reply_and_reemits_on_first_scan() {
 
     let recovered = rehydrate(
         &store,
-        1024,
+        crate::universe_clock::GAME,
         SagaTuning::default(),
         LivenessTuning::default(),
         DirectoryTuning {
@@ -7756,6 +7625,9 @@ fn g_late_6b_a_grant_whose_orchestrator_died_in_its_tick_still_has_its_saga() {
 /// promote. Example: System 7 dies after the galaxy adopted its crate; the orchestrator promotes the galaxy's copy;
 /// the galaxy's acknowledgement of the batch, sent one tick before the promote came, reaches the orchestrator after
 /// it; the crate must stay in the galaxy.
+///
+/// ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9): behind the proof the source is told that its copy
+/// is over, and the saga ends at the source's own word (it ended at the proof, with no word to the source).
 #[test]
 fn g_late_9_a_dead_sources_self_promote_ends_its_saga_only_at_the_promotes_proof() {
     let mut rig = Rig::new();
@@ -7807,8 +7679,18 @@ fn g_late_9_a_dead_sources_self_promote_ends_its_saga_only_at_the_promotes_proof
         (true, 1, false),
         "(the self-promote went to the destination, live sagas after it, a discard after the late acknowledgement)"
     );
+    let _ = rig.drain_source();
     dest_promote_applied(&mut rig, batch);
-    assert_eq!(rig.live(), 0, "the promote's proof ends the saga");
+    let behind_the_proof = (
+        rig.saga_state(batch),
+        rig.drain_source().contains(&retire_of(batch, realm_fence)),
+    );
+    rig.drop_applied_of(batch, TRANSIENT_COMPLETE_STEP);
+    assert_eq!(
+        (behind_the_proof, rig.live()),
+        ((await_complete(realm_fence), true), 0),
+        "((the state behind the promote's proof, the retire went), live sagas behind the source's word)"
+    );
 }
 
 /// ★ D10: the id of the copy that System 8 adopts after its restart (the first id of another life).
@@ -7968,13 +7850,79 @@ fn g_exit_3_a_proof_of_no_copy_brings_the_re_solicit_and_the_new_copy_is_promote
 
 /// ★ G-EXIT-3, ITEM 4 (D10's promote exit in `PromoteAlone`; ruling PH48; the step 1 plan's §3.62 items 6.4 and 12;
 /// written before the run). System 7 dies after it released the crate, so the saga promotes System 8's copy by itself
-/// (`PromoteAlone`); System 8 restarted after its adopt, so its proof says "no copy". No shard holds the crate.
-/// Required, all exact: the saga ends, and one loss is counted (`transient_promote_alone_lost`).
+/// (`PromoteAlone`); System 8 restarted after its adopt, so its proof says "no copy".
 ///
-/// Predicted with the arms and today's rules: FAILS at the count (the proof ends the saga as a proven promote, and no
-/// loss is counted).
+/// ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9; D-PHYS-1 (lllllllllllll)): the orchestrator does
+/// not hear System 7, and a computer behind a broken cable reads the same as a dead one, so System 7 can hold the only
+/// crate. (Before, the saga ended here with one counted loss, `transient_promote_alone_lost`, and behind the heal System
+/// 7's crate stood still for good.) Required, all exact:
+/// 1. System 7 is told to keep the crate, the saga waits for its word, and nothing is counted as lost.
+/// 2. System 7's word ends the saga, and still nothing is counted as lost.
+/// 3. The twin: another node holds System 7's realm now, so the first computer can hold no crate any more. The saga ends,
+///    and one loss is counted.
+///
+/// Predicted on the text before the rule: FAILS at 1 (the saga is gone, with one counted loss).
 #[test]
-fn g_exit_3_in_promote_alone_a_proof_of_no_copy_ends_the_saga_with_one_counted_loss() {
+fn g_exit_3_in_promote_alone_a_proof_of_no_copy_leaves_the_crate_at_its_source() {
+    let kept = |batch| vd_wire::intershard::CrossingAborted {
+        subject: subject(),
+        transfer: batch,
+    };
+    let (mut rig, batch, realm_fence) = promoted_alone();
+    let _ = rig.drain_source();
+    dest_proves(&mut rig, batch, DEST_ADOPT, CopyOutcome::NoCopy);
+    let keep = flow_inbound(&InterShardFlow::CrossingAborted(kept(batch)));
+    let waits = SagaState::BatchHandoff {
+        phase: BatchHandoffPhase::KeepAtSource,
+        new_fence: realm_fence,
+    };
+    assert_eq!(
+        (
+            rig.saga_state(batch),
+            rig.drain_source().contains(&keep),
+            rig.count(SagaRuntimeRes::batch_lost_source_crash)
+        ),
+        (waits, true, 0),
+        "(the state behind the proof, the keep went to the source, the losses counted)"
+    );
+    no_copy::send(
+        &mut rig,
+        false,
+        &InterShardFlow::CrossingAbortedAck(kept(batch)),
+    );
+    rig.settle();
+    assert_eq!(
+        (
+            rig.live(),
+            rig.count(SagaRuntimeRes::batch_lost_source_crash)
+        ),
+        (0, 0),
+        "(live sagas behind the source's word, the losses counted)"
+    );
+
+    let (mut twin, batch, _) = promoted_alone();
+    dest_proves(&mut twin, batch, DEST_ADOPT, CopyOutcome::NoCopy);
+    twin.grant_key(
+        DirectoryKey::Realm(FROM_REALM),
+        AuthorityRef::Shard(THIRD),
+        Fence(9),
+    );
+    for _ in 0..64 {
+        twin.settle();
+    }
+    assert_eq!(
+        (
+            twin.live(),
+            twin.count(SagaRuntimeRes::batch_lost_source_crash)
+        ),
+        (0, 1),
+        "(live sagas where another node holds the realm that the crate left, the losses counted)"
+    );
+}
+
+/// A crate's hand-over whose source fell silent behind the adopt, driven to the promote of the destination alone: the rig,
+/// the hand-over's id and the fence of the destination's realm.
+fn promoted_alone() -> (Rig, TransferId, Fence) {
     let mut rig = Rig::new();
     let (batch, realm_fence) = loose_saga_awaiting_its_promote(&mut rig);
     let alone = SagaState::BatchHandoff {
@@ -7995,16 +7943,11 @@ fn g_exit_3_in_promote_alone_a_proof_of_no_copy_ends_the_saga_with_one_counted_l
             break;
         }
     }
-    dest_proves(&mut rig, batch, DEST_ADOPT, CopyOutcome::NoCopy);
-    assert_eq!(
-        (
-            reached,
-            rig.live(),
-            rig.count(|r| r.transient_promote_alone_lost)
-        ),
-        (true, 0, 1),
-        "(the saga promoted alone, live sagas after the proof, the losses counted)"
+    assert!(
+        reached,
+        "the fixture: the saga promotes the destination alone"
     );
+    (rig, batch, realm_fence)
 }
 
 /// ★ G-END-AGAIN, THE ORCHESTRATOR'S PART (limit (d) of 2c's rules and its cure, E-3 again; the track's decision under
@@ -8076,9 +8019,11 @@ fn g_end_again_a_rebuilt_saga_whose_keep_ended_unseen_re_solicits_and_ends_by_th
 /// Its request comes from System 8's node, for the saga's thing, from the saga's destination realm, with the saga's
 /// id as its stay. Required, all exact:
 /// 1. Four other requests change no saga: one from System 7's node, one for another thing, one with another stay and
-///    one from another realm (each before System 7's realm has a head, so none starts a hand-over).
-/// 2. The true request moves the saga to `AwaitComplete`, the retire goes to System 7, and the grant of the new
-///    hand-over goes to System 8.
+///    one from another realm (each toward a realm with no head, so none starts a hand-over).
+/// 2. The true request moves the saga to `AwaitComplete`, and the retire goes to System 7. ★ RESTATED (F8-16c; ruling PH83;
+///    the step 1 plan's §3.125, rule B-9): the new hand-over gets no grant yet, because System 7 can still hold the crate's
+///    old copy (it got the grant in the same tick, so the crate could meet its old copy there).
+/// 3. ★ Behind System 7's word the old hand-over is over, and the crate's next request gets its grant.
 ///
 /// Predicted with the arms and today's rules: FAILS at item 2 (the saga stays in `AwaitPromote`).
 #[test]
@@ -8094,27 +8039,31 @@ fn g_exit_4_the_destinations_request_for_the_thing_proves_the_promote() {
         stay: batch,
     };
     let another_thing = DirectoryKey::Entity(EntityId::pack(EntityKind::Debris, 1, 7, 4));
+    let nowhere = TransientCrossingRequest {
+        to_realm: RealmId::System(98),
+        ..back
+    };
     let controls = [
-        (false, back),
+        (false, nowhere),
         (
             true,
             TransientCrossingRequest {
                 subject: another_thing,
-                ..back
+                ..nowhere
             },
         ),
         (
             true,
             TransientCrossingRequest {
                 stay: TransferId(0x5151),
-                ..back
+                ..nowhere
             },
         ),
         (
             true,
             TransientCrossingRequest {
                 from_realm: RealmId::System(9),
-                ..back
+                ..nowhere
             },
         ),
     ];
@@ -8152,10 +8101,18 @@ fn g_exit_4_the_destinations_request_for_the_thing_proves_the_promote() {
         (
             rig.saga_state(batch),
             rig.drain_source().contains(&retire_of(batch, realm_fence)),
-            rig.drain_dest().contains(&grant)
+            rig.drain_dest().contains(&grant),
+            rig.count(SagaRuntimeRes::transient_request_waits)
         ),
-        (await_complete(realm_fence), true, true),
-        "(the saga's state, the retire went, the new hand-over's grant went)"
+        (await_complete(realm_fence), true, false, 1),
+        "(the saga's state, the retire went, the new hand-over's grant went, the requests that wait)"
+    );
+    rig.drop_applied_of(batch, TRANSIENT_COMPLETE_STEP);
+    rig.transient_crossing_request_by(true, back);
+    assert_eq!(
+        (rig.drain_dest().contains(&grant), rig.live()),
+        (true, 1),
+        "(behind the source's word: the new hand-over's grant went, the live hand-overs)"
     );
 }
 
@@ -8475,6 +8432,10 @@ fn every_saga_event() -> Vec<SagaEvent> {
         // ★ F8-10 (ruling PH79; the step 1 plan's §3.109): the destination's refusal and the source's keep.
         SagaEvent::DestRefused,
         SagaEvent::SourceKept,
+        // ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): a silent source.
+        SagaEvent::SourceSilent,
+        // ★ F8-16c (§3.125, rule B-11): a thing that is not lost.
+        SagaEvent::NotLost,
     ]
 }
 
@@ -8510,10 +8471,12 @@ fn token_reading(runtime: &SagaRuntimeRes) -> TokenReading {
 
 /// ★ G-TOKEN-END (D4): a go-token leaves with its hand-over, at each end of it. The table gives each of the six phases
 /// of a loose hand-over every event of the saga. Required at each pair, exact: an end removes the saga and its token and
-/// stages one delete of each record; no other pair removes or deletes either. The ends are the twelve below and no
+/// stages one delete of each record; no other pair removes or deletes either. The ends are the ten below and no
 /// other (★ EXTENDED by F8-10, ruling PH79, the step 1 plan's §3.109, written before its run: the phase `KeepAtSource`
-/// and the events `DestRefused` and `SourceKept` join the table, with the keep's two ends; PREDICTED: PASSES). And the
-/// end of a player's hand-over, which has no token, stages the saga's delete and no token's.
+/// and the events `DestRefused` and `SourceKept` join the table, with the keep's two ends; PREDICTED: PASSES. ★ RESTATED
+/// by F8-16c, ruling PH83, §3.125, rule B-9: the promote alone has no end of its own any more but its destination's death,
+/// because its source can hold a copy; they were twelve). And the end of a player's hand-over, which has no token, stages
+/// the saga's delete and no token's.
 ///
 /// Example: the galaxy proves that it promoted a crate out of System 7, and System 7 retired its copy. The orchestrator
 /// then holds no saga and no token of that crossing.
@@ -8533,9 +8496,7 @@ fn g_token_end_a_go_token_leaves_with_its_hand_over_at_each_end() {
         (P::AwaitComplete, E::SourceRetired),
         (P::AwaitComplete, E::SourceUnreachable),
         (P::AwaitComplete, E::DestUnreachable),
-        (P::PromoteAlone, E::DestDropApplied),
         (P::PromoteAlone, E::DestUnreachable),
-        (P::PromoteAlone, E::DestHoldsNoCopy),
         // ★ F8-10: the keep ends at the source's acknowledgement, or with the counted loss of a dead source.
         (P::KeepAtSource, E::SourceKept),
         (P::KeepAtSource, E::SourceUnreachablePreAdopt),
@@ -8595,11 +8556,7 @@ fn g_token_end_a_go_token_leaves_with_its_hand_over_at_each_end() {
             );
         }
     }
-    assert_eq!(
-        seen,
-        ends.len(),
-        "the table met each of the twelve ends once"
-    );
+    assert_eq!(seen, ends.len(), "the table met each of the ten ends once");
 
     // A player's hand-over has no token, live or ended.
     let (mut runtime, mut dir) = saga_book();

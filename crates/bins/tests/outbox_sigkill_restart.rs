@@ -20,6 +20,7 @@ use vd_bins::{BOOT_COUNTER_NAME, Cluster, book, reserve_udp_addr, spawn_node};
 use vd_core::NodeId;
 use vd_io_prod::boot::BootCounter;
 use vd_io_prod::mesh::{MeshConfig, MeshControl, MeshTransport, spawn_mesh};
+use vd_io_prod::runtime::EnvConfig;
 use vd_io_prod::trust::ClusterTrust;
 use vd_sim::io::{Inbound, Transport};
 
@@ -188,6 +189,70 @@ fn sigkill_restart_redrives_the_durable_outbox_row_and_boots_counter_by_exactly_
         v1 + 1,
         "the process incarnation resolved EXACTLY once across the SIGKILL-restart"
     );
+}
+
+/// ★ G-STORE-MADE (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-7; written before its run): a program that ends while
+/// it makes its store leaves one that the next program opens. Forty times a program is killed as soon as a file of its new
+/// store is not empty any more, a quarter of a millisecond later each time. Required: each time the store opens at the next
+/// start, and at least one of the forty was killed before its store was whole.
+///
+/// PREDICTED on the text before the rule: FAILS, because some of the forty files are half made and open for nobody.
+///
+/// **Example.** A pilot flies by a planet that nobody visited before, and the planet's computer crashes in the instant in which
+/// it makes the planet's store. The planet's next computer opens the store. Before, each computer of that planet refused to
+/// start until somebody deleted the file by hand.
+#[test]
+fn g_store_made_a_program_that_is_killed_while_it_makes_its_store_leaves_one_that_opens() {
+    let _tier = vd_bins::cluster_tier();
+    // What stands under a name: a store whose first bytes are not the engine's own opens for nobody.
+    let stands = |path: &std::path::Path| match std::fs::read(path) {
+        Err(_) => "nothing",
+        Ok(bytes) if bytes.is_empty() => "an empty file",
+        Ok(bytes) if bytes.starts_with(b"redb") => "a store",
+        Ok(_) => "half a store",
+    };
+    let (mut refused, mut seen) = (Vec::new(), BTreeMap::<_, u32>::new());
+    for round in 0..40 {
+        let paths = TempPaths::new(&format!("made-{round}"));
+        let folder = paths.boot_dir.join("stores");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let store = folder.join("outbox.redb");
+        let mut env = source_env(&paths, "", reserve_udp_addr(), Some(1));
+        env.retain(|(key, _)| *key != "VD_OUTBOX_PATH");
+        env.push(("VD_OUTBOX_PATH", store.display().to_string()));
+        let mut child = spawn_node(BIN, &[], &env).expect("spawn the program");
+        let begins = || {
+            let mut files = std::fs::read_dir(&folder).expect("the folder").flatten();
+            files.any(|file| file.metadata().is_ok_and(|file| file.len() > 0))
+        };
+        let start = Instant::now();
+        while !begins() {
+            assert!(start.elapsed() < DEADLINE, "(round {round}) no store shows");
+        }
+        let shows = Instant::now();
+        while shows.elapsed() < Duration::from_micros(250) * round {
+            std::hint::spin_loop();
+        }
+        child.kill().expect("its end");
+        child.wait().expect("its end is read");
+        let unfinished = vd_io_prod::store::unfinished(&store);
+        *seen
+            .entry((stands(&store), stands(&unfinished)))
+            .or_default() += 1;
+        let vars = env.into_iter().map(|(key, value)| (key.to_owned(), value));
+        let next = vd_bins::open_node_outbox(&EnvConfig::new(vars.collect()));
+        refused.extend(next.err().map(|error| format!("round {round}: {error}")));
+    }
+    println!(
+        "[G-STORE-MADE] reading: what the 40 programs left under the store's name, and under its unfinished name: {seen:?}"
+    );
+    assert!(
+        refused.is_empty(),
+        "[G-STORE-MADE] {} of 40 stores open for nobody: {refused:#?}",
+        refused.len()
+    );
+    let in_time = seen.keys().any(|(_, unfinished)| *unfinished != "nothing");
+    assert!(in_time, "[G-STORE-MADE] the fixture: no kill came in time");
 }
 
 #[test]

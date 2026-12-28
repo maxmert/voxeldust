@@ -13,6 +13,7 @@
 
 use super::{RealmRegions, StubConfig, StubStats};
 use crate::runtime::ClockSample;
+use crate::stub::handed::counts_as;
 use bevy_ecs::prelude::{Res, ResMut, Resource};
 use std::collections::BTreeMap;
 use vd_core::UniverseTick;
@@ -66,32 +67,65 @@ pub(crate) fn author_placements(
     (field, turn, level, ground, coming, medium): RealmFacts,
     // ★ F8-3 (ruling PH62; the step 1 plan's §3.92): the realm's pause.
     pause: Res<crate::stub::pause::RealmPause>,
+    // ★ F8-16b: the bodies that hold a child, and the containment's memory of where each child was read last.
+    bodies: Res<crate::stub::drive::RealmBodies>,
+    mut scan: ResMut<crate::stub::containment::ExteriorScan>,
     mut stats: ResMut<StubStats>,
 ) {
-    // ★ THE PHYSICS PASS RUNS FIRST, AND ONLY THEN IS THE ROW WRITTEN (D-MOVE-2). ★ F8-3 (§3.92 item 3 (e)): a paused
-    // realm steps no child, and the book's clock follows the universe's, so at the resume each child takes one step a
-    // tick and none catches up the paused time.
-    if pause.is_paused() {
-        driven.hold_at(clock.universe_tick);
-    } else {
-        step_children(
-            &config,
-            &clock,
-            &mut regions,
-            &mut driven,
-            &mut standing,
-            (&field, &turn, &level, &ground, &coming, &medium),
-        );
-        stats.ground_waits += driven.integrator_book().waited_last();
-    }
-    let tick_hz = 1.0 / config.tick_dt_s;
-    for anchor in placement_anchors(&regions, &config) {
-        let book = regions.author_book_driven(anchor, tick_hz, clock.universe_tick, &driven);
-        placements.0.publish(anchor, book);
+    // ★ A PAGE FOR EACH TICK OF THE WINDOW (F8-16b, rule 3): where the clock went on by several ticks at once, the writer
+    // goes over them one by one, one window of them at most. A tick that no page tells is a place that nobody knows: a player
+    // who left the planet in it, or whose window ended in it, stood off by the planet's way of all those ticks.
+    // Example: a star system's computer hears the orchestrator again after five seconds, and in that tick it takes a player
+    // whose record is of two seconds ago. It reads where the planet was two seconds ago.
+    let (now, tick_hz) = (clock.universe_tick, 1.0 / config.tick_dt_s);
+    let window = u64::from(super::placement_window_ticks(&config));
+    let step_s = config.tick_dt_s * config.time_multiplier;
+    let last = driven.integrator_book().last_pass().unwrap_or(now);
+    let hung = now.0.saturating_sub(last.0) > window;
+    let first = (last.0 + 1).max(now.0.saturating_sub(window)).min(now.0);
+    let anchors = placement_anchors(&regions, &config);
+    for tick in (first..=now.0).map(UniverseTick) {
+        // ★ THE PHYSICS PASS RUNS FIRST, AND ONLY THEN IS THE ROW WRITTEN (D-MOVE-2). ★ F8-3 (§3.92 item 3 (e)): a paused
+        // realm steps no child, and the book's clock follows the universe's, so at the resume each child takes one step a
+        // tick and none catches up the paused time. ★ F8-16b, rule 3: a computer that hung for longer than the window steps
+        // its children in the tick of now alone.
+        let lives = !pause.is_paused() & (!hung | (tick == now));
+        // ★ THE TIME THAT A CHILD DID NOT LIVE (F8-16b): it goes on beside the body that holds it. The swept line of its next
+        // scan starts where it is now.
+        let beside = crate::stub::beside::Beside::new(&config, &bodies, &regions);
+        let book = driven.integrator_mut();
+        stats.ticks_beside += book.arrivals_go_on_beside(tick, (window, step_s), &beside);
+        let gone = if lives {
+            book.wait_for_their_leases(tick, (window, step_s), &beside)
+        } else {
+            book.hold_at(tick, &beside)
+        };
+        for (child, ticks) in gone {
+            stats.ticks_beside += ticks;
+            if let Some(entity) = vd_wire::seams::directory::DirectoryKey::exterior_entity(child) {
+                scan.0.remove(&entity);
+            }
+        }
+        if lives {
+            step_children(
+                &config,
+                tick,
+                &mut regions,
+                &mut driven,
+                &mut standing,
+                (&field, &turn, &level, &ground, &coming, &medium),
+            );
+            stats.ground_waits += driven.integrator_book().waited_last();
+        }
+        for anchor in &anchors {
+            let page = regions.author_book_driven(*anchor, tick_hz, tick, &driven);
+            placements.0.publish(*anchor, page);
+        }
     }
 }
 
-/// ★ THE PHYSICS PASS (D-MOVE-2; S1.5): the law steps every awake child this realm moves, and each child that rests at this
+/// ★ THE PHYSICS PASS (D-MOVE-2; S1.5) of the tick `now`: the law steps every awake child this realm moves, and each child
+/// that rests at this
 /// tick has its rest place folded into its authored centre and its ground read again there. The placement writer runs it
 /// before any row is written; G-SCALE times it alone (the plan §3.23: the stand and this pass, never the books).
 ///
@@ -99,7 +133,7 @@ pub(crate) fn author_placements(
 /// advance one tick. Authoring from a book computed BEFORE the pass would publish last tick's positions for ever.
 pub(crate) fn step_children(
     config: &StubConfig,
-    clock: &ClockSample,
+    now: UniverseTick,
     regions: &mut RealmRegions,
     driven: &mut crate::stub::authored::MovingChildren,
     standing: &mut crate::stub::stand::Standing,
@@ -117,12 +151,12 @@ pub(crate) fn step_children(
         turn: turn.0,
         level_m: level.0,
         medium: medium.0.clone(),
-        now_s: vd_core::kinematics::secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s),
+        now_s: vd_core::kinematics::secs_since_epoch(now.0, 1.0 / config.tick_dt_s),
         ..ambient_of(config)
     };
-    let ground = ground.0.as_deref();
+    let ground = crate::stub::stand::ground_here(ground, coming, field);
     let rested = driven.integrator_mut().advance_all_in(
-        clock.universe_tick,
+        now,
         crate::stub::drive::DRIVE_STALE_AFTER_TICKS,
         &ambient,
         (
@@ -163,11 +197,19 @@ pub(crate) fn live_arrivals(
     mut exterior: ResMut<crate::stub::realm_head::ExteriorAuthority>,
     mut store: ResMut<crate::stub::exterior::RealmStore>,
     mut stats: ResMut<StubStats>,
-    (field, turn, level, ground, _, medium): RealmFacts,
+    (field, turn, level, ground, coming, medium): RealmFacts,
+    // ★ F8-16b: the bodies that hold a child.
+    bodies: Res<crate::stub::drive::RealmBodies>,
 ) {
     if driven.integrator_book().3.is_empty() {
         return;
     }
+    let window = u64::from(super::placement_window_ticks(&config));
+    let step_s = config.tick_dt_s * config.time_multiplier;
+    let beside = crate::stub::beside::Beside::new(&config, &bodies, &regions);
+    let book = driven.integrator_mut();
+    let last = book.last_pass().unwrap_or_default();
+    stats.ticks_beside += book.arrivals_go_on_beside(last, (window, step_s), &beside);
     let ambient = crate::stub::drive::Ambient {
         field: field.0.clone(),
         turn: turn.0,
@@ -176,15 +218,12 @@ pub(crate) fn live_arrivals(
         now_s: vd_core::kinematics::secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s),
         ..ambient_of(&config)
     };
-    let ground = ground.0.as_deref();
+    let ground = crate::stub::stand::ground_here(&ground, &coming, &field);
     let caught = driven.integrator_mut().catch_up_arrivals(
         crate::stub::drive::DRIVE_STALE_AFTER_TICKS,
         &ambient,
-        (
-            config.tick_dt_s * config.time_multiplier,
-            1.0 / config.tick_dt_s,
-        ),
-        u64::from(super::placement_window_ticks(&config)),
+        (step_s, 1.0 / config.tick_dt_s),
+        window,
         &|child, state| place_of(&regions, ground, child, state),
     );
     let mut staged = false;
@@ -370,15 +409,23 @@ pub(crate) fn pose_of_row(book: &PlacementBook, at: FramePlacement) -> StampedPo
     }
 }
 
-/// Select the book for an ARRIVING HAND-OFF's instant — clamped to the head in BOTH directions when
+/// Select the book for an ARRIVING HAND-OFF's instant — clamped into the window in BOTH directions when
 /// the window no longer (or does not yet) retain it, because a hand-off is a RETAINED, RETRIED message
 /// whose pose stamp never changes across redeliveries: one missed delivery plus an exact-instant law
 /// wedged the saga PERMANENTLY (MEASURED at process tier, 2026-08-14 — `at_tick=2105` refused against
 /// a head that had advanced to 2450+, once per redelivery, forever; the demand round-trip froze on
-/// it). The receiver reads its world of NOW instead: the occupant lands relative to where the realm
+/// it). The receiver reads a later world instead: the occupant lands relative to where the realm
 /// IS, not where it was at the stamp — the same "an occupant rides its realm" rule the up-observation
 /// ride measurement pinned, and the same one-instant rule the flush follows. Both directions are
 /// COUNTED with their size; `None` only before the writer's first pass (no head at all).
+///
+/// ★ A RECORD OLDER THAN THE WINDOW IS READ AT THE WINDOW'S OLDEST TICK (F8-16a; the step 1 plan's §3.124 item 4;
+/// [`counts_as`]), or in the first book of a shard that booted since. Then the thing takes one window of
+/// steps from there, as many as its source took before it stood still. Before F8-16a it was read at the newest tick and
+/// took no step, while its source had stepped it on. A record that is ahead of the newest book is read there, as before.
+///
+/// **Example.** A hull's record of tick 1 000 reaches System 7 at tick 1 100, and the window is 57 ticks: the planet that
+/// the hull left is read at tick 1 043, and the hull takes 57 steps to now.
 pub(crate) fn arrival_book<'a>(
     placements: &'a PlacementLedger,
     anchor: RealmId,
@@ -402,7 +449,10 @@ pub(crate) fn arrival_book<'a>(
             .placement_skew_behind_max_ticks
             .max(head.at().0.saturating_sub(stamp.0));
     }
-    Some((head, head.at()))
+    let book = placements
+        .first_from(anchor, counts_as(placements, anchor, stamp))
+        .unwrap_or(head);
+    Some((book, book.at()))
 }
 
 /// The anchor whose authored book measures a subject standing in `owning`: the realm itself when this

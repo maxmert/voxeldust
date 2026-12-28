@@ -142,7 +142,7 @@ impl Field {
     fn beside(beat: u64) -> Field {
         let bag = small_look(330);
         let mut sessions = GatewaySessions::default();
-        sessions.realm_heads.insert(PLANET, HOLDER);
+        sessions.realm_heads.is_given(PLANET, HOLDER);
         let computer = GroundComputer::new(PLANET, DIGEST, &bag, beat);
         Field {
             at: 0,
@@ -238,7 +238,7 @@ impl Field {
     /// Another computer holds the planet from now on, and the directory names it at once.
     fn moves_to(&mut self, holder: NodeId) {
         self.takes_over(holder);
-        self.sessions.realm_heads.insert(PLANET, holder);
+        self.sessions.realm_heads.is_given(PLANET, holder);
     }
 
     /// Player `k`'s client lets go of all that came to it.
@@ -282,6 +282,7 @@ impl Field {
             universe_tick: UniverseTick(100),
             epoch: EpochId(1),
             synced: true,
+            ..ClockSample::default()
         };
         if at.is_multiple_of(BEAT) {
             let drawn = drawn_artifacts(sessions);
@@ -1058,7 +1059,7 @@ fn a_dead_computers_late_head_takes_no_copys_place() {
     let mut field = Field::with_one_player(60);
     let mut dead = GroundComputer::new(PLANET, DIGEST, field.told.look.bag(), BEAT);
     field.takes_over(OTHER_HOLDER);
-    field.sessions.realm_heads.insert(PLANET, OTHER_HOLDER);
+    field.sessions.realm_heads.is_given(PLANET, OTHER_HOLDER);
     field.runs(60);
     let copy = |field: &Field| (field.copy().shard, field.copy().life);
     let before = copy(&field);
@@ -1072,9 +1073,9 @@ fn a_dead_computers_late_head_takes_no_copys_place() {
     let head = &dead.says(0, 0)[0];
     let stray = field.stats.artifact_parts_stray;
     field.lands(head);
-    field.sessions.realm_heads.remove(&PLANET);
+    field.sessions.realm_heads.retain(|realm| realm != PLANET);
     field.lands(head);
-    field.sessions.realm_heads.insert(PLANET, OTHER_HOLDER);
+    field.sessions.realm_heads.is_given(PLANET, OTHER_HOLDER);
     assert_eq!(copy(&field), before);
     assert_eq!(field.stats.artifact_parts_stray, stray + 2);
     field.runs(20);
@@ -1093,10 +1094,10 @@ fn g_ground_flip_a_former_holders_head_takes_no_copys_place() {
     let mut field = Field::with_one_player(60);
     let copy = |field: &Field| (field.copy().shard, field.copy().life);
     let before = copy(&field);
-    field.sessions.realm_heads.insert(PLANET, OTHER_HOLDER);
+    field.sessions.realm_heads.is_given(PLANET, OTHER_HOLDER);
     let asked = stated(&field.runs(BEAT));
     assert!(asked.contains(&None), "[G-GROUND-FLIP] nobody was asked");
-    field.sessions.realm_heads.insert(PLANET, HOLDER);
+    field.sessions.realm_heads.is_given(PLANET, HOLDER);
     let mut other = GroundComputer::new(PLANET, DIGEST, field.told.look.bag(), BEAT);
     let want = GatewayToShard::ArtifactWant {
         realm: PLANET,
@@ -1435,7 +1436,7 @@ fn g_ground_takeover_the_rest_comes_from_the_new_computer_and_nothing_twice() {
         "{halfway:?} lack while the planet is dead"
     );
     let (life, has) = (field.copy().life, field.came(0).len());
-    field.sessions.realm_heads.insert(PLANET, OTHER_HOLDER);
+    field.sessions.realm_heads.is_given(PLANET, OTHER_HOLDER);
     let said = stated(&field.runs(2 * BEAT));
     let asked = said.iter().position(Option::is_none);
     let asked = asked.expect("the new computer is asked for the head");
@@ -1688,7 +1689,7 @@ fn g_ground_holder_a_ground_follows_its_planet_to_another_computer() {
     ]);
     // The gateway knows the planet's computer, and has the whole ground from it.
     let sessions = &mut *rig.world.resource_mut::<GatewaySessions>();
-    sessions.realm_heads.insert(PLANET, DEST);
+    sessions.realm_heads.is_given(PLANET, DEST);
     cache_whole(sessions, PLANET, DIGEST, 1, 1);
     let question = InterShardFlow::Directory(DirectoryOp::HeadRead {
         key: DirectoryKey::Realm(PLANET),
@@ -1830,13 +1831,13 @@ fn story(seed: u64, ticks: u64) -> (Vec<([usize; 3], usize)>, Told) {
             told.takeovers += 1;
         }
         if named.is_some_and(|at| at <= tick) {
-            field.sessions.realm_heads.insert(PLANET, holder);
+            field.sessions.realm_heads.is_given(PLANET, holder);
             named = None;
         }
         field.tick();
     }
     // The end: everybody draws the planet and stands still, and every line is free.
-    field.sessions.realm_heads.insert(PLANET, holder);
+    field.sessions.realm_heads.is_given(PLANET, holder);
     (field.way, field.pace, field.still) = (1, 4 * PACE, 0);
     for (k, (at_m, _, draws)) in (0..).zip(players) {
         field.puts(k, at_m, DVec3::ZERO);

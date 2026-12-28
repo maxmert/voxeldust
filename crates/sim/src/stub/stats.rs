@@ -144,8 +144,13 @@ pub struct StubStats {
     pub promotes_no_copy: u64,
     /// DEST `Promote` that arrived while this shard does NOT hold its realm (a realm self-fence raced
     /// the Promote) — DROPPED as a counted no-op (degrade, never panic), the saga re-drives. 0 in P2
-    /// (no realm-revoke producer); reachable only at P8/P10 realm mobility (the re-drive is owed).
+    /// (no realm-revoke producer); reachable only at P8/P10 realm mobility (the re-drive is owed). ★ F8-16b: and each promote
+    /// of a loose thing's copy that comes while the realm is paused.
     pub promote_without_realm: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4) — DEST: promotes of a loose thing that came before this computer
+    /// read its realm's file, while it held nothing of the hand-over. They get no answer, because the thing can lie in the file;
+    /// the orchestrator asks again. Example: the planet's new computer hears of a crate in the tick of its first lease.
+    pub promotes_before_the_file: u64,
     /// D-37 forward re-home ADOPTS: a `ReHome` landed the subject Owned at the target — a fresh dot
     /// built from `ReHomeState`, or (see `re_home_flipped`) a held same-entity dot flipped in place.
     /// `> 0` proves CELL-2 recovery actually adopted the re-homed entity.
@@ -209,8 +214,8 @@ pub struct StubStats {
     /// since its arrival: today a player aboard a hull that flies on its stick, the seat's interim). The copy stays;
     /// counted once a sweep.
     pub ghost_band_unstated: u64,
-    /// ★ DEST (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item 3 (c)): a copy whose crossing landed farther past
-    /// its line than the reach that its thing states at the first watch. The sweep deleted the copy on the source with
+    /// ★ DEST (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item 3 (c)): a copy whose thing stood farther past the line
+    /// that it crossed than the reach that it stated, at the first watch. The sweep deleted the copy on the source with
     /// the registration's own fence and ended the registration.
     pub ghost_band_late: u64,
     /// ★ SOURCE (S1.9 part 3; §3.48 item 5): a delete REFUSED because a return crossing landed on the copy and waits for
@@ -255,6 +260,9 @@ pub struct StubStats {
     /// went un-confirmed past `self_fence_grace_ticks` (a detected partition from the orchestrator). Ops
     /// visibility / partition signal; `0` on the happy path and inert (`self_fence_grace_ticks == 0`).
     pub realm_self_fenced_lapsed: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): the heads that named this shard for its realm and were too old to
+    /// hold it on. The realm is renewed and read again. `0` where no answer waits in a line for longer than the grace.
+    pub realm_heads_too_old: u64,
     /// ★ F8-3, THE PAUSE (ruling PH62; the step 1 plan's §3.92): each pause of this shard's realm (its lease unconfirmed
     /// past the grace, or a head that names another holder or no record while the realm held its lease).
     pub realm_paused: u64,
@@ -295,6 +303,9 @@ pub struct StubStats {
     /// ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 3 (c)): the owned copies of players that their own head fenced
     /// (the head named another holder at a newer fence, and no crossing of the thing was in flight here).
     pub stale_copies_fenced: u64,
+    /// ★ F8-16a (the step 1 plan's §3.124 item 6): the copies that a word of their new owner fenced, because it came
+    /// before the order to demote.
+    pub copies_fenced_by_new_owner: u64,
     /// ★ F7-4: the hulls that this realm held by a lease at an older fence than their head's, released at the head.
     pub stale_hulls_released: u64,
     /// ★ F7-4: the heads of a thing at a newer fence on another holder that the rule left to the crossing in flight
@@ -322,8 +333,7 @@ pub struct StubStats {
     pub transients_discarded_source_crash: u64,
     /// CA-1 S3/S4 — DEST: `BatchAdopted` acks RE-DRIVEN by `redrive_pending_adoptions` (one per DISTINCT
     /// `Arriving` batch per tick). The LIVENESS half of the over-discard guarantee: it keeps re-presenting
-    /// the adopt evidence to the orchestrator's `dest_adopted` latch so a transiently-lost single ack never
-    /// strands the batch. `> 0` whenever a batch sits `Arriving` for more than the initial adopt tick.
+    /// the adopt evidence to the orchestrator so a transiently-lost single ack never strands the batch. `> 0` whenever a batch sits `Arriving` for more than the initial adopt tick.
     pub batch_adopts_redriven: u64,
     /// CA-1 S3 — SOURCE: `ReSolicitBatch` liveness probes RECEIVED (a counted NO-OP — the probe's signal was
     /// its SEND outcome at the orchestrator, not this handler). ★ A TOMBSTONE since slice 2's part 2f: nothing sends the
@@ -434,6 +444,14 @@ pub struct StubStats {
     /// It used to be silent — the old ingress swallowed the error and kept the number under a new label,
     /// so the entity landed at whatever that number happened to mean in the wrong space. `0` healthy.
     pub arrivals_unplaceable: u64,
+    /// ★ AN ARRIVAL PLACED ONCE MORE (F8-16a; the step 1 plan's §3.124 item 4): the word that gives a waiting thing to
+    /// this realm came later than the realm's window after its record, so the record was placed again with the seam's
+    /// place of the window's oldest tick. `0` in a run where no hand-over takes longer than the window.
+    pub arrivals_placed_again: u64,
+    /// ★ THE TICKS THAT THINGS DID NOT LIVE (F8-16b; [`crate::stub::beside`]): their realm paused, or its computer hung for
+    /// longer than the window, and each of them went on beside the body that holds it. The sum over the things that a body
+    /// held. `0` in a run with neither.
+    pub ticks_beside: u64,
     /// The region roster says the hand-off destination is one of MY DIRECT CHILDREN, but the ephemeris
     /// could not express the outgoing pose in it — a genuine internal contradiction (typically a dot
     /// carrying a stale frame that is neither mine nor a child's). The hand-off is REFUSED, so this shard
@@ -466,6 +484,7 @@ pub struct StubStats {
     /// ★ F6-3 (the step 1 plan's §3.86 item 6): flushes that this shard ANSWERED at once with a refusal, because the
     /// scan's own question about the thing — its place, or a hull's led point — no longer says that it leaves for the
     /// flush's realm. The orchestrator aborts the hand-over; nothing is kept here. `0` in a run with no turn-back.
+    /// ★ F8-16c (rule B-10): and the flushes of `flushes_late`.
     pub flush_not_true_answered: u64,
     /// Placement-book selections that MISSED: a consumer asked the ledger for an instant outside the
     /// retained window (or an anchor with no books). Every miss is a degrade the lane handles loudly —
@@ -476,6 +495,9 @@ pub struct StubStats {
     pub containment_verdict_refused: u64,
     pub containment_ship_asked: u64,
     pub containment_ship_member: u64,
+    /// ★ F8-16c (rule B-13): the indexes of the moving children that the scan made, one for each different pair of ticks at which
+    /// its things were read. A healthy realm makes one to three in a tick.
+    pub containment_mover_indexes: u64,
     /// Containment questions refused because the two frames do not count in the same unit — the ladder's
     /// own refusal, arriving at the scan (slice S8).
     ///
@@ -532,7 +554,8 @@ pub struct StubStats {
     /// whose step read a coarser ground while the finer one was on its way from the realm's own store.
     pub ground_waits: u64,
     /// ★ THE HAND-OVERS THAT WAITED FOR A STEP (F8-15d, rule W): each tick in which the record of a thing did not
-    /// leave, because the thing waits for its ground and its record speaks at an older tick.
+    /// leave, because the thing waits for its ground and its record speaks at an older tick. ★ F8-16a: and each question
+    /// for a loose thing's batch that has not left yet (the emit ships it after the tick's steps).
     pub hand_overs_waited: u64,
     /// A row in this shard's OWN client-edge emit whose pose label could not be restated into this
     /// shard's own frame — a FOREIGN-LABELLED pose inside a locally-emitted row, i.e. the §4u ghost-feed
@@ -595,7 +618,7 @@ pub struct StubStats {
     /// A duplicate `WindowOpen` re-asserting a live window (the derived keep-alive) — refreshed
     /// its TTL, idempotent, THROUGHPUT (this beats once per keep-alive cadence per subscriber).
     pub window_reasserted: u64,
-    /// A window dropped by the DERIVED keep-alive TTL (2 beats + 1 — owner law 3(a)): its
+    /// A window dropped by the DERIVED keep-alive TTL (one window of time, 2 beats and 1 — owner law 3(a)): its
     /// subscriber stopped re-asserting (a dead gateway). The crash backstop working as designed;
     /// steady growth WITHOUT a gateway death means the subscriber's cadence stopped clearing
     /// the TTL.
@@ -605,7 +628,8 @@ pub struct StubStats {
     pub window_close_unknown: u64,
     /// A `Child(c)` window whose `c` is not one of this shard's DIRECT children (counted per
     /// emission pass, like the ship exclusion): the subscriber's routing state and this roster
-    /// disagree — nothing is emitted for it, never guessed at. FAULT if it persists.
+    /// disagree — nothing is emitted for it, never guessed at. FAULT if it persists; a hull that flew out of this realm
+    /// leaves some of them, because its gateway keeps the window until the new realm shows the hull (F8-16a, rule 15).
     pub window_child_unrostered: u64,
     /// ★ GAUGE (owner ruling 2026-09-02 R8 item 1; SL9): the direct children the range fold VISITED
     /// this tick — the candidates the lookups returned plus the latched — against the roster it
@@ -768,6 +792,13 @@ pub struct StubStats {
     /// of which owes the child its lineage and reads the child's realm head. Example: a new life's first head of a ship
     /// that it planted again from its file.
     pub lineage_owed_at_lease: u64,
+    /// ★ F8-16c, rule B-4 (i) (ruling PH83; the step 1 plan's §3.125): heads that named a child's computer which was new to
+    /// this realm, each of which owes the child its lineage. Example: System 7's computer starts again and learns the
+    /// computers of two planets and a ship: 3.
+    pub lineage_owed_at_computer: u64,
+    /// ★ F8-16c, rule B-4 (iii): how often this realm said its facts and its reach again, because words to its parent were
+    /// thrown away. Example: a cable is out for ten minutes: 1, behind the last loss.
+    pub said_again_behind_a_loss: u64,
     /// ★ F8-5, part (a2): lineage statements sent at the realm's own lease, to owed children whose node it knew.
     pub lineage_stated_at_affirm: u64,
     /// ★ F8-14a (the step 1 plan's §3.115 item 3 (f)): children that this realm owed their lineage because its own
@@ -797,14 +828,15 @@ pub struct StubStats {
     /// names one login. Example: a gateway's computer starts again and by chance gives a new login the session id of a
     /// player of its earlier life; the new account's attach ends that player's body here.
     pub session_words_other_account: u64,
+    /// ★ The logins that ended before the directory's answer and heard their record then (F8-16c, rule B-16): each one gives
+    /// that record back. **Example.** A player clicked Play and closed the window in the same second.
+    pub ended_logins_heard: u64,
     /// THE INTEREST (D-9, slice 2) — snapshot bodies shipped this run: one per cube with rows, per
     /// MTU chunk (a body for every observer rides the whole-realm arm and counts here too).
     pub interest_bodies: u64,
     /// THE INTEREST — rows shipped, summed over recipients: the bytes proxy the gate reads. Grows
     /// with each observer's neighbours, never with the realm's population.
     pub interest_rows_shipped: u64,
-    /// THE INTEREST — (observer, occupant) pairs told "out of your interest" this run.
-    pub interest_removals: u64,
     /// THE INTEREST — rows that could not be placed in this shard's own frame and shipped to every
     /// observer instead (the same counted degrade as `entity_rows_foreign_labelled`).
     pub interest_rows_unplaced: u64,
@@ -879,9 +911,10 @@ pub struct StubStats {
     /// ★ D1: a hull's envelope with no row here whose hull this realm holds as its child at the envelope's fence or a
     /// newer one: acknowledged only, and the hull is never moved back.
     pub exterior_envelopes_late: u64,
-    /// ★ A LATE FLUSH (slice 2's part 2d; the step 1 plan's §3.68 item 12): a flush of a thing that this shard holds,
-    /// whose hand-over is not the one in flight here (a late copy, or a source that restarted and lost its latch). The
-    /// thing's place goes out, and nothing holds the thing: its own push still moves it. `0` in a run with no late copy.
+    /// ★ A LATE FLUSH (slice 2's part 2d; the step 1 plan's §3.68 item 12): a flush whose hand-over is not the one in flight
+    /// here: a late copy, a request that this shard gave up or took back and that arrived late, or a source that started
+    /// again. ★ F8-16c (ruling PH83; §3.125, rule B-10): it is answered at once with a refusal, no place goes out, and the
+    /// thing's own push still moves it. `0` in a run with no late copy and no cut line.
     pub flushes_late: u64,
     /// ★ D1: items of a loose batch that this shard holds already — in a counted tier, at rest, in an `Arriving` copy
     /// of another hand-over, or in the stay that this batch began. They are never adopted again; the batch is still
@@ -899,22 +932,18 @@ pub struct StubStats {
     pub transient_promote_other_copy: u64,
     /// ★ D5 (ruling PH47; wire minor 53; §3.62 item 7): re-solicits that shipped the batch again with the thing.
     pub transient_re_solicits_reshipped: u64,
-    /// ★ D5: re-solicits that shipped the batch with no item — this source does not hold the thing in that hand-over,
-    /// or its conversion refused (rule E-1). ★ CORRECTED by R1 (§3.64): rule E-1 only for a copy that no batch carried
-    /// yet (`Crossing`); a refused copy that the hand-over shipped is `transient_re_solicits_refused`. ★ RULE R2 (slice
-    /// 2's part 2f; §3.73 item 3): such a batch spends its id — a free thing whose own stay gives that id takes it as
-    /// its stay, so its next hand-over has its own id.
+    /// ★ D5: re-solicits that shipped the batch with no item — this source does not hold the thing in that hand-over.
+    /// ★ RULE R2 (slice 2's part 2f; §3.73 item 3): such a batch spends its id — a free thing whose own stay gives that id
+    /// takes it as its stay, so its next hand-over has its own id.
     pub transient_re_solicits_empty: u64,
     /// ★ D5: re-solicits received while this shard holds no lease on its realm: nothing ships (registered: the saga
     /// waits until the lease returns or the source dies).
     pub transient_re_solicits_no_lease: u64,
-    /// ★ RULE R1 (the track's decision under PH30; the step 1 plan's §3.64): re-solicits whose conversion refused a
-    /// thing that the hand-over shipped before (`Held` with the batch as its outbound, or `Departing` of the batch).
-    /// Nothing ships, and the copy stays as it is: a copy of the thing can wait at the destination, so taking the thing
-    /// back here could make two holders. The saga asks again at its next timeout. ★ CORRECTED by slice 2's part 2d (the
-    /// step 1 plan's §3.65 item 6; it ends (bbbb)'s strand): the conversion of such a thing has no exit or entry
-    /// re-check, so a refusal is left only where this shard has no head book (its clock is not in sync), and it ends
-    /// with the sync.
+    /// ★ RULE R1 (the track's decision under PH30; the step 1 plan's §3.64): re-solicits for a thing that the hand-over
+    /// shipped (`Held` with the batch as its outbound, or `Departing` of the batch) and whose record for that realm is not
+    /// here (F8-16a; §3.124 item 9: a batch that is asked for again carries its first record). Nothing ships, and the copy
+    /// stays as it is: a copy of the thing can wait at the destination, so taking the thing back here could make two
+    /// holders. `0` healthy: the emit keeps each record.
     pub transient_re_solicits_refused: u64,
     /// ★ SLICE 2's PART 2d, THE HEAD DECIDES A STEP THAT PLACES A THING (ruling PH49; the step 1 plan's §3.65 item 2): a
     /// hull's envelope or a re-home with no row here and no state guard, refused by its subject's head — a head at a
@@ -946,6 +975,9 @@ pub struct StubStats {
     pub rest_rows_restored: u64,
     /// ★ PH52 (item 6): rows not planted because the book holds their thing already.
     pub rest_rows_restore_skipped: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): rows planted in the place of a moving copy, which the very
+    /// hand-over behind which the thing came to rest had brought once more before the file was read.
+    pub rest_rows_over_a_late_copy: u64,
     /// ★ PH52 (item 6): rows that do not decode: kept in the store, never planted, never defaulted.
     pub rest_rows_unreadable: u64,
     /// ★ PH52 (item 5): moving copies that the containment did not read at a tick, because the delete of their row is
@@ -978,9 +1010,12 @@ pub struct StubStats {
     /// ★ F8-10 (§3.109 part (c)) — SOURCE: copies kept at the orchestrator's keep: a copy that held its thing in the
     /// refused hand-over before its release (`Crossing` of the batch, or `Held` with the batch as its outbound) is
     /// `Held` again with no outbound and the batch as its stay. Example: the ship's shard keeps the crate after System
-    /// 7 refused it, and the crate floats on in the hull's realm.
+    /// 7 refused it, and the crate floats on in the hull's realm. ★ F8-16c (the step 1 plan's §3.125, rule B-9): a released
+    /// copy too (`Departing`), where the destination lost its own copy while this source was silent.
     pub transient_kept_at_refusal: u64,
-    /// ★ F8-10 (§3.109 part (c)) — SOURCE: keeps that found the copy released by the refused hand-over (`Departing`).
-    /// The copy stays as it is: a defence, since no release comes in a refused hand-over. `0` in a healthy run.
-    pub transient_keep_departing: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9) — DEST: batches that came again for a thing that this shard
+    /// holds by that very hand-over: nothing lands, and the shard answers with the promote's proof. Example: a late
+    /// request started a crate's hand-over out of System 7 a second time; the galaxy says that it holds the crate, and the
+    /// hand-over ends.
+    pub transient_batches_proven: u64,
 }

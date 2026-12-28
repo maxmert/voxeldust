@@ -138,3 +138,60 @@ fn g_keep_runtime_a_refused_batch_keeps_its_thing_at_its_source_and_ends_at_the_
         "(the foreign refusal, the destination's refusal, the keep again, live sagas, tokens, the store's records)"
     );
 }
+
+/// ★ G-CRATE-ENDS, THE KEEP, THE ORCHESTRATOR'S PART (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9; found by the wide
+/// sweep of faults, seed 0x18eed003a7): A HAND-OVER THAT ONLY WAITS FOR ITS SOURCE'S KEEP GRANTS NOTHING. System 7's computer
+/// was cut off, and the orchestrator told it to keep the crate. At the heal the old requests of the cut come first. Required,
+/// exact:
+/// 1. behind two old requests, as (the grants that went to System 7, the open hand-overs, the requests counted as over): no
+///    grant, one open hand-over, two that are over;
+/// 2. System 7's word ends the hand-over;
+/// 3. the crate's next request, in its new stay, gets its grant and starts its own hand-over.
+///
+/// PREDICTED on the text before the rule: FAILS at 1 (each old request gets a grant).
+///
+/// **Example.** A crate asked twelve times to leave System 7 while the cable was out. Behind the heal it goes by its new
+/// request, and nobody ships it by an old one.
+#[test]
+fn g_crate_ends_a_hand_over_that_waits_for_its_keep_grants_nothing() {
+    let mut rig = Rig::new();
+    let batch = loose_saga_awaiting_its_adopt(&mut rig);
+    send_from(&mut rig, true, &refusal(batch));
+    let waits = rig.saga_state(batch);
+    let _ = rig.drain_source();
+    for _ in 0..2 {
+        rig.transient_crossing_request_by(false, transient_req(Fence(2)));
+    }
+    let old_ones = (
+        grants(&mut rig),
+        rig.live(),
+        rig.count(SagaRuntimeRes::crossing_request_over),
+    );
+    let word = InterShardFlow::CrossingAbortedAck(keep(batch));
+    send_from(&mut rig, false, &word);
+    let behind_its_word = rig.live();
+    let _ = rig.drain_source();
+    rig.transient_crossing_request_by(false, transient_req_in_stay(Fence(2), batch));
+    let next = (grants(&mut rig), rig.live());
+    assert_eq!(
+        (waits, old_ones, behind_its_word, next),
+        (
+            awaits(BatchHandoffPhase::KeepAtSource),
+            (0, 1, 2),
+            0,
+            (1, 1)
+        ),
+        "[G-CRATE-ENDS, the keep] (the fixture, (grants, open hand-overs, requests that are over) behind two old requests, the \
+         open ones behind the source's word, (grants, open ones) behind the crate's next request)"
+    );
+}
+
+/// The grants that wait at the source, taken from its line.
+fn grants(rig: &mut Rig) -> usize {
+    let is_grant =
+        |flow: &InterShardFlow| matches!(flow, InterShardFlow::TransientCrossingGrant(_));
+    decoded(&rig.drain_source())
+        .iter()
+        .filter(|flow| is_grant(flow))
+        .count()
+}

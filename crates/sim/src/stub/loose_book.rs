@@ -21,8 +21,11 @@
 //! hand-over, finds that one shell and marks it released; it reads none of the other 999.
 
 use crate::io::LifeDraw;
+use crate::stub::handed::{Handed, HandsOver};
 use crate::stub::stand::Patch;
 use std::collections::{BTreeMap, BTreeSet};
+use vd_core::glam::DVec3;
+use vd_core::placement::PlacementLedger;
 use vd_core::pose::{LatticePos, RealmId, StampedPose};
 use vd_core::{EntityId, Fence, NodeId, TransferId, UniverseTick};
 use vd_wire::intershard::{GENESIS_STAY, TransientCrossingGrant};
@@ -40,12 +43,12 @@ pub struct Transient {
     /// its realm at a newer fence than the hand-over that placed the thing).
     pub anchor_fence: Fence,
     pub status: TransientStatus,
-    /// Slice 3d — the frame-local offset at the END of the previous tick, the START endpoint of THIS
+    /// Slice 3d — where the scan read this thing last, and ★ at which tick (F8-16b, rule 7): the START endpoint of THIS
     /// tick's swept boundary segment in `evaluate_realm_boundaries` (the transient twin of
-    /// `Dot::prev_offset`). Seeded to the pose offset at every construction site so tick-1's segment
+    /// `Dot::prev_offset`). Seeded to the pose at every construction site so tick-1's segment
     /// is degenerate, then written LAST each evaluation tick — anti-tunneling over the whole segment.
-    /// INERT in production through P3 (the boundary registry is EMPTY).
     pub prev_offset: LatticePos,
+    pub prev_at: UniverseTick,
     /// ★ THE STAY (D-PHYS-1 (jjj)'s cure; ruling PH46; the step 1 plan's §3.56): the id of the hand-over that
     /// began this copy's stay at this shard — the batch's id at its adopt, or `vd_wire::intershard::GENESIS_STAY`
     /// for a thing seeded here. It is kept while the thing rests and wakes. The crossing request carries it, the
@@ -180,6 +183,17 @@ pub struct OwnedTransients(
 );
 
 impl OwnedTransients {
+    /// ★ Whether this computer cannot know yet what it has of the hand-over `transfer` (F8-16c; ruling PH83; the step 1 plan's
+    /// §3.126, rule C-4): it did not read its realm's file in this life, and it finds nothing of the hand-over. By the indexes; no
+    /// walk.
+    ///
+    /// **Example.** The planet's new computer hears of a crate in the tick of its first lease. The crate can lie in the planet's
+    /// file, which it reads behind the words of that tick.
+    pub(crate) fn cannot_know_yet(&self, transfer: TransferId) -> bool {
+        let finds = self.with_stay(transfer).next().is_some() | self.2.kept_id(transfer).is_some();
+        !self.1.is_read() & !finds
+    }
+
     /// The book of a new life of a shard: empty, with the adopt ids of the life whose draw is `life`.
     #[must_use]
     pub fn for_life(life: LifeDraw) -> Self {
@@ -222,6 +236,10 @@ impl OwnedTransients {
             // ★ PH52: each awake thing rests here, and each pin names a moving copy.
             & self.1.awake.iter().all(|e| self.1.things.contains_key(e))
             & self.0.pinned.keys().all(|e| self.0.things.contains_key(e))
+            // ★ F8-16a: each record is of a moving copy in a hand-over; each window, and each mark of a landing, of a copy.
+            & self.0.records.keys().all(|e| self.0.is_in_a_hand_over(e))
+            & self.0.windows.keys().all(|e| self.0.things.contains_key(e))
+            & self.0.lands.iter().all(|e| self.0.things.contains_key(e))
     }
 }
 
@@ -346,10 +364,21 @@ pub struct MovingThings {
     /// ★ THE LAST PASS (F8-15d, rule W): the universe tick up to which the realm's last pass moved the held copies
     /// ([`MovingThings::waits_for_ground`]).
     passed_at: UniverseTick,
+    /// ★ THE RECORDS OF THE COPIES IN A HAND-OVER (F8-16a; the step 1 plan's §3.124 items 4 and 9): of a copy that waits
+    /// for its promote, the record as it came; of a copy that left, the record as it left. A free copy has none.
+    records: BTreeMap<EntityId, Handed>,
+    /// ★ THE WINDOW OF EACH COPY THAT LEFT (F8-16a; the step 1 plan's §3.124 item 4; FOUND by a reader): since when it hands
+    /// over, and where it stands past its window, as a player's copy ([`HandsOver`]). From its emit until its hand-over ends
+    /// here ([`MovingThings::take_up_their_motions`]).
+    windows: BTreeMap<EntityId, HandsOver>,
+    /// ★ THE COPIES THAT A PROMOTE GAVE TO THIS SHARD SINCE THE REALM'S LAST PASS (F8-16b, rule 5; FOUND by a reader): the
+    /// ticks before are the time of their hand-over, and they take them whatever pause lies in them
+    /// ([`MovingThings::take_lands`]).
+    lands: BTreeSet<EntityId>,
 }
 
-/// ★ ONE MOVING COPY'S MOTION, TO CHANGE IN PLACE (slice 2's part 2g; the step 1 plan's §3.75 item 3): its pose and the
-/// place at the end of the previous tick; its tier and its stay to read only, so no pass changes either of them behind an
+/// ★ ONE MOVING COPY'S MOTION, TO CHANGE IN PLACE (slice 2's part 2g; the step 1 plan's §3.75 item 3): its pose, and the
+/// place and the tick at which the scan read it last; its tier and its stay to read only, so no pass changes either of them behind an
 /// index.
 ///
 /// **Example.** The law's pass moves each held shell of System 7 one step: it writes the shell's place and its velocity,
@@ -358,11 +387,14 @@ pub struct MovingThings {
 pub(crate) struct CopyMotion<'a> {
     pub(crate) pose: &'a mut StampedPose,
     pub(crate) prev_offset: &'a mut LatticePos,
+    pub(crate) prev_at: &'a mut UniverseTick,
     pub(crate) status: TransientStatus,
     pub(crate) stay: TransferId,
     /// ★ Whether the copy is pinned (ruling PH52; [`MovingThings::pin`]): the containment does not read it at this
     /// tick.
     pub(crate) pinned: bool,
+    /// ★ Of a copy that left, its window (F8-16a; [`MovingThings::leaves`]), to read only.
+    pub(crate) hands_over: Option<HandsOver>,
 }
 
 /// A lookup by the thing's id, for a caller that knows the copy is here (a panic where it is not, as a map's own index).
@@ -408,16 +440,21 @@ impl MovingThings {
     /// ★ THE ONE PASS OVER EVERY MOVING COPY, to change its motion ([`CopyMotion`]), in the order of the things. Never in a
     /// step of a hand-over (the no-walk fence).
     pub(crate) fn walk_motions(&mut self) -> impl Iterator<Item = (EntityId, CopyMotion<'_>)> {
-        let pinned = &self.pinned;
+        let (pinned, windows) = (&self.pinned, &self.windows);
         self.things.iter_mut().map(move |(entity, copy)| {
+            // (A free copy has none, and nothing is looked up for it.)
+            let left = copy.status.hand_over();
+            let hands_over = left.and_then(|_| windows.get(entity).copied());
             (
                 *entity,
                 CopyMotion {
                     pose: &mut copy.pose,
                     prev_offset: &mut copy.prev_offset,
+                    prev_at: &mut copy.prev_at,
                     status: copy.status,
                     stay: copy.stay,
                     pinned: pinned.contains_key(entity),
+                    hands_over,
                 },
             )
         })
@@ -440,9 +477,12 @@ impl MovingThings {
         self.things.insert(entity, thing);
     }
 
-    /// The copy of `entity` leaves, with its entries and its pin; `None` if no copy is here.
+    /// The copy of `entity` leaves, with its entries, its pin, its record, its window and its mark; `None` if no copy is here.
     pub fn remove(&mut self, entity: &EntityId) -> Option<Transient> {
         self.pinned.remove(entity);
+        self.records.remove(entity);
+        self.windows.remove(entity);
+        self.lands.remove(entity);
         let old = self.things.remove(entity);
         if let Some(o) = &old {
             self.by_stay.remove(*entity, o.stay);
@@ -452,13 +492,96 @@ impl MovingThings {
     }
 
     /// ★ The copy of `entity` takes the tier `status`, and its entry moves with it (slice 2's part 2g); a no-op where no
-    /// copy is.
+    /// copy is. ★ F8-16a: a copy that is free again keeps no record.
     pub(crate) fn set_status(&mut self, entity: EntityId, status: TransientStatus) {
         if let Some(t) = self.things.get_mut(&entity) {
             self.by_hand_over.remove(entity, t.status);
             t.status = status;
             self.by_hand_over.add(entity, status);
         }
+        if !self.is_in_a_hand_over(&entity) {
+            self.records.remove(&entity);
+        }
+    }
+
+    /// Whether a copy of `entity` is here in a hand-over.
+    fn is_in_a_hand_over(&self, entity: &EntityId) -> bool {
+        let copy = self.things.get(entity);
+        copy.is_some_and(|t| t.status.hand_over().is_some())
+    }
+
+    /// ★ The copy of `entity` keeps the record `record` until its hand-over ends (F8-16a): an arrival its record as it
+    /// came, a copy that left its record as it left. For a copy that is in a hand-over.
+    ///
+    /// **Example.** A crate leaves the third planet, and System 7's shard starts again before the crate's promote. The
+    /// planet's shard still keeps the crate's record, so the batch that it sends again carries the same place at the same
+    /// tick.
+    pub(crate) fn keep_record(&mut self, entity: EntityId, record: Handed) {
+        self.records.insert(entity, record);
+    }
+
+    /// ★ THE COPY OF `entity` LEAVES IN ITS BATCH with the record `record` (F8-16a, items 4 and 9): the book keeps the record
+    /// ([`MovingThings::keep_record`]), and from the record's tick on the copy takes one window of steps.
+    pub(crate) fn leaves(&mut self, entity: EntityId, record: Handed) {
+        self.keep_record(entity, record);
+        let hands = HandsOver::leaves(None, &record.pose, None); // nobody steers it
+        self.windows.insert(entity, hands);
+    }
+
+    /// ★ PAST ITS WINDOW A COPY THAT LEFT STANDS AT THE SEAM (F8-16a, item 4; FOUND by a reader): at the tick `now` each held
+    /// one is where its window of `window` ticks ended, at rest in the frame of the realm at the seam ([`HandsOver::stand`]),
+    /// as a player's copy is. The realm's pass calls it behind its steps. By the copies that left alone; no walk.
+    ///
+    /// **Example.** A crate floats out of the third planet, and the cable between the planet's computer and System 7's is cut
+    /// for five seconds. After one window the crate stands beside the planet's edge, and there System 7 takes it over.
+    /// Before, it floated on for all that time, so it went back 23 m in the moment of the take-over.
+    pub(crate) fn stand_at_their_seams(
+        &mut self,
+        now: UniverseTick,
+        window: u64,
+        placements: &PlacementLedger,
+    ) {
+        for (entity, hands) in &mut self.windows {
+            let copy = self.things.get_mut(entity);
+            let is_past = now.0 > hands.last_step(window);
+            if let Some(copy) = copy.filter(|copy| copy.status.is_held() & is_past) {
+                (copy.pose, _) = hands.stand((copy.pose, DVec3::ZERO), placements, now);
+            }
+        }
+    }
+
+    /// ★ A HAND-OVER THAT ENDED HERE WITH ITS THING GIVES IT ITS OWN MOTION BACK (F8-16a, item 2; F8-10): each copy that left
+    /// and is free again goes on from where it is, with the speed that it had when its window ended
+    /// ([`HandsOver::own_motion`]). The realm's pass calls it before its steps. By the copies that left alone; no walk.
+    ///
+    /// **Example.** A crate floats out of a ship toward a star system that cannot place it. After five seconds the ship's
+    /// computer hears that the crate stays. The crate stood beside the ship, and now it floats on from there.
+    pub(crate) fn take_up_their_motions(&mut self, placements: &PlacementLedger) {
+        let things = &mut self.things;
+        self.windows.retain(|entity, hands| {
+            let copy = things.get_mut(entity);
+            let Some(copy) = copy.filter(|copy| copy.status.hand_over().is_none()) else {
+                return true;
+            };
+            let own = hands.own_motion(&copy.pose, placements);
+            copy.pose = own.map_or(copy.pose, |(pose, _)| pose);
+            false
+        });
+    }
+
+    /// ★ The copies that a promote gave to this shard since the last pass; the book forgets them.
+    pub(crate) fn take_lands(&mut self) -> BTreeSet<EntityId> {
+        std::mem::take(&mut self.lands)
+    }
+
+    /// ★ The copies `waits` took no step in this pass, because their ground is on its way: they still land.
+    pub(crate) fn still_lands(&mut self, waits: BTreeSet<EntityId>) {
+        self.lands = waits;
+    }
+
+    /// The record that the copy of `entity` keeps ([`MovingThings::keep_record`]).
+    pub(crate) fn record(&self, entity: &EntityId) -> Option<Handed> {
+        self.records.get(entity).copied()
     }
 
     /// The copy of `entity` takes the stay `stay`, and its pair moves with it (rules E-1 and R2); a no-op where no
@@ -503,16 +626,23 @@ impl MovingThings {
     /// ★ THE PROMOTE OF ONE COPY (D10; ruling PH48; the step 1 plan's §3.62 items 2.1, 2.3 and 2.4): each `Arriving` copy
     /// of the hand-over `stay` whose adopt id is `adopt` becomes held, anchored at `fence` (its stay does not change), and
     /// its entry in the index by hand-over goes. The other copies of that stay are read only. By the index; no walk.
+    ///
+    /// ★ THE RECORD OF A PROMOTED COPY GOES (F8-16a; the step 1 plan's §3.124 item 4): `placed_again` reads it with the
+    /// tick that the copy speaks at, and where it gives a pose, that is the copy's pose from now on. ★ The realm's next pass
+    /// knows that the copy just landed ([`MovingThings::take_lands`]).
     pub(crate) fn promote_copies(
         &mut self,
         stay: TransferId,
         adopt: u64,
         fence: Fence,
+        placed_again: &mut dyn FnMut(&Handed, UniverseTick) -> Option<StampedPose>,
     ) -> StayCopies {
         let Self {
             things,
             by_stay,
             by_hand_over,
+            records,
+            lands,
             ..
         } = self;
         by_stay
@@ -523,6 +653,14 @@ impl MovingThings {
                     let found = found.read(copy, stay, adopt, fence);
                     by_hand_over.remove(entity, before);
                     by_hand_over.add(entity, copy.status);
+                    let is_free = copy.status.hand_over().is_none();
+                    let came = is_free.then(|| records.remove(&entity)).flatten();
+                    if let Some(came) = came {
+                        lands.insert(entity);
+                        if let Some(pose) = placed_again(&came, copy.pose.universe_tick) {
+                            copy.pose = pose;
+                        }
+                    }
                     found
                 })
             })
@@ -543,12 +681,15 @@ impl MovingThings {
         leaving.len() as u64
     }
 
-    /// Every copy leaves, with every entry and every pin (the self-fence).
+    /// Every copy leaves, with every entry, every pin, every record, every window and every mark (the self-fence).
     pub(crate) fn clear(&mut self) {
         self.things.clear();
         self.by_stay.0.clear();
         self.by_hand_over.0.clear();
         self.pinned.clear();
+        self.records.clear();
+        self.windows.clear();
+        self.lands.clear();
     }
 
     /// ★ THE PIN (ruling PH52; the step 1 plan's §3.83 item 5): the woken copy of `entity` waits for the proof of the
@@ -666,6 +807,8 @@ pub struct StillThings {
     changes: BTreeMap<EntityId, RowChange>,
     /// ★ The book's life (PH52, items 3 and 6): one more at each self-fence.
     life: u64,
+    /// ★ Whether the realm's own file was read in this life (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4).
+    is_read: bool,
 }
 
 /// ★ ONE CHANGE OF THE BOOK'S SECOND PART FOR ITS ROW (ruling PH52; the step 1 plan's §3.83 item 3), the net change of
@@ -779,6 +922,18 @@ impl StillThings {
         self.life
     }
 
+    /// ★ Whether the realm's own file was read in this life (F8-16c; rule C-4). Before that this computer does not know which things
+    /// lie in its realm.
+    #[must_use]
+    pub fn is_read(&self) -> bool {
+        self.is_read
+    }
+
+    /// ★ The realm's own file is read now ([`restore_things_at_rest`](crate::stub::rest_rows::restore_things_at_rest)).
+    pub(crate) fn reads_its_file(&mut self) {
+        self.is_read = true;
+    }
+
     /// ★ THE BOOT'S PLANT (ruling PH52; the step 1 plan's §3.83 item 6): a thing read back from the realm's own store
     /// joins this part awake, and no change is logged (its row is in the store); the rows' module ends its dwell
     /// (★ CORRECTED by the build, §3.84: no thing is planted dormant). Whether it was planted: a thing that rests here
@@ -877,6 +1032,7 @@ impl StillThings {
         self.awake.clear();
         self.changes.clear();
         self.life += 1;
+        self.is_read = false;
     }
 }
 

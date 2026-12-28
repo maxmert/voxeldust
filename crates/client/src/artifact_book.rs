@@ -3358,7 +3358,7 @@ pub(crate) mod tests {
         parts.extend(a_lake_at(20, 2));
         let mixed = takes(&mut rx, parts);
         let part = ArtifactIngest::LakesPart;
-        assert_eq!(mixed, [part.clone(), part, ArtifactIngest::Duplicate]);
+        assert_eq!(mixed, [part, part, ArtifactIngest::Duplicate]);
         assert_eq!(far_of(&rx), (second.clone(), epoch_2));
         // (4)
         let alone = a_lake_at(60, 2).split_off(1);

@@ -32,10 +32,10 @@ use crate::stub::{
     self_fence_drop_transients,
 };
 use bevy_ecs::prelude::Resource;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use vd_core::ids::UniverseTick;
 use vd_core::pose::RealmId;
-use vd_core::{EntityId, Fence, NodeId, SessionId, TickId};
+use vd_core::{EntityId, Fence, NodeId, TickId};
 use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp, OwnerRecord};
 
 /// ★ THE PAUSE OF THIS SHARD'S REALM (F8-3; the step 1 plan's §3.92 item 3). Empty in the steady state: no mark, no
@@ -44,9 +44,11 @@ use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp, OwnerRe
 pub struct RealmPause {
     /// The realm's own pause: `Some` from the pause until a head of the realm names this shard again.
     pub mark: Option<PauseMark>,
-    /// Each copy of a player that a pause stopped, by its thing, with its session: from the pause until its own key's
-    /// head answers, or until the copy leaves by another way (a demote, a removal).
-    pub copies: BTreeMap<EntityId, SessionId>,
+    /// Each copy of a player that a pause stopped, by its thing: from the pause until its own key's head answers, or until
+    /// the copy leaves by another way (a demote, a removal). ★ By the thing alone (F8-16c, rule B-8; the step 1 plan's
+    /// §3.125): a body that a re-home landed with no client gets the session of its player later, also in a pause, so the
+    /// session at the pause does not find it.
+    pub copies: BTreeSet<EntityId>,
     /// The universe tick of the last resume (nought before the first): a loose thing counts its gap from it, so it does
     /// not catch up the paused time (item 3 (e)).
     pub resumed_at: UniverseTick,
@@ -137,6 +139,15 @@ impl RealmPause {
         self.mark.is_some()
     }
 
+    /// ★ The fence of the realm's lease, `held` now or held when the realm paused (F8-16c; ruling PH83; the step 1 plan's
+    /// §3.125, rule B-9). The names of a loose thing's hand-overs are made with it, and a pause changes no name.
+    ///
+    /// **Example.** System 7's computer hears in its pause that a crate's hand-over took the crate nowhere. It finds the
+    /// hand-over's name with the lease that it held when it paused.
+    pub(crate) fn lease_or(&self, held: Option<Fence>) -> Option<Fence> {
+        held.or(self.mark.map(|mark| mark.fence))
+    }
+
     /// ★ A RESUME IS A BEAT (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9 (f)): whether the
     /// realm resumed at the shard's local tick `now`. A pause longer than two beats is longer than the realm's parent and
     /// its children keep its word (the occupancy bit up, the interest down), so the realm says both at its first tick,
@@ -146,6 +157,36 @@ impl RealmPause {
     /// tick the planet tells its star system that somebody is there, and it tells the city that somebody looks at it.
     pub(crate) fn resumes_at(&self, now: TickId) -> bool {
         self.resumed_tick == Some(now)
+    }
+
+    /// ★ A THING THAT THE LAST PAUSE LEFT BEHIND (F8-16b, rule 5): its place speaks at the tick `at`, no later than the last
+    /// resume, and the universe went on since: the thing did not live the ticks from there on. `before` is the tick of the
+    /// realm's pass before this one, at which the place of each thing that lives speaks. (A clock that stands in the pause
+    /// makes the tick of the pause and the tick of the resume ONE tick.)
+    ///
+    /// **Example.** The orchestrator hangs for eight seconds, so the universe stands at the tick 194. System 7 pauses at the
+    /// tick 194 and resumes at the tick 194; then the clock goes on to 200. A player whose own lease comes back at the tick
+    /// 201 stands at the tick 194: seven ticks behind the planet.
+    pub(crate) fn left_behind(&self, at: UniverseTick, before: UniverseTick) -> bool {
+        let since = self.resumed_at.max(before);
+        self.resumed_tick.is_some() & (at <= self.resumed_at) & (at < since)
+    }
+
+    /// ★ THE TICK OF THE PAUSE IS LIVED (F8-16b, rule 5): whether the pause began in this shard's tick `now`. The hulls of the
+    /// realm took their step of that tick before anything paused it, so each other thing takes its own too.
+    pub(crate) fn began_at(&self, now: TickId) -> bool {
+        self.mark.is_some_and(|mark| mark.since == now)
+    }
+
+    /// ★ Whether a word of the directory in this tick (`now`) stopped the copy `dot` before its step of that tick (FOUND by a
+    /// reader): the pause began now, and the copy's place speaks at the tick `before` of the realm's last pass. A copy that
+    /// an earlier pause stopped speaks at an older tick: it waits for its own lease, and lives none.
+    ///
+    /// **Example.** The orchestrator lost its record of the star system and says so. The star system pauses in that tick, and
+    /// a player stops beside the ship that flies with them. Before, the player stopped one tick of the ship's way behind it:
+    /// 375 m in a low orbit.
+    pub(crate) fn stops_it_now(&self, dot: &Dot, now: TickId, before: UniverseTick) -> bool {
+        self.began_at(now) & is_paused(&dot.authority) & (dot.pose.universe_tick >= before)
     }
 
     /// ★ F7-2 (ruling PH64; the step 1 plan's §3.94): whether a head that names another holder released this paused
@@ -203,8 +244,8 @@ pub(crate) fn pause_realm(
     let Some(fence) = authority.0.take() else {
         return;
     };
-    for (session, dot) in side.dots.iter_mut() {
-        pause_copy(*session, dot, &mut pause.copies, stats);
+    for dot in side.dots.values_mut() {
+        pause_copy(dot, &mut pause.copies, stats);
     }
     for (child, lease) in std::mem::take(&mut side.exterior.0) {
         side.driven.pause_child(child, lease);
@@ -228,12 +269,7 @@ pub(crate) fn pause_realm(
 
 /// One copy at a pause: an owned copy stops at its fence and joins the paused copies; any other copy is left as it is
 /// (a ghost, a frozen copy in its demote, a copy that waits for its grant).
-fn pause_copy(
-    session: SessionId,
-    dot: &mut Dot,
-    copies: &mut BTreeMap<EntityId, SessionId>,
-    stats: &mut StubStats,
-) {
+fn pause_copy(dot: &mut Dot, copies: &mut BTreeSet<EntityId>, stats: &mut StubStats) {
     if !dot.authority.simulates() {
         return;
     }
@@ -242,7 +278,7 @@ fn pause_copy(
         .apply(AuthorityCmd::Pause)
         .expect("an owned copy pauses at its own fence");
     dot.ends_its_wait();
-    copies.insert(dot.entity, session);
+    copies.insert(dot.entity);
     stats.copies_paused += 1;
 }
 
@@ -262,7 +298,7 @@ pub(crate) fn resume_realm(
         // ★ F7-2 (the step 1 plan's §3.94 item 3 (b)): after a resume each paused thing asks by F8-3's rule.
         pause.asking.clear();
         pause.picture = PictureWait {
-            copies: pause.copies.keys().copied().collect(),
+            copies: pause.copies.clone(),
             until: TickId(local.0 + wait_ticks),
         };
         stats.realm_resumed += 1;
@@ -300,7 +336,7 @@ pub(crate) fn release_realm(
 pub(crate) fn ask_at_release(pause: &mut RealmPause, driven: &MovingChildren) -> Vec<DirectoryOp> {
     pause.asking = pause
         .copies
-        .keys()
+        .iter()
         .map(|entity| DirectoryKey::Entity(*entity))
         .chain(
             driven
@@ -321,9 +357,9 @@ pub(crate) fn release_reads(pause: &RealmPause) -> Vec<DirectoryOp> {
 }
 
 /// ★ EACH PAUSED COPY ASKS FOR ITS OWN KEY'S HEAD (§3.92 item 3 (d)), at each recheck while the realm holds its lease.
-/// The list is the paused copies alone: empty in the steady state, so a recheck reads one empty map.
+/// The list is the paused copies alone: empty in the steady state, so a recheck reads one empty set.
 pub(crate) fn paused_copy_reads(pause: &RealmPause) -> impl Iterator<Item = DirectoryOp> + '_ {
-    pause.copies.keys().map(|entity| DirectoryOp::HeadRead {
+    pause.copies.iter().map(|entity| DirectoryOp::HeadRead {
         key: DirectoryKey::Entity(*entity),
     })
 }
@@ -338,6 +374,11 @@ pub(crate) fn paused_copy_reads(pause: &RealmPause) -> impl Iterator<Item = Dire
 /// no lease to resume a copy with, so a head that names this shard keeps it paused, as a fence that is not newer does:
 /// the only copy that the directory knows (counted, `release_heads_kept`).
 ///
+/// ★ THE COPY IS FOUND BY ITS THING (F8-16c, rule B-8; the step 1 plan's §3.125; D-PHYS-1 (mmmmmmmmmmmmm); FOUND by the sweep
+/// of random faults): the player's input slot takes a body that has no client also in a pause, and the body gets the
+/// player's session then. Before, the pause named the session of the body's own key, so the head's answer found no copy
+/// there: the copy left the list and stayed paused for good, and no stick moved the player.
+///
 /// **Example.** The orchestrator took a walker from a cut-off System 7 into the planet at fence 4 while System 7 held its
 /// copy paused at fence 3. When the link comes back, the walker's head names the planet at fence 4: System 7's copy
 /// becomes a ghost, and only the planet's copy moves the walker.
@@ -348,8 +389,10 @@ pub(crate) fn paused_copy_at_head(
     self_node: NodeId,
     at_tick: TickId,
     realm_held: bool,
-    // ★ F7-9 (item 9, correction B): the crossings in flight here; a copy whose own crossing is in flight is its seam copy.
-    in_flight: &crate::stub::RequestInFlight,
+    // ★ F8-16a: the crossings in flight here and the holds of this shard, which a copy that is fenced here ends and opens
+    // (`stale::ends_at_the_head`).
+    in_flight: &mut crate::stub::RequestInFlight,
+    holds: crate::stub::stale::SourceHolds<'_>,
     pause: &mut RealmPause,
     dots: &mut crate::stub::CopyBook,
     // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 3 (b)): a copy fenced here is a tombstone.
@@ -358,16 +401,18 @@ pub(crate) fn paused_copy_at_head(
 ) -> bool {
     // Any head of the copy after the resume is its answer for the picture's wait (item 8).
     pause.picture.answered(entity);
-    let Some(session) = pause.copies.get(&entity).copied() else {
+    if !pause.copies.contains(&entity) {
         return false;
-    };
-    let Some(dot) = dots
-        .get_mut(&session)
-        .filter(|dot| is_paused(&dot.authority))
-    else {
+    }
+    let paused = dots
+        .copies_of(entity)
+        .find(|(_, dot)| is_paused(&dot.authority))
+        .map(|(session, _)| session);
+    let Some(session) = paused else {
         pause.copies.remove(&entity);
         return false;
     };
+    let dot = dots.get_mut(&session).expect("this copy was just found");
     let ours = record.authority == AuthorityRef::Shard(self_node);
     if ours & !realm_held {
         stats.release_heads_kept += 1;
@@ -395,12 +440,11 @@ pub(crate) fn paused_copy_at_head(
         stats.paused_copies_resumed += 1;
     } else {
         // ★ F7-9: the fenced copy holds nothing of its thing, and its life as a tombstone starts. ★ CORRECTED after the
-        // build's first runs (the step 1 plan's §3.105 item 9, correction B): only where no crossing of the thing is in
-        // flight here. A copy whose own crossing is in flight here is that crossing's seam copy, which the destination's
-        // band exit ends.
-        if !in_flight.0.contains_key(&entity) {
-            tombs.start(session, crate::stub::waiting::TombState::of(dot), at_tick.0);
-        }
+        // build's first runs (the step 1 plan's §3.105 item 9, correction B), and by F8-16a: but where this shard's flush
+        // handed the thing over. That copy is the crossing's seam copy: its hold opens, its crossing ends here, and the
+        // new owner's delete ends it.
+        let at = (record.fence, at_tick);
+        crate::stub::stale::ends_at_the_head(session, dot, at, in_flight, holds, tombs, stats);
         stats.paused_copies_fenced += 1;
     }
     true

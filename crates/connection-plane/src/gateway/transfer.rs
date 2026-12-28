@@ -11,20 +11,19 @@
 
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, RosterEdits, SeqCut, Session, SessionPhase,
-    SubState, TransferProgress, avatar_stands_in, push_control, push_to_shard, reply_ack,
-    session_target, store_cut, store_holder,
+    SlotWord, SubState, TransferProgress, Waited, avatar_stands_in, push_control, push_input,
+    push_to_shard, reply_ack, session_target, store_cut, store_holder,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::Ordering;
-use vd_core::{EntityId, Fence, NodeId, SessionId, TransferId};
+use vd_core::{EntityId, Fence, NodeId, SessionId, TransferId, UniverseTick};
 use vd_sim::io::MsgClass;
-use vd_sim::runtime::OutboundBox;
+use vd_sim::runtime::{ClockSample, OutboundBox};
 use vd_wire::channels::ServerControlMsg;
 use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 use vd_wire::seams::transfer_control::{
     PrepareReject, PrepareResult, TransferControl, TransferControlAck,
 };
-use vd_wire::session_flow::GatewayToShard;
 
 /// ★ F6-4, THE REPORT OF A HAND-OVER'S PICTURE (ruling PH74; the step 1 plan's §3.104 item 3; it replaces 1d.5a's pass over
 /// every watcher of the destination): at the end of each tick, each open hand-over whose session's own picture of its
@@ -69,6 +68,58 @@ pub(crate) fn recompute_delivery_watermarks(
     });
 }
 
+/// ★ A PREPARE IS ANSWERED WHEN THIS GATEWAY HEARS THE DESTINATION (the physics track's F8-16a, ruling PH83; the step 1 plan's
+/// §3.124 item 3a, rule 8), at the end of each tick: some window on that computer heard a level of the tick in which the
+/// prepare came here, or a newer one. The prepare opened such a window where none stood, so the answer goes with its first
+/// level. That level says two things: the words of that computer reach the players at this gateway, and it hears the
+/// orchestrator, whose clock its levels carry. An older level says nothing: a computer that stopped half a second ago
+/// was heard too, half a second ago.
+///
+/// A destination that nobody hears gets no answer. The saga says the prepare again some times and takes it back before its
+/// commit; the player keeps the stick, the figure and the picture that they have, and the source asks again later. Before,
+/// the gateway answered each prepare in its own tick, so the hand-over committed toward a computer that nobody heard, and
+/// the player's stick was dead until that computer came back.
+///
+/// **Example.** The cable between the gateway and the galaxy's computer is cut while a pilot flies out of System 7. The
+/// pilot flies on in System 7's frame, a little past its edge, and changes over when the cable is back. The same holds
+/// where the cable was cut a moment before the pilot reached the edge.
+pub(crate) fn answer_the_prepares(
+    config: &GatewayConfig,
+    clock: &ClockSample,
+    sessions: &mut GatewaySessions,
+    outbox: &mut OutboundBox,
+) {
+    let GatewaySessions {
+        by_session,
+        windows,
+        unanswered,
+        ..
+    } = sessions;
+    let now = clock.universe_tick;
+    // Each computer is asked about once: a thousand players can come to one at one time.
+    let mut newest: BTreeMap<NodeId, Option<UniverseTick>> = BTreeMap::new();
+    unanswered.retain(|(session, transfer), came| {
+        let came = *came.get_or_insert(now);
+        let session = by_session.get_mut(session);
+        let progress = session.and_then(|session| session.progress_mut(*transfer));
+        let Some(progress) = progress else {
+            return false; // the hand-over ended with no answer, or the session did
+        };
+        let dest = progress.dest;
+        let newest = newest.entry(dest);
+        let is_heard = *newest.or_insert_with(|| windows.newest_of(dest)) >= Some(came);
+        if is_heard {
+            let ready = TransferControlAck::Prepared {
+                transfer: *transfer,
+                result: PrepareResult::Ready,
+            };
+            progress.journal(ready.step_id(), ready);
+            reply_ack(outbox, config.orchestrator, ready);
+        }
+        !is_heard
+    });
+}
+
 /// THE gateway counterpart to the saga runtime: consume one `TransferControl` command.
 /// EVERY phase is now LIVE: Prepare/RequestCut/FreezeSource (the cut install, 1c.3)/
 /// CommitAuthority (the route swap, 1c.4)/ThawSource/AbortTransfer/ReleaseSubscribe (the demote
@@ -93,6 +144,12 @@ pub(crate) fn on_transfer_control(
         stats.transfer_unroutable += 1; // unknown/absent session: counted, never panic
         return;
     };
+    // ★ THE CUT GOES BACK TO THE RECORD (F8-16a, rule 18), before the gate below: the freeze's second word is answered as its
+    // first one was.
+    if let TransferControl::FreezeSource { marker_seq, .. } = cmd {
+        let most = config.tuning.max_buffered_inputs;
+        stats.dest_inputs_dropped += the_cut_goes_back(session, transfer, marker_seq, most);
+    }
     // REDELIVERY GATE (consult-before-effect): a recorded step for THIS transfer re-sends
     // the recorded ack verbatim, no effect — via the ONE dedup accessor `TransferProgress::
     // recorded`. A let-chain (each link's true/false arm is separately exercised: no-transfer
@@ -122,12 +179,18 @@ pub(crate) fn on_transfer_control(
     // RLM 5f-4: the runtime routable-roster edits this command produced, applied after the borrow ends
     // (the same deferred-mutation discipline as `subs_to_close` — see [`RosterEdits`]).
     let mut roster = RosterEdits::default();
-    // ★ The head that waited for the commit of a hand-over that ends here without it (F8-15e part (f)).
+    // ★ What waited for the commit of a hand-over whose cut leaves here without it (F8-15e part (f); F8-16a, rule 18).
     let player = session.eye.entity;
-    let mut waited: Option<OwnerRecord> = None;
+    let mut waited: Option<Waited> = None;
+    // ★ The prepare that opened a hand-over and waits for its answer (F8-16a, rule 8).
+    let mut unanswered: Option<(SessionId, TransferId)> = None;
     // Compute the ack (or None for deferred/parked phases), then record-then-send below.
     let ack: Option<TransferControlAck> = match cmd {
         TransferControl::PrepareSubscribe { dest, .. } => {
+            // ★ SAID AGAIN while the first one still waits for its answer (F8-16a, rule 8): it stands, and nothing changes.
+            if session.progress(transfer).is_some() {
+                return;
+            }
             // RLM 5f-4: the dest a DEFENSIVE replace is about to displace — captured BEFORE
             // `apply_prepare` overwrites the progress, because that displaced dest's roster claim must be
             // released WITH it or a second Prepare on this session leaks a refcount that pins the old dest
@@ -141,33 +204,40 @@ pub(crate) fn on_transfer_control(
             // source claim: the replacement progress starts `demoting_home: None`, so after the overwrite NO
             // holder can name the old source and no terminal will ever release it.
             let displaced_home = displaced_progress.and_then(|tp| tp.demoting_home);
-            let displaced_head = displaced_progress.and_then(|tp| tp.head);
             // ★ F6-5: the picture that the hand-over starts from — the route at its prepare (rule (d) reads it).
             let source = session_target(session, config);
             // Split borrow: `session` from `sessions`, `&mut config.reject_next_prepare` from
             // `config` (disjoint resources / a disjoint field) — the one-shot 3g reject lever.
-            let ack = apply_prepare(
+            let prepare = apply_prepare(
                 session,
                 transfer,
                 dest,
                 source,
                 stats,
                 &mut config.reject_next_prepare,
+                &mut waited,
             );
             // RLM 5f-4 — THE CROSSING-DEST ADMISSION. The roster edits ride the SAME condition as the
-            // progress write: `apply_prepare` returns `None` from exactly ONE guard (a not-Active session)
+            // progress write: `apply_prepare` refuses at exactly ONE guard (a not-Active session)
             // and that guard opens NO progress, so a refused prepare must claim nothing (a claim with no
             // terminal to release it IS the leak) and displace nothing. A `Rejected` verdict still opened
             // the progress and still gets the claim — its `AbortTransfer` terminal releases it.
-            // BOTH displaced roles ride the SAME `ack.is_some()` gate as the claim: a refused prepare
+            // BOTH displaced roles ride the SAME gate as the claim: a refused prepare
             // overwrote no progress, so it must hand nothing back either.
-            if ack.is_some() {
+            if prepare != Prepare::Refused {
                 roster.claim.push(dest);
                 roster.release.push(displaced);
                 roster.release.push(displaced_home);
-                waited = displaced_head;
             }
-            ack
+            // ★ The answer "ready" goes when the destination is heard ([`answer_the_prepares`]).
+            unanswered = (prepare == Prepare::Open).then_some((session_id, transfer));
+            match prepare {
+                Prepare::Refused | Prepare::Open => None,
+                Prepare::Rejected(reject) => Some(TransferControlAck::Prepared {
+                    transfer,
+                    result: PrepareResult::Rejected(reject),
+                }),
+            }
         }
         TransferControl::RequestCut { .. } => {
             // S3: self-acking `CutConfirmed` (server-timed cut) — journaled at step 1 below.
@@ -176,7 +246,7 @@ pub(crate) fn on_transfer_control(
         TransferControl::FreezeSource {
             marker_seq, dest, ..
         } => apply_freeze(session, transfer, marker_seq, dest, stats),
-        TransferControl::ThawSource { .. } => apply_thaw(session, transfer, stats),
+        TransferControl::ThawSource { .. } => apply_thaw(session, transfer, stats, &mut waited),
         TransferControl::AbortTransfer { .. } => {
             // Close EXACTLY this transfer's dest sub (`tp.dest`), mirroring ReleaseSubscribe's
             // precise `src`; a foreign/absent abort matches no `tp` and closes nothing. `close_sub`
@@ -266,14 +336,71 @@ pub(crate) fn on_transfer_control(
     // releases (see [`RosterEdits`]) — so a just-admitted dest is node-class-dispatchable for the REST of
     // this very tick's inbound batch, not only from the next tick.
     sessions.apply_roster(config, roster);
+    sessions
+        .unanswered
+        .extend(unanswered.map(|prepare| (prepare, None)));
     // Then close the collected subs through the sole close primitive (Draining grace; the next-tick sweep
     // removes them). `close_sub` is idempotent and a no-op for a shard this session does not subscribe to.
     for shard in subs_to_close {
         sessions.close_sub(session_id, shard, config, outbox, stats);
     }
-    if let Some((player, head)) = player.zip(waited) {
+    let Some(Waited { head, inputs }) = waited else {
+        return;
+    };
+    if let Some((player, head)) = player.zip(head) {
         on_player_head(player, Some(head), config, sessions, stats, outbox);
     }
+    // ★ THE CUT LEAVES BEHIND THE HEAD (F8-16a, rule 18): so the holder that the head names resumes at the cut, and it takes
+    // each input that waited behind it.
+    let session = sessions.by_session.get(&session_id);
+    let session = session.expect("this command found the session, and none of its steps ends one");
+    store_cut(&session.hot, None);
+    give_the_inputs(session, session_id, inputs, outbox);
+}
+
+/// ★ THE INPUTS THAT WAITED BEHIND A CUT GO TO THE COMPUTER THAT HAS THE STICK, in their order, once, before each later one
+/// (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18): at a hand-over's commit its destination, and where
+/// the cut leaves without a commit the computer that has the player still.
+///
+/// An input holds a look, and a look is a step: one that is lost leaves the player's body beside the player's view. Before,
+/// the inputs of a hand-over that was given up were dropped.
+///
+/// **Example.** A player runs to the edge of System 7 and turns back at it, 100° in a second. The hand-over begins and is
+/// given up four ticks later. The 20° of those ticks turn the body too, so `W` goes where the player looks.
+fn give_the_inputs(
+    session: &Session,
+    session_id: SessionId,
+    inputs: VecDeque<Vec<u8>>,
+    outbox: &mut OutboundBox,
+) {
+    let holder = session.hot.route.load().authority;
+    for input_bytes in inputs {
+        push_input(outbox, holder, session_id, session, input_bytes);
+    }
+}
+
+/// ★ THE CUT GOES BACK TO THE RECORD (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18; FOUND on the real path by M36):
+/// the freeze of `transfer` is said a second time, with the newest input that the player's record holds (`held`). The cut
+/// stands behind the newest one that this gateway gave the source, and the inputs between the two came there behind the
+/// record. They wait for the destination now, before the ones that waited already ([`TransferProgress::goes_back_to`]), and
+/// the destination's slot resumes at the record. Where no cut of that hand-over stands behind a later input, nothing
+/// changes: a first freeze installs its cut ([`apply_freeze`]) and names no input ([`NO_INPUT_YET`]), and a commit took the
+/// cut away. How many inputs went past the bound of `most`.
+///
+/// **Example.** A player flies out of System 7 and turns the mouse. The gateway cut the stick behind the input 149, and the
+/// player's record holds the 148. The galaxy's computer resumes at the 148 and hears the 149, and the look of that tick
+/// turns the player there.
+fn the_cut_goes_back(session: &mut Session, transfer: TransferId, held: u64, most: usize) -> u64 {
+    let cut = session.hot.route.load().cut;
+    let progress = session.transfer.as_mut();
+    let of_this = cut.zip(progress.filter(|tp| tp.transfer == transfer));
+    let Some((cut, progress)) = of_this.filter(|(cut, _)| held < cut.marker_seq) else {
+        return 0;
+    };
+    let past = progress.goes_back_to(held, most);
+    let marker_seq = held;
+    store_cut(&session.hot, Some(SeqCut { marker_seq, ..cut }));
+    past
 }
 
 /// ★ F6-5 RULE (d) (ruling PH68; the step 1 plan's §3.98 item 4 (d)): the pictures that an end closes — each picture
@@ -294,10 +421,19 @@ fn pictures_to_close(named: Vec<NodeId>, session: &Session) -> Vec<NodeId> {
     close
 }
 
-/// `PrepareSubscribe` (step 0): open the per-session transfer progress + reply `Prepared`.
-/// 1c STUB readiness — there is no dest-subscription/ghost machinery yet (one stub shard),
-/// so the verdict is `Ready` (the typed `Rejected` path stays WIRED for later bands, not
-/// dead live code). DEFENSIVE replace: overwrite any stale progress.
+/// What a prepare did at this gateway ([`apply_prepare`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Prepare {
+    /// The session is not in the world: nothing opened, and nobody is answered.
+    Refused,
+    /// The hand-over is open here, and its answer waits until the destination is heard ([`answer_the_prepares`]).
+    Open,
+    /// It is open, and the one-shot test lever refuses it at once.
+    Rejected(PrepareReject),
+}
+
+/// `PrepareSubscribe` (step 0): open the per-session transfer progress. ★ Its `Ready` goes out when this gateway hears the
+/// destination ([`answer_the_prepares`], F8-16a). DEFENSIVE replace: overwrite any stale progress.
 ///
 /// REQUIRES the session be ACTIVE (WB-1): a transfer can only run for an attached avatar.
 /// This single guard ENFORCES "attach strictly precedes transfer" LOCALLY (rather than
@@ -317,10 +453,12 @@ pub(crate) fn apply_prepare(
     // The not-Active guard below stays ABOVE this and MUST NOT consume it — the lever fires only for a
     // would-be-`Ready` prepare, so a not-Active prepare leaves it armed for the retried (Active) one.
     reject_next_prepare: &mut Option<PrepareReject>,
-) -> Option<TransferControlAck> {
+    // ★ What waited for the commit of a hand-over that this one displaces (F8-15e part (f); F8-16a, rule 18).
+    waited: &mut Option<Waited>,
+) -> Prepare {
     if !matches!(session.phase, SessionPhase::Active { .. }) {
         stats.transfer_unroutable += 1;
-        return None;
+        return Prepare::Refused;
     }
     // ★ F6-5 PART (a) (ruling PH68; the step 1 plan's §3.98 item 4 (a)): a newest progress PAST ITS COMMIT stays open in
     // the session's list of earlier hand-overs (the directory's lock ends at the commit, so this prepare is lawful while
@@ -342,9 +480,9 @@ pub(crate) fn apply_prepare(
              Slice 2 (the one-saga-per-subject lock makes this benign today; D-23)"
         );
     }
-    // ★ A cut that a displaced hand-over left goes with it (F8-15e part (f)): this one has none yet.
-    store_cut(&session.hot, None);
-    session.transfer = Some(TransferProgress {
+    // ★ A cut that a displaced hand-over left goes with it, and what waited behind it goes on (F8-15e part (f); F8-16a, rule
+    // 18): this one has none yet.
+    let displaced = session.transfer.replace(TransferProgress {
         transfer,
         source,
         head: None,
@@ -359,34 +497,31 @@ pub(crate) fn apply_prepare(
         own_picture_seen: false,
         applied: BTreeMap::new(),
         dest_buffer: VecDeque::new(),
+        given: VecDeque::new(),
     });
+    *waited = displaced.map(TransferProgress::waited);
     // The dest input slot is opened at CommitAuthority (apply_commit) — the gateway BUFFERS
     // seq>marker locally during the cut, so the dest needs nothing until the commit drain.
     // (An early prepare-time open is a P3 gateway-adoption resilience concern, not 1c.5.)
+    // ★ What the prepare does open there is a WINDOW (F8-16a, rule 11): the derivation of this tick reads the progress
+    // ([`Session::comes_to`]).
     //
-    // 3g abort-leg: the ONE-SHOT reject lever. `None` (every real cluster) = the 1c `Ready` stub
-    // (behaviour-identical). `Some(reject)` = reply `Rejected(reject)` and SELF-CLEAR (`.take()`),
-    // so the very next prepare is `Ready` again — the sole way to drive a crossing-origin durable
-    // saga into its pre-CAS abort in a cluster (the gateway is the durable Prepare decider).
-    let result = match reject_next_prepare.take() {
-        Some(reject) => {
-            tracing::debug!(
-                transfer = transfer.0,
-                ?reject,
-                "PrepareSubscribe REJECTED by the one-shot reject_next_prepare lever (3g abort-leg)"
-            );
-            PrepareResult::Rejected(reject)
-        }
-        None => {
-            tracing::debug!(
-                transfer = transfer.0,
-                "PrepareSubscribe readiness is a 1c stub (Ready)"
-            );
-            PrepareResult::Ready
-        }
-    };
-    Some(TransferControlAck::Prepared { transfer, result })
+    // 3g abort-leg: the ONE-SHOT reject lever. `None` in every real cluster. `Some(reject)` = reply
+    // `Rejected(reject)` and SELF-CLEAR (`.take()`), so the very next prepare is `Ready` again — a way to
+    // drive a crossing-origin durable saga into its pre-CAS abort in a cluster (the gateway is the durable
+    // Prepare decider).
+    let reject = reject_next_prepare.take();
+    tracing::debug!(
+        transfer = transfer.0,
+        ?reject,
+        "PrepareSubscribe opened the hand-over here"
+    );
+    reject.map_or(Prepare::Open, Prepare::Rejected)
 }
+
+/// The number of a cut that names no input yet: the placeholder of [`apply_request_cut`]. No input is behind it, so the freeze
+/// that carries it never takes a cut back ([`the_cut_goes_back`]), also where a line brings that freeze twice.
+pub(crate) const NO_INPUT_YET: u64 = u64::MAX;
 
 /// `RequestCut` (step 1): mark the cut as requested + SELF-ACK `CutConfirmed` (the SERVER-TIMED
 /// cut, S3). The cut is now driven ENTIRELY server-side — the saga no longer waits on a client
@@ -397,7 +532,7 @@ pub(crate) fn apply_prepare(
 /// but the `CutConfirmed` seq here is a PLACEHOLDER: the REAL input-cut seq is derived ATOMICALLY
 /// at cut-install time in [`apply_freeze`] from `last_input_seq` (the leak-free partition point),
 /// and rides `SourceFrozen.drained_seq` + the installed `SeqCut.marker_seq` — never this value.
-/// So the FSM carries this `marker_seq` unread (`CommittingCas` reads `drained_seq`, not it).
+/// So the FSM carries this `marker_seq` unread, until the source's record brings its own number.
 ///
 /// Journaled at step 1 (via the standard record-then-send path in `on_transfer_control`), so a
 /// redelivered `RequestCut` re-serves the SAME `CutConfirmed` verbatim (idempotent). Requires the
@@ -427,11 +562,11 @@ fn apply_request_cut(
         session.client,
         &ServerControlMsg::RequestCut { transfer },
     );
-    // SELF-ACK the cut server-side (S3). `marker_seq: 0` is a PLACEHOLDER — the FSM carries it
+    // SELF-ACK the cut server-side (S3). The number is a PLACEHOLDER — the FSM carries it
     // unread; the real input-cut seq is `apply_freeze`'s install-time `last_input_seq`.
     Some(TransferControlAck::CutConfirmed {
         transfer,
-        marker_seq: 0,
+        marker_seq: NO_INPUT_YET,
     })
 }
 
@@ -468,9 +603,10 @@ pub(crate) fn apply_freeze(
     // gateway's per-session high-water. `route_input`'s `fetch_max` advanced `last_input_seq` and
     // then Forwarded EVERY pre-cut input to the current authority (the source), so at the instant
     // this `store_cut` installs the `SeqCut`, `last_input_seq` == "the highest seq forwarded to the
-    // source". Everything `<= marker_seq` went to the source and WILL apply (in-order,
-    // at-least-once); everything `> marker_seq` buffers for the dest, which resumes at
-    // `marker_seq + 1`. So inputs partition IDENTICALLY across the cut — NONE lost, NONE doubled —
+    // source". Everything `<= marker_seq` went to the source; everything `> marker_seq` buffers for
+    // the dest, which resumes at `marker_seq + 1`. ★ An input is a datagram, and the last ones come to the
+    // source behind its record or never, so at the win the cut goes back to the input that the record holds
+    // ([`the_cut_goes_back`], F8-16a). So inputs partition IDENTICALLY across the cut — NONE lost, NONE doubled —
     // which is exactly why the client `CUT_MARKER` is no longer needed (S3). This RETIRES the OLD
     // hazard: the OLD marker came from the client's chosen `CUT_MARKER` seq, which could sit BELOW
     // inputs already Forwarded to the source, so the dest re-applied them (double).
@@ -488,10 +624,10 @@ pub(crate) fn apply_freeze(
     // seed the dest watermark from the source's acked last-applied — NOT this gateway high-water.
     let marker_seq = session.hot.last_input_seq.load(Ordering::Relaxed);
     store_cut(&session.hot, Some(SeqCut { marker_seq, dest }));
-    // drained_seq = marker_seq (the install-time high-water): "the source applied input through
-    // exactly this seq" holds because the source applies everything the gateway forwarded (all
-    // `<= marker_seq`). The FSM threads THIS `SourceFrozen.drained_seq` into `CommittingCas` as the
-    // CAS watermark + it seeds the dest's `OpenInputSlot.resume_from_seq` at `apply_commit`.
+    // drained_seq = marker_seq (the install-time high-water): the newest input that the gateway gave the
+    // source. The FSM threads THIS `SourceFrozen.drained_seq` into `CommittingCas`, beside the newest input that
+    // the source's record holds, and the lower of the two seeds the dest's `OpenInputSlot.resume_from_seq` at
+    // `apply_commit`.
     Some(TransferControlAck::SourceFrozen {
         transfer,
         drained_seq: marker_seq,
@@ -592,7 +728,6 @@ fn apply_commit(
         };
         move_to_holder(session, session_id, to, subject, outbox, roster)
     };
-    let holder = session.hot.route.load().authority;
     // ONE `&mut` reach into the in-flight progress serves BOTH remaining steps (the stash write and the
     // buffer take), so the bound-check's unreachable-`None` shape is asserted exactly once.
     // The bound-check above guarantees `session.transfer` is Some (the in-flight transfer);
@@ -615,18 +750,8 @@ fn apply_commit(
     // `seq <= prev` BEFORE the partition, so only a strictly-increasing subsequence is ever
     // buffered. The dest's own `last_applied_seq` dedup is the backstop regardless of order.
     let buffered = std::mem::take(&mut progress.dest_buffer);
-    for input_bytes in buffered {
-        push_to_shard(
-            outbox,
-            holder,
-            MsgClass::Input,
-            &GatewayToShard::SessionInput {
-                session: session_id,
-                fence: session.fence, // session-grant fence (NOT new_fence; R-FENCE/D-25)
-                input_bytes,
-            },
-        );
-    }
+    progress.given.clear(); // the record holds each of them
+    give_the_inputs(session, session_id, buffered, outbox);
     Some(TransferControlAck::Committed { transfer })
 }
 
@@ -682,20 +807,17 @@ fn move_to_holder(
         resume_from_seq,
         cut,
     } = to;
-    push_to_shard(
-        outbox,
-        holder,
-        MsgClass::Control,
-        &GatewayToShard::OpenInputSlot {
-            session: session_id,
-            fence: session.fence,
-            account: session.account,
-            resume_from_seq,
-            subject,
-        },
-    );
+    let slot = SlotWord {
+        resume_from_seq,
+        subject,
+        since: None,
+    };
+    let word = slot.says(session_id, session);
+    push_to_shard(outbox, holder, MsgClass::Control, &word);
+    session.slot = Some(slot); // said again until its answer (F8-16c)
     store_holder(&session.hot, holder, cut);
     session.holder_fence = fence;
+    session.is_there = false; // until that computer says so (F8-16a)
     let open = session.subs.get(&holder);
     let open = open.filter(|record| record.state == SubState::Active);
     let stands = open.copied().zip(subject.transfer_subject_entity());
@@ -798,8 +920,9 @@ pub(crate) fn on_player_head(
     }
 }
 
-/// `ThawSource` (step 4): the `FreezeSource` compensator — input resumes to the source.
-/// Clears the cut (via `store_cut`) ONLY for the matching in-flight transfer
+/// `ThawSource` (step 4): the `FreezeSource` compensator — input resumes to the source, ★ and the inputs that waited behind
+/// the cut go there first (F8-16a, rule 18; [`give_the_inputs`]).
+/// Clears the cut ONLY for the matching in-flight transfer
 /// (ROB-THAW-UNBOUND-STORE): a thaw naming a different/absent transfer must NOT touch the
 /// route, else it would clobber the in-flight transfer's LIVE cut (live since 1c.3). A thaw
 /// against a never-frozen source is a correct no-op (the source never stopped), so it ALWAYS
@@ -809,16 +932,15 @@ fn apply_thaw(
     session: &mut Session,
     transfer: TransferId,
     stats: &mut GatewayStats,
+    waited: &mut Option<Waited>,
 ) -> Option<TransferControlAck> {
-    let bound = session
-        .transfer
-        .as_ref()
-        .is_some_and(|tp| tp.transfer == transfer);
-    if bound {
-        store_cut(&session.hot, None);
-    } else {
-        stats.transfer_unroutable += 1;
-    }
+    let thawed = session.transfer.as_mut();
+    let thawed = thawed.filter(|tp| tp.transfer == transfer);
+    stats.transfer_unroutable += u64::from(thawed.is_none());
+    *waited = thawed.map(|tp| Waited {
+        head: None, // it stays with the hand-over, which ends at its abort
+        inputs: std::mem::take(&mut tp.dest_buffer),
+    });
     Some(TransferControlAck::SourceThawed { transfer })
 }
 
@@ -833,12 +955,13 @@ fn apply_thaw(
 fn apply_abort(
     session: &mut Session,
     transfer: TransferId,
-    waited: &mut Option<OwnerRecord>,
+    waited: &mut Option<Waited>,
 ) -> Option<TransferControlAck> {
     // Prune ONLY the matching transfer: the newest, or ★ F6-5 an earlier one (ruling PH68; §3.98 item 4 (a)), which has
     // no cut of its own (it passed its commit).
     //
-    // ROB-1c3: `end_progress` clears any installed cut LOCALLY. The saga emits ThawSource before
+    // ROB-1c3: the end of the newest one clears any installed cut LOCALLY (the last step of `on_transfer_control`). The saga
+    // emits ThawSource before
     // AbortTransfer over reliable CONTROL, so today the cut is usually already clear —
     // but abort must be LOCALLY fail-safe, not borrow that ordering: once the cut READ
     // goes live (1c.5) a survived cut becomes a live mis-route, and Slice-2/warp abort
@@ -865,7 +988,7 @@ fn apply_abort(
 fn apply_release(
     session: &mut Session,
     transfer: TransferId,
-    waited: &mut Option<OwnerRecord>,
+    waited: &mut Option<Waited>,
 ) -> Option<TransferControlAck> {
     // Prune ONLY the matching transfer (the last remnant): the newest, or ★ F6-5 an earlier one (ruling PH68; §3.98
     // item 4 (a)). Where its commit never came here, its cut leaves with it (F8-15e part (f)).

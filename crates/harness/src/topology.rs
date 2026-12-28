@@ -27,6 +27,12 @@ fn armed_hold_ticks() -> u32 {
     u32::try_from(vd_sim::rlm::derive_arrival_shield_ticks(&rlm, &saga)).unwrap_or(u32::MAX)
 }
 
+/// The bounds of the universe's clock as the shipped programs derive them at this rig's 20 Hz (F8-16b).
+#[cfg(test)]
+fn armed_clock() -> vd_sim::rlm::ClockBounds {
+    vd_sim::rlm::ClockBounds::of_hold(u64::from(armed_hold_ticks()), 20)
+}
+
 /// The armed crossing-request ttl + re-drive budget the SHIPPED launchers derive (D-WORLD-2 cure —
 /// `crossing_redrive_env`): the fixtures run the armed posture, never the disarmed strand-prone `0`.
 #[cfg(test)]
@@ -214,6 +220,9 @@ pub struct GoTokens {
 pub trait SteppableNode {
     fn node_id(&self) -> NodeId;
     fn step(&mut self) -> TickReport;
+    /// ★ The next step comes `passed` periods behind the last one (F8-16b; [`Topology::hang`]). A node with no clock of its
+    /// own does nothing with it.
+    fn periods_passed(&mut self, _passed: u32) {}
     /// ★ The node's go-tokens and the hand-overs that they must match (default: no orchestrator, none of either).
     fn go_tokens(&mut self) -> GoTokens {
         GoTokens::default()
@@ -282,6 +291,9 @@ impl<T: vd_sim::io::Transport + 'static> SteppableNode for vd_node::ShardNode<T>
     }
     fn step(&mut self) -> TickReport {
         self.step_tick()
+    }
+    fn periods_passed(&mut self, passed: u32) {
+        vd_node::ShardNode::periods_passed(self, passed);
     }
     fn go_tokens(&mut self) -> GoTokens {
         go_tokens_of(self.world_mut())
@@ -678,6 +690,9 @@ pub struct Topology {
     nodes: BTreeMap<NodeId, Box<dyn SteppableNode>>,
     fabric: FaultFabric,
     stagger: StaggerPlan,
+    /// ★ The computers that hang ([`Topology::hang`]): each one's last tick with no step, and how many periods pass until its
+    /// next one.
+    hangs: BTreeMap<NodeId, (TickId, u32)>,
     /// Crashes keyed by the exact phase they fire in: a phase scan ranges precisely
     /// its own `(tick, phase, *)` slice — every entry found fires, no guards.
     crashes: BTreeSet<(TickId, CrashWhen, NodeId)>,
@@ -697,6 +712,7 @@ impl Topology {
             nodes: BTreeMap::new(),
             fabric,
             stagger,
+            hangs: BTreeMap::new(),
             crashes: BTreeSet::new(),
             resurrects: BTreeSet::new(),
             tick: TickId(0),
@@ -722,11 +738,39 @@ impl Topology {
     /// If `id` is not already present — a rebuild reclaims an existing node.
     pub fn replace_node(&mut self, node: Box<dyn SteppableNode>) {
         let id = node.node_id();
+        self.hangs.remove(&id);
         let previous = self.nodes.insert(id, node);
         assert!(
             previous.is_some(),
             "replace_node reclaims an existing node: {id}"
         );
+    }
+
+    /// ★ THE COMPUTER OF `node` HANGS (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2): it takes no step in the next
+    /// `ticks` ticks. What comes for it waits in its line. Its next step is `ticks + 1` periods behind its last one, and it is
+    /// told so, as the game's pacer tells each program. Where the node hangs already, it hangs until the later end of the two.
+    /// A new process under its number ([`Topology::replace_node`]) does not hang.
+    ///
+    /// **Example.** A planet's computer reads a slow disk for two seconds, at 20 ticks a second: `topo.hang(planet, 40)`.
+    pub fn hang(&mut self, node: NodeId, ticks: u32) {
+        let held = self.hangs.get(&node).copied();
+        let (until, passed) = held.unwrap_or((self.tick, 1));
+        let longer = (self.tick.0 + u64::from(ticks)).saturating_sub(until.0);
+        let more = u32::try_from(longer).expect("a hang of a test is short");
+        let until = TickId(until.0 + longer);
+        self.hangs.insert(node, (until, passed + more));
+    }
+
+    /// ★ THE MACHINE OF `node` STANDS, AND ITS OWN CLOCK WITH IT (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5): it takes
+    /// no step in the next `ticks` ticks, as where it hangs ([`Topology::hang`]), and nobody tells its next step that time passed.
+    /// The time of a hang before it is still told.
+    ///
+    /// **Example.** The machine that runs the planet's computer is suspended for ten seconds and wakes: `topo.freeze(planet, 200)`.
+    pub fn freeze(&mut self, node: NodeId, ticks: u32) {
+        let held = self.hangs.get(&node).copied();
+        let (until, passed) = held.unwrap_or((self.tick, 1));
+        let until = until.max(TickId(self.tick.0 + u64::from(ticks)));
+        self.hangs.insert(node, (until, passed));
     }
 
     /// Schedule a crash at `tick` in phase `when`.
@@ -809,7 +853,8 @@ impl Topology {
                 self.trace.push(TraceEvent::Skipped { tick, node: id });
                 continue;
             }
-            if !self.stagger.fires(id, tick) {
+            let hangs = self.hangs.get(&id).is_some_and(|(last, _)| tick <= *last);
+            if hangs | !self.stagger.fires(id, tick) {
                 self.trace.push(TraceEvent::Skipped { tick, node: id });
                 continue;
             }
@@ -817,6 +862,9 @@ impl Topology {
                 .nodes
                 .get_mut(&id)
                 .expect("node present: ids snapshot from the map");
+            if let Some((_, passed)) = self.hangs.remove(&id) {
+                node.periods_passed(passed);
+            }
             let report = node.step();
             let tokens = node.go_tokens();
             let book_is_exact = node.loose_book_is_exact();
@@ -1133,6 +1181,71 @@ mod tests {
             fabric.register(A),
         );
         topo.replace_node(Box::new(orphan)); // A was never `add_node`d — reclaims nothing
+    }
+
+    /// ★ A COMPUTER THAT HANGS takes no step, and its next one is told how many periods passed (F8-16b). A node with no
+    /// clock of its own goes on as if nothing were.
+    #[test]
+    fn a_computer_that_hangs_takes_no_step_and_is_told_the_time_that_passed() {
+        use std::sync::{Arc, Mutex};
+        struct Clocked(NodeId, Arc<Mutex<Vec<u32>>>);
+        impl SteppableNode for Clocked {
+            fn node_id(&self) -> NodeId {
+                self.0
+            }
+            fn step(&mut self) -> TickReport {
+                self.1.lock().expect("one thread").push(1);
+                TickReport::default()
+            }
+            fn periods_passed(&mut self, passed: u32) {
+                self.1.lock().expect("one thread").push(100 * passed);
+            }
+        }
+        struct Clockless(NodeId);
+        impl SteppableNode for Clockless {
+            fn node_id(&self) -> NodeId {
+                self.0
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let mut topo = Topology::new(fabric.clone(), StaggerPlan::lockstep());
+        let told = [Arc::default(), Arc::default()];
+        for (node, told) in [A, B].into_iter().zip(&told) {
+            let _ = fabric.register(node);
+            topo.add_node(Box::new(Clocked(node, Arc::clone(told))));
+        }
+        let _ = fabric.register(NodeId(99));
+        topo.add_node(Box::new(Clockless(NodeId(99))));
+        topo.step();
+        topo.hang(A, 3);
+        topo.hang(NodeId(99), 1);
+        for _ in 0..6 {
+            topo.step();
+        }
+        let heard = told
+            .each_ref()
+            .map(|told| std::mem::take(&mut *told.lock().expect("one thread")));
+        assert_eq!(heard, [vec![1, 400, 1, 1, 1], vec![1; 7]]);
+
+        // Two hangs of one computer: the later end counts, and the time is told once.
+        topo.hang(A, 3);
+        topo.hang(B, 2);
+        topo.hang(NodeId(99), 50);
+        let new = Arc::default();
+        topo.replace_node(Box::new(Clocked(NodeId(99), Arc::clone(&new))));
+        topo.step();
+        topo.hang(A, 1);
+        topo.hang(B, 3);
+        for _ in 0..5 {
+            topo.step();
+        }
+        let heard = told.map(|told| told.lock().expect("one thread").clone());
+        assert_eq!(heard, [vec![400, 1, 1, 1], vec![500, 1, 1]]);
+        let new = new.lock().expect("one thread").clone();
+        assert_eq!(new, vec![1; 6], "a new process does not hang");
     }
 
     /// ★ THE CONTROL OF THE EXACTNESS ASSERTION (slice 2's part 2g; the step 1 plan's §3.75 item 5): a shard whose book's
@@ -1643,7 +1756,7 @@ mod tests {
             schedule,
             &OrchestratorConfig {
                 epoch: vd_core::EpochId(1),
-                reserve_chunk: 64,
+                clock: armed_clock(),
                 clock_peers: vec![B],
                 directory: DirectoryTuning {
                     lease_ttl_ticks: 100,
@@ -1665,7 +1778,7 @@ mod tests {
             fabric.register(B),
         );
         let (world, schedule) = shard.parts_mut();
-        vd_node::follower::register_clock_follower(world, schedule, A);
+        vd_node::follower::register_clock_follower(world, schedule, A, armed_clock());
         register_stub_shard(
             world,
             schedule,
@@ -1686,6 +1799,7 @@ mod tests {
                 input_log_capacity: 1_000_000,
                 realm_recheck_interval: 0,
                 lease_renew_interval_ticks: 0,
+                lease_ttl_ticks: 0,
                 self_fence_grace_ticks: 0,
                 max_self_fence_grace_ticks: 0,
                 snapshot_datagram_budget: 1100,
@@ -1822,6 +1936,7 @@ mod tests {
                     status: vd_sim::stub::TransientStatus::Held { outbound: None },
                     // Slice 3d: the geometric-trigger prev-offset seed (no boundaries planted here, so
                     // it is never read — seed to the pose offset for the degenerate first segment).
+                    prev_at: pose.universe_tick,
                     prev_offset: pose.pos,
                     stay: vd_wire::intershard::GENESIS_STAY,
                 },
@@ -1835,6 +1950,7 @@ mod tests {
                         batch: vd_core::TransferId(1),
                         adopt: 1,
                     },
+                    prev_at: pose.universe_tick,
                     prev_offset: pose.pos,
                     stay: vd_wire::intershard::GENESIS_STAY,
                 },
@@ -1919,6 +2035,7 @@ mod tests {
             input_log_capacity: 1_000_000,
             realm_recheck_interval: 0,
             lease_renew_interval_ticks: 0,
+            lease_ttl_ticks: 0,
             snapshot_datagram_budget: 1100,
             self_fence_grace_ticks: 0,
             max_self_fence_grace_ticks: 0,
@@ -1977,6 +2094,7 @@ mod tests {
             input_log_capacity: 1_000_000,
             realm_recheck_interval: 0,
             lease_renew_interval_ticks: 0,
+            lease_ttl_ticks: 0,
             snapshot_datagram_budget: 1100,
             self_fence_grace_ticks: 0,
             max_self_fence_grace_ticks: 0,
@@ -2061,7 +2179,7 @@ mod tests {
             schedule,
             &OrchestratorConfig {
                 epoch: vd_core::EpochId(1),
-                reserve_chunk: 64,
+                clock: armed_clock(),
                 clock_peers: vec![B, C],
                 directory: DirectoryTuning {
                     lease_ttl_ticks: 100,
@@ -2085,7 +2203,7 @@ mod tests {
                 fabric.register(id),
             );
             let (world, schedule) = shard.parts_mut();
-            vd_node::follower::register_clock_follower(world, schedule, A);
+            vd_node::follower::register_clock_follower(world, schedule, A, armed_clock());
             register_stub_shard(
                 world,
                 schedule,
@@ -2106,6 +2224,7 @@ mod tests {
                     input_log_capacity: 1_000_000,
                     realm_recheck_interval: 0,
                     lease_renew_interval_ticks: 0,
+                    lease_ttl_ticks: 0,
                     self_fence_grace_ticks: 0,
                     max_self_fence_grace_ticks: 0,
                     snapshot_datagram_budget: 1100,
@@ -2197,6 +2316,7 @@ mod tests {
                     pose,
                     anchor_fence: Fence(1),
                     status: TransientStatus::Held { outbound: None },
+                    prev_at: pose.universe_tick,
                     prev_offset: pose.pos,
                     stay: vd_wire::intershard::GENESIS_STAY,
                 },

@@ -279,6 +279,7 @@ fn a_transient_keeps_the_speed_it_arrived_with_and_is_never_re_clamped() {
                     pose: pose_with(vel),
                     anchor_fence: Fence(1),
                     status: TransientStatus::Held { outbound: None },
+                    prev_at: UniverseTick(0),
                     prev_offset: LatticePos::ORIGIN,
                     stay: vd_wire::intershard::GENESIS_STAY,
                 },
@@ -680,24 +681,57 @@ fn detach_is_two_phase_release_via_the_directory() {
         None,
         "only frames carry snapshot bytes"
     );
-    // A provisional (ungranted) dot detaches immediately — no record exists.
+    // A provisional (ungranted) dot: its ask is on its way, so the directory makes its record. ★ RESTATED (F8-16c, rule B-16;
+    // ruling PH83; the step 1 plan's §3.125): it detached immediately, and that record stayed for good. Now the confirmation
+    // comes when the record is given back.
     let _ = rig.attach_request(SessionId(0xDD), GATEWAY);
     let detach_pending = GatewayToShard::DetachSession {
         session: SessionId(0xDD),
         fence: Fence(1),
     };
-    let sent = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &detach_pending)]);
-    assert!(
-        !rig.world
-            .resource::<Dots>()
-            .0
-            .contains_key(&SessionId(0xDD))
+    let key = DirectoryKey::Entity(rig.world.resource::<Dots>().0[&SessionId(0xDD)].entity);
+    let revoke = InterShardFlow::Directory(DirectoryOp::LeaseRevoke {
+        key,
+        fence: Fence(3),
+    });
+    let no_record = DirectoryReply::Head { key, record: None };
+    let steps = [
+        vec![wire_msg(GATEWAY, MsgClass::Control, &detach_pending)],
+        vec![head(key, SHARD, Fence(3))],
+        vec![],
+        vec![wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::DirectoryReply(no_record),
+        )],
+    ];
+    let told: Vec<(usize, bool, bool)> = steps
+        .into_iter()
+        .map(|words| {
+            let sent = rig.tick(words);
+            let confirms = sent
+                .iter()
+                .filter(|(to, class, _)| (*to == GATEWAY) & (*class == MsgClass::Control))
+                .count();
+            let stays = rig
+                .world
+                .resource::<Dots>()
+                .0
+                .contains_key(&SessionId(0xDD));
+            (confirms, to_orch(&sent).contains(&revoke), stays)
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (0, false, true),
+            (0, false, true),
+            (0, true, true),
+            (1, true, false)
+        ],
+        "(the confirmations, whether the record is given back, whether the copy stays) at the log-out, at the grant's answer, \
+         one tick later, and at the head with no record"
     );
-    let confirms = sent
-        .iter()
-        .filter(|(to, class, _)| (*to == GATEWAY) & (*class == MsgClass::Control))
-        .count();
-    assert_eq!(confirms, 1);
 }
 
 #[test]
@@ -839,6 +873,7 @@ fn a_large_world_partitions_into_multiple_under_budget_frames() {
                     last_stick: None,
                     walk_stick: None,
                     stick_at: vd_core::TickId(0),
+                    stick_said: vd_core::UniverseTick(0),
                     session_ask_at: vd_core::TickId(0),
                     walker: Some(crate::stub::walker::Walker::login(&config())),
                     entity: EntityId::pack(EntityKind::Player, 10, n, n as u32),
@@ -857,10 +892,10 @@ fn a_large_world_partitions_into_multiple_under_budget_frames() {
                     up: vd_core::glam::DVec3::Y,
                     last_applied_seq: None,
                     look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
+                    prev_at: UniverseTick(0),
                     prev_offset: LatticePos::ORIGIN,
                     before_bytes: None,
                     placed_by: None,
-                    late_m: None,
                 },
             );
         }

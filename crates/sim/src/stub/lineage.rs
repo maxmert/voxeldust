@@ -6,7 +6,7 @@
 //! the old coord and is refused as misrouted, and its facts were stated to a parent that no longer
 //! holds it. So the parent STATES the hull's new lineage to it — its own coord plus the hull's level —
 //! once it learns the hull's node from the directory, and again on every head read of the hull until
-//! the hull's facts arrive (which they do only after the hull applied the statement). The hull applies
+//! it takes the hull's reach (which the hull states again after it applied the statement). The hull applies
 //! it only from the node the directory names as its exterior's holder; a statement from anybody else
 //! is held and the exterior head is re-read, so a deposed or hostile sender can name nothing.
 //!
@@ -43,18 +43,30 @@
 //! Example: a carrier with a small ship in its bay flies from System 7 to System 8. System 8 tells the carrier where it
 //! stands, and the carrier tells the small ship `Universe / Galaxy 1 / System 8 / carrier / small ship`.
 //!
+//! ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-4): A CHILD SAYS WHAT IT IS UNTIL ITS PARENT TOOK IT. A child
+//! says its facts and its reach once, and again where they change. So a word that its parent refused, that a cut line
+//! threw away, or that the parent's earlier life took was lost for good. The debt of this module carries the cure, because
+//! a child that hears its lineage says both words again: (i) a realm owes its lineage to a child whose COMPUTER it learns
+//! newly ([`owed_to_a_new_computer`]); (ii) only a reach that the realm TAKES pays the debt, and not while facts of that
+//! child are outstanding ([`facts_came`], [`heard_by`]); (iii) a child whose words toward its parent were thrown away says
+//! both again, one beat behind the last loss ([`say_again_behind_a_loss`]). No message is new.
+//!
+//! Example: the computer of System 7 starts again. A freighter flies on in System 7, and it said its mass long ago, to
+//! System 7's earlier life. System 7 learns the freighter's computer, tells it where it stands, and hears its mass and how
+//! far it is seen. Before, the freighter's engine did not answer until its mass changed.
+//!
 //! Example: the galaxy adopts a hull that left System 7. The directory answers the galaxy with the
 //! hull's node; the galaxy states `Universe / Galaxy 1 / Ship hull`. The hull's next drive datagram
 //! names that coord, the galaxy admits it, and the hull's mass follows on the reliable lane.
 
-use super::drive::StatedFacts;
+use super::drive::{FactsCame, StatedFacts};
 use super::reach::StatedReach;
 use super::realm_head::{ExteriorAuthority, ParentRealmNode};
 use super::relay::RelayShip;
 use super::{RealmRegions, StubConfig, StubStats, aoi_recheck_cadence};
 use crate::io::MsgClass;
-use crate::runtime::OutboundBox;
-use bevy_ecs::prelude::Resource;
+use crate::runtime::{ClockSample, LostWords, OutboundBox};
+use bevy_ecs::prelude::{Res, ResMut, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::ids::UniverseTick;
 use vd_core::pose::RealmId;
@@ -64,15 +76,20 @@ use vd_wire::intershard::{InterShardFlow, LineageStated};
 use vd_wire::seams::directory::{DirectoryKey, DirectoryOp};
 
 /// THE PARENT'S SIDE: the children whose lineage this realm still owes a statement — inserted at an
-/// adoption and (★ F8-5) at a lease newly given, cleared when the child's facts or reach arrive under a coord that names
-/// this realm (the proof it heard), or at the child's release. Default EMPTY.
+/// adoption, (★ F8-5) at a lease newly given and (★ F8-16c) at a head that names a computer which is new to this realm;
+/// cleared where this realm takes the child's reach under a coord that names it (the proof it heard), or at the child's
+/// release. Default EMPTY.
 ///
 /// ★ F8-13: the second field holds, for each owed child that was told, when it was told last and how long the next
 /// statement waits.
+///
+/// ★ F8-16c: the third field names the children of this realm whose facts are OUTSTANDING: this realm refused them, because
+/// it did not know the child's computer, and it heard none since.
 #[derive(Resource, Debug, Default)]
 pub struct LineageOwed(
     pub BTreeSet<RealmId>,
     pub(crate) BTreeMap<RealmId, SaidAgain>,
+    pub(crate) BTreeSet<RealmId>,
 );
 
 /// ★ F8-13 (part (e)): the last statement of an owed lineage: the node it went to, the shard's local tick, and the wait
@@ -155,7 +172,7 @@ pub(crate) struct LineageSide<'a> {
 }
 
 /// The parent states an owed child's lineage to the node the directory just named for it. Called from
-/// the child-head reply arm, so it re-states until the child's facts clear the debt. ★ F8-13 (part (e)): to a node that
+/// the child-head reply arm, so it re-states until the child's reach clears the debt. ★ F8-13 (part (e)): to a node that
 /// was told, only where the wait of the last statement is over ([`SaidAgain`]); a statement held back is counted.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn state_lineage_if_owed(
@@ -199,25 +216,110 @@ pub(crate) fn state_lineage_if_owed(
     tracing::info!(%child, own = %config.realm, ?node, "LINEAGE STATED to an adopted child");
 }
 
-/// The child's facts arrived: it has heard its lineage, and the debt is paid.
+/// The debt toward `child` ends: it has heard its lineage, or it is this realm's child no more.
 pub(crate) fn lineage_heard(child: RealmId, owed: &mut LineageOwed) {
     owed.0.remove(&child);
     owed.1.remove(&child);
+    owed.2.remove(&child);
+}
+
+/// ★ F8-16c, RULE B-4 (i) (ruling PH83; the step 1 plan's §3.125): A REALM OWES ITS LINEAGE TO A CHILD WHOSE COMPUTER IT
+/// LEARNS NEWLY. Called at each head of a child's realm, with the computer that this realm knew for the child before the
+/// head and the one that it knows behind it. A computer that is new to this realm has heard nothing from it, and what the
+/// child said there this realm did not take. So the child is told, and it says again what it is. That holds where the child
+/// starts, where it moves to another computer, and where this realm itself starts again, for a planet as for a ship. A
+/// child on this realm's own computer (`own`) is told nothing: no word between the two goes over a line.
+///
+/// **Example.** A freighter starts under a planet, and it says its mass 200 ms later. The planet asks for the freighter's
+/// computer each half second, so it does not know it yet and refuses the word. At the next answer it learns the computer,
+/// it tells the freighter where it stands, and the freighter says its mass again.
+pub(crate) fn owed_to_a_new_computer(
+    child: RealmId,
+    (before, now): (Option<NodeId>, Option<NodeId>),
+    own: NodeId,
+    owed: &mut LineageOwed,
+    stats: &mut StubStats,
+) {
+    if now.is_some_and(|node| (Some(node) != before) & (node != own)) {
+        lineage_owed(child, owed);
+        stats.lineage_owed_at_computer += 1;
+    }
+}
+
+/// ★ F8-16c, RULE B-4 (ii): WHAT A CHILD'S FACTS CHANGE IN ITS DEBT. Facts pay nothing. Facts that came too early stay
+/// outstanding, and facts that have their answer end that. Only a child of this realm is noted (`is_mine`), so the set is
+/// never longer than the realm's list of children.
+pub(crate) fn facts_came(child: RealmId, came: FactsCame, is_mine: bool, owed: &mut LineageOwed) {
+    match came {
+        FactsCame::TooEarly if is_mine => {
+            owed.2.insert(child);
+        }
+        FactsCame::Answered => {
+            owed.2.remove(&child);
+        }
+        FactsCame::TooEarly | FactsCame::Passed => {}
+    }
 }
 
 /// ★ F8-5, PART (b) (ruling PH69; the step 1 plan's §3.99 item 4): ONLY A STATEMENT THAT NAMES THIS REALM PAYS. A child's
-/// facts or reach end the debt only where their coord names this realm as the child's parent: a statement under another
+/// reach ends the debt only where its coord names this realm as the child's parent: a statement under another
 /// parent proves that the child did NOT hear. Example: a ship's reach changes while the ship still names the galaxy;
 /// System 7 refuses the reach as misrouted and keeps the debt, so the ship is told again.
+///
+/// ★ F8-16c, RULE B-4 (ii) (ruling PH83; the step 1 plan's §3.125): called only where this realm TOOK the reach, and the
+/// reach pays nothing while facts of the child are outstanding. Each child says its reach, and a child that has facts says
+/// them before it on the same lane. Before this rule a word that the realm refused paid too, so nobody said it again.
+///
+/// **Example.** In one tick a planet hears "a freighter of 50 tonnes", then "the freighter's computer is number 77", then
+/// "the freighter is seen from 20 m". It refused the first word and takes the third one. It still owes the freighter its
+/// lineage, and the freighter says its mass again.
 ///
 /// ★ F8-14a (ADDED after the review of its code; the step 1 plan's §3.115 item 3 (f)): the statement names this realm BY
 /// ITS WHOLE LINEAGE (`own`). A realm owes its children its own new lineage too, and a child that did not hear that still
 /// names the same parent. Example: a carrier flew from System 7 into the galaxy while the small ship in its bay still
 /// booted; the ship's first facts name `System 7 / carrier / small ship`, so the carrier tells it again.
 pub(crate) fn heard_by(statement: &RealmCoord, own: &RealmCoord, owed: &mut LineageOwed) {
-    if statement.parent().as_ref() == Some(own) {
-        lineage_heard(statement.lowered(), owed);
+    let child = statement.lowered();
+    if (statement.parent().as_ref() == Some(own)) & !owed.2.contains(&child) {
+        lineage_heard(child, owed);
     }
+}
+
+/// ★ F8-16c, RULE B-4 (iii), THE CHILD'S SIDE: the local tick in which this realm's node named the parent's computer last as
+/// one that lost a word ([`LostWords`]), until this realm says again what it is.
+#[derive(Resource, Debug, Default)]
+pub struct LostUp(pub(crate) Option<TickId>);
+
+/// ★ F8-16c, RULE B-4 (iii) (ruling PH83; the step 1 plan's §3.125): A CHILD WHOSE WORDS TO ITS PARENT WERE THROWN AWAY SAYS
+/// WHAT IT IS AGAIN. A line that is cut for minutes holds so many words and no more; then the node throws the oldest one
+/// away and names the computer that it was for. This realm forgets what it said one beat behind the last such loss, so the
+/// tick's own two emitters say its facts and its reach again. While words are lost in each tick it waits, so it adds nothing
+/// to a line that is full.
+///
+/// **Example.** The cable between a freighter's computer and System 7's is out for ten minutes, and the freighter's mass
+/// changed in the first one. Half a second behind the last word that the freighter's computer threw away, the freighter
+/// says its mass and its reach again, and System 7 hears both when the cable is whole.
+#[allow(clippy::too_many_arguments)] // a Bevy system: all params are injected resources
+pub(crate) fn say_again_behind_a_loss(
+    config: Res<StubConfig>,
+    clock: Res<ClockSample>,
+    words: Res<LostWords>,
+    parent: Res<ParentRealmNode>,
+    mut lost: ResMut<LostUp>,
+    mut facts: ResMut<StatedFacts>,
+    mut reach: ResMut<StatedReach>,
+    mut stats: ResMut<StubStats>,
+) {
+    let now = clock.local_tick;
+    if parent.0.is_some_and(|node| words.0.contains_key(&node)) {
+        lost.0 = Some(now);
+    }
+    let beat = aoi_recheck_cadence(&config);
+    if lost.0.is_none_or(|at| now.0.saturating_sub(at.0) < beat) {
+        return;
+    }
+    (lost.0, facts.0, reach.0) = (None, None, None);
+    stats.said_again_behind_a_loss += 1;
 }
 
 /// Read `child`'s realm head: the reply names the child's node and states the lineage that this realm owes it.
@@ -291,7 +393,7 @@ pub(crate) fn state_owed_at_affirm(
 /// statement or a head that can apply a lineage, with this realm's coord of before it. Where the coord changed, each
 /// child of `leased` (the children whose exterior lease this realm holds) is owed its lineage: one whose node this realm
 /// knows is told at once, and for another one the child's realm head is read, whose answer states it. A child that did
-/// not hear is told again by F8-13's cadence, and the child's facts pay the debt, as after an adoption. A realm that
+/// not hear is told again by F8-13's cadence, and the child's reach pays the debt, as after an adoption. A realm that
 /// holds no lease of its own yet states nothing: its own lease states each owed child ([`state_owed_at_affirm`]).
 ///
 /// The walk over the leased children runs once for each new ancestry, never at a tick.
@@ -459,7 +561,7 @@ fn apply_lineage(
         was = ?config.own_coord.parent().map(|p| p.lowered()),
         now = ?new_parent,
         ?from,
-        "LINEAGE APPLIED: this realm moved house — its facts go out again to its new parent",
+        "LINEAGE APPLIED: this realm heard where it stands — it says again what it is",
     );
     config.own_coord = ls.child;
     parent_node.0 = Some(from);

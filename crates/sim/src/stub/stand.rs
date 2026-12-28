@@ -142,7 +142,8 @@ pub struct GroundSource(pub Option<Box<dyn Ground>>);
 /// its body has a solid surface), then by its told charter (a solid surface the recipe defines: its first solve begins),
 /// and `false` when the ground is armed. While it is `true` and no ground is here, a body that only its facts or a nought
 /// drive opened is not stepped, and a walker born at login waits, as over ground that is not final. A body in flight is
-/// stepped and meets no floor (registered): to stop it would be a sim.
+/// stepped and meets no floor (registered): to stop it would be a sim. ★ But before the charter, where the realm does not know
+/// what pulls there either, it waits as over a ground that is read back (F8-16c, rule C-3: [`ground_here`]).
 ///
 /// **Example.** A moon's first solve runs for an hour. A hull berthed over the moon states its facts before the moon's
 /// charter comes: it holds its berth, is not a mover, and falls once onto the 16 m tile under it when that tile is held.
@@ -155,6 +156,51 @@ impl std::fmt::Debug for GroundSource {
             .field("present", &self.0.is_some())
             .finish()
     }
+}
+
+/// ★ THE GROUND OF A BODY'S REALM THAT DID NOT HEAR ITS CHARTER (F8-16c, rule C-3; [`ground_here`]): it is on its way.
+struct BeforeTheCharter;
+
+impl Ground for BeforeTheCharter {
+    fn radius_m(&self, _: DVec3) -> Option<f64> {
+        None
+    }
+    fn read(&self, _: DVec3, _: f64) -> (Option<f64>, bool) {
+        (None, true)
+    }
+    fn patches(&self, _: DVec3) -> Vec<Patch> {
+        Vec::new()
+    }
+    fn grip(&self, _: DVec3) -> f64 {
+        0.0
+    }
+    fn final_at(&self, _: DVec3) -> bool {
+        false
+    }
+    fn changed(&self) -> Vec<Patch> {
+        Vec::new()
+    }
+    fn keep(&self, _: &[u64]) {}
+}
+
+/// ★ THE GROUND THAT THE BODIES OF A REALM ARE STEPPED OVER (F8-16c, rule C-3; rulings PH55 and PH83; the step 1 plan's §3.126;
+/// D-PHYS-1 (iiiiiiiiiii) and (ss)), one function for the walkers, the loose things and the ships: the realm's `source`. A body's
+/// realm that did not hear its charter does not know what pulls there (`field`), nor its ground. There the ground is on its way
+/// ([`GroundComing`]), so by rule W no body takes a step, and behind the charter each one takes the steps that it missed. With the
+/// pull and without the ground (a first solve runs) a body in flight falls and meets no floor, as before (PH24).
+///
+/// **Example.** A planet's computer crashed, and a new one starts. A pilot flies into the planet's realm four ticks before the star
+/// system told the charter. The ship hangs for those four ticks. Then it takes four steps of the planet's pull, and it is where it
+/// would be. Before, it flew straight on with no pull, and in a long cut it flew through the planet.
+pub(crate) fn ground_here<'a>(
+    source: &'a GroundSource,
+    coming: &GroundComing,
+    field: &crate::stub::drive::RealmField,
+) -> Option<&'a dyn Ground> {
+    static ON_ITS_WAY: BeforeTheCharter = BeforeTheCharter;
+    let on_its_way: &dyn Ground = &ON_ITS_WAY;
+    let unheard = coming.0 & field.0.is_none();
+    source.0.as_deref().or(unheard.then_some(on_its_way))
 }
 
 /// Where a parked child stands, as the realm holds it ([`RealmRegions::parked_at`]).

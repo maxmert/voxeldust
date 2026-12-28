@@ -63,6 +63,9 @@ pub struct GatewayStats {
     /// "The player is here" (`SubscriptionReady`) from a shard that is not the route's own: refused. Example: the galaxy's
     /// shard was only cut off, and its old word comes after the player is back in System 7.
     pub former_holder_words_refused: u64,
+    /// ★ F8-16c (rule B-3): how often the gateway said the word of a player's slot again, because the computer that has the
+    /// player had not answered yet. A few are lawful at a re-home. Where the count grows, a computer does not answer.
+    pub slots_said_again: u64,
     /// A session in the `subscribed_shards` reverse index for `from` had NO matching
     /// `SubEntry` in its hot `SubTable` (an index/table desync — an invariant breach the
     /// `publish_subs` co-republish makes impossible by construction). Counted, never a silent
@@ -127,9 +130,12 @@ pub struct GatewayStats {
     /// `0` on the happy path; it rises after each outage of the orchestrator past the grace. Read on the stats
     /// resource, not on the admin view.
     pub sessions_resumed: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): the heads that named this gateway for a session and were too old
+    /// to hold it on. The next recheck reads the session again. `0` where no answer waits in a line for longer than the grace.
+    pub session_heads_too_old: u64,
     /// ★ THE PAUSE (F8-3): a session whose own head named another holder or no record was closed — its lease
-    /// is gone for good (`close_session_at_head`). `0` on the happy path. Read on the stats resource, not on
-    /// the admin view.
+    /// is gone for good (`close_session_at_head`). ★ A login that waits for its realm or for its shard is counted here too
+    /// (F8-16c, rule B-12). `0` on the happy path. Read on the stats resource, not on the admin view.
     pub sessions_closed_after_fence: u64,
     /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (c); D-PHYS-1 (rrrrr)): the `Session` heads that named this
     /// gateway for a session that it does not hold, each released at once (`LeaseRevoke` at the record's fence). `0`
@@ -252,7 +258,7 @@ pub struct GatewayStats {
     /// path; the shard's derived TTL is the crash backstop.
     pub window_close_sent: u64,
     /// THE WINDOW LANE's keep-alive egress — `WindowOpen` re-asserts on the derived cadence
-    /// (idempotent per window; the shard's TTL is 2 beats + 1). THROUGHPUT.
+    /// (idempotent per window; the shard's TTL is one window of time, 2 beats and 1). THROUGHPUT.
     pub window_keepalives_sent: u64,
     /// Slice B — a `WindowFrame` stamped further behind its window's ring head than the derived
     /// span (`WindowTuning::ring_span_ticks`): refused, counted, never folded (§2.6.2).
@@ -344,6 +350,10 @@ pub struct GatewayStats {
     pub window_origin_swap_deferred: u64,
     /// Origin swaps forced after a whole hold of deferral (a hop that never confirmed).
     pub window_origin_swap_forced: u64,
+    /// ★ Origin swaps where the new picture begins behind the old one's last tick (F8-16a): the player's copy in the old
+    /// realm had ended ([`crate::window::ShadowScene::is_left`]), or the old realm's computer had stopped. The client's
+    /// picture stands for that time and then goes on where the world is.
+    pub window_origin_swap_apart: u64,
     /// Full levels restated on the keep-alive beat at the current epoch (2026-09-04): the
     /// recovery a client that refused a level needs, and the baseline reset for the next delta.
     pub scene_levels_restated: u64,
@@ -408,10 +418,13 @@ pub struct GatewayStats {
     /// §2.6.5 step 4 (Q2 = PARENT RELAY, Slice C1): relayed live-child interior rows composed
     /// into folds — the sibling-interior carrier's rows actually reaching drawn scenes.
     pub window_relay_rows_composed: u64,
-    /// C5 split (look_horizon.md §3.5 — the old `window_relay_unplaceable` aggregated three
-    /// classes, one structurally dead): the chain descent below a relaying stratum could not be
-    /// rebuilt at the fold's tick — dropped, healed by the next fold.
-    pub window_relay_descent_refused: u64,
+    /// ★ Levels that a picture needed and no computer had said yet, so that the last one before went on by its own speeds and
+    /// turns (F8-16a, rule 16; one for each window and fold): how much the computers and their lines are late.
+    pub window_levels_gone_on: u64,
+    /// GAUGE (max): the most ticks that a level went on.
+    pub window_gone_on_ticks_max: u64,
+    /// ★ Rows of children that left one computer's words and were in no other one's yet (F8-16a, rule 17).
+    pub window_rows_kept: u64,
     /// C5 split: a relayed child with NO ring level at-or-before the fold's tick: its oldest one stood in
     /// ([`super::super::window::WindowIngest::relay_level_at`]; G-RELAY-STAMP bounds it by the windows that opened).
     pub window_relay_stamp_missing: u64,

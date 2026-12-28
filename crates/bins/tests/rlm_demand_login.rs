@@ -40,10 +40,6 @@ use vd_core::flight::{
 use vd_core::glam::DVec3;
 use vd_core::pose::{RealmId, frame_for_realm};
 use vd_devproto::{DevEntityRow, DevPhase, DevRequest, DevResponse, DevState};
-use vd_io_prod::mesh::{
-    DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES, DEFAULT_REDIAL_BACKOFF_MAX,
-    DEFAULT_REDIAL_BACKOFF_MIN,
-};
 use vd_io_prod::trust::ClusterTrust;
 use vd_sim::directory::DirectoryTuning;
 use vd_sim::saga::LivenessTuning;
@@ -356,12 +352,7 @@ fn a_gateway_restart_re_learns_the_running_demand_shard_via_the_reactive_greetin
 /// cluster that launches its own shards, so the keys state the set one by one.
 fn cloud_leases(p: &DevClusterParams) -> Vec<(&'static str, String)> {
     let leases = DirectoryTuning::cloud(p.tick_hz);
-    let liveness = LivenessTuning::cloud(
-        p.tick_hz,
-        DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES,
-        DEFAULT_REDIAL_BACKOFF_MIN,
-        DEFAULT_REDIAL_BACKOFF_MAX,
-    );
+    let liveness = LivenessTuning::cloud();
     let recheck = u64::from(p.tick_hz) / 2;
     [
         ("VD_LEASE_TTL", leases.lease_ttl_ticks),
@@ -378,8 +369,6 @@ fn cloud_leases(p: &DevClusterParams) -> Vec<(&'static str, String)> {
             "VD_LIVENESS_N",
             u64::from(liveness.n_consecutive_unreachable),
         ),
-        ("VD_LIVENESS_WINDOW", liveness.unreachable_window_ticks),
-        ("VD_LIVENESS_RETRY_HINT", liveness.retry_delay_ticks_hint),
         ("VD_REALM_RECHECK", recheck),
         ("VD_SESSION_RECHECK", recheck),
     ]
@@ -2321,13 +2310,13 @@ fn a_flying_occupant_streams_a_neighbour_system_in_ahead_then_the_vacated_realm_
     );
     eprintln!(
         "[fly] G-RELAY-STAMP over {:.1} s: relay_rows_composed={} stamp_missing={} (≤ opened \
-         windows {}) descent_refused={} unrostered={} skew_max={} ticks (≤ beat {beat_ticks}) \
+         windows {}) levels_gone_on={} unrostered={} skew_max={} ticks (≤ beat {beat_ticks}) \
          depth_max={}; interior forward (slice 3): unvouched={} filtered={}",
         flight_started.elapsed().as_secs_f64(),
         gw.window_relay_rows_composed,
         gw.window_relay_stamp_missing,
         gw.window_open_sent,
-        gw.window_relay_descent_refused,
+        gw.window_levels_gone_on,
         gw.window_relay_unrostered,
         gw.window_relay_stamp_skew_ticks,
         gw.window_relay_depth_max,

@@ -12,7 +12,7 @@ use vd_core::{EpochId, NodeId, UniverseTick};
 use vd_sim::directory::{DirectoryCore, DirectoryTuning};
 use vd_sim::io::mem::{MemHub, MemSpawner, MemStore};
 use vd_sim::io::{Inbound, MsgClass, RealmSpawner, Store};
-use vd_sim::rlm::RlmTuning;
+use vd_sim::rlm::{ClockBounds, RlmTuning};
 use vd_sim::runtime::{ClockSample, InboundBox, OutboundBox};
 use vd_wire::intershard::{InterShardFlow, PeerLocated};
 use vd_wire::seams::directory::{DirectoryOp, DirectoryReply};
@@ -27,8 +27,8 @@ use crate::universe_clock::{CeilingClock, ClockAction};
 #[derive(Clone, Debug)]
 pub struct OrchestratorConfig {
     pub epoch: EpochId,
-    /// Write-ahead reservation chunk for the universe clock.
-    pub reserve_chunk: u64,
+    /// ★ How far ahead the universe's time is reserved on the disk, and when that is renewed (F8-16b).
+    pub clock: ClockBounds,
     /// Nodes that receive the per-tick `ClockSync` broadcast (gateways + shards).
     pub clock_peers: Vec<NodeId>,
     pub directory: DirectoryTuning,
@@ -114,7 +114,7 @@ pub struct OrchestratorStats {
 /// confirms it in memory (the durable wrapper arrives with redb at P3).
 ///
 /// # Panics
-/// On a zero `reserve_chunk` — an operator configuration error, failed loud at boot.
+/// On a reserve that holds no time — an operator configuration error, failed loud at boot.
 pub fn register_orchestrator(world: &mut World, schedule: &mut Schedule, cfg: &OrchestratorConfig) {
     // D-6: every orchestrator has a durable Store. The default uses a FRESH MemStore (genesis) — the
     // ~5 unrelated unit-test/bin call sites need no churn, and `drive_sagas`'s `StoreRes` is always
@@ -156,7 +156,7 @@ pub fn register_orchestrator_with_store(
     // be captured HERE because the recover-vs-genesis distinction is erased once the match collapses.
     let (clock, directory, mut runtime, rlm_quiesced_until) = match crate::saga_runtime::rehydrate(
         store.as_ref(),
-        cfg.reserve_chunk,
+        cfg.clock,
         cfg.saga,
         cfg.liveness,
         cfg.directory,
@@ -169,8 +169,7 @@ pub fn register_orchestrator_with_store(
         // Nothing to freeze — no realm was ever running, so teardown is unarmed (`rlm_quiesced_until = 0`).
         None => {
             let (mut clock, ClockAction::ReserveCeiling(ceiling)) =
-                CeilingClock::genesis(cfg.epoch, cfg.reserve_chunk)
-                    .expect("non-zero reserve chunk");
+                CeilingClock::genesis(cfg.epoch, cfg.clock).expect("a reserve that holds time");
             clock
                 .confirm_ceiling(ceiling)
                 .expect("genesis ceiling confirms exactly once");
@@ -372,8 +371,9 @@ fn publish_shard_roster(
     );
 }
 
-/// Advance the authoritative clock one tick and broadcast `ClockSync` to every
-/// peer (Membership class — re-derivable, loss-tolerated).
+/// Advance the authoritative clock by the periods that passed (★ F8-16b, rule 1) and broadcast `ClockSync` to every
+/// peer (Membership class — re-derivable, loss-tolerated), ★ but for each one for which four words of the clock wait already
+/// ([`OutboundBox::push_clock`]; F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (a)).
 fn advance_and_broadcast_clock(
     mut clock: ResMut<UniverseClockRes>,
     mut sample: ResMut<ClockSample>,
@@ -381,9 +381,10 @@ fn advance_and_broadcast_clock(
     dynamic: Res<DynamicClockPeers>,
     mut outbox: ResMut<OutboundBox>,
 ) {
+    let before = clock.0.now();
     let (now, action) = clock
         .0
-        .advance()
+        .advance_by(sample.passed)
         .expect("the in-memory wrapper always confirms the ceiling ahead of use");
     if let Some(ClockAction::ReserveCeiling(ceiling)) = action {
         clock
@@ -392,6 +393,7 @@ fn advance_and_broadcast_clock(
             .expect("in-memory reservation confirms immediately");
     }
     sample.universe_tick = now;
+    sample.elapsed = now.0 - before.0;
     sample.epoch = clock.0.epoch();
 
     // The clock broadcast is a small Membership-class flow (re-derivable, loss-tolerated). ★ F8-14c (ruling PH83; the
@@ -405,12 +407,7 @@ fn advance_and_broadcast_clock(
     // sorted). `dynamic` is empty in the inert default ⇒ byte-identical to the static-only broadcast; the
     // two are disjoint by construction (fresh F2 ids vs the static roster) so the chain never double-sends
     // — and a stray overlap would only cost a harmless duplicate Membership ClockSync (loss-tolerated).
-    outbox.push_flow_to(
-        &mut peers.0.iter().chain(dynamic.0.iter()).copied(),
-        MsgClass::Membership,
-        &flow,
-        vd_sim::io::Durability::Ephemeral,
-    );
+    outbox.push_clock(&mut peers.0.iter().chain(dynamic.0.iter()).copied(), &flow);
 }
 
 /// Serve directory operations arriving on the Saga class; replies return to the
@@ -689,7 +686,7 @@ mod tests {
     fn cfg() -> OrchestratorConfig {
         OrchestratorConfig {
             epoch: EpochId(7),
-            reserve_chunk: 64,
+            clock: crate::universe_clock::GAME,
             clock_peers: vec![SHARD, GATEWAY],
             directory: DirectoryTuning {
                 lease_ttl_ticks: 100,
@@ -1181,6 +1178,43 @@ mod tests {
                 (4, sent(&[2], 6)),
             ],
             "[G-ROSTER-QUIET] (the reads of the roster so far, what the gateway got) after each tick"
+        );
+    }
+
+    /// ★ G-CLOCK-WAITS 4 (b), THE ORCHESTRATOR'S BROADCAST (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (a); written before
+    /// its run): four words of the clock wait for the shard. Required: the next tick says its word to the gateway alone, and the clock
+    /// goes on. PREDICTED before the rule: FAILS: both are told.
+    #[test]
+    fn g_clock_waits_4_b_the_orchestrator_does_not_tell_a_peer_that_is_behind() {
+        let hub = MemHub::new();
+        let mut orch = build_app(
+            NodeConfig {
+                node_id: ORCH,
+                kind: NodeKind::Orchestrator,
+            },
+            hub.register(ORCH, 64),
+        );
+        let (world, schedule) = orch.parts_mut();
+        register_orchestrator(world, schedule, &cfg());
+        let (_shard, _gateway) = (hub.register(SHARD, 64), hub.register(GATEWAY, 64));
+        let first = orch.step_tick().sent;
+        let held = |peer: NodeId| if peer == SHARD { 256 } else { 0 };
+        let mut outbox = orch.world_mut().resource_mut::<OutboundBox>();
+        outbox.push_clock(
+            &mut [SHARD, GATEWAY].into_iter(),
+            &InterShardFlow::Directory(DirectoryOp::ClockSync {
+                universe_tick: UniverseTick(1),
+                epoch: EpochId(7),
+            }),
+        );
+        outbox.0.clear();
+        outbox.count_clock(&held);
+        let then = orch.step_tick().sent;
+        let at = orch.world_mut().resource::<ClockSample>().universe_tick;
+        assert_eq!(
+            (first, then, at),
+            (2, 1, UniverseTick(2)),
+            "[G-CLOCK-WAITS 4 (b)] words sent in the first tick and in the one with a peer behind, and the clock"
         );
     }
 

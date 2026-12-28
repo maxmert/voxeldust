@@ -52,8 +52,9 @@ pub fn gateway_view(
         home_wait_desync,
         logins_held_pre_sync,
         sessions_self_fenced_revoked,
-        // ★ The pause's two counters (F8-3) are read on the stats resource, not on the view.
+        // ★ The pause's counters (F8-3; F8-16c) are read on the stats resource, not on the view.
         sessions_resumed: _,
+        session_heads_too_old: _,
         sessions_closed_after_fence: _,
         sessions_released_unheld: _,
         presence_announces,
@@ -93,7 +94,12 @@ pub fn gateway_view(
         // The rows that are too far to count and the statements that waited too long (F8-15e) are read there too.
         window_cross_tier_refused: _,
         window_waits_ended: _,
+        window_origin_swap_apart: _,
+        // How far a level went on at most, and the rows that were kept (F8-16a): likewise.
+        window_gone_on_ticks_max: _,
+        window_rows_kept: _,
         // And so are the two of a line that is too slow for the words.
+        slots_said_again: _,
         sessions_closed_slow_line: _,
         sessions_closed_long_word: _,
         scene_levels_withheld: _,
@@ -148,7 +154,7 @@ pub fn gateway_view(
         window_relay_unvouched,
         window_relay_stale,
         window_relay_rows_composed,
-        window_relay_descent_refused,
+        window_levels_gone_on,
         window_relay_stamp_missing,
         window_relay_unrostered,
         window_relay_stamp_skew_ticks,
@@ -261,7 +267,7 @@ pub fn gateway_view(
         window_relay_unvouched,
         window_relay_stale,
         window_relay_rows_composed,
-        window_relay_descent_refused,
+        window_levels_gone_on,
         window_relay_stamp_missing,
         window_relay_unrostered,
         window_relay_stamp_skew_ticks,
@@ -365,6 +371,7 @@ mod tests {
             logins_held_pre_sync: 20,
             sessions_self_fenced_revoked: 21,
             sessions_resumed: 0,
+            session_heads_too_old: 0,
             sessions_closed_after_fence: 0,
             sessions_released_unheld: 0,
             presence_announces: 22,
@@ -430,7 +437,7 @@ mod tests {
             window_relay_rows_composed: 68,
             // 82..86: the C5 split of the retired window_relay_unplaceable (69) + its two
             // gauges (look_horizon.md slice 0), appended in declaration order.
-            window_relay_descent_refused: 82,
+            window_levels_gone_on: 82,
             window_relay_stamp_missing: 83,
             window_relay_unrostered: 84,
             window_relay_stamp_skew_ticks: 85,
@@ -472,6 +479,10 @@ mod tests {
             held_stated_late: 0,
             window_cross_tier_refused: 0,
             window_waits_ended: 0,
+            window_origin_swap_apart: 0,
+            window_gone_on_ticks_max: 0,
+            window_rows_kept: 0,
+            slots_said_again: 0,
             sessions_closed_slow_line: 0,
             sessions_closed_long_word: 0,
             scene_levels_withheld: 0,
@@ -578,7 +589,7 @@ mod tests {
         assert_eq!(view.window_relay_unvouched, 66);
         assert_eq!(view.window_relay_stale, 67);
         assert_eq!(view.window_relay_rows_composed, 68);
-        assert_eq!(view.window_relay_descent_refused, 82);
+        assert_eq!(view.window_levels_gone_on, 82);
         assert_eq!(view.window_relay_stamp_missing, 83);
         assert_eq!(view.window_relay_unrostered, 84);
         assert_eq!(view.window_relay_stamp_skew_ticks, 85);

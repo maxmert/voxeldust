@@ -96,8 +96,9 @@ fn set_dest_subject_offset(topo: &mut Topology, subject: EntityId, off: DVec3) -
 /// `plant_crossing_boundaries`; C-3 CONTAINMENT).
 fn plant_dest_regions(topo: &mut Topology, regions: Vec<RealmRegion>) {
     with_shard(topo, DEST, |s| {
+        let own = s.world_mut().resource::<vd_sim::stub::StubConfig>().realm;
         *s.world_mut().resource_mut::<vd_sim::stub::RealmRegions>() =
-            vd_sim::stub::RealmRegions::new(regions);
+            vd_sim::stub::RealmRegions::new(regions).with_own_realm(own);
     });
 }
 

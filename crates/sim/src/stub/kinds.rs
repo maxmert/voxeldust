@@ -28,7 +28,10 @@
 
 use super::exterior::{AdoptSide, Arrived};
 use super::walker::Walker;
-use super::{AppliedSteps, Dot, Dots, PendingCrossings, RealmRegions, StubConfig, StubStats};
+use super::{
+    AppliedSteps, Dot, Dots, Handed, HandsOver, PendingCrossings, RealmRegions, StubConfig,
+    StubStats,
+};
 use crate::runtime::OutboundBox;
 use vd_core::entity_kind::EntityKind;
 use vd_core::glam::DVec3;
@@ -120,26 +123,28 @@ pub(crate) fn restore(entity: EntityId, state: &[u8]) -> Result<Restored, Restor
 /// occupant's records by its kind's schema (104 bytes with a suit, 78 without), and from now on its own push holds its
 /// speed while its crossing stays in flight. `None` for an occupant whose own state has not landed: nothing to hand over.
 ///
-/// ★ `holds` says whether the flush is the one of the crossing in flight here (slice 2's part 2d; the step 1 plan's §3.68
-/// item 12). A late flush starts no hold, and it ends none that the crossing in flight started. Example: a player leaves
-/// System 7 a second time; a late copy of the first crossing's flush comes before the second crossing's own flush, and
+/// ★ `record` is the record that leaves; its tick starts the thing's window, and its frame names the seam (F8-16a,
+/// [`HandsOver::leaves`]). Only the flush of the crossing in flight here comes here (F8-16c, rule B-10). Example: a player
+/// leaves System 7 a second time; a late copy of the first crossing's flush comes before the second crossing's own flush, and
 /// the player's suit still pushes.
-pub(crate) fn hand_over(dot: &mut Dot, holds: bool) -> Option<Vec<u8>> {
-    let entity = dot.entity;
+pub(crate) fn hand_over(dot: &mut Dot, record: &StampedPose) -> Option<Vec<u8>> {
+    let (entity, heard) = (dot.entity, dot.last_applied_seq);
     dot.walker.as_mut().map(|walker| {
-        walker.hands_over |= holds;
+        walker.hands_over = Some(HandsOver::leaves(walker.hands_over, record, heard));
         walker.records().blob(entity)
     })
 }
 
 /// ★ WHETHER THIS SHARD'S FLUSH HANDED THE OCCUPANT OVER (F4, ruling PH50; the step 1 plan's §3.79): yes from that flush
-/// ([`hand_over`]) until its crossing is not in flight here any more. An occupant whose own state has not landed was never
-/// flushed.
+/// ([`hand_over`]) until an abort gives it back (★ F8-16a: the copy that the demote leaves here keeps it, and goes on
+/// while its hold is open). An occupant whose own state has not landed was never flushed.
 ///
 /// **Example.** A player's records left System 7 for the galaxy. The player's suit holds its speed, and its crossing request
 /// stays, although its path touches System 7's edge again.
 pub(crate) fn is_handed_over(dot: &Dot) -> bool {
-    dot.walker.as_ref().is_some_and(|walker| walker.hands_over)
+    dot.walker
+        .as_ref()
+        .is_some_and(|walker| walker.hands_over.is_some())
 }
 
 /// ★ HOW FAR THE THING CAN GO IN THE NEXT WINDOW, BY ITS ROW (the physics track's S1.9 part 3; the step 1 plan's §3.48
@@ -147,8 +152,8 @@ pub(crate) fn is_handed_over(dot: &Dot) -> bool {
 /// (its own state has not landed, or it was not stepped since its login, its landing or its arrival). The copy at the seam
 /// reads it here, so `ghost.rs` names no kind and no thing's own state.
 ///
-/// **Example.** A player walks at 1.4 m/s on the home planet's plain: its last step stated 11.3 m. A player aboard a hull
-/// that flies on its stick is not stepped as a walker and states none.
+/// **Example.** A player walks at 1.4 m/s on the home planet's plain: its last step stated 11.3 m. A player at the controls
+/// of a ship goes nowhere by itself and states nought (F8-16a), from the tick on in which it stands there.
 pub(crate) fn stated_reach_m(dot: &Dot) -> Option<f64> {
     dot.walker
         .as_ref()
@@ -171,9 +176,10 @@ pub(crate) struct Arrival<'a> {
     pub to_realm: RealmId,
     pub pose: StampedPose,
     pub spin: DVec3,
+    /// ★ The record as it came (F8-16a; the step 1 plan's §3.124 item 4): an arrival that waits here longer than the
+    /// window is placed once more from it.
+    pub came: Handed,
     pub state: &'a [u8],
-    /// ★ How far past its crossing line the pose landed, metres (F8-8; the step 1 plan's §3.108 item 3 (a)).
-    pub late_m: Option<f64>,
 }
 
 /// The destination's stores that an arrival may land in.

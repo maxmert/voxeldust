@@ -58,9 +58,9 @@ pub(super) fn realm_grant() -> InterShardFlow {
 /// source flushed, and the re-home that brings it back to the source at fence 3 (the flushed place with those bytes).
 pub(super) struct Thing {
     pub(super) key: DirectoryKey,
-    ctx: SagaCtx,
+    pub(super) ctx: SagaCtx,
     waits: SagaState,
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
     pub(super) rehome: InterShardFlow,
 }
 
@@ -128,6 +128,7 @@ pub(super) fn hull() -> Thing {
 /// destination at fence 2, the session stands, and the flushed place and bytes are stored. Returns the rig and t0.
 pub(super) fn waiting(thing: &Thing) -> (Rig, u64) {
     let mut rig = Rig::new();
+    rig.dest_has_its_realm();
     rig.grant_key(
         DirectoryKey::Session(SESSION),
         AuthorityRef::Gateway(GATEWAY),
@@ -1047,4 +1048,38 @@ fn overtaken_event_takes_each_operand() {
             );
         }
     }
+}
+
+/// ★ G-NO-COPY-LATE (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2; an older fault, found by reading): three answers
+/// "no copy", then a fourth one that was late on its line, and right behind it the destination's acknowledgement of the
+/// newest promote. The delivery of the player's picture takes longer than one deadline. PREDICTED: on the text before the
+/// cure the run of the answers before the acknowledgement goes on, so the deadline at t0 + 41 orders the destination to give
+/// up the player that it holds, and lands them at the source again, at the place where they left; with the cure nothing.
+///
+/// **Example.** The galaxy takes the player at last and says so. An older word of it, "I hold no copy", came through a slow
+/// cable one moment before. The player stays in the galaxy.
+#[test]
+fn g_no_copy_late_an_acknowledgement_ends_the_run_of_the_answers_before_it() {
+    let (mut rig, _) = waiting(&player());
+    let mut orders = 0;
+    for step in 1..=LAST {
+        if step == 1 {
+            send(&mut rig, false, &realm_grant());
+        }
+        if [9, 17, 25, 33].contains(&step) {
+            send(&mut rig, true, &no_copy());
+        }
+        if step == 33 {
+            send(&mut rig, true, &acknowledged());
+        }
+        rig.settle();
+        let to_dest = decoded(&rig.drain_dest());
+        let is_order = |flow: &&InterShardFlow| matches!(flow, InterShardFlow::Demote(_));
+        orders += to_dest.iter().filter(is_order).count();
+    }
+    assert_eq!(
+        (orders, head_of(&mut rig, subject()), counts(&mut rig)),
+        (0, Some((AuthorityRef::Shard(DEST), Fence(2))), (4, 0, 0)),
+        "(the orders to the destination to demote, the player's head, the counters)"
+    );
 }

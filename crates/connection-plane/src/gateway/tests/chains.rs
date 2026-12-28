@@ -151,19 +151,25 @@ const IN_FAR: FrameRef = FrameRef::SystemSpace { system_seed: 9_999 };
 /// The keys that the gateway read in `sent` to hear where something stands: the realms' exterior keys and the players'.
 /// (The heads of the realms and of the sessions are other questions.)
 pub(super) fn asked_keys(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Vec<DirectoryKey> {
+    let places = |key: &DirectoryKey| {
+        key.exterior_realm().is_some() | key.transfer_subject_entity().is_some()
+    };
+    asked_heads(sent).filter(places).collect()
+}
+
+/// Each head of the directory that the gateway asked the orchestrator for.
+pub(super) fn asked_heads(
+    sent: &[(NodeId, MsgClass, Vec<u8>)],
+) -> impl Iterator<Item = DirectoryKey> + '_ {
     let to_orch = sent
         .iter()
         .filter(|(to, class, _)| (*to == ORCH) & (*class == MsgClass::Saga));
     let flows =
         to_orch.filter_map(|(_, _, bytes)| postcard::from_bytes::<InterShardFlow>(bytes).ok());
-    let reads = flows.filter_map(|flow| match flow {
+    flows.filter_map(|flow| match flow {
         InterShardFlow::Directory(DirectoryOp::HeadRead { key }) => Some(key),
         _ => None,
-    });
-    let places = |key: &DirectoryKey| {
-        key.exterior_realm().is_some() | key.transfer_subject_entity().is_some()
-    };
-    reads.filter(places).collect()
+    })
 }
 
 /// ★ G-PARENT-UNHEARD: A REALM THAT NOTHING DRIVES AND THAT THE BOOT DOES NOT NAME HEARS ITS PLACE BY ITS PLAYER. A player

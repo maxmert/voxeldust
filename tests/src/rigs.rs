@@ -12,14 +12,17 @@
 //! own world, because the harness's inspect surface carries no records.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use vd_core::built::{BlueprintId, BuiltBody, BuiltFacts};
 use vd_core::fence::Fence;
+use vd_core::frame::FramePlacement;
 use vd_core::geometry::{AoiConfig, Boundary, ContainmentBand, ParentCentre, RealmRegion};
 use vd_core::glam::{DQuat, DVec3};
 use vd_core::ids::{AccountId, EntityId, NodeId, SessionId, UniverseTick};
+use vd_core::kinematics::secs_since_epoch;
+use vd_core::placement::MotionFn;
 use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose, Tier, frame_for_realm};
 use vd_harness::client::{InputCmd, ScriptedClient};
 use vd_harness::fabric::{FaultFabric, LinkPolicy};
@@ -29,9 +32,10 @@ use vd_sim::stub::StubStats;
 use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 
 use crate::{
-    DEST, GALAXY, GALAXY_SEED, HULL_NODE, ORCH, SHARD, entity_head_node,
+    DEST, GALAXY, GALAXY_SEED, HULL_NODE, ORCH, RigD3, SHARD, entity_head_node,
     hull_crossing_cluster_durable_orch, hull_realm, live_sagas, p1_client,
-    p2_cluster_planet_in_system, plant_regions, read_subject, realm_fence, saga_states,
+    p2_cluster_planet_in_system, p2_cluster_planet_in_system_d3, plant_regions, read_subject,
+    realm_fence, saga_states,
 };
 
 // ── The reads: what a node holds, read off its own world ──────────────────────────────────────────────────────
@@ -47,6 +51,15 @@ pub const PLANET: RealmId = RealmId::Planet(7);
 
 /// The scenario rigs' tick (`stub_config`): every shard of these rigs steps 0.05 s, at the time factor 1.
 pub const TICK_S: f64 = 0.05;
+
+/// ★ HOW MUCH LATER A COMPUTER'S CLOCK IS RIGHT AGAIN BEHIND A SILENCE THAT WAS LONGER THAN THE CLOCK'S REACH (F8-16c, the step 1 plan's §3.126,
+/// rule C-5 (a)), ticks. At most four words of the clock wait for one computer (`vd_sim::runtime::CLOCK_WORDS_AHEAD`). Behind the silence these
+/// four come first; the orchestrator counts them as taken, and then it says the newest one. (Before C-5 the words of all ticks waited, and the
+/// newest one came with them.)
+///
+/// **Example.** The cable of System 7's computer is out for five seconds, at 20 ticks a second. The planets there stand for the last 2.65 seconds of
+/// them and for 0.15 seconds more.
+pub const CLOCK_COMES_BACK: usize = 3;
 
 /// The world of a shard node of the rig (the orchestrator is a shard node too).
 pub fn world_of(topo: &mut Topology, node: NodeId) -> &mut bevy_ecs::world::World {
@@ -156,13 +169,25 @@ pub fn metres(p: &StampedPose) -> DVec3 {
 }
 
 /// The stick the cell's player holds along one axis: +1 forward, −1 back, 0 still. The script reads it at each tick, so
-/// the cell turns the player as a person at the keys would.
+/// the cell turns the player as a person at the keys would. Beside it the turn of the mouse since the last input.
 #[derive(Clone, Default)]
-pub struct Stick(pub Arc<AtomicI32>);
+pub struct Stick(pub Arc<AtomicI32>, Arc<Mutex<[f64; 2]>>);
 
 impl Stick {
     pub fn set(&self, value: i32) {
         self.0.store(value, Ordering::SeqCst);
+    }
+
+    /// The mouse turns by `look`, yaw and pitch, radians: the next input says it, once.
+    pub fn looks(&self, look: [f64; 2]) {
+        let mut turned = self.1.lock().expect("the rig runs on one thread");
+        *turned = [0, 1].map(|n| turned[n] + look[n]);
+    }
+
+    /// The turn of the mouse since the last input.
+    fn takes_the_look(&self) -> [f32; 2] {
+        let mut turned = self.1.lock().expect("the rig runs on one thread");
+        std::mem::take(&mut *turned).map(|angle| angle as f32)
     }
 }
 
@@ -174,10 +199,8 @@ pub fn steered(fabric: &FaultFabric, stick: &Stick, axis: usize) -> ScriptedClie
         #[allow(clippy::cast_precision_loss)]
         let value = held_stick.0.load(Ordering::SeqCst) as f32;
         movement[axis] = value;
-        Some(InputCmd {
-            movement,
-            look: [0.0, 0.0],
-        })
+        let look = held_stick.takes_the_look();
+        Some(InputCmd { movement, look })
     })
 }
 
@@ -305,6 +328,142 @@ pub fn boot_planet_rig(
     let (session, subject, _) = read_subject(&mut topo);
     wait_until_live(&mut topo, SHARD, session, subject);
     (topo, session, subject)
+}
+
+// ── The planet that flies ─────────────────────────────────────────────────────────────────────────────────────
+
+/// The planet's own frame, and System 7's.
+pub const PLANET_FRAME: FrameRef = FrameRef::PlanetCentered { planet_seed: 7 };
+/// See [`PLANET_FRAME`].
+pub const SYSTEM_FRAME: FrameRef = FrameRef::SystemSpace { system_seed: 7 };
+
+/// The flying planet's shell, metres.
+pub const FLYING_SHELL_M: f64 = 400.0;
+
+/// The flying planet's velocity in System 7's frame, m/s.
+pub const FLYING_VEL: DVec3 = DVec3::new(0.0, 0.0, 30_000.0);
+
+/// The flying planet's place in System 7's frame at `secs`.
+pub fn flying_planet_at(secs: f64) -> FramePlacement {
+    let centre = LatticePos::from_metres(
+        DVec3::new(2.0e6, 0.0, 0.0) + FLYING_VEL * secs,
+        SYSTEM_FRAME.tier(),
+    );
+    FramePlacement {
+        origin_cell: centre.cell(),
+        origin: centre.offset(),
+        velocity: FLYING_VEL,
+        orientation: DQuat::IDENTITY,
+        angular_velocity: DVec3::ZERO,
+    }
+}
+
+/// ★ THE PLANET RIG WITH A PLANET THAT FLIES AT 30 km/s (F8-16): System 7 and its planet on their own shards, the
+/// orchestrator with its store, the gateway, and a player who is live on the planet. The player wears no suit, so they
+/// float where their velocity takes them. With `d3` the leases of the shipped cloud set are armed.
+///
+/// **Example.** A test that shifts anything by one tick sees the planet 1 500 m off.
+pub fn boot_flying_planet(
+    fabric: &FaultFabric,
+    d3: Option<RigD3>,
+) -> (Topology, MemStore, SessionId, EntityId) {
+    let stick = Stick::default();
+    let (mut topo, store) = p2_cluster_planet_in_system_d3(fabric, 8, &[], d3);
+    topo.add_node(Box::new(steered(fabric, &stick, 0)));
+    let warm = step_until(&mut topo, 200, |t| {
+        let r = t.inspect_all();
+        let held = &report(&r, DEST).held_realms;
+        let holds = held.iter().any(|(realm, _)| *realm == SYSTEM);
+        !report(&r, SHARD).held_entities.is_empty() && holds
+    });
+    assert!(
+        warm.is_some(),
+        "the player logs in and System 7's computer holds its realm"
+    );
+    let root = RealmId::System(1);
+    let ambient = live_region(root, None, DVec3::ZERO, 1.0e12, Tier::Fine);
+    let system = live_region(SYSTEM, Some(root), DVec3::ZERO, 1.0e10, Tier::Fine);
+    let planet = live_region(
+        PLANET,
+        Some(SYSTEM),
+        DVec3::ZERO,
+        FLYING_SHELL_M,
+        Tier::Fine,
+    );
+    let flies: BTreeMap<RealmId, MotionFn> =
+        [(PLANET, MotionFn(Arc::new(flying_planet_at)))].into();
+    for (node, own, flies) in [(SHARD, PLANET, BTreeMap::new()), (DEST, SYSTEM, flies)] {
+        *world_of(&mut topo, node).resource_mut::<vd_sim::stub::RealmRegions>() =
+            vd_sim::stub::RealmRegions::new(vec![ambient, system, planet])
+                .with_own_realm(own)
+                .with_moving_children(flies);
+    }
+    let (session, subject, _) = read_subject(&mut topo);
+    wait_until_live(&mut topo, SHARD, session, subject);
+    let world = world_of(&mut topo, SHARD);
+    let mut dots = world.resource_mut::<vd_sim::stub::Dots>();
+    let dot = dots.0.get_mut(&session).expect("the player");
+    dot.walker.as_mut().expect("its state").suit = None;
+    (topo, store, session, subject)
+}
+
+/// The player `who` on the computer `node` floats now at `at_m` from the flying planet's centre with the velocity `vel`,
+/// both seen from the planet: in the tick in which that computer's last pass left them, because its next step goes on from
+/// there.
+pub fn floats_beside(
+    topo: &mut Topology,
+    node: NodeId,
+    (session, subject): (SessionId, EntityId),
+    (at_m, vel): (DVec3, DVec3),
+) {
+    let here = held(topo, node, subject).expect("the player");
+    let at = here.pose.universe_tick;
+    let mut pose = StampedPose::at_rest(PLANET_FRAME, at_m, at);
+    pose.vel = vel;
+    pose.orient = here.pose.orient;
+    if node == DEST {
+        let planet = flying_planet_at(secs_since_epoch(at.0, 1.0 / TICK_S));
+        let centre = LatticePos::at(planet.origin_cell, planet.origin);
+        pose.frame = SYSTEM_FRAME;
+        pose.pos = centre.translated(at_m, SYSTEM_FRAME.tier());
+        pose.vel += FLYING_VEL;
+    }
+    let world = world_of(topo, node);
+    let mut dots = world.resource_mut::<vd_sim::stub::Dots>();
+    dots.0.get_mut(&session).expect("the player").pose = pose;
+}
+
+/// What the shipped client draws of the player beside the flying planet at one moment.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    /// The moment that is drawn, in universe ticks.
+    pub moment: f64,
+    /// The realm of the picture.
+    pub origin: Option<RealmId>,
+    /// Whether the player's own figure is in the picture.
+    pub is_there: bool,
+    /// Where the player stands, seen from the planet in System 7's axes, metres. `None` where the picture holds no player, or
+    /// no planet to see it from.
+    pub place: Option<DVec3>,
+    /// The ticks of the two words between which the player is drawn.
+    pub words: Option<(u64, u64)>,
+}
+
+/// What the shipped client draws now ([`Seen`]).
+pub fn seen(client: &ScriptedClient) -> Option<Seen> {
+    let drawn = client.drawn()?;
+    let figures = client.pictures.figures();
+    let own = drawn.figures().into_iter();
+    let own = own.filter(|(entity, ..)| Some(*entity) == figures.own_entity());
+    let own = own.map(|(.., pose)| figures.world_pos(&pose)).next();
+    let planet = drawn.scene().get(PLANET).map(|shown| shown.draw_center());
+    Some(Seen {
+        moment: drawn.at(),
+        origin: drawn.origin(),
+        is_there: own.is_some(),
+        place: own.zip(planet).map(|(own, planet)| own - planet),
+        words: drawn.words_of(None).map(|(first, next)| (first.0, next.0)),
+    })
 }
 
 /// The galaxy of the hull rig.
@@ -546,6 +705,7 @@ pub fn seed_loose(
                 pose,
                 anchor_fence: fence,
                 status: vd_sim::stub::TransientStatus::Held { outbound: None },
+                prev_at: pose.universe_tick,
                 prev_offset: pose.pos,
                 stay: vd_wire::intershard::GENESIS_STAY,
             },
@@ -564,8 +724,17 @@ pub fn loose_pose(topo: &mut Topology, node: NodeId, entity: EntityId) -> Option
 
 /// Run `f` on the scenario's scripted client.
 pub fn with_client<R>(topo: &mut Topology, f: impl FnOnce(&mut ScriptedClient) -> R) -> R {
+    with_client_on(topo, CLIENT, f)
+}
+
+/// The same for the client on the machine `node`.
+pub fn with_client_on<R>(
+    topo: &mut Topology,
+    node: NodeId,
+    f: impl FnOnce(&mut ScriptedClient) -> R,
+) -> R {
     let client = topo
-        .node_mut(CLIENT)
+        .node_mut(node)
         .expect("the client is in the cluster")
         .as_any_mut()
         .expect("clients opt into downcasting")

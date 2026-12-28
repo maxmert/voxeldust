@@ -424,3 +424,236 @@ fn a_planet_of_the_world() -> u64 {
     })
     .expect("the generated world holds planets")
 }
+
+/// The shell of `system`, metres from its centre, as the world's star-system layer states it.
+fn shell_of(system: vd_core::pose::RealmId) -> f64 {
+    let world = vd_physics::worldgen::system_layer_view(
+        DEV.universe_seed,
+        &vd_physics::worldgen::UniverseConfig::world(DEV.move_speed, DEV.tick_dt),
+    );
+    let region = world.regions().iter().find(|r| r.realm == system);
+    region
+        .expect("the layer names the system")
+        .shape
+        .inscribed_extent()
+}
+
+/// A ship of the gates below, by its number.
+fn ship(number: u64) -> vd_core::ids::EntityId {
+    vd_core::ids::EntityId::pack(vd_core::entity_kind::EntityKind::Ship, 1, number, 0)
+}
+
+/// The walls of each ship of these gates.
+const WALLS: vd_core::geometry::Boundary = vd_core::geometry::Boundary::Shell { r: 20.0 };
+
+/// The realm of the seed that stands round the first ship of a gate below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Round {
+    TheGalaxy,
+    /// The star system of these gates.
+    TheStarSystem,
+    /// The first planet of that star system.
+    APlanet,
+}
+
+impl Round {
+    /// This realm and all realms round it, the root first.
+    fn realms(self) -> Vec<vd_core::realm_path::RealmLevel> {
+        use vd_core::realm_path::{RealmKindTag, RealmLevel};
+        let vd_core::pose::RealmId::Galaxy(galaxy) = vd_core::worldgen::GALAXY else {
+            panic!("the world's galaxy is a galaxy");
+        };
+        let system = a_system_of_the_world();
+        let to_the_galaxy = vec![
+            RealmLevel::new(RealmKindTag::Universe, 0),
+            RealmLevel::new(RealmKindTag::Galaxy, galaxy),
+        ];
+        let more = match self {
+            Round::TheGalaxy => vec![],
+            Round::TheStarSystem => vec![RealmLevel::new(RealmKindTag::System, system)],
+            Round::APlanet => vec![
+                RealmLevel::new(RealmKindTag::System, system),
+                RealmLevel::new(RealmKindTag::Planet, a_planet_of(system)),
+            ],
+        };
+        [to_the_galaxy, more].concat()
+    }
+}
+
+/// The first planet of the star system `system`, from the world that the star system's own computer starts with.
+fn a_planet_of(system: u64) -> u64 {
+    let system = vd_core::pose::RealmId::System(system);
+    let own = std::collections::BTreeSet::from([system]);
+    let (regions, ..) = vd_bins::boot_world_built(
+        DEV.universe_seed,
+        &own,
+        system,
+        DEV.move_speed,
+        DEV.tick_dt,
+        &own,
+        &[],
+        None,
+    );
+    let planets = regions.iter().filter(|r| r.parent == Some(system));
+    let mut planets = planets.filter_map(|r| match r.realm {
+        vd_core::pose::RealmId::Planet(planet) => Some(planet),
+        _ => None,
+    });
+    planets.next().expect("the star system holds planets")
+}
+
+/// What the program of a realm's computer says at its start: `None` where it answers its health page, else its last words. The
+/// realm is `round`, or the last one of `ships`, each of which stands in the one before it, the first one in `round`. The realm's own
+/// file holds `rows`.
+fn starts(
+    round: Round,
+    ships: &[vd_core::ids::EntityId],
+    rows: &[(Vec<u8>, Vec<u8>)],
+) -> Option<String> {
+    use vd_core::realm_path::{RealmLevel, RealmPath};
+    use vd_sim::io::Store as _;
+    let ships = ships.iter().map(|id| RealmLevel::for_ship(*id));
+    let path = RealmPath::from_levels(round.realms().into_iter().chain(ships).collect());
+    let own = path.realm_id().expect("the path names a realm");
+
+    let addrs = addrs();
+    let dir = vd_bins::fresh_work_dir("vd-starts-again");
+    let stamp = vd_bins::durable_stamp(
+        &vd_bins::process_env(),
+        vd_core::store_stamp::StoreRole::RealmStore,
+        vd_core::EpochId(0),
+    )
+    .expect("the realm store's label");
+    let file = std::path::PathBuf::from(vd_bins::realm_store_path(&dir, own));
+    let (mut store, _) =
+        vd_io_prod::store::RedbStore::open(&file, vd_io_prod::store::StoreTuning::default(), stamp)
+            .expect("the realm's own file");
+    for (key, row) in rows {
+        store.put(key, &row.clone().into());
+    }
+    store.commit();
+    store.flush();
+    drop(store);
+
+    let trust_dir = dir.join("trust");
+    ClusterTrust::generate("vd-starts-again")
+        .expect("trust")
+        .write_der_dir(&trust_dir)
+        .expect("trust dir");
+    let common = common_env(&trust_dir.display().to_string(), &DEV);
+    let own_env = [
+        ("VD_OWN_COORD", path.to_env_string()),
+        ("VD_REALM_STORE_DIR", dir.display().to_string()),
+    ];
+    let words = dir.join("words.log");
+    let log = std::fs::File::create(&words).expect("the program's log");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_vd-shard"));
+    for (k, v) in common.iter().chain(shard_boot_env(&addrs, &own_env).iter()) {
+        cmd.env(k, v);
+    }
+    cmd.stdout(Stdio::null()).stderr(log);
+    let mut program = cmd.spawn().expect("the shard's program");
+    let begun = Instant::now();
+    let answers = loop {
+        let page = Some(Duration::from_secs(1));
+        if vd_bins::http_get_status(addrs.shard_probe, "/healthz", page) == Some(200) {
+            break true;
+        }
+        let ended = program.try_wait().expect("the program's state").is_some();
+        if ended | (begun.elapsed() > Duration::from_secs(180)) {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let _ = program.kill();
+    let _ = program.wait();
+    let said = std::fs::read_to_string(&words).expect("the program's words");
+    let mut lines = said.lines().filter(|line| !line.starts_with("note: "));
+    let last = lines.next_back().unwrap_or_default().to_owned();
+    let _ = std::fs::remove_dir_all(&dir);
+    (!answers).then_some(last)
+}
+
+/// ★ G-STARTS-AGAIN 1 (F8-16c, rule B-14; the step 1 plan's §3.125), the real program and a real file: a ship that flies into a
+/// realm is taken in before it is there, by the 2.85 s that its hand-over may take. So the row that its new realm keeps for it can
+/// stand outside of that realm. Then the realm's computer starts again. Required: the program starts, also with a ship 28.5 km
+/// outside of the star system's shell (10 km/s for 2.85 s).
+///
+/// PREDICTED on the text before: FAILS: the program ends with "malformed realm-region forest … refusing to boot", at each start.
+///
+/// **Example.** A pilot flies a ship from the galaxy into System 7 at 10 km/s. Next day System 7's computer starts again. The
+/// star system comes back with the ship. Before, it never started again, so no player of the star system could log in.
+#[test]
+fn g_starts_again_1_a_star_system_starts_with_a_ship_that_came_in_from_outside() {
+    use vd_sim::stub::built_store as store;
+    let _tier = vd_bins::cluster_tier();
+    let shell_m = shell_of(vd_core::pose::RealmId::System(a_system_of_the_world()));
+    let row_at = |past_m: f64| {
+        let berth = vd_core::built::Berth {
+            child: vd_core::pose::RealmId::Ship(ship(1)),
+            offset_m: vd_core::glam::DVec3::X * (shell_m + past_m),
+            facing: vd_core::glam::DQuat::IDENTITY,
+            bound: WALLS,
+            look: WALLS,
+            fence: vd_core::fence::Fence(3),
+        };
+        (store::berth_key(berth.child), store::encode_berth(&berth))
+    };
+    let ways = [-1_000.0, 28_500.0];
+    let round = Round::TheStarSystem;
+    let said = ways.map(|past_m| (past_m, starts(round, &[], &[row_at(past_m)])));
+    assert_eq!(
+        said,
+        ways.map(|past_m| (past_m, None)),
+        "(metres outside of the shell, the last words of a program that did not start)"
+    );
+}
+
+/// ★ G-STARTS-AGAIN 2 (F8-16c, rule B-14), the real program and a real file: the computer of a ship starts again, and the ship
+/// stands in the galaxy, in a star system, on a planet, or in the hangar of a carrier that stands in the star system. Required: the
+/// program starts in each. (★ The galaxy and the planet ADDED before their run, PREDICTED: they start.)
+///
+/// PREDICTED on the text before: FAILS for the ship in the carrier: its row names the carrier as the realm round it, and no other
+/// row of its forest names the carrier, because the seed made no carrier: "… refusing to boot", at each start.
+///
+/// **Example.** A pilot flies a small ship into the hangar of a carrier, and the small ship's computer stops. It starts again, and
+/// the pilot sits at their controls. Before, it never started again, and the pilot could not log in.
+#[test]
+fn g_starts_again_2_a_ship_starts_wherever_it_stands() {
+    use vd_sim::stub::built_store as store;
+    let _tier = vd_bins::cluster_tier();
+    let body = |own: vd_core::ids::EntityId| {
+        let body = vd_core::built::BuiltBody {
+            realm: vd_core::pose::RealmId::Ship(own),
+            owner: vd_core::ids::AccountId(1000),
+            blueprint: vd_core::built::BlueprintId(7),
+            bound: WALLS,
+            look: WALLS,
+            facts: vd_core::built::BuiltFacts {
+                mass_g: 50_000_000,
+                cross_section_mm2: 12_000_000,
+                drag_micro: 820_000,
+                max_push_micro_mps2: 98_100_000,
+                max_turn_micro_radps2: 800_000,
+            },
+            fence: vd_core::fence::Fence(1),
+        };
+        (store::body_key(), store::encode_body(&body))
+    };
+    let (carrier, small) = (ship(1), ship(2));
+    let stands = [
+        (Round::TheGalaxy, vec![small]),
+        (Round::TheStarSystem, vec![small]),
+        (Round::APlanet, vec![small]),
+        (Round::TheStarSystem, vec![carrier, small]),
+    ];
+    let said = stands.clone().map(|(round, ships)| {
+        let started = starts(round, &ships, &[body(small)]);
+        (round, ships.len(), started)
+    });
+    assert_eq!(
+        said,
+        stands.map(|(round, ships)| (round, ships.len(), None)),
+        "(the realm of the seed, 1: the ship in it, 2: the ship in a carrier in it; the last words of a program that did not start)"
+    );
+}

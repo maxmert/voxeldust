@@ -527,10 +527,13 @@ fn the_client_is_told_the_realm_it_is_standing_in_after_a_crossing() {
 
     // THE ANTI-VACUITY HALF: the client is told it is at the star.
     let star_frame = FrameRef::SystemSpace { system_seed: 7 };
+    // The frame of the player's own figure in the picture that the shipped client draws last.
+    let told_frame =
+        |t: &mut Topology| with_client(t, |c| c.pictures.drawn_at(f64::INFINITY).own_frame());
     assert!(
         step_until(&mut topo, 400, |t| {
             set_shard_subject_offset(t, DEST, subject, out);
-            with_client(t, |c| c.delivered_view.own_location_frame()) == Some(star_frame)
+            told_frame(t) == Some(star_frame)
         }),
         "the client is told it is at the star — without this the second half proves nothing",
     );
@@ -552,9 +555,9 @@ fn the_client_is_told_the_realm_it_is_standing_in_after_a_crossing() {
     let planet_frame = FrameRef::PlanetCentered { planet_seed: 7 };
     let told = step_until(&mut topo, 400, |t| {
         set_shard_subject_offset(t, DEST, subject, inward);
-        with_client(t, |c| c.delivered_view.own_location_frame()) == Some(planet_frame)
+        told_frame(t) == Some(planet_frame)
     });
-    let ended_at = with_client(&mut topo, |c| c.delivered_view.own_location_frame());
+    let ended_at = told_frame(&mut topo);
     assert!(
         told,
         "the planet owns the player and the client was never told: its own delivered position is still \
@@ -1027,21 +1030,23 @@ struct DrawnPair {
 /// compares two different instants and measures the motion rather than the composition. This waits for a
 /// tick BOTH feeds have delivered and samples both there, through the production interpolator.
 fn drawn_pair(client: &ScriptedClient) -> Option<DrawnPair> {
-    let entity = client.delivered_view.own_entity()?;
-    let entity_tick = client.delivered_view.newest_tick()?;
-    let realm_tick = client.realm_view.realm_newest_tick(MOVING_AREA)?;
+    let figures = client.pictures.figures();
+    let entity = figures.own_entity()?;
+    let entity_tick = figures.newest_tick()?;
+    let realms = client.pictures.newest().realms();
+    let realm_tick = realms.realm_newest_tick(MOVING_AREA)?;
     if entity_tick != realm_tick {
         return None;
     }
     #[allow(clippy::cast_precision_loss)]
     // a universe tick index is far inside f64's exact-integer range
     let cursor = entity_tick.0 as f64;
-    let occupant = client.delivered_view.render(cursor).get(&entity).copied()?;
-    let realm_box = client.realm_view.realm_pose(MOVING_AREA, cursor)?;
+    let occupant = figures.render(cursor).get(&entity).copied()?;
+    let realm_box = realms.realm_pose(MOVING_AREA, cursor)?;
     Some(DrawnPair {
         at: entity_tick,
-        box_m: client.delivered_view.world_pos(&realm_box),
-        occupant_m: client.delivered_view.world_pos(&occupant),
+        box_m: figures.world_pos(&realm_box),
+        occupant_m: figures.world_pos(&occupant),
     })
 }
 
@@ -2955,15 +2960,17 @@ fn two_players_in_two_realms_are_each_drawn_only_by_their_own_realm() {
     // the client whose own avatar is the stayer — HOLDS the traveller's delivered track from their
     // co-located time. This is the track that froze forever before the remove message existed, so
     // its presence here is what makes the eviction assert at the end non-vacuous.
+    let own_of = |c: &mut ScriptedClient| c.pictures.figures().own_entity();
     let bystander_node = [CLIENT, CLIENT_B]
         .into_iter()
-        .find(|n| with_client_at(&mut topo, *n, |c| c.delivered_view.own_entity()) == Some(stayer))
+        .find(|n| with_client_at(&mut topo, *n, own_of) == Some(stayer))
         .expect("one of the two clients owns the stayer");
+    let holds_the_traveller = |c: &mut ScriptedClient| {
+        let drawn = c.pictures.figures().render(f64::from(u32::MAX));
+        drawn.contains_key(&traveller)
+    };
     assert!(
-        with_client_at(&mut topo, bystander_node, |c| c
-            .delivered_view
-            .render(f64::from(u32::MAX))
-            .contains_key(&traveller)),
+        with_client_at(&mut topo, bystander_node, holds_the_traveller),
         "the bystander holds the traveller's track from their co-located time",
     );
 
@@ -3042,13 +3049,31 @@ fn two_players_in_two_realms_are_each_drawn_only_by_their_own_realm() {
         }),
         "the occupied area stays alive on its own occupancy (SL7 liveness)",
     );
-    // VISIBILITY is the parent's per-observer band, and the traveller stands 11 m from an area
-    // whose band tears down at 5.4 m — so the area's box is legitimately NOT in the traveller's
-    // drawn scene. Before the flag day it was: the up-shape lane (now a tombstone) let interiors
-    // fan to observers the band had never admitted. A child's look now rides the sibling-interior
-    // relay to the GATEWAY composer and draws only inside membership ∪ chain (window_lane.md §2.2,
-    // §5 Q2). Pinned by EQUALITY (HR5): the planet's one dot draws exactly its own realm's
-    // outline — an area id here would be a beyond-visibility interior leaking again.
+    // ★ RESTATED (F8-16c, ruling PH83; the step 1 plan's §3.125: every rig's roster names its own realm, as the game's boot
+    // does). VISIBILITY IS ONE RADIUS, THE CHILD'S OWN REACH, AND ITS PARENT TESTS IT (owner, 2026-09-02, R9). The area
+    // stated how far its box is seen, the planet holds the area's band at that reach, and the traveller stands 11 m from
+    // it: the planet's one dot has the area in its band, and nothing else. Before, the roster had no name, so the planet took
+    // no reach, and this claim held the walk world's old band of 5.4 m, which the game does not use. (A child's look rides
+    // the sibling-interior relay to the gateway's composer and draws only inside membership ∪ chain, window_lane.md §2.2.)
+    let (reach_m, away_m) = with_shard(&mut topo, CHAIN_MID, |s| {
+        let regions = s.world_mut().resource::<vd_sim::stub::RealmRegions>();
+        let area = regions.direct_child(PLANET, CHAIN_AREA);
+        let area = area.expect("the planet's roster holds the area");
+        let tier = planet_frame.tier();
+        let centre = area
+            .center
+            .in_parents_frame()
+            .delta_m(LatticePos::ORIGIN, tier);
+        (area.aoi.tear_down_r_m(), (centre - held).length())
+    });
+    assert_eq!(
+        away_m, 11.0,
+        "the traveller stands 11 m from the area's centre"
+    );
+    assert!(
+        reach_m > away_m,
+        "the area stated a reach of {reach_m} m, farther than the traveller stands",
+    );
     let in_band: BTreeSet<RealmId> = with_shard(&mut topo, CHAIN_MID, |s| {
         s.world_mut()
             .resource::<vd_sim::stub::AoiMembership>()
@@ -3059,11 +3084,11 @@ fn two_players_in_two_realms_are_each_drawn_only_by_their_own_realm() {
             .map(|((_, realm), _)| *realm)
             .collect()
     });
-    assert!(
-        !in_band.contains(&CHAIN_AREA),
-        "the planet's band does not admit the occupied area at 11 m against a 5.4 m tear-down: \
-         its verdict is what gates every body the gateway draws, so an area id here would be a \
-         beyond-visibility interior leaking again. In band: {in_band:?}",
+    assert_eq!(
+        in_band,
+        BTreeSet::from([CHAIN_AREA]),
+        "the planet's verdict is what gates every body the gateway draws: the area whose reach holds the traveller, and \
+         nothing else",
     );
 
     // (4) THE NO-LEAK HALF, unchanged. Every level of the chain is asked about every realm in the
@@ -3137,11 +3162,7 @@ fn two_players_in_two_realms_are_each_drawn_only_by_their_own_realm() {
     let vanished = step_until(&mut topo, 600, |t| {
         set_shard_subject_pose_now(t, SHARD, stayer, CHAIN_AREA_FRAME, staying);
         set_shard_subject_pose_now(t, CHAIN_MID, traveller, planet_frame, held);
-        !with_client_at(t, bystander_node, |c| {
-            c.delivered_view
-                .render(f64::from(u32::MAX))
-                .contains_key(&traveller)
-        })
+        !with_client_at(t, bystander_node, holds_the_traveller)
     });
     assert!(
         vanished,
@@ -3157,11 +3178,7 @@ fn two_players_in_two_realms_are_each_drawn_only_by_their_own_realm() {
         set_shard_subject_pose_now(&mut topo, CHAIN_MID, traveller, planet_frame, held);
     }
     assert!(
-        !with_client_at(&mut topo, bystander_node, |c| {
-            c.delivered_view
-                .render(f64::from(u32::MAX))
-                .contains_key(&traveller)
-        }),
+        !with_client_at(&mut topo, bystander_node, holds_the_traveller),
         "no straggler resurrects the evicted figure",
     );
 }

@@ -23,7 +23,7 @@ use vd_core::kinematics::{self};
 use vd_core::pose::{LatticePos, StampedPose};
 use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, UniverseTick};
 use vd_wire::intershard::InterShardFlow;
-use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp};
+use vd_wire::seams::directory::{AuthorityRef, DirectoryKey, DirectoryOp, OwnerRecord};
 use vd_wire::session_flow::{GatewayToShard, ShardToGateway};
 
 /// One transfer-destination input slot, as its gateway sent it. Where this shard's realm lease has not landed, it is held
@@ -181,6 +181,7 @@ pub(crate) fn on_gateway_msg(
                     last_stick: None,
                     walk_stick: None,
                     stick_at: vd_core::TickId(0),
+                    stick_said: UniverseTick(0),
                     session_ask_at: vd_core::TickId(0),
                     // ★ THE LOGIN RECORDS (S1.6, B145's interim until the characters' records, B146): a new player starts
                     // with the human body and the login suit; from here they are the player's and cross with it (PH32
@@ -218,10 +219,10 @@ pub(crate) fn on_gateway_msg(
                     // pose (byte-identical to the old `DVec3::ZERO`); the stored offset otherwise.
                     look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
                     prev_offset: pose.pos,
+                    prev_at: pose.universe_tick,
                     before_bytes: None,
                     // ★ F7-4: a login is placed by no hand-over.
                     placed_by: None,
-                    late_m: None,
                 }
             };
             if fresh {
@@ -277,37 +278,22 @@ pub(crate) fn on_gateway_msg(
             fence,
             input_bytes,
         } => {
-            apply_input(
-                dots,
-                log,
-                session,
-                fence,
-                &input_bytes,
-                ctx.clock.local_tick,
-            );
+            apply_input(dots, log, ctx, session, fence, &input_bytes);
         }
         GatewayToShard::DetachSession { session, fence } => {
             match dots.0.get_mut(&session) {
                 Some(dot) if fence.is_stale_against(dot.session_fence) => {
                     log.record_discarded(session, None, DiscardReason::StaleFence);
                 }
-                Some(dot) if dot.granted => {
-                    // Two-phase release: the dot stays HELD until the directory
-                    // confirms the revoke (authority is released AT the
-                    // directory, mirroring the grant). The revoke is (re)sent by
-                    // `request_pending_grants`; the SessionDetached reply waits
-                    // for the confirmation.
-                    dot.departing = true;
-                    // ★ F7-9 (ruling PH75; the step 1 plan's §3.105 item 3 (a)): the departing copy waits for its revoke,
-                    // asked from the index at the next tick, then at the retry interval.
-                    dots.1.waiting.join(session, ctx.clock.local_tick.0);
-                }
                 Some(_) => {
-                    // A provisional dot has no directory record: safe to drop now. NO remove
-                    // message — a pre-grant provisional dot never emitted (`emits()` excludes
-                    // it), so no bystander's client ever held a track to evict.
-                    dots.0.remove(&session);
-                    push_session_reply(outbox, from, &ShardToGateway::SessionDetached { session });
+                    // Where the copy stays until its record is given back, the SessionDetached reply waits for that too.
+                    if leaves_with_its_login(dots, session, ctx.clock.local_tick.0) {
+                        push_session_reply(
+                            outbox,
+                            from,
+                            &ShardToGateway::SessionDetached { session },
+                        );
+                    }
                 }
                 None => {
                     // Idempotent: detaching an unknown session still confirms.
@@ -343,9 +329,9 @@ pub(crate) fn on_gateway_msg(
             let Some(realm_fence) = ctx.realm_fence else {
                 // No realm lease yet: BUFFER + count (Stage B2 — closes DEFERRED D-8's app-drop loss
                 // point, reproduced live as the fence-7 permanent strand, rehome_one_mechanism §4v
-                // fact 3). The gateway emits `OpenInputSlot` exactly once and the saga is forward-only
-                // past the commit, so this shard is the only party that can still complete the adopt:
-                // hold the slot, and `drain_pending_input_slots` replays it the moment the lease lands.
+                // fact 3). The saga is forward-only past the commit, so hold the slot, and
+                // `drain_pending_input_slots` replays it the moment the lease lands. (★ Since F8-16c the gateway says
+                // the word again until this shard answers it, so the hold saves some ticks and nothing more.)
                 stats.input_slots_deferred += 1;
                 pending_slots.0.insert(session, slot);
                 tracing::warn!(
@@ -470,11 +456,9 @@ pub(crate) fn close_the_tick(mut outbox: ResMut<OutboundBox>) {
 /// (zzzzzz)): whether the copy of `session` here carries another account than the word's `account`. A session id names
 /// one login, so such a copy is the player of an earlier life of the gateway, whose new life gave the id again (by
 /// chance after F8-4, or by a defect). Each such word is counted (`session_words_other_account`) and answers nothing.
-/// Where its `fence` is not older than the copy's session fence, it ends that copy as a log-out ends it (the
-/// `DetachSession` arm): a granted copy departs, once (no input applies to it; its revoke is asked from the index of
-/// the copies that wait at the next tick, then at the retry interval; the head with no record removes it, F6-2); a copy
-/// that was never granted has no record at the directory and leaves at once. Where the word is older (a late word of
-/// the earlier life), nothing else changes. One lookup; no walk.
+/// Where its `fence` is not older than the copy's session fence, it ends that copy as a log-out ends it
+/// ([`leaves_with_its_login`]). Where the word is older (a late word of the earlier life), nothing else changes. One lookup;
+/// no walk.
 ///
 /// **Example.** A gateway's computer starts again under its number, and by chance the first login of its new life gets
 /// the session id of a player of its earlier life, whose body stands on the planet's shard. The new account's attach
@@ -487,28 +471,92 @@ fn ends_another_accounts_copy(
     now: u64,
     stats: &mut StubStats,
 ) -> bool {
-    let Some(dot) = dots
-        .0
-        .get_mut(&session)
-        .filter(|dot| dot.account != account)
-    else {
+    let Some(dot) = dots.0.get(&session).filter(|dot| dot.account != account) else {
         return false;
     };
     stats.session_words_other_account += 1;
-    if fence.is_stale_against(dot.session_fence) {
+    if !fence.is_stale_against(dot.session_fence) {
+        // An input slot that leaves at once tells its gateway nothing: its session is another account's now.
+        let _ = leaves_with_its_login(dots, session, now);
+    }
+    true
+}
+
+/// ★ THE COPY OF `session` LEAVES WITH ITS LOGIN: A COPY THAT ASKED FOR A RECORD LEAVES WHEN THAT RECORD IS GIVEN BACK (F8-16c,
+/// rule B-16; ruling PH83; the step 1 plan's §3.125; D-PHYS-1 (dddddddddddddd); FOUND by the sweep of random faults). Whether it
+/// left at once. The caller found the copy.
+/// - A granted copy departs, once: it stays held until the directory confirms its revoke (authority is released AT the
+///   directory, mirroring the grant). No input applies to it. The revoke is asked from the index of the copies that wait at the
+///   next tick, then at the retry interval (F7-9), and the head with no record removes it (F6-2).
+/// - A login before its grant departs too. Its ask is on its way, so the directory makes the record, and somebody has to give it
+///   back. The copy goes on asking at the retry interval, because an ask can be lost; the first answer tells it the record's fence
+///   ([`ended_login_hears`]), and the revoke at that fence goes at the next tick.
+/// - An input slot before its adopt goes at once: its record belongs to the hand-over, and the orchestrator ends that one (F6-2).
+///
+/// A copy before its grant or its adopt never emitted, so nobody hears that a figure left.
+///
+/// **Example.** A player logs in to the home planet and closes the window at once. The planet's computer keeps the player's name for
+/// one round trip and gives the record back. Before, it forgot the player at the log-out, and the directory named the planet's
+/// computer as the player's for good; behind a broken cable the player was then marked as lost.
+fn leaves_with_its_login(dots: &mut Dots, session: SessionId, now: u64) -> bool {
+    let Dots(book, indexes) = dots;
+    let dot = book
+        .get_mut(&session)
+        .expect("the caller found the copy of this session");
+    if dot.adopting & !dot.granted {
+        book.remove(&session);
         return true;
     }
-    if dot.granted {
-        // A granted copy departs once: a word that comes again (the gateway says its attach until it is answered) asks
-        // nothing more, and the index asks for the revoke at the retry interval.
-        if !dot.departing {
-            dot.departing = true;
-            dots.1.waiting.join(session, now);
+    if !dot.departing {
+        dot.departing = true;
+        if dot.granted {
+            indexes.waiting.join(session, now);
+        }
+    }
+    false
+}
+
+/// ★ A LOGIN THAT ENDED HEARS ITS RECORD (F8-16c, rule B-16): the directory's head of the player `entity` names a holder. Whether
+/// the copy of the player here is one of a login that ended before its grant ([`Dot::ended_before_its_grant`]).
+/// - Where the record names this shard (`node`), it is the login's own. The copy keeps its fence and asks for the revoke at the next
+///   tick. A later head with another fence corrects it.
+/// - Where it names another computer, nothing here is to be given back, and the copy goes.
+///
+/// The record is the player's own, so this reads no lease of the realm: a login that ended in a pause hears it too.
+///
+/// **Example.** The orchestrator stands on another continent, and its answer to a login takes a second and a half. The player
+/// closed the window long before. The answer says the record's fence, and the planet's computer gives the record back at it.
+pub(crate) fn ended_login_hears(
+    entity: EntityId,
+    record: &OwnerRecord,
+    node: NodeId,
+    now: u64,
+    dots: &mut Dots,
+    stats: &mut StubStats,
+    outbox: &mut OutboundBox,
+) -> bool {
+    let Dots(book, indexes) = dots;
+    let Some(session) = book
+        .copies_of(entity)
+        .find(|(_, dot)| dot.ended_before_its_grant())
+        .map(|(session, _)| session)
+    else {
+        return false;
+    };
+    if record.authority == AuthorityRef::Shard(node) {
+        let dot = book.get_mut(&session).expect("this copy was just found");
+        if dot.entity_fence != record.fence {
+            dot.entity_fence = record.fence;
+            indexes.waiting.join(session, now);
+            stats.ended_logins_heard += 1;
         }
     } else {
-        // No record at the directory (a login before its grant, a slot before its adopt): safe to drop now. NO remove
-        // message: a copy before its grant never emitted.
-        dots.0.remove(&session);
+        let dot = book.remove(&session).expect("this copy was just found");
+        push_session_reply(
+            outbox,
+            dot.gateway,
+            &ShardToGateway::SessionDetached { session },
+        );
     }
     true
 }
@@ -594,6 +642,7 @@ fn adopt_input_slot(
             last_stick: None,
             walk_stick: None,
             stick_at: vd_core::TickId(0),
+            stick_said: UniverseTick(0),
             session_ask_at: vd_core::TickId(0),
             // ★ NO THING BEFORE ITS BYTES (PH32 item 1, PH33; the step 1 plan's §3.33 item 2): the slot holds no state until
             // the crossing lands the thing from its own bytes; the promote waits for the crossing, and the law steps no thing
@@ -624,11 +673,11 @@ fn adopt_input_slot(
             // Seed to the spawn offset (origin): tick-1's swept segment is degenerate.
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
             prev_offset: LatticePos::ORIGIN,
+            prev_at: clock.universe_tick,
             // ★ The slot keeps an input before the bytes here (rider (x)).
             before_bytes: None,
             // ★ F7-4: an input slot waits for its promote, which sets it.
             placed_by: None,
-            late_m: None,
         };
         dots.0.insert(session, slot);
     }
@@ -653,26 +702,17 @@ fn adopt_input_slot(
     }
     dots.1.tombs.end(session);
     // SECURITY / HR1: only arm input from the gateway that owns the session — a shard must
-    // never apply input for a session it was not legitimately routed. `!granted` gates: only
-    // a fresh adopt-Ghost slot arms `input_active` + re-seeds its watermark; a granted dot
-    // owns its own input watermark and must not be re-seeded (the `!granted` guard false arm).
-    if !dot.granted && dot.gateway == from {
-        dot.input_active = true;
+    // never apply input for a session it was not legitimately routed. ★ CORRECTED by F8-16a (rule 18): the slot opens
+    // where the player comes ([`Dot::opens_its_slot`]), also on a copy of an earlier stay. Before, only a copy that was
+    // never granted opened one, so a player who came back lost each look until the promote. It seeds the number that
+    // the player's record holds: the inputs behind it act in order, and one that the record holds is refused.
+    if dot.gateway == from && dot.opens_its_slot(resume_from_seq) {
         // OBSERVABILITY: record the gateway-EMITTED resume watermark (unmutated) so the
         // cross-cut conservation gate can assert it equals the client's CUT_MARKER seq
         // (D-28). Distinct from `dot.last_applied_seq`, which advances as the drained
         // batch applies — this latch holds the AS-RECEIVED value.
         stats.last_input_slot_resume = Some(resume_from_seq);
-        // SEED the dedup watermark to `resume_from_seq` (= marker_seq): the drained
-        // resume batch (marker+1..) applies in order; a `seq <= marker` replay is
-        // rejected (the source already applied it). MAX-merge — never LOWER it.
-        dot.last_applied_seq = Some(
-            dot.last_applied_seq
-                .map_or(resume_from_seq, |s| s.max(resume_from_seq)),
-        );
-        if fence > dot.session_fence {
-            dot.session_fence = fence;
-        }
+        dot.session_fence = fence; // a word of an older fence was refused above
     }
     // ★ THE PLAYER LIVES HERE ALREADY (F4): its gateway moved the route here and waits for the word.
     if dot.authority.simulates() & (dot.gateway == from) {
@@ -733,10 +773,10 @@ pub(crate) fn push_session_reply(outbox: &mut OutboundBox, to: NodeId, reply: &S
 /// guard against a straggler datagram). The fan is the REMAINING dots' gateways — after the
 /// removal, exactly the bystanders whose clients hold the departed figure's track. A shard whose
 /// last dot just left has nobody left to tell, and the sub teardown that follows is the client's
-/// realm-scene exit anyway. Called ONLY from a stop-emitting site: the HOLD-CLOSURE pair (the
-/// SpawnV2 take-over proof; the hold-TTL expiry — slice F's vanish moment, while the retained dot
+/// realm-scene exit anyway. Called ONLY from a stop-emitting site: the HOLD's END (some ticks behind the
+/// SpawnV2 take-over proof (F8-16a), or the hold-TTL expiry — slice F's vanish moment, while the retained dot
 /// lives on silently as the return target), the band-exit ghost despawn (idempotent on clients
-/// that already evicted at closure), and a detach completing at the directory. Never from the
+/// that already evicted at the hold's end), and a detach completing at the directory. Never from the
 /// demote itself — the retained ghost emits through the whole hold window.
 pub(crate) fn push_entity_removed(
     dots: &Dots,

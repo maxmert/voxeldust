@@ -96,7 +96,7 @@ pub(crate) fn serve_weather(
         .weather_sent
         .retain(|(sid, realm), _| drawn.get(sid).is_some_and(|r| r.contains(realm)));
     for realm in &any {
-        let Some(shard) = sessions.realm_heads.get(realm).copied() else {
+        let Some(shard) = sessions.realm_heads.of(*realm) else {
             stats.weather_wants_unresolved += 1;
             continue;
         };

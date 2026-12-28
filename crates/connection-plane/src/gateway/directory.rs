@@ -17,7 +17,7 @@ use vd_core::pose::RealmId;
 use vd_core::realm_coord::RealmCoord;
 use vd_core::{SessionId, TickId};
 use vd_sim::io::MsgClass;
-use vd_sim::runtime::{ClockSample, NodeIdentity, OutboundBox};
+use vd_sim::runtime::{ClockSample, LeaseClock, NodeIdentity, OutboundBox};
 use vd_wire::channels::ServerControlMsg;
 use vd_wire::intershard::InterShardFlow;
 use vd_wire::seams::directory::{
@@ -27,7 +27,8 @@ use vd_wire::session_flow::GatewayToShard;
 use vd_wire::version::ProtoVersion;
 
 /// Handle a directory reply. THREE gateway obligations ride this seam: the `Session` head confirms (or denies)
-/// the mint and re-confirms an Active lease (D-3), — RLM 5f-3d — the `Realm` head names the node owning
+/// the mint, re-confirms an Active lease (D-3) and ★ ends a login that waits where its lease is gone (F8-16c), — RLM 5f-3d —
+/// the `Realm` head names the node owning
 /// a pre-Active session's DYNAMIC HOME realm (5f-3c discarded this arm), and ★ the `Entity` head of a player names
 /// the shard that a re-home gave it to (F4; ruling PH50). Everything else (Ship heads,
 /// CAS outcomes, clock samples) carries no gateway obligation.
@@ -35,7 +36,7 @@ pub(crate) fn on_directory_reply(
     reply: DirectoryReply,
     config: &GatewayConfig,
     identity: &NodeIdentity,
-    clock: &ClockSample,
+    (clock, leases): (&ClockSample, &LeaseClock),
     sessions: &mut GatewaySessions,
     stats: &mut GatewayStats,
     outbox: &mut OutboundBox,
@@ -59,7 +60,7 @@ pub(crate) fn on_directory_reply(
             // on the same beat to the realms the Active sessions actually name.
             if let Some(owner) = &record {
                 let node = owner.authority.node();
-                sessions.realm_heads.insert(home_rid, node);
+                sessions.realm_heads.holds(home_rid, node, owner.fence);
                 sessions.parents.is_served(home_rid, node, clock.local_tick);
             }
             on_home_realm_head(home_rid, record, sessions, stats, outbox);
@@ -98,9 +99,10 @@ pub(crate) fn on_directory_reply(
         _ => session.fence,
     };
     let no_record = record.is_none();
-    let granted = record.is_some_and(|r| {
+    let own = record.filter(|r| {
         r.authority == AuthorityRef::Gateway(identity.node_id) && r.fence == session.fence
     });
+    let granted = own.is_some();
     // D-3 Slice 5b: an Active session's `Session`-head reply is a RECHECK round-trip (not a mint). An
     // affirming head RE-ARMS the proactive self-fence deadline (we just heard from the directory).
     //
@@ -112,6 +114,11 @@ pub(crate) fn on_directory_reply(
     //   once it is `Active`), so the client is closed at once (`sessions_closed_after_fence`) — the reactive
     //   fence no longer leaves an inert session behind (CORRECTED at the build: the design's text read "the
     //   next read closes it"; a second read would only repeat the same answer).
+    //
+    // ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): A HEAD THAT IS TOO OLD CHANGES NOTHING
+    // ([`LeaseTerms::confirmed_at`](vd_sim::directory::LeaseTerms::confirmed_at)): an `Active` session keeps its older
+    // confirmation, and a fenced one stays fenced. Each session is renewed at each beat, fenced or not, so the answer at the next
+    // recheck speaks of a fresh renewal.
     let held = match session.phase {
         SessionPhase::Active { entity } | SessionPhase::SelfFenced { entity } => Some(entity),
         SessionPhase::AwaitingDirectory
@@ -120,8 +127,12 @@ pub(crate) fn on_directory_reply(
     };
     if let Some(entity) = held {
         let fenced = matches!(session.phase, SessionPhase::SelfFenced { .. });
-        if granted {
-            session.confirmed_at = clock.local_tick;
+        if let Some(record) = own {
+            let Some(at) = config.lease_terms().confirmed_at(&record, clock, leases) else {
+                stats.session_heads_too_old += 1;
+                return;
+            };
+            session.confirmed_at = session.confirmed_at.max(at);
             session.phase = SessionPhase::Active { entity };
             stats.sessions_resumed += u64::from(fenced);
             return;
@@ -130,8 +141,14 @@ pub(crate) fn on_directory_reply(
         close_session_at_head(session_id, no_record, config, sessions, stats, outbox);
         return;
     }
+    // ★ A LOGIN THAT WAITS LEARNS THAT ITS SESSION IS OVER (F8-16c, ruling PH83; the step 1 plan's §3.125, rule B-12): the
+    // session was welcomed at its fence and waits for its realm or for its shard. A head of its own changes nothing. Any
+    // other head says that its lease is gone for good, so its client is told now, and not half a second after it got in.
     if !matches!(session.phase, SessionPhase::AwaitingDirectory) {
-        return; // AwaitingHomeRealm / AwaitingAttach: no obligation for this head
+        if !granted {
+            close_session_at_head(session_id, no_record, config, sessions, stats, outbox);
+        }
+        return;
     }
     if granted {
         // The mint is committed. Welcome the client; attach to the shard.

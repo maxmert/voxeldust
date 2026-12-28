@@ -119,14 +119,16 @@ fn with_client<R>(topo: &mut Topology, f: impl FnOnce(&mut ScriptedClient) -> R)
     f(client)
 }
 
-/// Capture the subject's composited render sample + held-subs from the client's REAL `DeliveredView` this
+/// Capture the subject's composited render sample + held-subs from the shipped client's own pictures this
 /// tick (mirrors p2_transfer_gates::capture_subject). The subject is the client's OWN entity.
 fn capture_subject(topo: &mut Topology) -> CapturedTick {
     let tick = topo.tick();
     with_client(topo, |c| {
-        let view = &c.delivered_view;
+        let view = c.pictures.figures();
         let sample = view.own_entity().and_then(|own| {
-            view.rendered(TRACE_CURSOR)
+            let drawn = c.pictures.drawn_at(TRACE_CURSOR);
+            drawn
+                .figures()
                 .into_iter()
                 .find(|(e, _, _)| *e == own)
                 .map(|(_, sub, pose)| RenderSample {

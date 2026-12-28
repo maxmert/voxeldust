@@ -202,7 +202,6 @@ mod tests {
             nonfinite_poses: 0,
             resurrect_rows_dropped: 0,
             foreign_space_rows: 0,
-            echo_rows_dropped: 0,
             dev_commands_applied: 0,
             dev_commands_dropped: 0,
             transfer: DevTransferView::None,

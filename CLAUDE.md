@@ -1463,6 +1463,103 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     first or registered; registered (dddddddddddd) to (ffffffffffff) and (iiiiiiiiiiii), among them a crowd of over some
     4 300 people that leaves a player's reach in one tick (that player is logged out; F8-16); owed: HR5's coverage, the
     cluster gates; NEXT: F8-16, the ends of a hand-over.
+    ★ PH83's BUILD, F8-16's PART A (2026-12-25; the step 1 plan's §3.124; NOT A RULING; COMMITTED AND PUSHED on PH86's
+    word; no new arm, field or minor): WHAT A PLAYER SEES OF A HAND-OVER, AND ONE TIME FOR ALL COMPUTERS. The owner's
+    own word of 2026-09-04, "still blinks and stops for a second on transitions", has its root here: at each crossing
+    the whole sky stood still for 0.3 s and jumped (RUN on the real path). THE OLD PICTURE GOES ON UNTIL THE NEW ONE
+    TAKES ITS PLACE, and both show the same place in that tick: the gateway's picture belongs to a realm
+    (`gateway/{window_book,window_lane,parents,heads,transfer}.rs`, `words.rs`, `window.rs`), the source's copy goes on
+    until `COPY_TICKS` behind the take-over (amends FG-2; a word of the new owner that comes before the order to demote
+    ends it as the order does, `stub/stale.rs`), the client plays each picture to its end (`vd_client::pictures`), and
+    the camera goes over with the player's BODY; ★★ THE VIEW AND THE BODY ARE ONE, with no new data: a facing says which
+    ups it allows and the realm says which one is meant (`vd_core::kinematics::{up_beside, level_look}`: an arrival
+    stands level on the deck; a turn alone gives an up only to a body on a floor, PH-Q13), each look counts once at a
+    hand-over (the cut goes back to the record's number, `vd_sim::saga::goes_back_to_the_record`; what waited behind a
+    cut goes where the stick goes), and the camera asks for each look that the line lost (`vd_client_harness::camera`);
+    A SHIP'S BOUND IS A WALL for whoever is in it until its pilot stands at the controls (`stub/walls.rs`); A HAND-OVER
+    TAKES AT MOST ONE WINDOW OF TIME (57 ticks) FROM A THING, past it the thing stands at the seam (`stub/handed.rs`;
+    both computers keep the body on one straight line in the frame round the seam); A COMPUTER THAT IS LATE OR SILENT
+    NEVER HOLDS THE PICTURE: its last word goes on for two holds, each thing by its own speed and turn, never by a
+    guessed push, and nobody leaves the picture by the word of one computer while another one's is older; ★★ ONE TIME
+    (`universe_clock.rs`, `follower.rs`): each clock goes on by the periods that passed and the orchestrator's words
+    correct it, the reserve is one window (a restart jumps by that at most, 2.85 s, two to three minutes before;
+    `VD_RESERVE_CHUNK` gone), each thing takes the universe's ticks, an input acts in the step of its own tick
+    (`stub/late_inputs.rs`), a realm's book has a page for each tick of its window, a lease ages by the time that passed
+    (`ClockSample::own_time`), and a question about a realm that moves is asked beside that realm
+    (`vd_core::geometry::Asked`); ★★ A PAUSE IS A PAUSE BESIDE THE BODY THAT HOLDS THE THING (Laplace's sphere of
+    influence, `vd_core::law::Bodies`, `stub/beside.rs`; amends F8-3's frame): a player over a planet is over it when
+    the star system goes on (150 km off before); ★ ONE FILM: the client draws up to the last tick of which both feeds
+    came, one buffer behind the least late word, never back (`render_clock.rs`); ★ THE ORCHESTRATOR READS ITS LINE AND
+    THEN JUDGES, a deadline counts the ticks that it lived, a silent computer is noticed at its third notice however far
+    apart they come (R-4c's window and its two settings gone); CURED (bbbbbbb), (oooooo), (qqqqqq), (wwwwwww), (aaa) (M4
+    (f) is green), (eee), (qqqqqqqq), (yyyyyyyy), (aaaaaa) a second time, and the new (jjjjjjjjjjjj) to (rrrrrrrrrrrr)
+    and (ccccccccccccc) to (hhhhhhhhhhhhh); every gate PASSES, each one RED before its rule or by its own control (586
+    controls); the matrix 124 PASS (M4 (f) with them), plain and with the order of the shipped lanes; vd-sim 1 183,
+    vd-core 443, vd-node 385, vd-connection-plane 545, vd-client 647, vd-client-harness 293, vd-harness 137, vd-io-prod
+    209 PASS; the sweep's red seeds are N3 alone; ★ SEVEN INDEPENDENT READERS and some 70 000 random stories found real
+    faults of this slice before any commit, each one CURED with a red run first; registered (ssssssssssss) to
+    (bbbbbbbbbbbbb) and (iiiiiiiiiiiii) to (kkkkkkkkkkkkk) (part C cured (tttttttttttt) and (iiiiiiiiiiiii)), one of
+    them an SL6 question, not asked yet (the sky's anchor in a level); owed: HR5's coverage, the cluster gates; NEXT:
+    F8-16's part B, the words that must not be lost.
+    ★ PH83's BUILD, F8-16's PART B (2026-12-25; the step 1 plan's §3.125; NOT A RULING; COMMITTED AND PUSHED on PH86's
+    word; no new arm, field or minor): THE WORDS THAT MUST NOT BE LOST. A cut of minutes throws the oldest waiting words
+    away, and nobody learns it. THE PRINCIPLE: no word is kept until somebody acknowledges it; each fact is said by
+    whoever has it until it arrived, or its absence is read off a stream that comes all the time. (B-1, B-2) A FIGURE
+    THAT THE PICTURES OF ITS REALM LEAVE OUT FOR FIVE SECONDS IS NOT THERE (`vd_client::view`, `LEFT_OUT_S`), and no
+    shard says any more that a figure left one player's reach (amends D-9 slice 2's "never on silence", ★ RULED BY PH86;
+    the bodies of a tick begin in turn, `interest::first_body`), so a crowd of 5 000 logs no pilot out; (B-3) THE SLOT
+    IS ASKED FOR UNTIL ITS ANSWER (`Session::slot`); (B-4) A CHILD SAYS WHAT IT IS UNTIL ITS PARENT TOOK IT
+    (`stub/lineage.rs`; a galaxy or a star system that starts again never heard how far its children are seen, always);
+    (B-6) A DEMAND DOES NOT AGE WHILE THE COMPUTER OF ITS PARENT IS SILENT (`DirectoryCore::silent_since`, both
+    kernels); (B-7) THE LAUNCHER TAKES AWAY AN ENDED SHARD's FILES but for the 200 logs with the newest last words
+    (`VD_REALM_LOGS_KEPT`), a start takes away the outbox under its number, and A NEW STORE GETS ITS NAME WHEN IT IS
+    WHOLE (`vd-io-prod`'s `store.rs`; a planet whose computer ended while it made its store was closed for good); (B-8)
+    a body that gets its player in a pause goes on with them; (B-9) A LOOSE THING's HAND-OVER ENDS ONLY WHERE ITS SOURCE
+    HOLDS NO COPY, OR CAN HOLD NONE (a crate existed twice behind a cut); (B-10) A HAND-OVER TAKES A THING ONLY FROM A
+    SOURCE THAT ASKS FOR IT NOW (two computers flew a ship, or a player, for 21 ticks); ★★ (B-11) THE MARK OF A LOST
+    THING LOCKS NOTHING, AND IT GOES WHERE THE THING IS NOT LOST (amends D-37 Slice 3a's "LOCKS the key"; the worst
+    fault: a cable out for 7 to about 12 s locked each player of that computer FOR GOOD); (B-12) A LOGIN THAT WAITS
+    LEARNS THAT ITS SESSION IS OVER; ★★ (B-13) A REALM KNOWS WHERE ITS FLYING SHIPS ARE (`stub/movers.rs`; a ship away
+    from where it came in could be boarded by nobody) AND A THING GOES ONLY INTO A REALM THAT IT FITS IN
+    (`Boundary::fits_in`; two ships of one size went into each other, and both crews were LOST: class 1); ★★ (B-14) A
+    SHIP THAT FLEW IN NEVER CLOSES THE REALM THAT TOOK IT (`ChildReach::Unbound`; its row outside of the realm refused
+    each later start), and a small ship in a carrier starts again; (B-15) A SHIP THAT FLEW INTO ANOTHER REALM HANDS
+    THINGS DOWN INTO WHAT STANDS IN IT (`conversion_path`, at and under the own realm alone); (B-16) WHO LOGS OUT GIVES
+    THEIR RECORD BACK (a login that ends before the directory's answer left a record for good). CURED (hhhhhhhhhh),
+    (ffffffffffff), (aaaaaaaaaa), (ccccccccc), the first half of (nnnnnnn), (lllllllllllll) to (nnnnnnnnnnnnn),
+    (ppppppppppppp) to (ttttttttttttt), (xxxxxxxxxxxxx) to (zzzzzzzzzzzzz) and (aaaaaaaaaaaaaa) to (eeeeeeeeeeeeee);
+    CLOSED (ddddddddd), (bbbbbbbbbb); every gate PASSES, each rule RED by a control of its own (139); the matrix 203
+    PASS with part C, plain, with the order of the shipped lanes and with the slot's word at each tick; vd-sim 1 257,
+    vd-node 413, vd-connection-plane 627, vd-core 445, vd-harness 139, vd-io-prod 214, vd-client-harness 293 PASS; the
+    sweep's red seeds are N3 alone; THE SWEEP RUNS WITH D-3's LEASE REAPER TOO NOW (H43) and asks where each living
+    thing stands (L6, H44) and whom each record names (L7, H46); registered (ooooooooooooo), (vvvvvvvvvvvvv),
+    (wwwwwwwwwwwww); owed: HR5's coverage, the cluster gates; NEXT: F8-16's part C, built on this text.
+    ★ PH83's BUILD, F8-16's PART C (2026-12-26; the step 1 plan's §3.126; NOT A RULING; COMMITTED AND PUSHED on PH86's
+    word; no new arm, field, row or minor): THE SMALL ENDS OF A HAND-OVER. (C-1) THE END OF A REQUEST WAKES A SHIP THAT
+    RESTS (`MovingChildren::wakes_to_ask`; a shuttle in the hangar of a carrier whose computer was down stayed the
+    planet's for good); (C-2) A REALM STANDS EACH SHIP OF ITS FILE INSIDE ITSELF at a start
+    (`forest_query::stands_inside`; a ship that came in at 10 km/s stood 28.5 km outside, where nobody could step
+    aboard; the row on the disk stays); (C-3) A REALM THAT DID NOT HEAR ITS CHARTER HAS A GROUND THAT IS ON ITS WAY
+    (`stand::ground_here`; by rule W nobody takes a step there; before, a body in flight flew straight on with no pull);
+    (C-4) A HAND-OVER GOES INTO A REALM, AND THE DIRECTORY SAYS WHICH COMPUTER HAS THAT REALM NOW
+    (`rehome::{goes_on_with_its_realm, speaks_for_its_realm}`; before, a crate was lost and a player waited for good, or
+    stood in no realm, where another computer took the realm; it acts for a player and a ship wherever a realm moves;
+    two computers live beside each other for one realm only where two machines are used); (C-5) A LEASE IS AS OLD AS ITS
+    RECORD SAYS (`directory::LeaseTerms`, `runtime::LeaseClock`; an old answer woke a realm that another computer had,
+    RUN for 60 ticks; the age is read on a clock that cause and effect hold: the orchestrator says the clock's next word
+    only where fewer than four wait, `OutboundBox::push_clock`; both programs take the resolved lease times now, before
+    no shard and no gateway renewed in the cloud profile); (C-6) WHAT STANDS IN A SHIP GOES WITH THE SHIP (a shuttle in
+    a hangar left each picture for a fifth of a second when its carrier crossed, RUN on the real path; all words about a
+    realm are read first, then it has its row in one place, `Folding::settles`, and what stands in it is placed behind
+    it; ★ THE PICTURE BEFORE SAYS WHO GOES ON: a last word keeps whom the picture has and brings nobody in,
+    `Beyond::before`). CURED (uuuuuuuuuuuuu), (iiiiiiiiiii), the first half of (ss), (iiiiiiiiiiiii), (mmmmmm),
+    (hhhhhhhhhhhhhh) to (llllllllllllll), (nnnnnnnnnnnnnn), (oooooooooooooo), (qqqqqqqqqqqqqq) to (wwwwwwwwwwwwww),
+    (yyyyyyyyyyyyyy), (zzzzzzzzzzzzzz); CLOSED (nnnnnnn), (xxxxxxx); each gate FAILED before, but for the guards that
+    §3.126 names, and PASSES; the 214 controls FAILED as they must; readers and models found the holes of the first form
+    of C-4 and of three forms of C-5's clock, each replaced before any commit; registered (ffffffffffffff),
+    (gggggggggggggg), (mmmmmmmmmmmmmm), (pppppppppppppp) (its cure needs the owner's word), (xxxxxxxxxxxxxx) (cured with
+    F8-17's one store of insides); owed: HR5's coverage, the cluster gates; NEXT: F8-17, the shard's own costs, first
+    how many pilots one planet's computer feeds ((gggggggggggg)).
     ★ PH86 (2026-12-28, "Please proceed on repares, I indeed need it to be extremely robust and scalable", then the
     answer to the track's question about the three finished parts: "Yes to all (Recommended)"): THE LIST OF THE REPAIRS
     GOES ON WHOLE (the track had recommended to close it after stage 4 of F8-17b; the reading NOT RULED); ★ THE OWNER'S

@@ -111,9 +111,9 @@ pub struct RealmRegions {
     /// a replay, a re-drive and a lease change identically — there is nothing to get out of sync.
     pub(crate) ancestor_chain: Vec<BTreeSet<RealmId>>,
     /// THE CHILD INDEX (SL9) — "which of my direct children could hold this point", so the containment
-    /// fold never walks all of them. Built over the STATIC direct children only; a moving child is
-    /// omitted and stays an unconditional candidate, which is conservative (see
-    /// [`vd_core::child_index::ChildIndex::build`]).
+    /// fold never walks all of them. Built over the STATIC direct children only, each where this realm stands it; ★ F8-16c
+    /// (rule B-13): a child that moves is found where this realm wrote it (`stub::movers`), also a ship, whose leaf here stays
+    /// where it stood last.
     ///
     /// EMPTY until [`RealmRegions::with_own_realm`] names the realm whose children these are — a shard
     /// cannot tell which regions are its own children from the forest alone. An empty index indexes
@@ -167,8 +167,8 @@ pub struct RealmRegions {
     /// learn it (SL9, measured: that fold was one of the three walks). It only grows: a released
     /// child leaves the pad conservative, which changes no verdict.
     widest_child_extent_m: f64,
-    /// The rows the child index does NOT answer for — the ancestors, this realm, the movers — the
-    /// only rows a subject evaluation must always ask. ★ SL9, MEASURED on the fifth flight
+    /// The rows that are none of this realm's direct children — the ancestors, this realm (★ F8-16c: and no longer the
+    /// movers) — the only rows a subject evaluation must always ask. ★ SL9, MEASURED on the fifth flight
     /// (2026-09-03): the evaluation asked every row and asked the index whether it answered for each,
     /// 233 220 times per subject per tick on the galaxy — 325 ms a tick, the window went stale, the
     /// pilot's picture froze. Kept as a list so the evaluation never walks the children.
@@ -195,6 +195,13 @@ pub struct RealmRegions {
     roster_generation: u64,
     /// The realm this shard hosts, once stated. `None` on a rig that never named one.
     own_realm: Option<RealmId>,
+}
+
+/// How far a child's realm reaches from its centre, metres: its bound's farthest point, and the band's outer edge past it. A thing
+/// that comes in must be inside the bound, and a thing that is in is asked about in any case, so a lookup that leaves a child out
+/// past this distance changes no verdict. The one radius of each index that finds a child.
+pub(crate) fn ball_m(r: &RealmRegion) -> f64 {
+    r.shape.circumscribed_extent() + r.band.outset()
 }
 
 /// SELF ∪ ANCESTORS of `realm`, as the SET OF REALMS ITSELF. Mirrors [`region_depth`]'s parent walk
@@ -405,6 +412,12 @@ impl RealmRegions {
         self.roster_generation
     }
 
+    /// How this realm moves its child `child` by a function of the time alone, where it does (F8-16b; [`crate::stub::beside`]).
+    #[must_use]
+    pub(crate) fn motion_fn_of(&self, child: RealmId) -> Option<&MotionFn> {
+        self.moving.get(&child)
+    }
+
     #[must_use]
     pub fn with_moving_children(mut self, moving: BTreeMap<RealmId, MotionFn>) -> RealmRegions {
         self.roster_generation = next_roster_generation();
@@ -458,18 +471,36 @@ impl RealmRegions {
     }
 
     /// Author a parked child's lift ([`crate::stub::stand`] alone writes it). A child whose row is a static row (one
-    /// this realm does not author every tick) has its parent's static rows authored again, so the row carries it.
+    /// this realm does not author every tick) has its parent's static rows authored again, so the row carries it. ★ F8-16c
+    /// (rule B-13): the child index finds the child where it stands from this tick on. Example: the fine ground carries a
+    /// parked ship 420 m up; a pilot who stands beside it steps aboard, also while it goes up.
     pub(crate) fn set_lift(&mut self, child: RealmId, lift: DVec3) {
         self.lifts.insert(child, lift);
         let Some(&ix) = self.ix_of.get(&child) else {
             return;
         };
         let r = self.regions[ix];
+        if self.child_index.answers_for(child) {
+            let (leaf, tier) = self.standing_leaf(&r);
+            self.child_index.insert(&leaf, tier);
+        }
         let static_row =
             !(self.moving.contains_key(&r.realm) | matches!(r.realm, RealmId::Ship(_)));
         if let (true, Some(parent)) = (static_row, r.parent) {
             self.rebuild_static_rows_for(parent);
         }
+    }
+
+    /// The leaf of a child that stands: the place where this realm stands it ([`Self::stood_place`]) and its ball, with the tier of
+    /// the place.
+    fn standing_leaf(&self, r: &RealmRegion) -> (IndexedChild, vd_core::pose::Tier) {
+        let (centre, tier) = self.stood_place(r.realm);
+        let leaf = IndexedChild {
+            realm: r.realm,
+            centre,
+            radius_m: ball_m(r),
+        };
+        (leaf, tier)
     }
 
     /// ★ THE STAND LANDS (ruling B81 Q6): a parked child's lift folds into the centre this realm authors for it — the
@@ -690,15 +721,20 @@ impl RealmRegions {
     /// The child's `distance + reach` pair, from its placement in this realm's frame. `own` is this
     /// realm and `ix` one of its direct children's rows — every caller holds both already, so nothing
     /// here re-tests whose child this is.
+    ///
+    /// ★ F8-16c (rule B-13 (c); D-PHYS-1 (zzzzzzzzzzzzz)): A SHIP CAN BE ANYWHERE IN ITS REALM, so it counts at this realm's
+    /// edge, and nothing goes up while it flies. Before, it counted at the place where it came in. Example: a ship came into
+    /// System 7 near its star and flew to the star system's edge; a player who floats 1 km outside of the edge sees it.
     fn reach_terms_for(&self, own: RealmId, ix: usize) -> (u64, u64) {
         let r = &self.regions[ix];
         let realm = r.realm;
         let tier = self.own_frame(own).tier();
-        let d = r
-            .center
-            .in_parents_frame()
-            .delta_m(LatticePos::ORIGIN, tier)
-            .length();
+        let d = if matches!(realm, RealmId::Ship(_)) {
+            self.own_shell_m(own)
+        } else {
+            let centre = r.center.in_parents_frame();
+            centre.delta_m(LatticePos::ORIGIN, tier).length()
+        };
         let light = if self.lights_children {
             0.0
         } else {
@@ -756,6 +792,12 @@ impl RealmRegions {
         )
     }
 
+    /// How far this realm's own bound reaches from its centre, metres.
+    fn own_shell_m(&self, own: RealmId) -> f64 {
+        self.region_of(own)
+            .map_or(0.0, |r| r.shape.circumscribed_extent())
+    }
+
     /// ★ THIS REALM'S OWN REACH — (by size, by light), whole metres: the larger of its own look's
     /// reach and the farthest `distance + reach` over its direct children. `own_luma` is this realm's
     /// own light, as its parent planted it. Example: a planet 6 400 km across with a station 40 000 km
@@ -765,9 +807,6 @@ impl RealmRegions {
     pub fn own_reach(&self, own: RealmId, own_luma: Option<f64>) -> (u64, u64) {
         let (kids_size, kids_light) = self.children_reach();
         // The own reach by look, floored by the own shell (the reach includes the shell, 2026-09-05).
-        let own_shell = self
-            .region_of(own)
-            .map_or(0.0, |r| r.shape.circumscribed_extent());
         let size = self
             .own_look(own)
             .map_or(0.0, |look| {
@@ -776,7 +815,7 @@ impl RealmRegions {
                     vd_core::geometry::VISIBILITY_THETA_MIN_RAD,
                 )
             })
-            .max(own_shell)
+            .max(self.own_shell_m(own))
             .round() as u64;
         let light = vd_core::look::light_reach_m(
             own_luma.unwrap_or(0.0),
@@ -857,11 +896,7 @@ impl RealmRegions {
         self.depths.push((depth, realm, ix));
         self.ancestor_chain
             .push(ancestry_chain(&self.regions, &self.ix_of, realm));
-        let tier = self.own_frame(own).tier();
         let r = &self.regions[ix];
-        if self.moving.contains_key(&realm) {
-            self.unindexed.push(realm); // a mover is never indexed: always asked
-        }
         // The mover list the book's overlay and the moving set read — `release_child` already
         // keeps it across a swap-remove, so an adopted mover belongs in it too. A SHIP is a mover
         // for the placement layer whether or not it moves yet (2026-09-05): its row is the
@@ -874,14 +909,8 @@ impl RealmRegions {
             self.new_built.insert(realm);
         }
         if !self.moving.contains_key(&realm) {
-            self.child_index.insert(
-                &IndexedChild {
-                    realm,
-                    centre: r.center.in_parents_frame(),
-                    radius_m: r.shape.circumscribed_extent() + r.band.outset(),
-                },
-                tier,
-            );
+            let (leaf, tier) = self.standing_leaf(r);
+            self.child_index.insert(&leaf, tier);
             if r.aoi.spin_up_r_m() > 0.0 {
                 // The aoi grid's radius carries the widest extent among the live children, as the
                 // boot folded it; a newcomer wider than that widest grows the number, and no fold
@@ -1077,32 +1106,20 @@ impl RealmRegions {
         };
         self.rebuild_aoi_index(own);
         let tier = self.own_frame(own).tier();
+        // The index is BUILT AT THE PARENT'S STEP (`tier` is the anchor's own), and each leaf's centre is counted in that same
+        // step — which is the pairing this type exists to keep honest.
         let children: Vec<IndexedChild> = self
             .regions
             .iter()
             .filter(|r| r.parent == Some(own) && !self.moving.contains_key(&r.realm))
-            .map(|r| IndexedChild {
-                realm: r.realm,
-                // The index is BUILT AT THE PARENT'S STEP (`tier`, above, is the anchor's own), and
-                // these centres are counted in that same step — which is the pairing this type exists
-                // to keep honest.
-                centre: r.center.in_parents_frame(),
-                // THE CONSERVATIVE RADIUS: the shape's own circumscribed reach PLUS the band's release
-                // edge, because membership extends past the surface by the outset. A point outside this
-                // cannot be a member by any edge, so dropping the child for it cannot change a verdict.
-                radius_m: r.shape.circumscribed_extent() + r.band.outset(),
-            })
+            .map(|r| self.standing_leaf(r).0)
             .collect();
         self.child_index = ChildIndex::build(&children, tier);
-        self.unindexed = self
-            .regions
-            .iter()
-            .filter(|r| !self.child_index.answers_for(r.realm))
-            .map(|r| r.realm)
-            .collect();
+        let others = self.regions.iter().filter(|r| r.parent != Some(own));
+        self.unindexed = others.map(|r| r.realm).collect();
     }
 
-    /// The rows the child index does not answer for (see the field) — always asked, never walked.
+    /// The rows that are none of this realm's direct children (see the field) — always asked.
     #[must_use]
     pub(crate) fn unindexed_rows(&self) -> &[RealmId] {
         &self.unindexed
@@ -1257,6 +1274,17 @@ impl RealmRegions {
                 .filter(|c| self.parent_of(*c) == Some(own)),
         );
         set
+    }
+
+    /// ★ F8-16c (rule B-13): this realm's direct children that move now: the ones that a function of the time moves, and the
+    /// ones that this realm moves by their pushes. A ship that is parked or at rest stands, so it is not one of them.
+    pub(crate) fn moving_now<'a>(
+        &'a self,
+        driven: &'a crate::stub::authored::MovingChildren,
+    ) -> impl Iterator<Item = &'a RealmRegion> + 'a {
+        let own = self.own_realm;
+        let moving = self.moving.keys().copied().chain(driven.children());
+        moving.filter_map(move |child| self.direct_child(own?, child))
     }
 
     /// ONE direct child of `own` by name — a lookup, never a scan.
@@ -1426,12 +1454,15 @@ impl RealmRegions {
     /// It exists BESIDE `FrameRef::realm()`, which looks like the same question and is not: that one is a
     /// pure label decode and answers even for a realm nobody here has heard of, which is exactly the case
     /// that must NOT be treated as "a realm I can do arithmetic about".
+    ///
+    /// ★ A LOOKUP (F8-16c, rule B-15; SL9): the frame names its realm, and that realm's row says whether this is its very frame
+    /// (an `Area`'s frame carries its planet's seed too). A walk over all rows stood here, 233 220 in the galaxy, for each record that
+    /// leaves.
     #[must_use]
     pub fn realm_of_frame(&self, frame: FrameRef) -> Option<RealmId> {
-        self.regions
-            .iter()
-            .find(|r| r.frame == frame)
-            .map(|r| r.realm)
+        self.region_of(frame.realm())
+            .filter(|row| row.frame == frame)
+            .map(|row| row.realm)
     }
 
     /// THE ONE WRITER's per-instant output for `anchor` (the placement arc): where this shard puts

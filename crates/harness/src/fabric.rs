@@ -25,7 +25,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use vd_core::rng::SplitMix64;
 use vd_core::{MsgId, NodeId, TickId};
-use vd_sim::io::{Bytes, Inbound, MsgClass, PeerLink, Reliability, SendError, Transport};
+use vd_sim::io::{
+    Bytes, Inbound, MsgClass, PeerLink, Reliability, SendError, Transport, WAITING_FRAME_BYTES,
+};
 
 /// Per-link fault policy. Default: a perfect link (no faults, next-tick delivery).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -160,6 +162,8 @@ pub struct FabricStats {
     /// [`Redial`]: they died with the process's memory (the shipped bins wire no durable outbox), so no receiver takes
     /// them.
     pub dropped_with_sender: u64,
+    /// ★ F8-16c: the messages that a scenario took off the lanes for good ([`FaultFabric::lose_what_waits`]).
+    pub lost_for_good: u64,
 }
 
 /// ★ THE SHIPPED MESH'S RE-DIALS (S0's H20; the physics track's step 1 plan, §3.88; ★ H32, F8-15a, §3.118 item 3 (c)
@@ -282,6 +286,40 @@ enum LaneAttempt {
     Delivered(usize),
 }
 
+/// ★ WHAT IS ACCEPTED AND NOT ACKNOWLEDGED YET, the at-least-once ledger, by the number of the send; and how many bytes of it wait on each
+/// lane (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5). The one place that changes either of the two, so they always agree.
+#[derive(Debug, Default)]
+struct Unacked {
+    messages: BTreeMap<u64, Tracked>,
+    /// No row for a lane on which nothing waits.
+    waits: BTreeMap<LaneKey, usize>,
+}
+
+impl Unacked {
+    /// The lane of `msg`, and how much it counts there, as the mesh counts it.
+    fn weight(msg: &Tracked) -> (LaneKey, usize) {
+        let bytes = msg.bytes.len() + WAITING_FRAME_BYTES;
+        ((msg.from, msg.to, msg.class), bytes)
+    }
+
+    fn insert(&mut self, msg: Tracked) {
+        let (lane, bytes) = Unacked::weight(&msg);
+        *self.waits.entry(lane).or_default() += bytes;
+        self.messages.insert(msg.global_seq, msg);
+    }
+
+    fn remove(&mut self, seq: u64) -> Option<Tracked> {
+        let msg = self.messages.remove(&seq)?;
+        let (lane, bytes) = Unacked::weight(&msg);
+        let waits = self.waits.entry(lane).or_default();
+        *waits -= bytes;
+        if *waits == 0 {
+            self.waits.remove(&lane);
+        }
+        Some(msg)
+    }
+}
+
 #[derive(Debug)]
 struct FabricInner {
     endpoints: BTreeMap<NodeId, NodeEndpoint>,
@@ -289,7 +327,7 @@ struct FabricInner {
     /// (deliver_tick, global_seq) -> attempt. BTreeMap = deterministic release order.
     inflight: BTreeMap<(TickId, u64), Tracked>,
     /// Accepted, not yet acked: the at-least-once ledger (keyed by global_seq).
-    unacked: BTreeMap<u64, Tracked>,
+    unacked: Unacked,
     /// global_seq -> when to redeliver if still unacked.
     redeliver_at: BTreeMap<u64, TickId>,
     rng: SplitMix64,
@@ -403,7 +441,7 @@ impl FaultFabric {
                 endpoints: BTreeMap::new(),
                 policies: BTreeMap::new(),
                 inflight: BTreeMap::new(),
-                unacked: BTreeMap::new(),
+                unacked: Unacked::default(),
                 redeliver_at: BTreeMap::new(),
                 rng: SplitMix64::new(seed),
                 now: TickId(0),
@@ -472,6 +510,19 @@ impl FaultFabric {
         let mut inner = self.lock();
         let policy = inner.policies.entry((from, to)).or_default();
         policy.flap_until_tick = Some(until);
+    }
+
+    /// ★ WHAT WAITS FROM `from` TO `to` IS LOST FOR GOOD (F8-16c): the end of a cut of some minutes, where the window of the
+    /// mesh and the room of the node are full, and the oldest words are thrown away. It returns how many words went; they
+    /// leave the ledger, counted ([`FabricStats::lost_for_good`]).
+    ///
+    /// **Example.** The cable of System 7's computer is out for ten minutes. What the orchestrator said to it in the first
+    /// ones is gone, and behind the heal only the newest words come.
+    ///
+    /// # Panics
+    /// On a fabric with no lanes ([`Self::with_lane_order`]): there each message tries again on its own.
+    pub fn lose_what_waits(&self, from: NodeId, to: NodeId) -> usize {
+        self.lock().lanes_lose(from, to)
     }
 
     /// Permanently kill a node: pending and future traffic toward it bounces back
@@ -610,7 +661,7 @@ impl FaultFabric {
             .collect();
         for seq in due_retries {
             inner.redeliver_at.remove(&seq);
-            if let Some(msg) = inner.unacked.get(&seq).cloned() {
+            if let Some(msg) = inner.unacked.messages.get(&seq).cloned() {
                 inner.schedule_attempt(msg, now);
             }
         }
@@ -664,7 +715,7 @@ impl FabricInner {
             kind: TrackedKind::Wire,
         };
         self.stats.accepted += 1;
-        self.unacked.insert(global_seq, msg.clone());
+        self.unacked.insert(msg.clone());
         let now = self.now;
         if self.lanes.is_some() {
             let ready_at = self.draw_ready_at(from, to, now);
@@ -796,6 +847,7 @@ impl FabricInner {
             }
             let msg = self
                 .unacked
+                .messages
                 .get(&seq)
                 .cloned()
                 .expect("a waiting message of a lane is in the ledger");
@@ -879,6 +931,7 @@ impl FabricInner {
                 for seq in &heads {
                     let msg = self
                         .unacked
+                        .messages
                         .get(seq)
                         .cloned()
                         .expect("a waiting message of a lane is in the ledger");
@@ -938,7 +991,7 @@ impl FabricInner {
             return LaneAttempt::Unreachable;
         }
         if receiver_killed {
-            self.unacked.remove(&msg.global_seq);
+            self.unacked.remove(msg.global_seq);
             self.stats.unreachable_returned += 1;
             self.bounce_unreachable(msg, msg.global_seq);
             return LaneAttempt::Bounced;
@@ -1039,12 +1092,30 @@ impl FabricInner {
             let held = lanes.waiting.remove(&key).unwrap_or_default();
             lanes.retry_at.remove(&key);
             for (seq, _) in held {
-                self.unacked.remove(&seq);
+                self.unacked.remove(seq);
                 self.stats.dropped_with_sender += 1;
             }
         }
         lanes.unreachable.retain(|(from, _), _| *from != id);
         lanes.links.retain(|(from, _), _| *from != id);
+    }
+
+    /// Take each waiting message of the lanes from `from` to `to` off its lane and off the ledger
+    /// ([`FaultFabric::lose_what_waits`]).
+    fn lanes_lose(&mut self, from: NodeId, to: NodeId) -> usize {
+        let lanes = self.lanes.as_mut().expect("a fabric with lanes");
+        let keys = lanes.waiting.keys().copied();
+        let keys: Vec<LaneKey> = keys.filter(|key| (key.0 == from) & (key.1 == to)).collect();
+        let mut lost = 0;
+        for key in keys {
+            for (seq, _) in lanes.waiting.remove(&key).unwrap_or_default() {
+                self.unacked.remove(seq);
+                lost += 1;
+            }
+            lanes.retry_at.remove(&key);
+        }
+        self.stats.lost_for_good += lost as u64;
+        lost
     }
 
     /// Is `id` down now: crashed, or killed.
@@ -1114,10 +1185,12 @@ impl FabricInner {
         if receiver_killed {
             // Permanent death: bounce NodeUnreachable to the sender + DROP the subject (loss-forever is a
             // kill-only property). The Notice reuses the subject's `seq` — safe BECAUSE the subject is
-            // removed from `unacked` here, so there is no live seq for an ack to evict.
-            self.unacked.remove(&seq);
+            // removed from `unacked` here, so there is no live seq for an ack to evict. (★ F8-16c: an attempt that was still on
+            // its way when its message was acknowledged comes back too, and it is no message of the ledger any more: G-CLOCK-WAITS 2
+            // found it counted twice.)
+            let is_held = self.unacked.remove(seq).is_some();
             self.redeliver_at.remove(&seq);
-            self.stats.unreachable_returned += 1;
+            self.stats.unreachable_returned += u64::from(is_held);
             self.bounce_unreachable(&msg, seq);
             return 0;
         }
@@ -1261,6 +1334,11 @@ impl Transport for FabricTransport {
         self.local
     }
 
+    /// ★ F8-16c: as the mesh counts it ([`FaultFabric::waits`]).
+    fn waiting(&self, to: NodeId, class: MsgClass) -> usize {
+        self.fabric.waits(self.local, to, class)
+    }
+
     /// As the mesh reads its links: none with a node that is down, and none over a link that a fault cuts in one of its
     /// two directions.
     fn peer_link(&self, node: NodeId) -> PeerLink {
@@ -1321,7 +1399,7 @@ impl FaultFabric {
             .expect("ack target is a registered endpoint");
         let acks = std::mem::take(&mut endpoint.drained_pending_ack);
         for seq in acks {
-            if let Some(msg) = inner.unacked.remove(&seq) {
+            if let Some(msg) = inner.unacked.remove(seq) {
                 inner.stats.acked += 1;
                 inner.lane_acked(&msg);
             }
@@ -1329,6 +1407,16 @@ impl FaultFabric {
             // finds the seq acked (absent from `unacked`) and discards the deadline —
             // one cleanup path instead of two racing ones.
         }
+    }
+
+    /// ★ HOW MANY BYTES WAIT from `from` to `to` on `class` (the physics track's F8-16c, ruling PH83; the step 1 plan's §3.126, rule
+    /// C-5): each message counts its payload and [`WAITING_FRAME_BYTES`](vd_sim::io::WAITING_FRAME_BYTES), from its send to the end of
+    /// the step in which its receiver took it, as the mesh counts it.
+    #[must_use]
+    pub fn waits(&self, from: NodeId, to: NodeId, class: MsgClass) -> usize {
+        let inner = self.lock();
+        let waits = inner.unacked.waits.get(&(from, to, class));
+        waits.copied().unwrap_or_default()
     }
 
     /// Ground-truth delivery accounting for one node (the WireMonitor's source).
@@ -1353,11 +1441,12 @@ impl FaultFabric {
     #[must_use]
     pub fn conservation_holds(&self) -> bool {
         let inner = self.lock();
-        let outstanding = inner.unacked.len() as u64;
+        let outstanding = inner.unacked.messages.len() as u64;
         inner.stats.accepted
             == inner.stats.acked
                 + inner.stats.unreachable_returned
                 + inner.stats.dropped_with_sender
+                + inner.stats.lost_for_good
                 + outstanding
     }
 }
@@ -1421,6 +1510,92 @@ mod tests {
         // no ghost retry of something already final.
         assert_eq!(fabric.pump(TickId(3)), 0);
         assert!(b.drain_inbound().is_empty());
+    }
+
+    /// ★ G-CLOCK-WAITS 2, THE FABRIC SAYS WHAT WAITS (the physics track's F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (a);
+    /// written before its run), as the mesh does, in both of its orders. Required, exact, in bytes of each class toward each peer: a
+    /// message counts its payload and 64 bytes from its send to the end of the step in which its receiver took it. A receiver that
+    /// crashes in that step did not take it. What is lost for good, and what comes back from a dead receiver, waits no more.
+    ///
+    /// PREDICTED before the rule: FAILS at the first reading: nothing waits.
+    #[test]
+    fn g_clock_waits_2_the_fabric_says_what_waits() {
+        for fabric in [
+            FaultFabric::build(11, 2, None),
+            FaultFabric::with_lane_order(11, 2),
+        ] {
+            let (mut a, mut b) = (fabric.register(A), fabric.register(B));
+            let waits = |a: &FabricTransport, b: &FabricTransport| {
+                [
+                    a.waiting(B, MsgClass::Membership),
+                    a.waiting(B, MsgClass::Saga),
+                    b.waiting(A, MsgClass::Membership),
+                ]
+            };
+            let mut read = vec![waits(&a, &b)];
+            for (class, long) in [
+                (MsgClass::Membership, 10),
+                (MsgClass::Membership, 20),
+                (MsgClass::Saga, 5),
+            ] {
+                a.send(B, class, vec![7; long].into()).expect("accepted");
+            }
+            read.push(waits(&a, &b));
+            fabric.pump(TickId(1));
+            assert_eq!(b.drain_inbound().len(), 3);
+            read.push(waits(&a, &b));
+            fabric.ack_survivor(B);
+            read.push(waits(&a, &b));
+            // The receiver crashes in the step in which it takes the next one, and comes back.
+            a.send(B, MsgClass::Membership, vec![7].into())
+                .expect("accepted");
+            fabric.pump(TickId(2));
+            assert_eq!(b.drain_inbound().len(), 1);
+            fabric.crash(B);
+            read.push(waits(&a, &b));
+            fabric.resurrect(B);
+            for tick in 9..13 {
+                fabric.pump(TickId(tick));
+            }
+            assert_eq!(b.drain_inbound().len(), 1, "it comes again");
+            fabric.ack_survivor(B);
+            read.push(waits(&a, &b));
+            // The receiver dies for good, and what was for it comes back.
+            a.send(B, MsgClass::Membership, vec![7].into())
+                .expect("accepted");
+            read.push(waits(&a, &b));
+            fabric.kill(B);
+            fabric.pump(TickId(20));
+            read.push(waits(&a, &b));
+            assert_eq!(
+                read,
+                [
+                    [0, 0, 0],
+                    [158, 69, 0],
+                    [158, 69, 0],
+                    [0, 0, 0],
+                    [65, 0, 0],
+                    [0, 0, 0],
+                    [65, 0, 0],
+                    [0, 0, 0],
+                ],
+                "[G-CLOCK-WAITS 2] at the start; three sent; taken; the step ended; taken in a crash; taken again; one more; its \
+                 receiver died"
+            );
+            assert!(fabric.conservation_holds());
+        }
+        let fabric = FaultFabric::with_lane_order(11, 2);
+        let mut a = fabric.register(A);
+        let _b = fabric.register(B);
+        a.send(B, MsgClass::Membership, vec![7].into())
+            .expect("accepted");
+        let before = a.waiting(B, MsgClass::Membership);
+        assert_eq!(fabric.lose_what_waits(A, B), 1);
+        assert_eq!(
+            (before, a.waiting(B, MsgClass::Membership)),
+            (65, 0),
+            "[G-CLOCK-WAITS 2] what waits before and behind a loss for good"
+        );
     }
 
     /// ★ A KEPT MESSAGE SENT AGAIN (the physics track's slice 2, part 2d; G-RETIRED's harness): only the messages of the
@@ -2196,6 +2371,40 @@ mod tests {
         assert_eq!(a.drain_inbound(), vec![wire(B, MsgClass::Saga, 9)]);
         fabric.ack_survivor(A);
         assert_eq!(fabric.delivery_accounting(B).cleared_by_crash, 2);
+        assert!(fabric.conservation_holds());
+    }
+
+    /// ★ A LOSS FOR GOOD (F8-16c): what waits on the lanes of one link in a cut never comes, the other direction and another
+    /// peer lose nothing, and each later word comes behind the heal.
+    #[test]
+    fn what_a_long_cut_threw_away_never_comes() {
+        const C: NodeId = NodeId(3);
+        let fabric = FaultFabric::with_lane_order(11, 2);
+        let mut a = fabric.register(A);
+        let mut b = fabric.register(B);
+        let mut c = fabric.register(C);
+        let cut = |is_cut: bool| LinkPolicy {
+            partitioned: is_cut,
+            ..LinkPolicy::default()
+        };
+        fabric.set_policy(A, B, cut(true));
+        a.send(B, MsgClass::Saga, vec![1].into()).expect("accepted");
+        a.send(B, MsgClass::Control, vec![2].into())
+            .expect("accepted");
+        a.send(C, MsgClass::Saga, vec![3].into()).expect("accepted");
+        b.send(A, MsgClass::Saga, vec![4].into()).expect("accepted");
+        fabric.pump(TickId(1));
+        assert_eq!(fabric.lose_what_waits(A, B), 2);
+        assert_eq!(fabric.lose_what_waits(A, B), 0, "nothing waits any more");
+        a.send(B, MsgClass::Saga, vec![5].into()).expect("accepted");
+        fabric.set_policy(A, B, cut(false));
+        for t in 2..6 {
+            fabric.pump(TickId(t));
+        }
+        assert_eq!(b.drain_inbound(), vec![wire(A, MsgClass::Saga, 5)]);
+        assert_eq!(c.drain_inbound(), vec![wire(A, MsgClass::Saga, 3)]);
+        assert_eq!(a.drain_inbound(), vec![wire(B, MsgClass::Saga, 4)]);
+        assert_eq!(fabric.stats().lost_for_good, 2);
         assert!(fabric.conservation_holds());
     }
 

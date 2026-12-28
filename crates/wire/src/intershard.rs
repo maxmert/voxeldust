@@ -222,7 +222,7 @@ pub enum InterShardFlow {
     /// PROBE, orchestrator → SOURCE shard. Nothing produces it since part 2d: at each `BatchHandoff::AwaitAdopt`
     /// Timeout the orchestrator sends [`InterShardFlow::TransientReSolicit`] (minor 53, ruling PH47) in its place.
     /// The new message does all that the probe did: a DEAD source ⇒ the send fails ⇒ `NodeUnreachable` ⇒
-    /// confirm-dead ⇒ (past budget, `!dest_adopted`) the `SourceUnreachablePreAdopt` discard fires. And it does
+    /// confirm-dead ⇒ (past budget, before the adopt) the `SourceUnreachablePreAdopt` discard fires. And it does
     /// more: it names the thing, so a LIVE source ships the hand-over's batch again. The probe named no thing, so a
     /// live source could only count it. The variant and its shape REMAIN because postcard discriminants are
     /// positional and may never be renumbered; discriminant 16 is reserved forever; a received one is counted at the
@@ -575,8 +575,9 @@ pub enum InterShardFlow {
     /// misrouted for ever. Not a placement (SL1 clause 4 does not bind it): a lineage already flows
     /// down the tree at every spawn as the launch coordinate; this moves that statement from launch
     /// time to adoption time. Parent → ONE direct child, on the route the parent already resolves;
-    /// re-stated on every head read of the child until the child's facts arrive, which they do only
-    /// after it has learned its lineage. The receiver applies it only from the node the directory
+    /// re-stated on every head read of the child until the parent takes the child's reach, which the child
+    /// states again after it has learned its lineage (★ F8-16c, rule B-4; before it, until the child's facts
+    /// arrived). The receiver applies it only from the node the directory
     /// names as its exterior's holder. APPENDED (discriminant 39).
     LineageStated(LineageStated),
     /// ★ THE SKY FOLLOWS THE HULL (the ruler switch, slice 5; owner-approved 2026-09-03 —
@@ -1356,7 +1357,7 @@ impl InterShardFlow {
             // holds (and expires to 0 by TTL on silence) — the producer re-drives it, so the RAM
             // retry suffices; never producer-less.
             InterShardFlow::RealmInterest(_) => FlowDurabilityClass::ReDriven,
-            // Re-stated on every head read of the child until its facts arrive.
+            // Re-stated on every head read of the child until the parent takes the child's reach.
             InterShardFlow::LineageStated(_) => FlowDurabilityClass::ReDriven,
             // Re-stated on every head read of the child (B140): a loss heals at the next read.
             InterShardFlow::PlacementTold(_) => FlowDurabilityClass::ReDriven,
@@ -2120,6 +2121,14 @@ pub fn transient_batch_id(
 }
 
 /// Ghost replication: kinematic mirrors that NEVER independently integrate physics.
+///
+/// ★ AMENDED BY F8-16a (ruling PH83; the step 1 plan's §3.124 item 3) for the copy at the source of a hand-over: from the
+/// order to demote until the word of the take-over ([`GhostFlow::SpawnV2`]) that copy goes on by the hold rule, for one
+/// window of ticks from the thing's record, and then it stands at the seam. The destination steps the same record by the
+/// same rule, so the two agree where both realms pull on the thing alike, and no pose crosses. The copy holds nothing and
+/// takes no input. Example: a player floats
+/// out of the third planet, and the line to System 7's computer is cut for five seconds after the commit: the people on
+/// the planet see the player float on beside the planet until System 7 has the player.
 ///
 /// OWED (DEFERRED D-39.6, P11 combat): cross-boundary PvP needs ghosts to carry a small read-only
 /// replicated combat-STATE blob (health/shield/anim/pilot-flags, per `transfer_protocol.md:107`) so a

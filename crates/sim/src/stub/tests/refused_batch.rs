@@ -189,6 +189,7 @@ fn g_refuse_rules_a_batch_with_no_item_and_a_batch_of_a_thing_held_here_keep_tod
                 pose,
                 anchor_fence: Fence(1),
                 status: TransientStatus::Held { outbound: None },
+                prev_at: pose.universe_tick,
                 prev_offset: pose.pos,
                 stay: OTHER,
             },
@@ -253,6 +254,7 @@ fn keep_case(
             pose,
             anchor_fence: Fence(1),
             status,
+            prev_at: pose.universe_tick,
             prev_offset: pose.pos,
             stay: GENESIS_STAY,
         },
@@ -279,7 +281,9 @@ fn keep_case(
 /// ★ G-KEEP-SOURCE (gate 5; §3.109 item 4 (5)). A source holds the crate as `Held` with `B` as its outbound, and the
 /// orchestrator sends the keep (`CrossingAborted { Entity(crate), B }`): the copy is `Held` with no outbound and stay
 /// `B`, and the acknowledgement goes. A second keep: no change, the acknowledgement, `crossing_abort_stale` (the copy
-/// is free). A `Crossing` copy of `B`: as the first. A `Departing` copy of `B`: no change, and not stale. A copy in
+/// is free). A `Crossing` copy of `B`: as the first. A `Departing` copy of `B`: ★ RESTATED (F8-16c; ruling PH83; the step 1
+/// plan's §3.125, rule B-9): as the first too, because the keep comes also where the destination lost its copy behind the
+/// release (it did not change, and nobody stepped the crate any more). A copy in
 /// another batch: no change, `crossing_abort_stale`. The same bits on both shard kinds. PREDICTED ON THE SCAFFOLD:
 /// FAILS at the first case (the copy stays `Held` with `B` as its outbound, and `crossing_abort_stale` reads 1).
 #[test]
@@ -317,8 +321,8 @@ fn g_keep_source_the_keep_gives_the_crate_back_to_its_realm_with_the_stay_of_the
         let departing = TransientStatus::Departing { batch: B };
         assert_eq!(
             keep_case(kind, departing, 1),
-            vec![(vec![ack.clone()], departing, GENESIS_STAY, 0)],
-            "a released copy does not change ({kind:?})"
+            vec![(vec![ack.clone()], free, B, 0)],
+            "a released copy is kept, with B its stay ({kind:?})"
         );
         let other = TransientStatus::Held {
             outbound: Some(OTHER),

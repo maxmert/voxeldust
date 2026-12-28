@@ -1,8 +1,8 @@
 //! THE SCHEDULED SYSTEMS: the orchestrator's tick, and the one barrier that ends it.
 //!
-//! Owns: the per-tick drive (new triggers, due deadlines, then every live saga), the pre-scan that
-//! latches destination adoption out of the inbox, and the GROUP-COMMIT BARRIER that runs strictly
-//! last and flushes everything this tick staged.
+//! Owns: the per-tick drive (new triggers, then what the inbox brought, then the due deadlines: ★ F8-16b, nobody is judged
+//! before the orchestrator read what they said), and the GROUP-COMMIT BARRIER that runs strictly last and flushes everything
+//! this tick staged.
 //!
 //! Does NOT own: any effect of its own. Every system here delegates — it decides only ORDER, and the
 //! order is the point: nothing is durable until the barrier says so, and the barrier is one place.
@@ -11,7 +11,8 @@ use super::{
     DirSnapshot, LiveSaga, NoCopyRun, PendingStart, SagaRuntimeRes, StoreKey, StoreRes,
     ack_to_event, commit_result, deliver, drop_applied_event, encode, handle_crossing_request,
     handle_exterior_crossing_request, handle_transient_crossing_request, process_rehome_starts,
-    reap_lapsed_leases, run_to_quiescence, scan_deadlines_with, stash_flush, waits_for_its_promote,
+    reap_lapsed_leases, run_to_quiescence, scan_deadlines_with, speaks_for_its_realm,
+    the_record_came, waits_for_its_promote,
 };
 use crate::orchestrator::{DirectoryRes, UniverseClockRes};
 use bevy_ecs::prelude::{Res, ResMut};
@@ -147,43 +148,11 @@ fn locks_directory_key(class: vd_core::entity_kind::DurabilityClass) -> bool {
     }
 }
 
-/// CA-1 S3/S4 PRE-SCAN latch pass. Sets the adopt id of every live saga whose dest's
-/// acknowledgement is present in THIS tick's inbox, BEFORE `scan_deadlines` runs.
-///
-/// ★ D10 (ruling PH48; wire minor 54): the latch reads [`TransferAck::CopyAdopted`] and keeps its adopt id
-/// ([`LiveSaga::adopt`]). ★ THE SENDER'S RULE (the step 1 plan's §3.62 item 6.2; ★ CORRECTS the stage before the rules,
-/// in which any sender's acknowledgement set it): only the saga's destination sets it, and only before the promote's
-/// proof ([`takes_adopt_id`]); the inbox's own arm answers any other acknowledgement. This is the intra-tick
-/// ordering that makes the AwaitAdopt over-discard guarantee HARD: `scan_deadlines` runs before the inbox
-/// drain, so latching in `deliver` (inside the drain) is one tick too late for a `BatchAdopted` that lands
-/// on the exact budget-maturity tick — the discard would already have fired + tombstoned. Decodes only
-/// enough to spot `BatchAdopted` (the drain re-decodes and acts on the same message); a non-Saga message, a
-/// decode failure, a non-adopt arm, or an adopt for an absent/tombstoned saga is a skip (no side effect).
-/// The latch is MONOTONE (never cleared) and RAM-only — the dest re-drives `BatchAdopted` every tick it
-/// holds `Arriving`, so the latch is re-established every tick the ack lane delivers.
-pub(crate) fn latch_adopted_from_inbox(runtime: &mut SagaRuntimeRes, inbox: &InboundBox) {
-    for msg in &inbox.0 {
-        if let Inbound::Wire {
-            from,
-            class: MsgClass::Saga,
-            bytes,
-        } = msg
-            && let Ok(InterShardFlow::TransferAck(TransferAck::CopyAdopted {
-                transfer_id,
-                adopt,
-                ..
-            })) = postcard::from_bytes::<InterShardFlow>(bytes)
-            && let Some(live) = runtime.sagas.get_mut(&transfer_id)
-            && takes_adopt_id(live, *from)
-        {
-            live.adopt = Some(adopt);
-        }
-    }
-}
-
 /// ★ D10's phases before the proof (ruling PH48; the step 1 plan's §3.62 item 6.2): a loose saga in `AwaitAdopt`,
 /// `AwaitRelease`, `AwaitPromote` or `PromoteAlone` has no proof of its promote yet, so it takes its destination's
 /// newest adopt id. `AwaitComplete` (after the proof) and every other state take none. Monomorphic (HR5).
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): in these phases the hand-over goes on with its next realm's computer
+/// ([`goes_on_with_its_realm`](super::goes_on_with_its_realm)).
 pub(crate) fn before_proof(state: SagaState) -> bool {
     matches!(
         state,
@@ -197,12 +166,16 @@ pub(crate) fn before_proof(state: SagaState) -> bool {
     )
 }
 
-/// ★ D10 (§3.62 items 5 and 6.4): the phases that wait for the promote's proof — `AwaitPromote` and `PromoteAlone`.
+/// ★ D10 (§3.62 items 5 and 6.4): the phases that the promote's proof moves — `AwaitPromote` and `PromoteAlone`.
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): and `AwaitAdopt`. A destination that holds the thing by this
+/// very hand-over answers its batch with the proof: the hand-over ended once, and a late request started it again.
 pub(crate) fn awaits_proof(state: SagaState) -> bool {
     matches!(
         state,
         SagaState::BatchHandoff {
-            phase: BatchHandoffPhase::AwaitPromote | BatchHandoffPhase::PromoteAlone,
+            phase: BatchHandoffPhase::AwaitAdopt
+                | BatchHandoffPhase::AwaitPromote
+                | BatchHandoffPhase::PromoteAlone,
             ..
         }
     )
@@ -221,19 +194,22 @@ pub(crate) fn takes_adopt_id(live: &LiveSaga, from: NodeId) -> bool {
 /// hand-over with no live saga (it ended, D2) — gets the discard of that one copy, sent to n; no saga changes. One
 /// lookup; no walk. The discard is plain (`ReDriven`): n acknowledges the copy again at its next tick, which sends the
 /// discard again.
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): so does the acknowledgement of a destination that has not the thing's
+/// next realm any more, or not yet ([`speaks_for_its_realm`]).
 ///
 /// Example: the galaxy adopts a late copy of a crate's batch with the id a2 after the crate's hand-over ended. No saga
 /// is live for that batch, so the orchestrator sends the galaxy the discard of the copy (B, a2), and the galaxy removes
 /// it.
 pub(crate) fn adopt_for(
     runtime: &mut SagaRuntimeRes,
+    dir: &DirectoryCore,
     outbox: &mut OutboundBox,
     from: NodeId,
     transfer: TransferId,
     adopt: u64,
 ) -> bool {
     match runtime.sagas.get_mut(&transfer) {
-        Some(live) if takes_adopt_id(live, from) => {
+        Some(live) if takes_adopt_id(live, from) & speaks_for_its_realm(dir, live, from) => {
             live.adopt = Some(adopt);
             matches!(
                 live.state,
@@ -264,14 +240,19 @@ pub(crate) fn adopt_for(
 /// - "promoted" or "ended", for any id, is the destination's proof (`DestDropApplied`): each states a fact about the
 ///   past (a copy with the stay B is held there, or the batch that moved no thing ended there), so an older id's proof
 ///   is still true;
-/// - "no copy" for the saga's own id (0 for the query) is `DestHoldsNoCopy`: the destination holds nothing of B. In
-///   `PromoteAlone` (the source is dead) no shard holds the thing, so the loss is counted here
-///   (`transient_promote_alone_lost`) before the saga ends.
+/// - "no copy" for the saga's own id (0 for the query) is `DestHoldsNoCopy`: the destination holds nothing of B. ★ F8-16c
+///   (ruling PH83; the step 1 plan's §3.125, rule B-9): in `PromoteAlone` the source can hold the only copy, so the saga
+///   tells it to keep the thing. A loss is counted only where the source can hold no copy any more
+///   (`batch_lost_source_crash`); a source that started again holds nothing, says so, and its shard counts the keep that
+///   found nothing (`crossing_abort_stale`). ★ The saga forgets the id of that copy (F8-16c; ruling PH83; the step 1 plan's
+///   §3.126, rule C-4): the copy is gone. So the promote asks with the query until the next copy brings its own id.
 ///
-/// Any other proof (an older id's "no copy", a proof after the saga moved on, from another node, or for no live saga)
-/// changes nothing and is counted (`transient_other_proofs`). One lookup; no walk.
+/// Any other proof (an older id's "no copy", a proof after the saga moved on, from another node, ★ from a destination that has not
+/// the thing's next realm (rule C-4), or for no live saga) changes nothing and is counted (`transient_other_proofs`). Two lookups;
+/// no walk.
 pub(crate) fn proof_for(
     runtime: &mut SagaRuntimeRes,
+    dir: &DirectoryCore,
     from: NodeId,
     transfer: TransferId,
     adopt: u64,
@@ -279,23 +260,18 @@ pub(crate) fn proof_for(
 ) -> Option<SagaEvent> {
     let found = runtime
         .sagas
-        .get(&transfer)
+        .get_mut(&transfer)
         .filter(|live| (live.ctx.dest == from) & awaits_proof(live.state))
+        .filter(|live| speaks_for_its_realm(dir, live, from))
         .and_then(|live| {
-            proof_event(outcome, adopt == live.adopt.unwrap_or(0)).map(|event| (event, live.state))
+            let event = proof_event(outcome, adopt == live.adopt.unwrap_or(0));
+            live.adopt = live
+                .adopt
+                .filter(|_| event != Some(SagaEvent::DestHoldsNoCopy));
+            event
         });
     runtime.transient_other_proofs += u64::from(found.is_none());
-    runtime.transient_promote_alone_lost += u64::from(found.is_some_and(|(event, state)| {
-        (event == SagaEvent::DestHoldsNoCopy)
-            & matches!(
-                state,
-                SagaState::BatchHandoff {
-                    phase: BatchHandoffPhase::PromoteAlone,
-                    ..
-                }
-            )
-    }));
-    found.map(|(event, _)| event)
+    found
 }
 
 /// ★ F7-1, AN ANSWER "NO COPY" TO A DURABLE PROMOTE (ruling PH60; the step 1 plan's §3.90 item 3 (c)): whether the proof
@@ -339,27 +315,55 @@ pub(crate) fn no_copy_arms(
 /// other state, goes on as before: there it changes nothing already, or (a crossing's `Demoting`) each one moves it.
 /// One lookup; no walk.
 ///
+/// ★ The promoter's acknowledgement ends the run of answers "no copy" that came before it (F8-16b, ruling PH83; the step 1
+/// plan's §3.124 part A2): the destination holds the thing now. Before, one late answer in front of the acknowledgement kept
+/// the run alive, and the next deadline took the thing away from the computer that held it.
+///
+/// ★ The promoter's acknowledgement counts only where the promoter has the realm of the thing's place (F8-16c; ruling PH83; the step
+/// 1 plan's §3.126, rule C-4; [`speaks_for_its_realm`]). Else it is counted with those of another node, and the next deadline
+/// takes the thing to that realm's computer.
+///
+/// ★ AND SO DOES THE GATEWAY'S WORD THAT THE PLAYER SEES THEIR NEXT PICTURE (`DeliveredToObservers`; the same rule): it is about a
+/// picture of the promoter's, so it counts only where the promoter has that realm. Else it moves nothing and is counted
+/// (`deliveries_foreign`). No word is lost: the gateway says it again in each tick while the hand-over is open, and from a
+/// re-home on it speaks about the new computer's picture. (Before, a picture that waited on a broken cable ended the hand-over in
+/// the ticks before the next deadline, and the player stood nowhere.)
+///
 /// Example: a player's commit names the galaxy at fence 2, the galaxy's links are cut, and a re-home brings the player
 /// back to System 7 at fence 3. When the links are good again, the galaxy's late acknowledgement of the promote at fence
 /// 2 comes. The saga waits for System 7's acknowledgement, so the galaxy's one moves nothing and is counted.
 pub(crate) fn ack_moves_its_saga(
     runtime: &mut SagaRuntimeRes,
+    dir: &DirectoryCore,
     from: NodeId,
     ack: &TransferControlAck,
 ) -> bool {
-    let (foreign, demote) = match (ack, runtime.sagas.get(&ack.transfer())) {
-        (TransferControlAck::PromoteAck { .. }, Some(live)) => {
-            (promoter(live).is_some_and(|node| node != from), false)
+    let Some(live) = runtime.sagas.get_mut(&ack.transfer()) else {
+        return true;
+    };
+    let (foreign, counted) = match ack {
+        TransferControlAck::PromoteAck { .. } => {
+            let speaks = speaks_for_its_realm(dir, live, from);
+            let is_foreign = promoter(live).is_some_and(|node| (node != from) | !speaks);
+            if !is_foreign {
+                live.no_copy = NoCopyRun::default();
+            }
+            (is_foreign, &mut runtime.promote_acks_foreign)
         }
         // ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A (b)): only the demoter's `DemoteAck` moves a re-home
         // that waits for it.
-        (TransferControlAck::DemoteAck { .. }, Some(live)) => {
-            (demoter(live).is_some_and(|node| node != from), true)
+        TransferControlAck::DemoteAck { .. } => {
+            let is_foreign = demoter(live).is_some_and(|node| node != from);
+            (is_foreign, &mut runtime.demote_acks_foreign)
         }
-        _ => (false, false),
+        TransferControlAck::DeliveredToObservers { .. } => {
+            let is_foreign =
+                promoter(live).is_some_and(|node| !speaks_for_its_realm(dir, live, node));
+            (is_foreign, &mut runtime.deliveries_foreign)
+        }
+        _ => return true,
     };
-    runtime.promote_acks_foreign += u64::from(foreign & !demote);
-    runtime.demote_acks_foreign += u64::from(foreign & demote);
+    *counted += u64::from(foreign);
     !foreign
 }
 
@@ -411,24 +415,34 @@ pub(crate) fn flush_refusal_cancels(
 /// for the adopt (`AwaitAdopt`). Each refusal that moves it is counted (`transient_refusals`), and each other one too
 /// (`transient_refusals_foreign`). One lookup; no walk.
 ///
+/// ★ AND WHERE THE PROMOTE WAITS (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4): the destination lost its copy, so the
+/// source gave the thing once more, and now the destination cannot place it. It counts only from the computer that has the realm
+/// ([`speaks_for_its_realm`]), and only where the saga knows no copy there: a refusal beside a known copy was said before that copy.
+/// (Before, each new batch was refused, and no computer moved the thing any more, because its source had released it.)
+///
 /// Example: a crate floats out of a hull just after the hull flew from System 7 into the galaxy, and its hand-over
 /// comes to System 7, which holds no row of the hull. System 7 refuses the batch, and the saga tells the ship's shard
 /// to keep the crate. The same refusal from another node, or a second copy of it, changes nothing and is counted.
 pub(crate) fn batch_refusal_keeps(
     runtime: &mut SagaRuntimeRes,
+    dir: &DirectoryCore,
     from: NodeId,
     transfer: TransferId,
 ) -> bool {
-    let keeps = runtime.sagas.get(&transfer).is_some_and(|live| {
-        (live.ctx.dest == from)
-            & matches!(
-                live.state,
-                SagaState::BatchHandoff {
-                    phase: BatchHandoffPhase::AwaitAdopt,
-                    ..
-                }
-            )
-    });
+    let keeps = runtime
+        .sagas
+        .get(&transfer)
+        .is_some_and(|live| match live.state {
+            SagaState::BatchHandoff {
+                phase: BatchHandoffPhase::AwaitAdopt,
+                ..
+            } => live.ctx.dest == from,
+            SagaState::BatchHandoff {
+                phase: BatchHandoffPhase::AwaitPromote,
+                ..
+            } => live.adopt.is_none() & speaks_for_its_realm(dir, live, from),
+            _ => false,
+        });
     runtime.transient_refusals += u64::from(keeps);
     runtime.transient_refusals_foreign += u64::from(!keeps);
     keeps
@@ -470,25 +484,39 @@ fn proof_event(outcome: CopyOutcome, own_id: bool) -> Option<SagaEvent> {
 /// its stay — while the saga waits for its proof. Only a counted copy asks (fact 1.1), and only that hand-over's adopt
 /// gave the copy that stay at that node (fact 1.3). One lookup by the stay; no walk. No new data: the request carries the
 /// stay since minor 52.
+/// ★ CORRECTED (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4): it comes from the computer that HAS that realm
+/// ([`speaks_for_its_realm`]), and not from the node with which the hand-over began. The realm's new computer reads the thing from
+/// the realm's file, and the thing can ask to leave before the hand-over's next deadline.
 ///
 /// Example: the galaxy promoted a crate from System 7 in hand-over B, and the proof was lost. The crate flies on toward
 /// System 8, and its request names the stay B. The saga of B takes the request as its proof first.
 pub(crate) fn request_proves(
     runtime: &SagaRuntimeRes,
+    dir: &DirectoryCore,
     req: &TransientCrossingRequest,
     from: NodeId,
 ) -> bool {
     runtime.sagas.get(&req.stay).is_some_and(|live| {
-        (live.ctx.dest == from)
-            & (live.ctx.subject == req.subject)
+        (live.ctx.subject == req.subject)
             & (live.ctx.to_realm == req.from_realm)
             & awaits_proof(live.state)
+            & speaks_for_its_realm(dir, live, from)
     })
 }
 
-/// The orchestrator saga-runtime system: process new triggers, FIRE due deadlines (Slice 2a), then
-/// drive every live saga forward on the gateway acks delivered this tick. Runs on the orchestrator's
+/// The orchestrator saga-runtime system: process new triggers, drive every live saga forward on the
+/// acks delivered this tick, then FIRE due deadlines (Slice 2a). Runs on the orchestrator's
 /// single-threaded schedule; the directory CAS is a direct in-process call (no await, no lock across a send).
+///
+/// ★ THE LINE FIRST, THEN THE JUDGEMENT (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2). Where the orchestrator's
+/// computer hangs, the clock of the universe goes on by the ticks of the hang in one step. The answers of that time lie in
+/// the line, and they are read before a deadline is judged. And a deadline counts the ticks that the orchestrator lived
+/// ([`LiveSagas::did_not_live`]), because its line can still be empty in that step. Before, the scan came first: it gave up
+/// each hand-over that waited for an answer, and it could count a crate as lost that the destination held.
+///
+/// **Example.** A player flies from System 7 into the galaxy, System 7 says where the player is, and in that moment the
+/// orchestrator's computer reads a slow disk for five seconds. When it goes on, it reads the word of System 7, and the
+/// player goes over.
 pub fn drive_sagas_core(
     inbox: Res<InboundBox>,
     clock: Res<ClockSample>,
@@ -501,12 +529,8 @@ pub fn drive_sagas_core(
 ) {
     let now = clock.universe_tick;
     let epoch = clock.epoch;
+    runtime.sagas.did_not_live(clock.elapsed.saturating_sub(1));
     process_starts(&mut runtime, &mut dir.0, &mut outbox, epoch, now);
-    // CA-1 S3/S4 — latch the adopt id from THIS tick's inbox BEFORE `scan_deadlines` decides any
-    // destructive resolution. The scan runs before the ack drain below, so a `CopyAdopted` arriving on the
-    // exact budget-maturity tick would otherwise be seen too late (the discard would already have fired +
-    // tombstoned). This pre-scan latch makes the AwaitAdopt over-discard guarantee HARD (see the latch doc).
-    latch_adopted_from_inbox(&mut runtime, &inbox);
     // The launcher's word (an orchestrator holds a launcher; a node that launches nothing has none): a node that the
     // launcher minted and that runs no more. D-3's reaper reads it beside the latch (2026-09-06), and ★ F8-2 part (c)
     // (ruling PH61; the step 1 plan's §3.91 item 3 (c)) the deadline scan latches each retired party of a hand-over.
@@ -514,17 +538,6 @@ pub fn drive_sagas_core(
     // ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (c) and (d)): and of those, each one whose process ended:
     // a hand-over waits for nothing of it, and the tracker keeps nothing about it.
     let ended = |node: NodeId| rlm.as_ref().is_some_and(|r| r.ended(node));
-    // Slice 2a: fire due deadlines BEFORE the ack loop — a saga that loses its ack this tick still
-    // gets its Timeout re-drive/abort next tick (the producer is the R1 backstop, never a wedge).
-    scan_deadlines_with(
-        &mut runtime,
-        &mut dir.0,
-        &mut outbox,
-        epoch,
-        now,
-        &retired,
-        &ended,
-    );
     for msg in &inbox.0 {
         // `from` is the transport ORIGIN — carried past the class filter because the transient crossing
         // consumer (3f-C) replies to it (a transient has no directory `OwnerRecord`, so the connection it
@@ -539,9 +552,9 @@ pub fn drive_sagas_core(
                 (*from, class, bytes)
             }
             // D-3: a delivery failure toward `to` — record one unreachable notice. The evidence-gated
-            // tracker confirms `to` dead only after `n_consecutive_unreachable` within the window with no
-            // intervening ack (so a recoverable blip never confirms a healthy peer); `scan_deadlines`
-            // resolves a `BatchHandoff` whose source/dest is CONFIRMED dead.
+            // tracker confirms `to` dead only after `n_consecutive_unreachable` with no word of it between
+            // (so a recoverable blip never confirms a healthy peer; F8-16b: however far apart they are);
+            // `scan_deadlines` resolves a `BatchHandoff` whose source/dest is CONFIRMED dead.
             // ★ F8-14c (ruling PH83; the step 1 plan's §3.117 item 3 (c)): a notice about a node that ended can still
             // come, because it was on its way before the mesh forgot the node (F8-15b); the launcher's word says all of
             // it already.
@@ -586,7 +599,7 @@ pub fn drive_sagas_core(
         match postcard::from_bytes::<InterShardFlow>(bytes) {
             // ★ F6-1 (ruling PH55; the step 1 plan's §3.86 item 4): a `PromoteAck` moves only its promoter's saga.
             Ok(InterShardFlow::SagaAck(ack)) => {
-                if ack_moves_its_saga(&mut runtime, from, &ack) {
+                if ack_moves_its_saga(&mut runtime, &dir.0, from, &ack) {
                     deliver(
                         &mut runtime,
                         &mut dir.0,
@@ -607,7 +620,7 @@ pub fn drive_sagas_core(
             })) => {
                 // STASH the pose BEFORE stepping the event, so an EmitCrossing reachable on this
                 // same tick (once both freeze + flush have landed) reads it.
-                stash_flush(&mut runtime, transfer_id, pose, state);
+                the_record_came(&mut runtime, transfer_id, pose, state);
                 deliver(
                     &mut runtime,
                     &mut dir.0,
@@ -631,7 +644,7 @@ pub fn drive_sagas_core(
                 adopt,
                 ..
             })) => {
-                if adopt_for(&mut runtime, &mut outbox, from, transfer_id, adopt) {
+                if adopt_for(&mut runtime, &dir.0, &mut outbox, from, transfer_id, adopt) {
                     deliver(
                         &mut runtime,
                         &mut dir.0,
@@ -656,7 +669,7 @@ pub fn drive_sagas_core(
                 {
                     None
                 } else {
-                    proof_for(&mut runtime, from, transfer_id, adopt, outcome)
+                    proof_for(&mut runtime, &dir.0, from, transfer_id, adopt, outcome)
                 };
                 if let Some(event) = event {
                     deliver(
@@ -723,7 +736,7 @@ pub fn drive_sagas_core(
                 step_id: TRANSIENT_BATCH_STEP,
                 ..
             })) => {
-                if batch_refusal_keeps(&mut runtime, from, transfer_id) {
+                if batch_refusal_keeps(&mut runtime, &dir.0, from, transfer_id) {
                     deliver(
                         &mut runtime,
                         &mut dir.0,
@@ -752,7 +765,7 @@ pub fn drive_sagas_core(
             // ★ D10's request proof (§3.62 item 5): a request that proves a waiting hand-over's promote gives that
             // saga its proof FIRST, so the old hand-over moves on before the new one is granted.
             Ok(InterShardFlow::TransientCrossingRequest(req)) => {
-                if request_proves(&runtime, &req, from) {
+                if request_proves(&runtime, &dir.0, &req, from) {
                     deliver(
                         &mut runtime,
                         &mut dir.0,
@@ -818,6 +831,18 @@ pub fn drive_sagas_core(
             _ => {}
         }
     }
+    // Slice 2a: fire the due deadlines. ★ F8-16b: behind the line of this tick, so a saga that an answer moved is not due,
+    // and a computer that spoke is not dead (CA-1's guarantee too: a crate whose destination said that it took it is never
+    // counted as lost with its source, also in the step in which the budget of the loss is over).
+    scan_deadlines_with(
+        &mut runtime,
+        &mut dir.0,
+        &mut outbox,
+        epoch,
+        now,
+        &retired,
+        &ended,
+    );
     // ★ D2a (slice 2; the step 1 plan's §3.61): the loose sagas whose grants this tick sent start now, so this tick's
     // barrier stores them before the outbox sends the grants.
     process_loose_starts(&mut runtime, &mut dir.0, &mut outbox, epoch, now);
@@ -828,10 +853,10 @@ pub fn drive_sagas_core(
     // drains the delta set the mutation recorded.
     reap_lapsed_leases(&mut runtime, &mut dir.0, now, &retired, &mut outbox);
     // D-37 Slice 3: ARM the standing re-homes the reaper just enqueued — SAME tick, still inside the
-    // barrier, so the `lock_transfer` + the armed parked saga are captured by the reconcile + commit below
-    // (durable this tick; on a kill-9 mid-window the RAM queue is lost but the still-dead UNLOCKED record
+    // barrier, so the armed parked saga is captured by the commit below
+    // (durable this tick; on a kill-9 mid-window the RAM queue is lost but the still-dead record that no saga owns
     // makes the reaper re-detect on reboot — see `PendingReHome`). Must run AFTER the reaper (it drains what
-    // the reaper enqueued) and BEFORE the reconcile (so the lock/saga persist this tick).
+    // the reaper enqueued) and BEFORE the reconcile (so the saga persists this tick). ★ It locks nothing (F8-16c; rule B-11).
     process_rehome_starts(&mut runtime, &mut dir.0, &mut outbox, epoch, now);
     // RLM Step 3e: the D-6 GROUP-COMMIT BARRIER was extracted to the [`commit_barrier`] system (below) so
     // the realm-lifecycle reconciler (`reconcile_realm_lifecycle`) can run BETWEEN this core and the ONE

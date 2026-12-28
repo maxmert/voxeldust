@@ -21796,6 +21796,2130 @@ client that was told a whole picture in this tick or was behind before it.
  model of a client, which knew no rule for a planet whose new window says its look before its charter.
 - NOT RUN: HR5's coverage; the cluster gates (B74); the window.
 
+### 3.124 PH83: F8-16, the ends of a hand-over, part A: what a player sees of it, and one time (2026-12-23 to 2026-12-25; ruling PH83; the track's decisions under PH30, PH35, PH47, PH55, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH86's word. It stands on F8-15e's text (§3.123). F8-16 has three parts: PART A,
+what a player sees of a hand-over, a short one and a long one ((bbbbbbb), (qqqqqq), (oooooo), (wwwwwww) and the new
+(jjjjjjjjjjjj)), and with it PART A2, one time for all computers (the new (kkkkkkkkkkkk)); PART B, the words that must
+not be lost; PART C, the small ones. B and C get their own sections. (In the code and in the registry "F8-16a" is part
+A, "F8-16b" is part A2, and "F8-16c" is parts B and C. Two gates of part B have the name of an older one: G-ASKED, rule
+7's in part A2 and rule B-10's; G-WAITING-LOGIN, F8-15c's in §3.120 and rule B-12's.) The design and the gates were
+written before the code. Each fact is read in the code and NOT RUN, unless it says RUN.
+
+**PART A. WHAT A PLAYER SEES OF A HAND-OVER.**
+
+**1. The owner's conditions, and how part A meets them.**
+- PH42 and PH44, "seamless"; the owner's word of 2026-09-04 about the game: "still blinks and stops for a second on
+  transitions". The picture of a thing never stands and never jumps because its hand-over took long, or because it took
+  place at all.
+- PH55, "extremely generic": one rule for a player, a hull and a crate, up out of a realm and down into it. No kind of
+  thing or realm is named.
+- PH47, "scalable": nothing new is read or written in a healthy hand-over but the old picture's own ticks. One
+  conversion a tick for a thing that waits longer than the window on its way down. (Rules 15 to 17 read, of the words
+  that the gateway holds anyway, the one that is nearest to a tick.) Item 6 says the cost.
+- SL1: only the parent reads where its child stands. SL6: no new arm, field or minor. The client only renders: it picks
+  one of two pictures that the server made, and computes no place.
+
+**2. The facts.** F is the tick of the record that the source ships (the flush). C is the commit, D the source's demote.
+L is the tick in which the bytes land at the destination, P the tick of its promote. W, the WINDOW, is the life of the
+realm's placement books: 57 ticks at 20 Hz in the game's setup (2.85 s: the arrival shield and one tick), 22 in the
+shard's unit rig.
+- (G1) A HEALTHY HAND-OVER. The source steps the thing on by the hold rule until D (a walker keeps its pace, a hull
+  coasts, a crate falls). The destination takes the same number of steps at P, from the record on (§3.29).
+- (G2) PAST THE WINDOW THE DESTINATION TAKES NO STEP of the gap (`Gap::of` refuses it), while the source took all of
+  them. So the thing jumps back at P. RUN: 10.1 m for a walker and 100 ticks.
+- (G3) ON THE WAY UP IT IS WORSE. The record speaks in the frame of the realm that the thing leaves. The parent converts
+  it at L, with the place of that realm at the tick F. Where P comes past the window, the thing stands at that old place
+  of the parent's frame, and the planet flew on. RUN, over a planet that flies at 30 km/s: 33 km at 23 ticks and 1 498
+  km at 1 000 ticks in the shard's rig; 156 to 166 km on the real path, with the picture of the shipped client, for a
+  cut of 100 ticks.
+- (G4) AN ARRIVAL HOLDS ITS PACE UNTIL ITS FIRST STICK, with no end. Example: a walker walks into a hull, and in that
+  moment the gateway's line to the hull's computer is cut for ten seconds. The walker walks ten seconds straight on
+  through the hull, although its player let the key go.
+- (G5) THE SOURCE CAN GIVE UP A HAND-OVER THAT IS COMMITTED: after its own count of re-drives it clears its crossing,
+  also where its flush left. Then the player walks on at the source with its stick, and at P it stands at the seam
+  again.
+- (G6) A THING THAT COMES BACK TO THE COMPUTER IT LEFT (a re-home onto its own copy) lands at the place of its record,
+  with one step. Its copy stood at the place of D, where the picture showed it last. RUN: a walker's picture moved 3.5 m
+  in one frame.
+- (G7) BEHIND A CUT GATEWAY A WALKER GOES ROUND IN A LOOP ((oooooo); RUN): the destination can take no player whose
+  gateway it cannot hear, so the hand-over commits, fails, comes back, and starts again, each 45 ticks.
+- (G8) A CRATE'S BATCH THAT IS ASKED FOR AGAIN ((wwwwwww); RUN) leaves in the drain of the tick, before the tick's
+  steps, with the stamp of the tick: it speaks at the wrong instant, and the crate lands one tick off its line.
+- (G9) FROM D ON THE SOURCE'S COPY STANDS, until the word of the take-over comes. In a healthy hand-over that is two
+  ticks at each crossing; where the promote is late, it is all of that time.
+- ★ (V1) THE WHOLE SKY STANDS STILL AT EACH CROSSING (RUN on the real path, §3.123's text; older, class 5; the new
+  (jjjjjjjjjjjj)). From the commit on the gateway asks for the picture of the destination's computer alone. That picture
+  opens only at the promote, so for 5 to 6 ticks (0.3 s) the client gets no row of any planet, moon, station or ship,
+  while the gateway holds the old picture's newest tick. In a hand-over that takes 5 s the sky stands for 5 s.
+- ★ (V2) THE NEW PICTURE WAITS FOR ITS WINDOWS, some two ticks, and the old one stands meanwhile.
+- ★ (V3) THE CLIENT DROPS THE OLD PICTURE BEFORE IT HAS PLAYED IT. It draws 120 ms behind the newest word (2.4 ticks).
+  The player's own first row in the new realm ends the figure's old motion at once, and the level of the new picture
+  ends the motion of every realm. So all of them stand for two ticks more, and then jump.
+- (V4) A HULL FROM ITS DEMOTE TO ITS LANDING is said by no parent (RUN: a cut of the line between the orchestrator and
+  the destination of 30 ticks: held by nobody for 30 ticks). The gateway carries it on for one hold (21 ticks), then it
+  stands, then it jumps by the rest: 4.4 m at 7 m/s.
+- (V5) A LOOSE THING is drawn by nobody today, so only its place at P counts.
+- ★ (V6) THE SKY OF A PILOT WHOSE HULL TURNS STANDS ASKEW AT EACH EDGE (FOUND by M29's first runs on the real path; RUN;
+  older). At the commit the orchestrator's note moves the hull's parent in the gateway's book at once, and the window on
+  the old parent closes in that tick. The new parent's words come some ticks later. The gateway held the old parent's
+  rows for that time at their last places: they did not turn with the hull. A hull that turns by 50° a second saw all
+  planets and stars 4° off for 0.07 s on a good line, and up to 16° on a slow one; the hull that carries it stood 7 to
+  122 m off.
+- ★ (V7) ONE LATE COMPUTER HELD THE WHOLE PICTURE (older, by design): a picture was made of the newest tick that all of
+  its computers had said. Example: the galaxy's computer hangs for a second, and a pilot over the third planet sees the
+  planet, the ships and the star stand for that second and then jump.
+- ★ (V8) A THING THAT ONE COMPUTER NAMED NO MORE WAS GONE, although the word of the next one was only late: a ship that
+  flew from System 7 into System 8 left a third player's picture for some ticks.
+- ★ (V9) THE GROUND OF A PILOT WHOSE HULL TURNS (letter (llllllllllll); older, ruling B86 item 4's): the gateway asked
+  for a planet's ground where the eye would be, and read the eye's way off two places in the hull's turning frame. So a
+  turn on the spot counted as a flight of 3·10¹⁰ m a second round a planet that is far away, and the ground was asked
+  for far beside the true way.
+- ★ (V10) A TURNING HULL STANDS ASKEW AT EACH EDGE FOR WHO LOOKS ON (letter (mmmmmmmmmmmm); FOUND by M30, a second
+  player who watches a hull cross; RUN; older; class 5). The new parent's first word about the hull is one word alone,
+  and one word tells no turn. So for the tick in which the picture stood a tick ahead of that word the hull kept its
+  facing: 1.5° at 50° a second on a good line, up to 5° on a slow one, for one or two ticks, at every edge.
+
+**3. The design.** Two sentences. THE OLD PICTURE GOES ON UNTIL THE NEW ONE TAKES ITS PLACE, and both show the same
+place in that tick. A HAND-OVER TAKES AT MOST ONE WINDOW OF TIME FROM A THING; past it the thing is PAUSED IN THE FRAME
+OF THE REALM AT THE SEAM, and nothing catches up the time (F8-3's rule for a paused realm, §3.92, for one thing). A mark
+★ in a rule says what the build, a gate, a review or the random runs added to its first draft.
+
+**3a. The place of the thing.**
+ 1. THE SEAM'S REALM is the child of the two realms: the realm that the thing leaves on its way up, the realm that it
+ enters on its way down. The record on the wire already speaks in its frame, both ways.
+ 2. AT THE SOURCE: from F on the thing takes at most one window of steps by the hold rule. Then it stands in the frame
+ of the realm at the seam. On the way up that is the source's own frame. On the way down the source is the parent of
+ that realm: it keeps the place of the last step in that realm's frame, and at each tick it carries the thing with the
+ place that it authors for that realm. So a player who boards a hull that flies at 1 km/s stays at the hull's door,
+ however long the hand-over takes.
+     - ★ THE HOLD IS IN THE FRAME ROUND THE SEAM (older; FOUND by G-STRAIGHT-ON). In all steps of a hand-over both
+       computers keep the body on one straight line in the frame of the parent. In the realm at the seam the suit holds
+       the pull alone, and the turn of that realm's frame acts on the body. In the realm round it the suit holds the
+       turn of the frame too, as at a still stick, and follows the level where that realm is a body. Before, each
+       computer held the body in its own turning frame. RUN: at the edge of a station that turns by 0.1 rad/s the two
+       had a player 3 to 6 cm apart after four ticks and up to 2 m after one window; beside a planet that flies at 30
+       km/s 0.57 m and 17 m, because the suit followed a level that a star system does not have.
+     - ★ A LOOSE THING TAKES ONE WINDOW TOO (FOUND by a reader): a crate that left in its batch takes one window of
+       steps from its record's tick, then it stands at the seam, and where its hand-over ends here with it, it takes up
+       its own motion. The first draft let a crate stand still in its batch: behind a cut of five seconds it jumped back
+       by 23 m.
+     - ★ A WINDOW THAT ENDS IN A HANG of the source's computer: the copy stands where it stood against the seam's realm
+       (FOUND by a control that no gate caught: it was one tick of the ship's own flight behind, 50 m at 1 km/s).
+ 3. ★ THE COPY GOES ON AFTER THE DEMOTE, by the same rule 2, until `COPY_TICKS` (three) behind the word of the
+ take-over: the new computer's first words reach the gateway some ticks after that word reaches the source (FOUND by
+ M27: without them the picture had a hole of two ticks). ★ IT STILL LOOKS: as long as it goes on it asks for what is in
+ its range, so the old picture keeps its planets and ships (FOUND by M27). It is a picture and no holder: it takes no
+ input, nothing reads it but the rows of the picture, and its authority is a ghost's. It amends the older rule that a
+ copy never steps itself (FG-2 of the transfer design, and the wire's note at `GhostFlow`): the destination steps the
+ same record by the same rule, so the two agree, and the copy ends where the thing itself goes on.
+     - ★ WHAT ENDS IT, in whatever order the lanes bring it. The take-over's word at the hold's fence or at a newer one
+       (a re-home speaks at a newer fence) ends it three ticks later. A delete that comes while the copy goes on ends it
+       in that same tick, and not before. A head of the thing's key that names another holder does what the order to
+       demote does. ★ A head of a LATER owner than the one of this hand-over leaves the copy its last `COPY_TICKS` alone
+       (FOUND by a reader: a friend saw the figure stand for 12.8 s). ★ A WORD OF THE NEW OWNER THAT COMES BEFORE THE
+       ORDER proves the commit, and does what the order does (FOUND by the random sweep over 6 000 new seeds: 1 seed). A
+       source that is cut off past D-3's horizon is not asked before the promote, so behind the cut the delete can come
+       first. Before, it found nothing to delete: a friend saw the player stand at the edge for 13 s more, and the copy
+       stayed for good.
+     - ★ THE COPY IS JUDGED BY WHERE ITS THING STANDS when the new owner watches it for the first time (it replaces
+       F8-8's measure at the landing, §3.108; FOUND by the random sweep, 4 of 1 200 seeds). Past its line by more than
+       the thing's own reach, it goes at once; else it goes when the thing is one reach farther from there. F8-8
+       measured the place of the record, and by rule 4 the thing flies on from there for up to one window: the copy
+       stayed for as long as the player stayed near.
+ 4. AT THE DESTINATION: at P the record counts as one of the tick F, or of the tick P less one window, whichever is
+ later. The destination places it there (on the way up with the seam's realm's place OF THAT TICK, which its books still
+ hold), and takes the steps from there to P. So it takes the same number of steps as the source did. For this a copy
+ that waits for its promote keeps its record as it came.
+     - ★ THE BODY GOES ON TO TURN as it did (FOUND by a review): out of a ship that turns it keeps the ship's turn, and
+       down into a realm that turns it turns against that realm's own told turn. So in the tick of the take-over the two
+       computers have the body at one place, and it looks one way. A re-home turns the body as a crossing does, but at
+       the computer that the thing left it turns nothing, because the body never left that frame.
+     - ★ AT THE CONTROLS (a realm that flies on its occupant's stick) an arrival takes its gap too, and flies on by the
+       hold for as long as the source's copy can be shown: `COPY_TICKS` + 1 ticks behind the promote, and at most one
+       window behind the tick of its record. No input ends that flight (FOUND by a reader: the first input ended it, and
+       a client says one at each step). Then it stands, and states a reach of nought. Before, it stood at the place of
+       the record, so at each boarding of a ship the eye went back: 0.3 m at a walk, 3 m at 15 m/s. The reach of nought
+       ends the copy at the computer that it left: "the seam that left" ((aaa), the matrix's M4 (f), red since §3.51) is
+       green.
+     - ★ A SHIP'S BOUND IS A WALL FOR WHOEVER IS IN IT (older; FOUND by M35), from the tick on in which the realm round
+       the ship asked for them. The eye does not go out of the ship again before the controls have the player, and the
+       feet do not either once they are in. A wall takes the speed into it alone, so a body goes on along it. Both
+       computers of the edge read it (`stub/walls.rs`), and both read the feet where they will be on the ship's deck,
+       not by the body's own lean (FOUND by M35: a player who dived head first into a parked ship was set back by 1.8 m
+       at the take-over). And nobody who is still on the way in is at the controls: the ship gives no push and no turn
+       before its pilot stands in it. Before, a player at the suit's own cruise speed (15 m/s) flew right through their
+       own ship before its computer had them, and the ship started before its pilot stood in it. A planet has no such
+       wall, and a crate has none yet (P8).
+     - ★ THE STEP OF THE TAKE-OVER'S OWN TICK HOLDS, whatever word comes first in that tick (older; FOUND by M32 on
+       eight lines): in it the two computers have the walker at one place, and the stick acts from the next tick on.
+       Before, on some lines a key acted one tick too early at the door.
+     - ★ WITH RULE W (§3.122): the window bounds the wait for the ground, the gap of the hand-over comes on top of it,
+       and a second wait begins anew. Before, a crate that came late over a ground that was on its way stood one window
+       of its own flight behind.
+     - ★ THE UP of an arrival, and its look: rule 18.
+ 5. AN ARRIVAL'S HOLD ENDS one window after that tick. Then a stick that never came reads as released (F8-6's rule): a
+ walker stands, a suit holds it.
+ 6. THE SOURCE NEVER GIVES UP A CROSSING WHOSE FLUSH LEFT. It asks again at its cadence, and the orchestrator's answer
+ ends it, ★ or a head, or a word of the new owner (rule 3). ★ A paused older body of a player becomes a copy where the
+ player arrives anew, and a promote makes the copy the owner at the commit's fence, whatever it was before (older; rare:
+ the player's stick stayed dead).
+ 7. ★ DROPPED: a re-home onto the thing's own copy. With rule 3 the copy goes on by the same steps from the same record
+ as the destination takes, so the copy's place and the record's are one (G-REHOME-STANDS: no jump), and no rule of its
+ own is needed.
+ 8. NO PLAYER IS SENT WHERE ITS GATEWAY HEARS NOBODY. ★ AMENDED at the build: the gateway answers a PREPARE only when it
+ HEARS the destination's computer: some window on it spoke at the tick in which the PREPARE came, or later (a PREPARE
+ that is said again keeps the tick of the first one). Where it hears nobody it says nothing, and the orchestrator's own
+ budget ends the hand-over before its commit (24 ticks). The player walks on where it is. (The refusal of the first
+ draft came at once, so the shard asked again at once: a loop of its own. The second draft took any word of the last
+ ticks: a computer that fell silent moments before counted as heard, and the stick was dead for 1 to 7 s.)
+ 9. A BATCH THAT IS SHIPPED AGAIN leaves after the tick's steps, as the first one does.
+
+**3b. The picture.**
+ 10. ★ AT THE GATEWAY THE PICTURE BELONGS TO A REALM, AND STAYS THERE. A session has the realm of its picture beside the
+ realm that the player stands in. As long as the picture of the new realm is not open or not whole, the gateway makes
+ the old one at each tick, as before the commit. What the old picture needs stays with it: its chain of realms, its
+ windows and its heads. ★ ITS END: the old picture goes on for as long as the player's copy in its realm does. At the
+ word that the player left that realm it STANDS until it turns, and nothing waits for a picture that stands. The reason:
+ from then on that realm's computer judges what is in range by the others there (FOUND by M28 as a blink of System 7 and
+ its ships). That word reaches a session that pauses too.
+ 11. ★ THE NEW PICTURE IS READY WHEN THE PLAYER ARRIVES. The gateway opens the window of the destination's realm at the
+ PREPARE, where it knows which realm that computer serves (the book of §3.123), and always on the computer that the
+ stick goes to. At the promote the picture is whole, and it takes the place in the same tick.
+ 12. ★ AT THE CHANGE the old picture goes to its newest tick first, and the new level is said at that same tick. So the
+ two meet at one instant. In the same pass the new picture then goes on to its own newest tick: the player's figure in
+ the new realm is that far already (FOUND on the real path: 2 400 m beside the planet for a frame). ★ A new picture
+ waits only for a part that the old one shows, or for the name of the realm round its last one where the old one shows
+ something. Before, one late computer held it: in an outage of the galaxy the view stood for 0.9 s at each door and then
+ jumped by about 90 m. ★ The player's own rows count from the word of the computer that holds the player: on a quick way
+ back the picture turned with the figure at the old place.
+ 13. ★ THE CLIENT PLAYS THE OLD PICTURE TO ITS END. It keeps the old picture whole: the figures, the realms and the sky
+ in the old realm's frame. It builds the new one beside it. It draws the old one until its own cursor reaches the first
+ tick at which the new one holds the level and the player's own figure, and then the new one. One module does it for the
+ game's client and for the tests' client. ★ Each picture is read up to the last tick that it holds whole (part A2, rule
+ 4). ★ WHO LEFT: a figure is drawn up to its last row, and a newer row brings it back. What an older stay of the player
+ left behind is not there on the way back, also where the way back comes on a subscription that is still open. (Before,
+ a friend who logged out while the player was out for a moment stood there for the whole stay.)
+ 14. ★ THE LOOK GOES OVER WITH THE PLAYER'S BODY. AMENDED three times at the build. The look stands in the axes of the
+ realm in which the player's BODY stands, and it goes over by the turn between the two realms in the tick of the body's
+ first row there. The picture changes some ticks later.
+     - ★ THE BODY'S WAY (FOUND by a reader): the client reads the turn of each step from one realm into the next in that
+       step's own tick, while its two pictures hold it, and keeps it (`pictures::Went`). So a window that stands still
+       for half a second, or a player who goes through two realms in that time, takes the look over by the right turns.
+       Before, the view stood up to 31° beside the body for the whole stay, behind a hitch of half a second at the edge
+       of a ship that turns.
+     - ★ THE ROWS THAT COME BEFORE THEIR WORD (FOUND by M32 on eight lines): the player's first row in the new realm is
+       a datagram, and the word "the player is here" goes on another lane. The gateway keeps the last bodies (one hold)
+       of a computer that a player comes to (`gateway/early.rs`). When the word opens the picture, the client gets them
+       behind it, from the tick of the player's own first row on, as if the word had come first. Before, the gateway
+       dropped that row, and the look went over one tick of the ship's turn askew.
+     - REFUSED, each one RUN and wrong: the turn at the change of the picture by the body's own facing (it lags behind
+       the look by a round trip); the turn of the two realms at the picture's own moment (2.5° at 50° a second for each
+       tick between the take-over and the picture).
+ 15. ★ THE OLD WAY UP STAYS OPEN UNTIL THE NEW ONE SHOWS THE REALM. Where a hull crosses, the gateway's book keeps the
+ way over the old parent beside the new one, with its windows. Of two ways the picture takes the one that shows more of
+ the chain, of two alike the one whose words stand nearer to the newest tick of the player's own realm, and then the one
+ that the book names. A way is over where the new one speaks for itself: each window of it said its opening and more
+ than `overlap_ticks` levels since the old one's last word. So a hull that turns back within a second keeps the way it
+ has. ★ A way that comes back to a realm that it went through already is no way up, and nobody judges it (FOUND by the
+ last review: the judge of two ways read the first realm of a way that had none, and the gateway's program would have
+ ended there. No order of words is known that brings such a way, because a ship goes only into a realm that it fits in,
+ part B's rule B-13).
+ 16. ★ A COMPUTER THAT IS LATE OR SILENT NEVER HOLDS THE PICTURE: ITS LAST WORD GOES ON. The picture is of a tick that
+ the player's own realm said, at most `late_ticks` behind its newest one, which is what the client's buffer covers. (Of
+ these ticks it is the one to which the words of the others stand nearest.) A computer with no word of that tick speaks
+ by its last one: each thing goes on by its own speed and turns by its own turn, as a thing moves that nothing pushes. A
+ word says no turn, so the turn is read off the thing's nearest other word: the next one or the one before, of two that
+ are equally near the author's own.
+     - ★ OF TWO COMPUTERS THAT NAME ONE THING THE ONE WHOSE WORD IS NEARER TO THE PICTURE'S TICK SPEAKS (FOUND by the
+       wide run of random stories: 1 of 5 500). A thing is in one realm at each tick, so one of the two words is a
+       guess. Example: a ship lands beside a player on the third planet, and in that moment System 7's computer hangs
+       for two seconds. System 7's last word has the ship on its way down, and the planet's computer says at each tick
+       where it stands. The first draft took the word of the computer that stands higher in the chain: the ship went on
+       in the air, up to 40 m off. Two exact words of two computers are compared and counted.
+     - ★ A WORD THAT STANDS ALONE SAYS HOW A THING FACES, AND THE OTHER WORDS OF IT SAY ITS TURN (V10; its first form
+       was replaced after the wide run): a thing that one word alone names in its new realm faces as that word says, and
+       turns on from there as its words in the old realm tell, or the other computer's. Also where everybody paused
+       between the two. Not for a thing past 29 AU, whose row stands in the sky's own frame.
+     - ★ A TURN THAT ENDED IS SAID TWICE: the computer of a parked ship that turned states the ship's row once more
+       behind the turn, so two words say one facing. (Since F8-13 a quiet realm said it once: in the pictures of players
+       outside, a parked ship went on to turn for up to half a second and snapped back.)
+     - ★ ONE WHO LEFT KEEPS THE WORD BEFORE THE LAST ONE with the last one, also where that word comes late.
+     - A SILENCE HAS A WORD ON EACH SIDE: the next word speaks where it is nearer than the last one, gone back.
+     - IT ENDS: for `silent_ttl_ticks` levels of the player's own realm (two holds) a silent computer is a part of the
+       picture, then it leaves it (SL3: a realm that does not run is not drawn). The ticks before the first level of a
+       new window count, so a new window makes no old word young.
+     - ★ NOTHING GOES ON OVER A SILENCE OF EVERYBODY that is longer than one hold: then everybody can have paused, and
+       nothing that paused catches up the time (F8-3). "Everybody" is every computer that the gateway hears
+       (`words::Spoken`, one for all windows). The gateway counts its own ticks too: where the universe's clock stood,
+       no tick of a word says that time passed. (The first draft read the silence of the player's own realm: a window
+       that opened behind an outage knew of no silence, and System 8's planets stood 58 ticks of their way ahead; and a
+       realm that hung alone stopped the moon of the third planet for a tick, 66 ticks behind.)
+ 17. ★ NOBODY LEAVES THE PICTURE BY THE WORD OF ONE COMPUTER WHILE ANOTHER ONE'S WORD IS OLDER. A thing that an author
+ names no more, and that nobody names in a newer word, goes on by its last word:
+     - for `overlap_ticks` ticks FROM THE FIRST WORD THAT NAMES IT NO MORE (ticks in which the player's own realm
+       speaks);
+     - for as long as a computer of the picture is late with a word that is not newer (a computer in whose realm nothing
+       moves is quiet, and not late);
+     - and where the orchestrator's note says that it went into a realm of the player's chain or in the range of a part,
+       until that realm's computer names it. A thing that ended has no such note.
+     A last word that is older than `silent_ttl_ticks` says nothing, and a note of who left lives as long. All words of
+     one author make one history, whichever way they came: by its own window, and by the inside that the computer of the
+     realm round it relays; of all last words of one thing the newest wins. The charter of a realm that left stays known
+     for one hold, so a planet that comes back has its air and its ground. The newest one that its star system said
+     counts, also where the planet itself said nothing in that moment (FOUND by a wide run of random stories: the
+     gateway noted it only where the planet showed itself, so a player who landed there while the star system's computer
+     hung got the older one, or none).
+     ★ A LOOK AGES WITH THE WORDS OF ITS OWN COMPUTER (FOUND by a wide run of stories): the look of a realm grows older
+     only in a picture that has a new word of that realm. The computer that says where a realm is says its look too, so
+     where it is silent, or where nobody names the realm, the look goes on with the row. Before, a ship that crossed
+     while a computer hung was dark after half a second to a second.
+ 18. ★★ THE VIEW AND THE BODY ARE ONE (FOUND by a reader and by reading; older; class 5). The server hears a look only
+ as a difference. So a look that gets lost, or one that no computer counts, leaves the player's body beside the player's
+ view for good, and `W` goes where the body looks. The first draft registered this as two questions of new data: the
+ look as a running total, and the player's own up. It needs neither:
+     - THE LAW (`vd_core::kinematics`): a body looks up and down and never rolls about its look, so its right-hand side
+       lies level. So its facing alone tells which ups it can have, one for each pitch. `up_beside(facing, toward)` is
+       the one that is nearest to a known level. `level_look(up, facing)` is the look of a facing about another level:
+       up to 80° of pitch the look stays and the picture rolls about it; past 80° the heading is the one of the
+       right-hand side.
+     - ★ AN ARRIVAL'S UP (it amends §3.31 item 2). Where a body pulls it is the reverse of the pull, as before. Where
+       nothing pulls it is the realm's own +Y, as far as the facing allows. Before, it was the up of the facing itself,
+       which leans forward by as much as the player looks down: who looked 40° down at the sill of a parked ship had the
+       ship 40° askew for the whole stay, and the eye jumped by 1.09 m.
+     - ★ THE TURN OF A REALM ALONE SAYS AN UP ONLY TO A BODY THAT STANDS ON A FLOOR THERE (ruling PH-Q13; its example
+       stands on the inner wall of a spinning station). A body that floats has nothing to balance against, and its suit
+       holds its attitude in the realm's frame. Before, whoever was aboard a ship that turns, even by 1° a second, lay
+       down on their side in the next tick.
+     - ★ EACH LOOK COUNTS ONCE AT A HAND-OVER (three older faults; RUN on the real path: 15 of 16 tapes wrong). (a) The
+       gateway cuts the player's inputs behind the newest one that it gave to the source, and the record leaves with an
+       older one. So the orchestrator says the cut once more at the record's number, right before the commit, and the
+       gateway gives the next computer the inputs between the two, out of a short list that it keeps. (b) Who comes back
+       into a realm soon meets their own older copy there. The slot opens on it too, and what the player looks at waits
+       for the record (it amends rider (x), §3.52, and ends (eee)). (c) The word that opens a slot and the inputs behind
+       it go on one lane until the next computer says that it has the player.
+     - ★ WHAT WAITED BEHIND A CUT GOES WHERE THE STICK GOES, whatever takes the cut away: a commit, a thaw, an abort, a
+       release, or the next hand-over. Before, each quick turn at an edge lost the look of 2 to 4 ticks (10° to 20°).
+     - ★ THE CAMERA (`vd_client_harness::camera`; it computes no place, and it predicts nothing). The view turns with
+       the mouse at once, and the body some ticks later by the same looks. One second after the mouse came to rest each
+       look has landed, or it is lost. From then on the view goes with each turn of the body, because the world turns
+       the body with its level, round a planet or a moon. Where the two are more than a pixel apart the camera asks the
+       server for the rest in one word, as a look of the mouse, and the view does not move by it. A word that nothing
+       answers is said again after 1, 2, 4 and 8 seconds, and the answer to the next one takes the wait back to twice
+       the line's own time. ★ A picture that stands turns nobody (FOUND by a random story: each stand of the film behind
+       such a word doubled the wait, up to 32 s after five of them). Two turns of the body in a row tell its level, and
+       the picture goes there evenly in about a third of a second. The view and the body stop at one pitch now.
+     - ITS LIMITS. While the mouse moves, and in the second behind it, the view does not go with the level: 0.005° a
+       second at 500 m/s round the home planet, 0.29° round a moon of 100 km. Straight up or down, at the body's own
+       limit, the view can stand up to 1° beside the body, with one heading. A steep look and a level that lies far off
+       roll the picture by up to 180° in a third of a second, evenly. On a line slower than a second the first turn of a
+       session gives one word too much, and then the wait doubles; there a first look slower than a pixel a tick (1.3° a
+       second) is taken for a turn of the world, so the view goes by it once more. A body with its suit off that floats
+       in a ship that turns goes on to turn with the ship. A datagram that overtakes the last word of a slot is refused
+       with its look, and the camera's word heals it; so do the looks past the gateway's bound (256 inputs, 12.8 s) and
+       the ones that went to a computer that died.
+ WHAT STAYS: rule W (a body that waits for its ground) refuses a wait past the window, as §3.122 says. The stick is the
+ player's again from the first input that the destination takes.
+ REFUSED, THE PLACE: all steps of a long gap (thousands in one tick after an outage of minutes; a walker would walk off
+ a cliff); a second record at the demote (new data on two words of the wire); a hand-over that goes on without the
+ gateway (one more path of the machine, and it cures nothing that 1 to 5 leave); a copy that is fed the new owner's
+ places (a pose of an occupant over a realm's edge, SL2); a memory of the new owner's early word (the word fences the
+ copy at once, and nothing is kept); a new holder that obeys the stick only when the picture changes (three ticks of
+ delay at each crossing against a step of at most 5 cm); a way that ends at the first place at a ship's bound (a runner
+ beside a parked ship stood up to 3 m off); a shard that keeps the numbers of the inputs that it heard (no tape lost a
+ look at the change of lanes).
+ REFUSED, THE PICTURE: a client that carries figures on by itself (a prediction); an acceleration read from two words
+ (it is as wrong as the push is short); a picture that is delayed further; the old window closed at the orchestrator's
+ note; a grace of one hold for each realm that leaves a range list; a slow turn of the view back to the body; a removal
+ that names its realm (a wire question; the ticks say enough); the look as a running total and the player's own up as
+ new data (rule 18 needs neither); an up only where a realm has a level or a floor (at the edge of a planet it would
+ jump).
+
+**3c. THE EYE IN A DRAWN REALM** (V9). The place of the eye in a planet's own frame is read off the same fold as the
+planet's row, up the chain and down into the planet; its speed is the difference of two speeds that the computers state.
+So a turn is no way, and the views ahead (B86 item 4) follow the hull's true way.
+
+**3d. How it is built.** No new arm, field or minor.
+- THE DESTINATION'S PLACE OF THE RECORD (`stub/handed.rs`, the one module of the rule; `placement::arrival_book`): a
+  stamp that is older than the window reads as the tick `now − window`, or as the first book after it (one new read of
+  the placement ledger: "at or after"). A stamp ahead of the newest book stays the newest one's. An arrival in the
+  realm's own frame gets the same tick. `Gap::of` keeps its refusal, because rule W reads it; the promote writes the
+  tick into the pose, so the gap of an arrival never passes the window. A hull lands with its envelope (L = P), so this
+  cures it too; where its new realm is paused in that moment, part A2's rule 5 does.
+- THE RECORD OF A COPY THAT WAITS: it stands in the book of the copies by the copy's session, and for a loose thing in
+  the loose book by the entity, not on the copy itself. It goes with the copy, and the promote takes it. The promote
+  places the thing a second time only where F is older than P less one window, so a healthy hand-over stays bit for bit.
+  What the player looked at between L and P stays: the copy's facing turns by the turn between the two placings.
+- THE SOURCE: one small type (`HandsOver`) says since which tick a walker hands over, over which seam, and where it
+  stands once its window is over. The published place is at rest in the seam's frame; the thing's own velocity stays
+  beside it, and an abort gives it back. A crate has the same type in the loose book. A HULL at its source needs no
+  bound of its own: while the orchestrator is silent the source's clock stands, at most 47 ticks past the last word, and
+  the order to demote comes with the clock's next word (part A2; RUN in M33: at most 0.01 mm short).
+- THE COPY AFTER THE DEMOTE: `step_walkers` steps a retained ghost whose hold is open by the same arm as before the
+  demote. The hold's life is the rows' life (256 ticks) in place of 57, because the word of the take-over ends it.
+- THE WALLS: `Boundary::held_inside` (vd-core) holds a point behind a wall and takes the speed into the wall alone;
+  `stub/walls.rs` asks it for the feet and for the eye in the ship's own frame. THE SLOT: `dot.rs` says when a slot
+  opens, what waits for the record, and when it closes. THE CUT: the saga reads the number that the record holds
+  (`goes_back_to_the_record`), with the freeze's own word a second time, so an older gateway answers it with its
+  recorded acknowledgement.
+- THE GATEWAY: `words.rs` is the one home of what a computer said and of the word that is nearest to a tick,
+  `gateway/heads.rs` of which computer serves a realm (one book, by the newest fence), `window.rs` of the fold;
+  `ShadowScene` keeps the frame of its origin.
+- THE CLIENT: `pictures.rs` holds the pictures and the figures of each realm, for the game's client and for the tests'
+  client. `RenderSnapshot` carries it, and each of its reads takes a cursor, so it picks by the cursor.
+
+**4. The gates, each written with its prediction before its run.** Two shard kinds each where a shard is in it (HR4).
+"Red" means: it FAILED on the text before the rule, as PREDICTED, unless the runs (item 7) say otherwise.
+- THE PLACE, at the shard. G-GAP-LONG: a player, a crate and a hull, up and down (a player who falls: G-STRAIGHT-ON
+  below), over a realm at the seam that flies at 30 km/s and turns; gaps of 1, 13, W, W + 1, 100 and 1 000 ticks; to 1
+  mm. Red past the window (33 km at 23 ticks up, 6.4 m down). G-GAP-LONG, THE SOURCE (a player, a crate): it takes no
+  more than W steps, before and after its demote. G-GAP-HOLD-ENDS: a walker whose stick never comes stands one window
+  after its record. G-GAP-KEEPS: the source's budget runs out behind the flush, and the thing stays held.
+  G-REHOME-STANDS: a re-home onto the thing's own copy moves the picture by nothing. G-RESHIP-INSTANT: a crate whose
+  batch is asked for again lands on its true line. G-IDENTICAL, G-SEAM-GAP and the older gates of §3.29 to §3.40: a
+  hand-over inside the window is the same bit for bit.
+- THE TWO COMPUTERS AS ONE (`stub/tests/both_sides.rs`). G-STRAIGHT-ON: at the edge of a station that turns, and at the
+  edge of a planet that flies and turns, the two computers have a player, a player who falls, a crate and a hull at one
+  place at each tick, up and down, after 4 ticks and after a whole window: within the split step's own error (0.027 mm
+  and 0.145 mm). G-BOARDING: a player who flies into a ship at the controls. G-REHOME-TURNS. G-WAIT-ON-TOP: rule W
+  behind a late arrival. G-LATE-COPY, G-LATE-LINE, G-LATE-UP, G-LATE-DOWN, G-LATE-REHOME and G-LATE-FLIGHT: the copy's
+  edge.
+- THE WORDS IN ANY ORDER. G-OWN-HEAD: a head of the key comes in the place of the order. G-PAST-THE-BUDGET.
+  G-COPY-LATE-DELETE: the delete behind the hold and inside it. G-EARLY-WORD: the take-over's word, the delete or both
+  come before the order, the realm alive or paused, the order 0 to 60 ticks later: 36 cases; and a late word of an older
+  crossing changes nothing. G-OLDER-BODY: a paused older body of the player.
+- G-PREPARE-DEAF: a player walks toward a realm whose computer the gateway does not hear; the hand-over ends before its
+  commit, and the player's stick works at each tick. Red on the real path (the loop of 45 ticks); M31 is its real form,
+  a cut of 15 s.
+- THE GATEWAY'S PICTURE, unit gates: G-PICTURE-GOES-ON (from the commit to the swap each tick of the old realm goes to
+  the client; also over 100 ticks), G-PICTURE-STANDS, G-PICTURE-READY (the swap comes in the tick in which the gateway
+  hears that the player is here), G-SWAP-MEETS (162 hand-overs: the two pictures meet at one tick), G-SWAP-DEAD,
+  G-TAKEN-OVER, G-LONG-OUT, G-NAMELESS, G-MEETING-TICK, G-STILL, G-PREPARE-AGAIN, G-HEAD-OPENS, G-BACK-AT-ONCE,
+  G-NEWEST-FENCE.
+- THE WORDS THAT GO ON, unit gates: G-SILENCE, G-NEAREST-WORD, G-NEAR-TURN, G-TURN-ELSEWHERE, G-TURN-ENDS,
+  G-RELAY-TURN-ENDS (at the shard), G-TWO-COMPUTERS, G-ONE-HISTORY, G-LEAVERS, G-LAST-WORD, G-LAST-WORD-STAYS,
+  G-LAST-WORD-ENDS, G-GRACE, G-NEWEST-WORD, G-NOTE, G-QUIET-INSIDE, G-STANDS-OFF, G-NOBODY-SPOKE, G-CLOCK-STANDS,
+  G-PAUSE-STANDS, G-CHARTER-STAYS, G-TWO-WAYS, G-WAY-BACK, G-RING-IS-NO-WAY (four cases of two ships that each say that
+  they hold the other one; RUN red: the test's judge read the first realm of an empty way and ended the test; the
+  gateway's own judge has the same line, read in the code), G-EYE, G-GROUND-LANDS.
+- G-TWO-PICTURES (the client's library; six tests): each drawn figure and each drawn realm over a swap, with the words
+  of the lanes in each order and one of them lost, a friend who crosses with the player, a quick way back, a friend who
+  left meanwhile. On a line without a fault no moment stands and none jumps. Where the line lost a word the moment
+  stands for no longer than the line lost: 1 or 2 ticks for one or two lost datagrams, 0.6 to 6.6 ticks for a level that
+  comes 3 to 9 ticks late, 8 at most on a line that loses at random. Red: it stands for two ticks. G-LOOK-AND-BODY: the
+  shipped camera looks where the body faces, to 1·10⁻⁶ rad. G-REMOVAL-ENDS, G-LOOK-GOES-ON (also where a computer says
+  some words with no look before it falls silent), G-SAID (each row names the tick of its word).
+- ★ G-WALLS (vd-core one, vd-sim four): a player comes by five ways, at 6 to 20 m/s, with a level look or a look along
+  the way, into a hull that flies at 1 km/s and turns or not; one runs into a parked ship; one dives on a ship while the
+  orchestrator is late. The player stays in the ship, the two computers have them at one place to 1 mm, nobody is moved
+  faster than they fly, and the ship starts with its pilot. M35: the same on the real path, four cells. Red: up to 9 m
+  past the hull.
+- ★ G-CONTROLS (two): of two players aboard, the one who stands in the ship has the controls, whatever the copy of the
+  first one is (seven cases); and in a ship with a ground of its own nothing pushes before the pilot stands there.
+  Before F8-16 the first copy with a stick kept the controls: a ship did not answer the second player for as long as the
+  copy of the pilot who had stepped out was there. G-REACH-STATED, aboard a ship that turns.
+- ★ G-FIRST-ROW (the gateway, four parts): the row before the word goes behind the word, once, to that player alone, and
+  nothing waits for good. Red: it is dropped. M32 RUNS ON EIGHT LINES now, with the player's look level and 25° down,
+  and it compares whole pictures, the roll too.
+- ★ THE VIEW AND THE BODY (rule 18). G-LEVEL, the walker's (vd-core two, vd-sim nine; a steep look has no step at its
+  limit): the deck is level for who steps aboard with a look down, straight up or straight down; who floats in a ship
+  that turns stands as before, whatever their lean; who stands on a floor that turns has the up of its push; who flies
+  by a floor at the seam keeps the up; and for who turns on in flight over a planet with a look straight down, the
+  picture turns with the level and no more. G-WAITED (the gateway, two): what waited behind a cut goes where the stick
+  goes, in order, once. G-LOOKS (the saga one, the orchestrator one, the shard seven, the gateway three, one computer
+  that is both sides, and M36 with a mouse that turns through a hand-over, 16 tapes): each look counts once, whichever
+  of five older copies of the player stands there, or none, and also where the gateway's own number comes back twice.
+  Red: 15 of 16 tapes. G-ONE-COMPUTER: a player who crosses within one computer is in its picture at each tick. G-ONE
+  (the shipped camera, twelve tests and a random story of 400 draws, and 9 000 draws more beside it): the body looks
+  where the player looks a second after the mouse rests, whatever the line lost, also where the film stands behind the
+  camera's word and where a slow line is quick again; the view never jumps, and it moves by itself only as the world
+  turns. G-WINDOW-LOOKS (the game's window says the camera's word; `vdctl look` turns the view too). M36 (eight cells on
+  the real path): the line loses three inputs in a row while the mouse turns, in flight in System 7 and aboard a ship
+  that turns; the player turns back at the edge of System 7, or of a planet, while the hand-over is open; and the mouse
+  turns all through a hand-over, four ways: out of System 7 and in, aboard a ship that turns and ashore.
+- ★ G-CLIENT-LINK-END's second part (a login that starts again shows nothing of the first try) and G-LEFT-FIGURE (a
+  figure that left is not drawn by a row that came late).
+- ★ G-TOLD, WIDE (the gateway's whole program over random stories of seven players, their hulls and their planets): five
+  lines (calm, late, lanes that come apart, bad, outages). At each picture each realm stands where it was, within the
+  bound of a word that goes on; it faces as it did; nobody is missing, nobody stands twice; the client was told all of
+  it, and each picture in another realm's frame came with its tick. Five of the ships speed up and brake, at up to 50
+  m/s²: each one stands where its nearest word goes on to, to the millimetre, so a wrong choice of the word shows in the
+  place. Three stories a line in the library, 500 in a sweep, and whole ranges beside it.
+- ★ G-EDGE-PICTURE, ON THE REAL PATH with the shipped client's own picture: the matrix's M26 to M32: a player out of
+  System 7 into the galaxy and in again, aboard a hull and ashore; the pilot of a hull that crosses, still and turning
+  by 50° a second (M29); a player who looks on, from inside and from outside (M30). Each on a good line and on four slow
+  ones; M26 on eight slow ones, M32 on eight lines, M28 and M31 on one. (No cell of them goes down to a planet: the next
+  gate does.) M32, G-WHOLE-BODY: the place, the look and the camera of a player at the door of a ship that turns by 0,
+  10 and 50° a second. M28: the next computer falls silent in the tick in which it has the player.
+- ★ G-EDGE-PICTURE, THE FLYING PLANET (`long_hand_over_e2e`): out of a planet at 30 km/s and down to it, with no link
+  cut and with each of five links cut for 10, 30 and 100 ticks from the commit on: gateway to orchestrator, to the
+  planet, to System 7; orchestrator to the planet, to System 7. Each drawn place is one that a computer said, to 0.1 mm;
+  the two computers agree inside the window; the moment never goes back; no step is longer than 0.5 m where the moment
+  goes on by one tick.
+- THE CONTROLS: each rule taken away alone, on the real text; a gate must fail for each one.
+
+**PART A2. ONE TIME (F8-16b; the new (kkkkkkkkkkkk)).** It stands on part A, and is one text and one commit with it,
+because part A's cells with a cut line of the orchestrator need it. Each fact is read in the code, and RUN where it says
+so.
+
+**1. Why it is needed.** Part A makes one picture of the words of several computers, and each word speaks of one
+instant. That instant is the universe's tick. Before, a computer's own tick stood and jumped with its line to the
+orchestrator, so two words of one tick were not of one instant, and a thing that takes steps by its own computer's ticks
+fell out of the time of the bodies round it.
+- RUN (the reading of part A's text on the real path): the line between the orchestrator and System 7 is cut for 100
+  ticks. System 7's clock stands, its walker goes on, and beside a planet that flies at 30 km/s the player is 1 500 m
+  farther off with each tick. The planet's look dies after 31 ticks.
+- RUN: on an ordinary line whose words come up to 40 ms late, at 20 ticks a second, the player's screen went back in
+  time 68 times in 27 seconds.
+
+**2. The facts.**
+- (T1) A FOLLOWER'S CLOCK WAS THE NEWEST WORD (`follower.rs`). Where no word came in a tick, the clock stood. A word
+  that came one tick late gave a tick of +0 and then one of +2.
+- (T2) A LOST PERIOD WAS LOST. `TickPacer::wait` skipped each period that a slow tick ran over, and each program threw
+  the count away. So the orchestrator's clock ran slow by each hang, and the shards' clocks stood with it.
+- (T3) A RESTART OF THE ORCHESTRATOR JUMPED THE UNIVERSE AHEAD by 2 048 to 4 096 ticks (102 to 205 s at 20 Hz): it
+  reserved 4 096 ticks ahead and resumed at the end of the reserve. Each planet flew on by that time at once, each
+  driven hull took all these steps in one tick, and each free thing was left behind.
+- (T4) A WALKER TOOK ONE STEP IN EACH TICK OF ITS OWN COMPUTER, whatever the universe did in it; a loose thing and a
+  driven hull take the universe's ticks. So in one realm two things that fly side by side came apart at each late word.
+- (T5) THE PLAYER'S SCREEN took its time anew from each word, so a word that came late took it back.
+- ★ (T6) A PAUSE LEFT EACH FREE THING BEHIND THE PLANET THAT IT FLEW WITH (F8-3's rule read in the star system's frame):
+  150 km after five seconds at 30 km/s.
+- ★ (T7) THE PICTURE OF THE CLIENT IS MADE OF TWO FEEDS: the player's own figure comes from the realm's computer, the
+  poses of the realms round them from the gateway's fold. Where one of them stood and the other one went on, the player
+  was drawn beside the wrong place of the planet: 2.6 km behind a short hang of the gateway, 109 km behind a pause
+  (RUN).
+- ★ (T8) THE ORCHESTRATOR JUDGED BEFORE IT READ. It scanned its deadlines ahead of its line, and its deadlines counted
+  the universe's ticks. With rule 1 below its clock goes on by the ticks of a hang at once, so behind each hang it
+  judged with the time of the hang and without the answers that waited in its line (FOUND by the sweep's design; RUN).
+
+- ★ (T9) A LEASE AGED BY THE TICKS THAT ITS HOLDER TOOK (older; FOUND by a reader). A computer that hung for longer than
+  its lease acted as the holder for up to half a second beside the next one.
+- ★ (T10) BEHIND A HANG THE NEWEST KEY RULED ALL STEPS (new with rule 3 below; FOUND by a reader): a walker did for up
+  to 57 steps what the newest input said: up to 17 m at a run and 43 m by the suit.
+- ★ (T11) THE WAY OF A THING WAS READ IN THE FRAME ROUND THE REALM THAT WAS ASKED (older; FOUND by reading): beside a
+  planet that flies at 30 km/s the way of one tick is 1.5 km, and the place 2.85 s ahead lies 85 km on.
+
+**3. The design.** W is the window of part A: the longest gap that a thing goes over by its own law (57 ticks at 20 Hz
+in the game's setup). r is one beat (half a second). A mark ★ says what the build, a gate or a random run changed.
+ 1. ★ THE ORCHESTRATOR reserves W ticks ahead, and renews the reserve where less than W − r is left. It goes on by the
+ periods that passed, the lost ones counted, and never past its reserve. So the universe never jumps by more than a
+ thing can go over, also at a restart. Its time is the time in which its realms live, and not the time on the wall.
+     - ★ IT READS ITS LINE, AND THEN IT JUDGES. The scan of the deadlines runs behind the loop over the line, and a
+       hand-over that an answer moved is not due.
+     - ★ A DEADLINE COUNTS THE TICKS THAT THE ORCHESTRATOR LIVED: each tick from which a budget of a hand-over counts
+       goes on by the ticks of a hang.
+     - ★ AN ACKNOWLEDGEMENT ENDS THE RUN OF "NO COPY" ANSWERS (older): one late answer right before the acknowledgement
+       took a player away from the computer that held them.
+     - ★ A SILENT COMPUTER IS NOTICED AT ITS THIRD NOTICE, HOWEVER FAR APART THE NOTICES COME (FOUND by the random
+       sweep; new with this rule). The three notices of a death had to fall within 30 ticks. The first three come within
+       24, the later ones 32, 64 and 100 ticks apart. A hang of 12 ticks between them took the clock past the 30, the
+       run began anew, and no later one could reach three: the death was never noticed, and each player on the way to
+       that computer waited for good. Now nothing but a word of the computer, or an answer of its link, ends a run. The
+       window of the evidence (R-4c), its boot check and its two settings are gone.
+     - ★ A BEAT OF THE REALM MANAGER'S SWEEP COUNTS WHERE IT LIES AMONG THE TICKS THAT A PASS STANDS FOR (FOUND by a
+       reader). With the shipped beat of one tick nothing changes.
+ 2. ★ A FOLLOWER GOES ON BY THE PERIODS THAT PASSED. A newer word takes it ahead at once. It goes at most W − r past the
+ newest word, and then it stands: a restarted orchestrator resumes behind that tick never. It never goes back. Where
+ each word of ten beats was led by a tick or more, it stands for ONE tick. (AMENDED before the build: the first draft
+ stood for the whole lead after one beat. A line that gets slower gives the same sign, and there the clock is right. One
+ tick in five seconds corrects any rate that a computer's clock can have, and nobody sees one tick.)
+ 3. ★ EACH THING TAKES THE UNIVERSE'S TICKS: a walker takes none, one or some steps, as many as its computer's clock
+ went on by in this tick, W at most. An arrival and a thing that waited for its ground keep their own gaps (part A, rule
+ W). ★ A REALM'S BOOK HAS A PAGE FOR EACH TICK OF ITS WINDOW (FOUND by the long cuts on the real path): where the clock
+ went on by several ticks at once, the writer goes over them one by one, steps the children to each and writes its page.
+ A tick that no page told was a place that nobody knew: a player whose window ended in it stood 69 km off the planet.
+ 4. ★ THE PLAYER'S SCREEN (AMENDED at the build). The moment that is drawn stands one buffer (120 ms) behind the
+ server's time, as the LEAST LATE word of the last two seconds tells it. It never goes back. It takes a small difference
+ up by going at most a twentieth faster or slower. It jumps ahead where it is more than one buffer behind. A silence
+ longer than one buffer forgets the line.
+     - ★ ONE FILM (FOUND by G-ONE-TIME on the real path; RUN: 2.6 km, 56 km, 109 km): a picture is drawn up to the last
+       tick of which BOTH feeds came, the player's own figure and the poses round it. A figure that rests holds nothing
+       up: its last two rows say one place, so a pilot at the controls whose hull's computer hangs sees the sky go on.
+       The server's time is read off the feed that comes first, so the later one costs no delay.
+     - ★ The gateway says the tick of its picture at each tick, also where nobody is in it (an existing message with no
+       rows). ★ A shard keeps a gateway's window for one window of time behind its last keep-alive (78 ticks in place of
+       21), so a gateway that hangs finds its windows open.
+ 5. ★ A PAUSE IS A PAUSE IN THE FRAME OF THE BODY THAT HOLDS THE THING. A time that a thing did not live (its realm
+ paused, or its computer hung for longer than W) moves it beside that body: its place goes on by the body's way and its
+ speed by the change of the body's speed. So a player who floats 200 km over a planet is there when the star system goes
+ on. It is one rule for a walker, a crate and a hull, and it names no body.
+     - ★ WHICH BODY HOLDS A THING (AMENDED at the build; the first draft took the strongest pull): the one in whose
+       SPHERE OF INFLUENCE the thing is (Laplace; Cavallari et al. 2022, eqs. 35 and 36): the body for which the
+       disturbance by the others is the smallest part of its own pull. Over the home planet's rim the star pulls harder
+       than the planet does, and the planet holds the thing all the same.
+     - ★ A PAUSE IS THE REALM'S, ONE TIME FOR ALL ITS THINGS: each thing lives the tick in which the realm pauses, and
+       none lives the ticks behind it up to the realm's resume. One whose own lease comes later owes the ticks since the
+       resume, one window at most, and takes them by its own law when it is back. In a low orbit one tick more or less
+       is 375 m between a player and the crate beside them.
+     - ★ Where the universe's clock stood in the pause, the tick of the pause and the tick of the resume are one, and
+       nobody lost a tick (FOUND by G-ORCH-HANGS: a player fell 9 km behind the planet for good).
+     - ★ What was carried flew no way of its own: the line of its next scan for a crossing begins where it is. So a hull
+       that a pause carried past a station does not dock at it.
+     - A walker or a crate that waits for its ground past the window stays where it is, as rule W says.
+     - ★ THE TICK OF THE PAUSE IS LIVED ALSO WHERE A WORD OF THE DIRECTORY PAUSES THE REALM, and a copy that handed over
+       before the pause goes beside its body too (both FOUND by a reader: a player 375 m behind the ship that flew with
+       them; a friend at the planet's edge drawn 118 km away).
+     - ★ A PAUSED REALM TAKES NOTHING OVER, a loose thing no more than a player. A thing that just landed takes the
+       ticks of its hand-over whatever pause lies in them, also where its ground is on its way (5 to 28 m before). A
+       hull that landed in the pause owes its window of ticks with no push, and the book writes it where its own speed
+       takes it on each page, also in the pause (33 to 85 km behind the planet before).
+     - ★ A HULL THAT THE STAND HAS OWES NOTHING: a ship parked over loading ground fell for 0.6 s in one tick behind a
+       pause. And the wait for a late lease and the wait for a late ground have a window each.
+ 6. ★ AN INPUT ACTS IN THE STEP OF ITS OWN TICK. A client says 20 inputs a second, each with a number. So the newest
+ input of a pass belongs to that pass's tick, and one whose number is n lower came n periods of the lane before it.
+ Where a pass takes more than one tick, or a walker waits for its ground, the inputs wait in a list
+ (`stub/late_inputs.rs`; it has the bound of one window, and past it the two oldest fold into one with both looks), and
+ each step takes the ones up to its own tick first. In a pass of one tick each input acts at once, as before. The newest
+ input is the last one that acts. A stick lives its life on the shard's own clock and in universe ticks, for a walker
+ and for a pilot. The exception is the take-over's own tick (part A, rule 4).
+ 7. ★ A QUESTION ABOUT A REALM THAT MOVES IS ASKED BESIDE THAT REALM (`vd_core::geometry::Asked`, the one question of
+ the scan, the flush and the landing). Whether a thing is in a realm is asked about its way from its last scan to now,
+ and for a hull about the place that it reaches in 2.85 s. Now that way begins where the thing was beside the asked
+ realm in that tick (the page of that tick), and the lead goes by the thing's speed beside the asked realm. Before, a
+ ship that left a flying planet on its rear side went back and forth between two computers with a dead engine, and a
+ ship that flew behind a player "held" them. A thing that did not leave its cell is asked at its point alone, as before.
+ 8. ★ A LEASE AGES BY THE TIME THAT PASSED, and not by the ticks that its holder took (`ClockSample::own_time`). Behind
+ a hang that is longer than the grace a realm pauses and a gateway fences its sessions in the first tick. An answer that
+ waited in the line is as old as the hang. The realm asks in its next tick, and the gateway in the same tick for every
+ session, so both go on some two or three ticks later.
+ REFUSED: the clock on the wall at a restart (another computer's clock can be wrong by seconds); the followers' clocks
+ told to the orchestrator (new data); a count of its own ticks that holds the lost ones (a beat would be left out); a
+ place between two pages by interpolation; a promote that waits for the clock; a longer delay of the film, or a second
+ line in the clock (the convention is a buffer of 100 to 150 ms); a rule by the figure's stated speed; an input that
+ says its own tick (new data; its number says it); the evidence of a death counted in lived ticks (a delay of seven
+ ticks of any kind would still hide a death).
+ The older text refused a follower that runs on by itself ("a follower that overshoots can never be corrected down",
+ `look_horizon.md`): it can stand, and rule 2 says when.
+
+**3b. How it is built.** No new arm, field or minor.
+- THE LOST PERIODS: `TickPacer::wait` gives back how many periods passed, one on schedule. Each program tells its node
+  before the next tick (`ShardNode::periods_passed`), and the node writes it into the tick's clock sample
+  (`ClockSample::passed`). `ClockSample::elapsed` is what the universe went on by in this tick; the first word of all is
+  no time that passed.
+- THE ORCHESTRATOR (`CeilingClock::advance_by`): the reserve is a distance W ahead of the tick; the ceiling goes to the
+  disk with the tick's batch, as before, and a tick's clock message leaves only when that batch is on the disk. So
+  whoever heard the tick w knows that the disk holds w + W − r at least.
+- ONE WINDOW FOR ALL: `ClockBounds::of_hold` gives W and r to the orchestrator, to each follower and to each shard's
+  book from the one number that each program is told, for how many ticks a hand-over keeps a thing's place
+  (`VD_HANDOFF_HOLD_TICKS`). The setting `VD_RESERVE_CHUNK` is gone. A computer that is told no such number says so in
+  its log. Whoever gives the orchestrator another budget by hand (`VD_SAGA_*`) gives each computer its number too; no
+  launcher sets one today.
+- THE REALM'S BODIES: the composition root gives the realm a sum over the bodies of its own field at an instant
+  (`RealmBodies`), and `stub/beside.rs` is the one conversion for every kind of thing. The bodies are summed once for an
+  instant, so a question costs n and not n².
+- THE CLIENT: `render_clock.rs` is the clock; `Pictures::whole_tick` says up to where a picture is whole; a full track
+  keeps the pose at which the picture stands.
+- THE HARNESS: a computer that hangs for k ticks is not stepped for k ticks, and then steps with `passed` = k + 1.
+- A SCAN'S BEGINNING: beside the place at which a thing was read last stands the tick of that reading (`Dot::prev_at`),
+  and a landing, a wake and a carry write both.
+
+**4. What a crash costs** (PH35). Of the orchestrator: the universe stands from W − r ticks behind its last word on
+(2.35 s in the game's setup), and goes on at most one window ahead of the other computers' clocks (RUN: 54 ticks where
+the orchestrator is back at once, 44 where it was away for ten ticks, 8 where it was away for 50 or for 400); before, it
+jumped by two to three minutes. Of a shard or a gateway: nothing new.
+
+**5. The gates, written before their runs.**
+- G-CLOCK-GOES-ON (unit): one follower against words that are late, lost, uneven, cut short, cut for 100 ticks; a line
+  that gets slower; a computer that is fast and one that is slow; a computer that hung. G-CLOCK-SOURCE restated.
+  G-ONE-WINDOW: the clock goes as far as a book has pages.
+- G-CLOCK-RESTART and G-CLOCK-HANGS (the harness): the orchestrator dies and comes back after 0, 10, 50 and 400 ticks;
+  one computer hangs, and no clock of another moves. Red: 989 ticks at once.
+- G-STEP-EACH-TICK, G-PAGES (three), G-HANG-BESIDE (two), G-PAUSE-BESIDE (eight) and G-BESIDE-ASKS-NOTHING (vd-sim, two
+  shard kinds; the last one also over a pause that is shorter than the window): a player, a player who falls, a crate
+  and a hull beside a planet at 30 km/s, over clocks that stand, jump and go on, over hangs, pauses and late leases; to
+  1 mm and 0.1 mm/s. Red by 0.3 m (one step of a player) to 150 km (the planet's own way).
+- G-LINE-FIRST (eight cases) and G-SILENT (vd-node): the orchestrator hangs, and what waits in its line counts; no crate
+  is lost, no realm is let go, no death is missed.
+- G-SCREEN-CLOCK (vd-client, three gates; eight lines at 20 and 50 ticks a second, stands and cuts, two feeds) and
+  G-ONE-FILM (two).
+- G-ONE-TIME (the real path with the client's own picture; 21 cells): a player floats beside a planet at 30 km/s. The
+  words of the orchestrator come late; System 7's computer, the planet's, the gateway's and the orchestrator's hang for
+  1 to 100 ticks; the lines to the orchestrator are cut; the orchestrator dies and comes back. The planet stands where
+  it stood beside the player, to 0.1 mm.
+- ★ G-STICK-LIFE-HANG, G-OWN-TICK and G-GROUND-WAITS 12 and 19 (rule 6): behind a hang of 2 to 47 ticks a walker and a
+  pilot go as on a computer that did not hang, to the millimetre, on both shard kinds. G-GROUND-WAITS 17 is rule 3's: a
+  wait that begins in a long tick keeps each tick. G-FIRST-STICK is a gate of part A's rule 4: the key acts from the
+  tick behind the take-over on, whatever word comes first in that tick.
+- ★ G-ASKED (vd-core), G-NOT-ASKED-BACK, G-LEAD, G-NOSE-TO-TAIL, G-FLIES-THROUGH, G-WOKEN-HERE, G-ONE-ANSWER (vd-sim)
+  and M34 (the real path) (rule 7): a player, a crate and a hull leave a realm that flies at 1 and at 30 km/s, on each
+  of its sides, and no computer asks them back; and one that flies through a ship within one tick is asked for it.
+- ★ G-LEASE-AGES (six parts: vd-node, the realm, the gateway three, the real path) (rule 8): a hang that is longer than
+  the grace (6, 7 and 200 periods against a grace of five in the unit gates, which live through 4 and 5; 90 ticks
+  against 60 on the real path), and the holder acts in none of its ticks behind it before the directory's word; a login
+  is as old as the hang through which its answer waited; and behind a cut line the gateway asks for one player at each
+  beat, and not for all.
+- ★ G-FINAL 13, G-GROUND-WAITS 18, 20 and 22, and the later cells of G-PAUSE-BESIDE (rule 5; G-GROUND-WAITS 21 is a gate
+  of part A's rule 4 with rule W, a second wait begins anew): a second pause that a head with no record begins, and a
+  key that the player presses in the tick in which their own lease comes back. G-SWEEP-BEAT (rule 1).
+- G-ORCH-HANGS with G-PAUSE-BESIDE on the real path: an orchestrator that hangs for 8 s takes no realm, stops no shard
+  and revokes no lease; the player stays beside their planet over a pause. (A crate and a hull over a pause: the shard's
+  G-PAUSE-BESIDE.)
+- ★ M33, G-ONE-TIME ON THE SIX WAYS (the matrix): the orchestrator hangs, or is cut off, for 100 ticks, from each of
+  eight ticks of a hand-over on: a walker out and in, a hull out and in, a player aboard and ashore; 96 tapes.
+- ★ THE RANDOM SWEEP WITH HANGS: S0's sweep (§3.88) gets a new class of faults, a computer that hangs for 2 to 99 ticks,
+  the orchestrator's among them (600 seeds more).
+- G-IDENTICAL: with a word in each tick all is as before, bit for bit.
+
+**5. What F8-16's part A leaves.** One item needs new data (SL6), (yyyyyyyyyyyy), and the question is asked before it is
+built. ★ The first draft of this item had two questions more, the look as a running total and the player's own up. Rule
+18 needs neither of them.
+- (ssssssssssss) A ROW STATES NO TURN (D-SPIN-1; class 5): a thing of which the gateway heard one word alone, with no
+  word elsewhere that tells its turn, keeps that facing for as long as the word goes on (RUN: 1 to 3 ticks of its turn
+  behind an outage; up to 25 ticks where its new computer hangs right behind its first word). A turn that is read over a
+  long silence is too slow. The exact cure is a turn rate in the row, and it belongs with the physics.
+- (tttttttttttt) THE INSIDE OF A THING THAT LEFT (read in the code here): a carrier with a ship inside it flies out of
+  System 7, and a bystander loses the ship inside for some ticks. ★ CURED BY PART C, rule C-6 (§3.126), as
+  (oooooooooooooo). (This item said that no carrier has a ship aboard before P8. That was wrong: a shuttle can stand in
+  a hangar today.)
+- (uuuuuuuuuuuu) EACH WINDOW ROUND A CHILD CARRIES THE AUTHOR'S WHOLE LIST OF MOVERS AT EACH TICK (older; read in the
+  code; class 4; for F8-17): N piloted hulls in one star system cost N² rows a tick, at the shard and at the gateway.
+- (vvvvvvvvvvvv) A THING THAT NOBODY CAN PLACE TRIES AGAIN AT EACH FIFTH TICK FOR GOOD (RUN in the sweep: about 400
+  tries in 2 000 ticks; class 4; for F8-17): a crate aboard a hull whose place was lost with the only shard that held it
+  ((cc), P7) is refused by each destination. The cure is a cadence that grows, as F8-13 (e)'s.
+- (wwwwwwwwwwww) THE GAME'S WINDOW READS ITS LINE TWENTY TIMES A SECOND (read in the code; class 5, small): a word waits
+  up to 50 ms for the next read, so where one of the two feeds is later than the other by more than about 70 ms, the
+  film goes in small steps.
+- (xxxxxxxxxxxx) A PLANET THAT WAS OUT OF THE PICTURE FOR MORE THAN ONE HOLD COMES BACK WITHOUT ITS CHARTER (read in the
+  code; class 5): no air and no ground words, where no window of its chain states them, until its star system's computer
+  is back. It needs that computer to hang for about 3 s and a landing meanwhile.
+- (yyyyyyyyyyyy) THE SKY'S ANCHOR IS LOST WITH THREE DATAGRAMS (read in the code; class 5, small): where the first three
+  datagrams of a new picture's poses are lost one after the other, the stars go out for up to half a tick. The exact
+  cure is the anchor in the level (SL6).
+- (zzzzzzzzzzzz) A HAND-OVER THAT TAKES LONGER THAN ITS WINDOW (2.85 s) STEPS THE VIEW at the change: the old copy
+  stands at the seam while the new one goes on, so the words of the two computers are up to three ticks of the player's
+  own way apart, 0.9 m at 6 m/s (RUN; the longest step of the picture there is 0.30 m in the final run, 0.48 m on part
+  A's first text). Behind a cut of five seconds of the realm's own computer from the orchestrator the picture stands for
+  2.6 s and then goes on in one step of 2 m. ★ AND WHERE THE GATEWAY DOES NOT HEAR THE COMPUTER THAT HAS THE PLAYER, the
+  picture stands until it hears it again, and then it goes on in one step: 61 ticks and 18.8 m for a cut of five seconds
+  on the way down to the planet (RUN). Nobody else says where the player is, and the client computes no place. And where
+  one realm alone pauses, its ships go on in the picture by their last words and stand back at its resume: 250 to 1 050
+  m at 500 m/s.
+- (aaaaaaaaaaaaa) THREE MAPS OF A WINDOW GIVE NOTHING BACK (read in the code; class 4; for F8-17): `marker_of`,
+  `charter_of` and `relay_fence` keep a line for each hull that the window ever relayed, under 100 bytes each, for as
+  long as the window is open. A prune must not bring (xxxxxxxxxxxx) back in more cases.
+- (bbbbbbbbbbbbb) THE OVERLAP OF TWO COMPUTERS COUNTS TICKS AND NOT TIME (read in the code; class 5, small):
+  `COPY_TICKS` is three ticks at each rate, 150 ms at 20 Hz and 60 ms at 50 Hz. The cure is the overlap as a time (8
+  ticks at 50 Hz).
+- (iiiiiiiiiiiii) A CRATE THAT FLIES TO A REALM WHOSE LEASE WAS RELEASED STAYS THERE FOR GOOD (read in the code, NOT RUN
+  here; class 3): the promote is answered "no copy", the source ships the batch once more to the same computer, and that
+  one adopts it with no lease. ★ CURED BY PART C, rule C-4 (§3.126): its run showed that the crate was LOST (class 1).
+- (jjjjjjjjjjjjj) AN ORCHESTRATOR WITH AN EMPTY DISK MAKES EACH OTHER COMPUTER STAND FOR GOOD (older; read in the code,
+  NOT RUN; class 3): its universe begins at nought, and a follower's clock never goes back. A counter says it, and
+  nothing else does.
+- (kkkkkkkkkkkkk) A REALM WHOSE OWN STEPS FILL ITS PERIOD (read in the code, NOT RUN; class 4): where one step of the
+  law takes longer than a tick lasts, each pass owes more steps than the one before, up to one window, and the realm
+  comes to one picture in about 3 s and does not come out of it by itself. The shard's log says "tick pace OVER BUDGET"
+  before that. The cure is a realm's time dilation, which exists as a setting and is not built.
+- THE LIMITS, each one read in the code or RUN, and small. THE PLACE: a hull that nobody authors from its demote to its
+  landing in an outage goes on by its last word for two holds; a player with no stick brakes in the star system's frame;
+  two realms with other pulls differ over the gap (PH16); a re-home whose first computer died too, onto a computer that
+  is new to that realm, turns the body by one window of the ship's turn; a parked hull does not know its planet's turn;
+  behind a hang longer than the window, a copy that hands over at a planet's edge stands beside the planet's centre and
+  does not turn with the planet's frame; a hull beside a realm that turns is led by a straight line in that realm's
+  turning frame; the old picture shows the source's copy some ticks longer while the holder obeys the stick already (at
+  most 5 cm in the tapes); a ship under thrust at the seam pushes in one computer's picture alone (1 m after four ticks
+  at 50 m/s²), and its push is nought for about one tick; the split step's own error in a frame that turns quickly is
+  n·r·(Ω·dt)³/6. THE WALLS: they hold nobody before the source heard what the ship is; a player over about 110 m/s flies
+  through still, and so do a crate and a hull (P8); a ship whose computer is silent, and not yet called dead, holds
+  whoever flew into it for the life of the request (at most about 11 s); a ship with a pull of its own (P8) will say
+  another up than the deck's, which the walls read. THE REQUEST: one that comes to the orchestrator later than its own
+  budget (a cut of more than about 5 s) starts a hand-over that the source gave up already, so for its ticks the old
+  picture follows the stick (up to about 4 m), and each input still counts once. THE COPY: where the line between the
+  two shards alone is cut, it stands at the seam for up to 12.8 s. THE CLOCK: an orchestrator's restart takes the clock
+  ahead by one window at most, and no input of those ticks exists, so a held stick acts for its life of three ticks
+  there and is let go until the next input (RUN for ten ticks: at most 0.4 m; for more, read in the code); where a line
+  was cut inside a hang, the inputs that came count as its last ticks; a computer that the operating system puts to
+  sleep can miss that time. THE PAUSE: a thing that lands in a paused realm takes its window from the ticks before its
+  own lease; behind a hang of three seconds and more a realm stands a few ticks longer than the hang; a page of a hull
+  that waits for its lease knows no pull (0.5 m in one window); a second pause before a thing's own lease came back
+  takes the ticks between the two. THE PICTURE: a word that goes on misses the push and the pull since (a·dt²/2: 2.5 mm
+  in M30, 0.25 m for two ticks at 50 m/s²); a hull that crosses while the galaxy's computer hangs sees the star system
+  that it left by an old relayed word; a quick turn of a ship in a hand-over leaves the angle of its change of turn; a
+  ship that comes back within two holds into the realm that it left is out of the picture for 1 to 4 ticks; a look that
+  ends in the tick of the player's landing lives one picture longer; where the line loses the player's first row in a
+  new realm, the look stands one tick of that realm's turn off until the camera's next word; who flies into a ship that
+  turns and out again before the ship's first level came has a view that turns on with that ship until the later picture
+  closes, and then it jumps back (read in the code by the last review, NOT RUN: it needs a gateway that keeps the old
+  picture for the whole stay in the ship, some ten ticks, and no order of words is known for that). THE LOOK AT A
+  HAND-OVER: a look counts at the older body alone where it comes between the slot and the landing at a body that still
+  moves there; where the record of a hand-over never came, the order that ends its slot is lost too, and the next record
+  lands before the word of its own slot, the looks of the first try turn the body once more; and the looks that went to
+  a computer that died are lost until the camera says them again. A player who stays at a dead computer keeps a session
+  with no body until they log out (PH35: P7).
+
+**6. What a crash loses, and the cost.** A crash loses what it lost before (PH35), and part A2 says what an
+orchestrator's outage costs. The cost in a healthy tick: at the shard one comparison for each thing, and one frame
+conversion at each hand-over; at the gateway each picture asks how far each window of its way up stands off, each level
+is compared with the one before it for who left, and there are two binary searches for each row of a computer that is
+late; one datagram of some 25 bytes a tick for a picture with nobody in it; one more word of a fixed size at each
+hand-over; at the client one lookup for each figure's row. The gateway keeps the last inputs of a player only between
+the prepare and the commit of a hand-over, at most 256 of them, and the last bodies of a computer only while a player
+comes to it, for one hold. Behind a hang of k ticks the realm's writer writes k pages, one window of them at most: the
+work that it would have done without the hang. MEASURED: in a release build, by turns with F8-15e's text on a loaded
+machine, the lowest of three rounds (F8-15e / part A). At the shard: a walker's step 1.97 / 2.17 µs, on a slope 1.95 /
+2.19, on a ground of cells 4.20 / 4.91; 2 400 things at rest 179 / 220 µs a tick, falling 1 391 / 1 541; a beat beside
+10 000 copies 0.066 / 0.093 ms; 600 hulls in orbit 1.67 / 1.70 ms; 2 400 hulls at rest 143 / 159 µs. The middle values
+of the two texts lie closer than the rounds of one text. Behind a hang the realm's writer writes a page for each tick:
+600 hulls 43 ms behind 20 ticks and 170 ms behind 77, once. At the gateway (seven rounds by turns on a quiet machine)
+the picture pass took 7 to 22 % more than F8-15e's, and the one of a thousand players in one ship 0.60 ms in place of
+0.32; two savings, which came with the text of parts B and C, take a part of it back (§3.126: −12 to +17 %)
+
+**7. The runs (2026-12-23 to 2026-12-25; each prediction was written before its run; "old" is F8-15e's text, §3.123).**
+- (a) THE RED RUNS, on the old text and on the real path. A cut of 100 ticks between the gateway and the orchestrator
+  from the commit on, beside a planet at 30 km/s: the picture stood for 103 ticks and then went on in one step of 160
+  km; now it goes on, and its largest step is the player's own way of one tick, 0.30 m (0.48 m on part A's first text).
+  The line between the orchestrator and System 7 cut for 100 ticks: 166 km before; 69 km and 14.5 m on the build's own
+  way; in the final run 1.7 m and 0.30 m (2.3 m and 0.5 m on part A's first text). The sky of a pilot whose hull turns
+  by 50° a second stood 4° off for 0.07 s at each edge on a good line; now within 2·10⁻⁵ rad. A player's view at the
+  boarding of a ship went back by 0.3 m a tick at 6 m/s; now at most 1.6 mm. Beside a planet behind a pause of the star
+  system the player was drawn 109 km off for some ticks; now at most 6·10⁻¹¹ m off the computers' own words, in all 21
+  cells. A mouse that turns through a hand-over lost one to six ticks of its turn on 15 of 16 tapes; now none on any.
+- (b) PREDICTIONS THAT FAILED AS WRITTEN, the ones that changed the design: the refusal of a PREPARE (rule 8) came at
+  once, and the shard asked again at once; the first form of rules 15 to 17 was replaced before any code; the turn of
+  the camera (rule 14) twice; the first copy of the old picture's end (rule 10) blinked at the last word of the old
+  realm (M28); the first word of the galaxy after a silence was read by the silence of the player's own realm (rule 16);
+  the film (part A2, rule 4) was no part of the design until the real path showed a player 2.6 km beside the planet
+  behind a hang of five ticks; the reading "no cure needed" for the evidence of a death (part A2, rule 1) was wrong: the
+  wide sweep showed it; the first form of a ship's wall ended a player's way at its first place at the bound, and a
+  runner beside a parked ship stood up to 3 m off; the first gate of the mouse at a hand-over swung to and fro, so lost
+  turns cancelled and it saw nothing; and the first form of G-WOKEN-HERE could not fail, because its ship held nobody (a
+  control showed it).
+- (c) ★ FAULTS OF THIS SLICE'S OWN TEXT THAT A GATE, A READER, A CONTROL OR A RANDOM RUN FOUND BEFORE ANY COMMIT, all
+  CURED with a red run first. Of part A: a looker's list that went with the copy; a blink of a ship for 1 to 3 ticks
+  where a computer spoke again; the facing of a ship that one new word names, over a pause; a new picture held by one
+  late computer; "ready" for a computer that fell silent moments before; the old picture that went on behind the end of
+  the player's copy; the view and the body that differed for good aboard a ship that turns; the view up to 31° beside
+  the body behind a hitch of half a second at such a ship's edge; the copy that stayed for good where a hand-over took
+  long, and the one whose delete came before its order; a ship that crossed dark where a computer hung; a crate that
+  stood still in its batch (23 m); a copy one tick of the ship's flight behind the door (50 m); a deck 90° askew for a
+  look straight up at a boarding; a picture that spun for a look straight down in flight; a head-first dive set back by
+  1.8 m at the take-over; and a camera that waited twice as long at each stand of the picture. Of part A2: a hand-over
+  given up although its answer lay in the line; a crate counted as lost that its destination held; a player taken back
+  from the computer that held them; a death that nobody noticed; a player 9 km behind the planet where the clock had
+  stood in the pause; a walker who did for up to 57 steps what the newest key said (up to 17 m at a run and 43 m by the
+  suit); and a beat of the realm manager that the clock went over.
+- (d) CURED: (bbbbbbb), (oooooo), (qqqqqq), (wwwwwww), (aaa), (eee), (qqqqqqqq), (yyyyyyyy), (aaaaaa) a second time, and
+  the new (jjjjjjjjjjjj) to (rrrrrrrrrrrr) and (ccccccccccccc) to (hhhhhhhhhhhhh). THE OLDER FAULTS FOUND ON THE WAY are
+  (nnnnnnnnnnnn) to (rrrrrrrrrrrr) and (ccccccccccccc) to (hhhhhhhhhhhhh) of them. ★ (aaa), "the seam that left" (the
+  matrix's M4 (f), red since §3.51), is CURED by rule 4: a player at the controls states a reach of nought. ★ (aaaaaa)
+  (N4) is cured again, by rule 3. ★ CA-1's pass ahead of the scan is gone, with its second decode of each saga word. ★
+  S5's line of a crossing is read beside the realm that is asked now, by part A2's rule 7.
+- (e) THE GATES, on the final text. THE GATES of item 4 and of part A2 ALL PASS, on the shard kinds that each one names.
+  The counts of the families: G-WALLS five (vd-core one, vd-sim four); G-LEVEL eleven (two, nine); G-LOOKS thirteen (the
+  saga one, the orchestrator one, the shard seven, the gateway three, one computer that is both sides one); G-WAITED
+  two; G-CONTROLS two; G-FIRST-ROW four; G-TWO-PICTURES six; G-BOARDING two; the camera's G-ONE sixteen; G-GROUND-WAITS
+  twenty-three; G-FINAL fourteen; G-PAUSE-BESIDE eight; G-LEASE-AGES six (the gateway three, the realm one, the
+  orchestrator's node one, the real path one); G-REACH-STATED two; G-PAGES three; G-HANG-BESIDE two; G-LINE-FIRST eight.
+  ★ Part C's rule C-5 changed one number of four of these gates, and each was restated by it: behind a silence over the
+  clock's reach a computer's time is right three ticks later than before (G-CLOCK-HANGS twice, one case of G-ONE-TIME,
+  three cells of the flying planet)
+- (f) ★ THE REAL PATH. The matrix of real crossings has 124 cells, and all PASS, with the plain fabric and with the
+  order of the shipped lanes: M4 whole for the first time; M26 to M31, the player who crosses and the player who looks
+  on, on a good line and on up to eight slow ones; M32, a ship that turns, on eight lines and with two looks: the two
+  computers have the player at one place to 18 µm at 10° a second and 2.3 mm at 50, the looks are one to 1·10⁻⁹ rad, and
+  the shipped camera's whole picture stands as the body does; M33, the orchestrator hangs or is cut off from each of
+  eight ticks of a hand-over on, six ways, 96 tapes: each drawn place at most 3.2 µm off a computer's own words, no step
+  back, one hand-over each; M34, a hull leaves a star system that flies; M35, a player dives into their own ship through
+  its roof, its floor, a side and its stern; M36, looks that the line loses and a mouse that turns through a hand-over.
+  The flying planet with five links cut for 10, 30 and 100 ticks: where the moment goes on by one tick the player's
+  place goes on by 0.30 m, their own way. Where the picture stands it goes on in one step behind that: 2.3 m where the
+  gateway does not hear the realm that the player leaves (it stands for 6 ticks); 1.7 and 2.0 m where that realm does
+  not hear the orchestrator for 100 ticks; and ★ 18.8 m where the gateway does not hear for 100 ticks the planet to
+  which the player goes down (it stands for 61 ticks, a limit: (zzzzzzzzzzzz)).
+- (g) ★ THE RANDOM STORIES of the gateway's whole program: some 60 000 stories on five kinds of line (a calm one, a late
+  one, one whose two lanes come apart, a bad one, and one with pauses). Each red one was traced. They showed ten real
+  faults (items (b) and (c)), and some twenty limits of the test's own model, each one corrected and written down in the
+  test. THE RANDOM STORIES OF THE CAMERA: 9 400 draws; one of them, the 8 187th, showed the camera's growing wait.
+- (h) ★ THE SWEEP OF RANDOM FAULTS (S0, §3.88) with the new class of hangs: of the 600 old seeds 3 are red, and of the
+  600 seeds with hangs 1, all of them N3 (registered). Of 12 000 new seeds on two bases all red ones are N3 too but
+  three: two of them showed an older fault each, which part B cures ((lllllllllllll), (mmmmmmmmmmmmm)), and one the loss
+  that PH35 accepts; the tool accounts it since then (H39). (One hull seed of part B's own range, 0x18eed00596, is a
+  limit of the tool, corrected there: H40.) The sweep found three faults of this slice that no gate had seen: the copy
+  that stayed (rule 3), the copy whose delete came first (rule 3) and the death that nobody noticed (part A2, rule 1).
+  And it named a loss that is no loss: H33 to H38 are the tool's corrections.
+- (i) THE CONTROLS, each rule taken away alone in a copy: 586, and each rule is RED by a gate of its own. One of them
+  (x54s) is a second run of another one's change against the random stories alone. They do not show it, and the rule's
+  own unit gate does.
+- (j) ★ SEVEN INDEPENDENT READERS read the change before any commit: four of part A (the shard, the gateway, the fold of
+  the picture, the client), and later three of the whole (the picture, the clocks, the shard). They had no part in the
+  build. They named 32 points in part A, and 12 findings with 27 smaller points in the whole. Each point was read again
+  in the code; the true ones are CURED, each with a red run first, or registered.
+- (k) THE WIDER RUNS, on part A's own text. The whole libraries PASS: vd-core 443, vd-wire 115, vd-connection-plane 545,
+  vd-node 385, vd-client-harness 293, vd-harness 137, vd-io-prod 209, vd-sim 1 183, vd-client 647. All 25 scenario
+  programs PASS but the two registered reds of `frame_conversion_e2e`, and the 15 programs of the crossing path PASS
+  once more with the order of the shipped lanes. The process programs PASS (`cloud_preflight_process` has its two
+  registered reds, which come from the place of the build folder), the demand login's six short tests PASS in a port
+  band of their own, and clippy is clean. They ran once more on the joint text of parts A, B and C (§3.125 item 7 (b)),
+  of vd-client the 238 touched tests alone.
+- NOT RUN: HR5's coverage; the cluster gates (B74); the window.
+
+### 3.125 PH83: F8-16, the ends of a hand-over, part B: the words that must not be lost, and the ships that their realm could not find (2026-12-24 to 2026-12-25; ruling PH83; the track's decisions under PH30, PH35, PH47, PH48, PH52, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH86's word. It stands on part A's text (§3.124). The design and the gates were
+written before the code. Each fact is read in the code and NOT RUN, unless it says RUN. Its rules have the names B-1 to
+B-16; the code cites them.
+
+**1. What it must do.**
+
+- Two living computers lose their line for some minutes, and the line comes back. Behind that heal nothing may be wrong
+  for good: each player obeys their keys, each thing exists once, and each picture is true again.
+- No list of unsaid words may grow with the length of the cut (PH47, PH48, PH61). No pass over all things, players or
+  hand-overs is added to a tick.
+- No new wire arm, field or minor, so nothing new crosses a realm (SL6). No kind of thing or realm is named (PH55).
+
+**2. What is wrong: the facts.**
+
+- (W1) A line keeps 4 MiB for each class of words, and behind it the node keeps 4 096 frames for each computer. A cut of
+  minutes fills both. Then the oldest frames go for good, and nobody learns it.
+- (W2) An audit read every word that one computer says to another one, and asked: is it said again, and what happens
+  where it is lost? Six words are said once, and a lost one has harm. They stand in the table.
+- (W3) The same harm comes without a long cut. A parent that refuses a child's facts or reach counts them as heard. A
+  child that changes its parent throws away what waited for the old one. And a parent whose computer starts again never
+  hears how far its planets are seen.
+- (W4) A crowd: each figure that left one player's reach was one word that counts. A client that lost a word that counts
+  is logged out (F8-15e). So where more than about 4 300 people left a player's reach in one tick, that player was
+  logged out ((ffffffffffff)).
+- (W5) A thing with no record in the directory, a crate, has only its hand-over to say which of two copies is the old
+  one, and the hand-over ended while the old computer was cut off ((lllllllllllll)).
+- (W6) A realm's list of its children names one place for a ship: where it was parked, or where it came in. No tick
+  writes a place there (`WHY_NO_POSITION`, the owner's rule of 2026-09-01). Three readers took it for the place where
+  the ship is now: the scan of the edges, the realm's own reach, and the start of the realm's computer ((xxxxxxxxxxxxx)
+  to (zzzzzzzzzzzzz), (aaaaaaaaaaaaaa)).
+- (W7) A ship's computer gets the rows of the realms round the ship when it starts. Then the ship flies on, into a star
+  system or a carrier of which it has no row. Each reader that climbed those rows lost its way there ((bbbbbbbbbbbbbb),
+  (cccccccccccccc)).
+- (W8) A login asks the directory for the player's record, and the answer needs one way there and one way back. Where
+  the session ended in that time, the shard dropped the login's copy at once, and the record came for nobody. And the
+  pass that gives a record back does not run in a realm that another computer took ((dddddddddddddd), (eeeeeeeeeeeeee)).
+
+| the word | from, to | the harm when it is lost |
+|---|---|---|
+| `OpenInputSlot` of a re-home | gateway, the holder's shard | the body stands or flies on, and no key does anything (3) |
+| `SubscriptionReady` | the holder's shard, gateway | the player does not see the next realm, and the hand-over stays open (3) |
+| `EntityRemoved` | shard, gateway, client | a friend who logged out stands on each screen (5) |
+| `EntityOutOfInterest` | shard, gateway, client | the same on one screen (5) |
+| `ChildFacts` | a child's shard, its parent's | a ship has a dead engine and no drag until its next change of parent (3) |
+| `ReachStated` | a child's shard, its parent's | a realm is not seen, or it is seen from too far (5) |
+
+**3. The design.**
+
+THE PRINCIPLE: NO WORD IS KEPT UNTIL SOMEBODY ACKNOWLEDGES IT. Each fact is said by whoever has it, for as long as
+nobody showed that it arrived. Or its absence is read off a stream that comes all the time. So a loss of any length
+heals behind the heal, and no list grows.
+
+B-1. A FIGURE THAT THE PICTURES OF ITS REALM LEAVE OUT FOR FIVE SECONDS IS NOT THERE (client, `view.rs`). A shard names
+each figure that a player sees at each tick, so a figure that nobody names any more left. But one tick goes in many
+datagrams, and they do not say how many they are, so one tick with a figure left out says nothing yet.
+- Each realm in the view counts its pictures: the ticks of which at least one datagram came that names somebody there.
+  Each figure keeps the count of its newest row. Where a figure is behind by the pictures of five seconds, at the told
+  rate, it left, in this realm alone. It is drawn up to its last row, and its next row brings it back.
+- A realm that says nothing counts nothing, so a paused realm and a cut line make nobody vanish. The player's own figure
+  never goes so.
+- WHY FIVE SECONDS: it is the net under a lost word, so on a whole line it costs nothing. A line that is too slow drops
+  the same datagrams of each tick for as long as it is full. Five seconds is also the time after which the mesh takes a
+  silent computer for gone.
+- THE ORDER OF A TICK'S BODIES TURNS (shard, `stub/interest.rs`, `first_body`): each tick begins with another body, by
+  the golden ratio, so a line that is too full loses other figures at each tick. The longest wait of one body is 5, 13,
+  34 and 55 ticks over a line that carries a half, a fifth, a tenth and a twentieth. (A turn by one body a tick would
+  starve one for as long as the list is.)
+- What ends a figure where the player's own row does not come at each tick: in the realm that the player left, all
+  figures go 12 ticks behind its last word. In the next realm, before the player stands there, a friend who left the
+  player's reach in the meantime is drawn at the last place for nine pictures (0.45 s), and then goes.
+- ★ IT AMENDS D-9's rule "a client evicts a figure only on a sound signal, never on silence" (`DEFERRED.md`, D-9 slice
+  2). A stream of pictures that leave a figure out is no silence. The client derives nothing: it reads what the shard
+  says at each tick. THE TRACK'S DECISION UNDER PH30, ★ RULED BY PH86 (2026-12-28).
+- **Example.** A friend logs out while the cable between System 7's computer and the gateway is cut for ten minutes.
+  Five seconds behind the heal the friend's figure is gone. Before, it stood there for as long as the player stayed in
+  System 7.
+
+B-2. NO WORD SAYS THAT A FIGURE LEFT ONE PLAYER'S REACH (shard `stub/{interest,frames}.rs`; gateway `routing.rs`). At
+the edge of the reach a figure is about one pixel large, so B-1 tidies up without a word.
+- The shard says `EntityOutOfInterest` no more. (The arm stays, and a gateway still takes an older shard's word.) So the
+  shard keeps no set of the figures that each player saw; it keeps the cubes that they stand in.
+- `EntityRemoved`, the word that a figure left the realm, stays as it is from the shard to the gateway, which needs it
+  for the player's own copy. From the gateway to a client it is a passing word now, and a client that is behind with its
+  words is not told: B-1 is its net.
+- **Example.** A pilot flies at 10 km/s past a festival of 5 000 people, and all of them leave the pilot's reach in one
+  tick. The pilot flies on. Before, the pilot was logged out.
+
+B-3. THE SLOT IS ASKED FOR UNTIL ITS ANSWER (gateway `transfer.rs`, `liveness.rs`, `session.rs`). `OpenInputSlot` tells
+the new holder's shard that this gateway brings the player's inputs. The session keeps what it said (the number, the
+subject, the tick) until the holder says that the player is there, and says the same word again at each eighth tick
+behind the move, as a passing word.
+- The next move, the answer and the end of the session drop the kept word. An abort does not: it ends a new hand-over,
+  and the kept word is of the last move that was made.
+- The shard needs no change. A second word opens nothing twice, it joins a body with no client, and a player who lives
+  there is named again.
+- In a healthy crossing a second word can come between the slot and the promote. So a switch of the tests says it at
+  EACH tick, and the whole crossing matrix passes with it.
+- **Example.** The galaxy's computer dies, and a player is back in System 7, whose computer started again. The word of
+  the player's stick is lost in a cut. When the line is whole, the gateway says it again, and `W` moves the player.
+
+B-4. A CHILD SAYS WHAT IT IS UNTIL ITS PARENT TOOK IT (shard `stub/{lineage,realm_head,register,drive,reach}.rs`). There
+is one debt already: a parent owes a child its lineage, says it at a growing cadence, and a child that hears it says its
+facts, its reach and its picture again (F8-13 (e)).
+- (i) A parent owes its lineage to a child whose computer it learns newly, at the child's realm head. So a parent that
+  starts again asks each running child, a planet and a star system too.
+- (ii) Only a reach that the parent TAKES pays the debt, and only where no facts of that child are outstanding (refused
+  here, and none taken since). A refused, stale or unattested word pays nothing.
+- (iii) A child whose word toward its parent was thrown away (`LostWords` names the parent's computer) says both words
+  again, one beat behind the last loss.
+- COST: at a parent's start one lineage and one answer for each running child. Else nothing.
+- **Example.** A freighter starts under a planet, and its first facts reach the planet before the planet knows the
+  freighter's computer. The planet refuses them. It still owes the freighter its lineage, so it asks again, and the
+  freighter falls through the air with its own drag. Before, it fell as in a vacuum, and its engine was dead.
+
+B-5. NOT BUILT. The picture of a child at each tick (`WindowRelay`) as a passing word would let the words that count
+last longer in a cut. B-1 to B-4 make each word good behind a heal of any length, so it would change nothing that a
+player sees.
+
+B-6. A DEMAND DOES NOT AGE WHILE THE COMPUTER OF ITS PARENT IS SILENT (orchestrator; `rlm.rs`, `rlm/pace.rs`,
+`directory.rs`; (aaaaaaaaaa)). A parent says twice a second that it wants a child in range (SL7), and the child is
+demanded for four seconds. So in a cut of 4.5 to 12 seconds each empty child in range was stopped, though its parent
+lived.
+- `DirectoryCore::silent_since(key, now)` says since when a holder is silent: the end of its lease. Where a demand would
+  end by its age, the row reads its parent's key. If the parent is silent since a tick at which the demand still stood,
+  the row HOLDS the demand and looks again one beat later.
+- At each look: the parent is silent still, so it goes on. Else (it renews again, or another computer holds its realm)
+  the demand begins anew at this tick, so whoever speaks for the parent has the whole four seconds to say it again.
+- THE BOUND: D-3's reaper takes the realm of a silent parent back at its horizon, so a hold ends one beat behind that at
+  the latest. Both kernels of the realm manager have the rule, and each debug build compares them at each sweep.
+- REFUSED: one longer number for each demand. Each realm behind a fast traveller would run three times as long, always.
+- **Example.** The cable between System 7's computer and the orchestrator breaks for eight seconds. The empty planet
+  beside a player's ship runs on, and behind the heal the pilot sees it at once. Before, its computer was stopped after
+  five seconds and had to start again.
+
+B-7. THE LAUNCHER TAKES AWAY THE FILES OF AN ENDED SHARD (`proc_launch.rs`; (ccccccccc)). A launched shard has its own
+file (the lock), its log, its outbox and a boot counter. A number never comes again, so each start left them for good.
+- When a shard ended for certain, the launcher takes away, in this order: its outbox where no message is left in it
+  (else it stays beside the log, with a warning); its boot counter; the logs of ended shards but for the 200 whose LAST
+  WORD is the newest (`VD_REALM_LOGS_KEPT`), each with the outbox beside it; and last its own file, so a crash in the
+  middle finds it again at the next start.
+- By the last word and not by the number: a planet's computer that ran for a month and crashed has the lowest number,
+  and its log is the one that somebody wants to read.
+- It deletes only names that it builds from a number that it knows, never what a pattern finds.
+- ★ A START TAKES AWAY THE OUTBOX UNDER ITS NUMBER (older, class 3, RUN). The numbers begin anew with a new world, and
+  an outbox names its world. So behind a new world on the disk of an old one EACH start of a shard failed, until the
+  numbers had passed the old world's.
+- ★ A NEW STORE GETS ITS NAME WHEN IT IS WHOLE (older, class 3, RUN; `vd-io-prod`'s `store.rs`, for every store). The
+  engine makes a new file in two steps, and a program that ends between them leaves a file that opens for nobody, for
+  good. So a new store is made as `<name>.new` and gets its name when it is whole. A program empties and renames only a
+  file that it holds under the engine's own lock, and it never takes a file away. So of two programs that start at one
+  time one makes the store, and the other opens it or reads that it is open.
+- **Example.** 50 ships start and stop each hour. After a month the disk holds 200 logs. Before, it held 36 000 logs and
+  36 000 outboxes. And a planet whose computer ended in the instant in which it made the planet's store was closed until
+  somebody deleted the file by hand; now its next computer makes the store.
+
+B-8. A BODY THAT GETS ITS PLAYER IN A PAUSE GOES ON WITH THEM (shard `stub/pause.rs`; (mmmmmmmmmmmmm)). A re-home lands
+a player's body with no client, under a key of the body's own, and the realm pauses. The player's slot comes, and the
+body moves to the player's session. The pause named the paused copy by its old key, so the word that ends the pause
+found nobody. Now the pause names each copy by its thing.
+- **Example.** A player comes back to System 7 behind the death of the galaxy's computer. In that moment System 7's
+  cable breaks for 15 seconds. The cable is whole again, and `W` moves the player. Before, the player stood still until
+  the log-out.
+
+B-9. A LOOSE THING'S HAND-OVER ENDS ONLY WHERE ITS SOURCE HOLDS NO COPY OF IT, OR CAN HOLD NONE (orchestrator and shard;
+(lllllllllllll)). A player and a ship have a record in the directory, so an old copy reads it and ends. A crate has
+none: its hand-over alone knows which copy is old.
+- "Cut off": the source's death is latched and past the horizon, but nobody knows that its process ended. "Can hold
+  none": the launcher's certain word that it ended, or the directory gives the source's realm to another computer (a
+  shard that loses its realm drops its loose things).
+
+| the hand-over's phase | the source is cut off | the source can hold none |
+|---|---|---|
+| before the adopt | the source keeps the crate (before: a counted loss of a crate that nobody lost) | a counted loss, and the end |
+| after the adopt | the destination takes the crate over alone | the same |
+| taken over alone, "promoted" | it goes on until the source retired its copy (before: the end) | the end |
+| taken over alone, "no copy" | the source keeps the crate (before: a counted loss, the end) | a counted loss, and the end |
+| the last word, or the keep | it waits and says nothing (before: the end) | the end |
+
+- It says nothing to a computer that is cut off, because one word a crate at each eighth tick would push that computer's
+  other words out of the line. The first deadline behind its next word says it.
+- The word that retires a copy takes each copy of that hand-over, also one that never heard its release. The word that
+  keeps the thing takes a released copy back.
+- ONE THING, ONE OPEN HAND-OVER BETWEEN TWO COMPUTERS: a crate goes back to a computer only when that computer's older
+  copy is retired. And a request starts a hand-over only from the computer that holds the realm that it names.
+- A destination that holds the thing already says so where its batch comes again.
+- ★ THE KEEP SPENDS THE ID OF ITS HAND-OVER. (A fault of this rule's first form, found by the sweep, hull seed
+  0x18eed003a7, and RUN red on the real path before any commit.) System 7 asked for a crate and was cut off before the
+  grant came, so the orchestrator told it to keep the crate. The crate was free there, so the word changed nothing.
+  Behind the heal an old grant took the crate out under the very id that had ended, and a request of the same tick began
+  that id a second time. So two computers stepped the crate for 5 to 14 ticks, or the galaxy refused it and it stood at
+  the edge for 14 seconds. THE RULE: ONE ID LEAVES ITS SOURCE WITH ITS THING OR WITHOUT IT, NEVER BOTH. Where the thing
+  is free and its stay gives that id, the thing takes the id as its stay. And a hand-over that waits for its keep
+  answers no request with a grant.
+- **Example.** A crate floats out of System 7, and System 7's cable breaks for 15 seconds. The galaxy takes the crate
+  over after seven of them. The cable is whole again: System 7 hears that its old copy is over, and the hand-over ends.
+  Before, System 7 sent the crate a second time, and later the crate existed twice.
+
+B-10. A HAND-OVER TAKES A THING ONLY FROM A SOURCE THAT ASKS FOR IT NOW (orchestrator `saga_runtime/crossing.rs`; shard
+`stub/saga_arms.rs`; (nnnnnnnnnnnnn)).
+- THE FAULT (RUN on the real path). A request whose hand-over the orchestrator gave up comes once more behind a cut, and
+  it starts that hand-over again. And the source shipped the thing's place for a hand-over that it no longer had, and
+  held nothing. So a ship, or a player, was moved by two computers at one time: 21 ticks in each story, 87 in the random
+  one.
+- (O) The orchestrator starts nothing from a request whose hand-over it gave up and whose source did not acknowledge
+  that yet. (S) The source ships a place only for the hand-over that is in flight there; any other flush is answered as
+  a crossing that is not true (F6-3).
+- **Example.** A ship flies out of System 7 while System 7's cable is cut for 15 seconds, and the orchestrator gives the
+  hand-over up. Behind the heal the old request comes. Nothing starts from it: System 7 asks anew, and the ship is in
+  the galaxy once, half a second later.
+
+B-11. THE MARK OF A LOST THING LOCKS NOTHING, AND IT GOES WHERE THE THING IS NOT LOST (orchestrator; (qqqqqqqqqqqqq)).
+- THE FAULT (RUN on the real path; older, since D-37's Slice 3a; the worst of this part). Seven seconds behind the last
+  renewal D-3's reaper takes each player of a silent computer for lost and parks a standing re-home for each: a mark for
+  P7 to read. The mark LOCKED the player's record. But the computer lived, and its cable was whole again. From then on
+  none of its players could cross an edge, and where one logged out, the body stayed and the realm never stopped.
+- THE RULE. The mark takes no lock: it decides nothing for the thing, so it bars nothing. At its deadline it goes where
+  the thing is not lost: its record is gone (a log-out), or stands at another fence, or its lease runs again. It goes
+  with no word and moves no fence. A player whose computer died for good keeps the mark until P7.
+- REFUSED: to end the mark at the holder's renewal and to keep the lock. A player who logs out in the cut is never
+  renewed again, so their body would stay for good.
+- **Example.** The cable between System 7's computer and the orchestrator is out for eight seconds. Behind it a player
+  flies out of System 7 into the galaxy, one tick later than with no cut. Before, the player could never leave System 7
+  again.
+
+B-12. A LOGIN THAT WAITS LEARNS THAT ITS SESSION IS OVER (gateway `liveness.rs`, `directory.rs`, `client.rs`;
+(ttttttttttttt)).
+- THE FAULT. A login waits for its realm to start, or for the answer of its realm's computer, and in that time the
+  gateway's cable is out for over seven seconds. The reaper takes the session's record back, and nobody told the login:
+  the player got in and was thrown out half a second later. A login whose shard did not answer waited for good.
+- THE RULE. Each session that was welcomed renews its lease, whatever it waits for. A refused renewal is answered with
+  the session's own head (F7-4), and a head that does not name this gateway at the session's fence ends the login at
+  once. The shard is told only where it was asked for the player.
+- **Example.** A player waits for their planet's computer to start, and the gateway's cable is out for eight seconds.
+  Half a second behind the heal the player reads that the session ended, and logs in again.
+
+B-13. A REALM KNOWS WHERE ITS FLYING SHIPS ARE (shard `stub/movers.rs`, new, and `stub/{containment,regions}.rs`;
+`vd-core`'s `geometry.rs`; older, since the ruler switch's slice 2; found by the sweep, hull seed 0x1ceed00509). Three
+faults with one root, (W6).
+- (a) A CHILD THAT MOVES IS FOUND WHERE ITS REALM WROTE IT, AND A CHILD THAT STANDS WHERE ITS REALM AUTHORED IT
+  ((xxxxxxxxxxxxx), class 3). The scan of the edges asks a thing only about the realms that can hold it, and it finds
+  them by a lookup. It looked for a ship at the place where the ship had come in. Now the children that move stand in an
+  index of their own, at the places that the verdict reads. What moves a child makes no difference: an orbit, or an
+  engine (SL4). One index stands for one pair of instants, and the place where a ship stood last answers for nothing.
+- (b) A THING GOES ONLY INTO A REALM THAT IT FITS IN ((yyyyyyyyyyyyy), CLASS 1). A point fits anywhere. A ship fits
+  where its shape is strictly smaller, turned as it likes (`Boundary::fits_in`), so no ring can form. The rule is for
+  the way in alone: a ship that somebody built in a hall that is too small for it stays a thing of the hall until it
+  flies out.
+- (c) A SHIP CAN BE ANYWHERE IN ITS REALM ((zzzzzzzzzzzzz), class 5). How far a realm is seen counts a ship at the
+  realm's shell, so no word goes up at a tick.
+- A child that turns has a larger ball, by the way that its edge goes in the 2.85 s by which a ship is led. So a shuttle
+  that goes round with a turning carrier, before the hangar's door, is found.
+- REFUSED: to ask each thing about every ship (a walk over the children, SL9); to move a ship's leaf in the lasting
+  index at each tick; a margin round that leaf; a second rule for engines beside the one for orbits; to state a flying
+  ship's distance to the realm above at each beat.
+- **Example.** A pilot flies a freighter 10 km through System 7, stops it and floats out. They float back, and stand in
+  the freighter again. Before, nobody could ever board it again. And where a freighter came in at the place where
+  another one stood, each was taken into the other one and then into itself: no star system held them any more, and both
+  crews were lost.
+
+B-14. A SHIP THAT FLEW IN NEVER CLOSES THE REALM THAT TOOK IT (`vd-core`'s `geometry.rs`, `bin/shard.rs`, `vd-physics`'
+`forest_query.rs`; older, since the ruler switch's slice 2; class 3; two faults, each RUN red with the real program and
+a real file).
+- (1) ((aaaaaaaaaaaaaa)) A ship crosses 2.85 s before it is at the edge, so the row that its new realm writes can stand
+  outside of that realm. At the realm's next start the fence that checks the seed's bodies read that row too, and
+  refused the whole realm, at each start. An empty realm is stopped by itself, so this is ordinary play. Now the fence
+  judges the seed's bodies, and never a ship of the realm's own file: nothing bounds where a ship can be
+  (`ChildReach::Unbound`).
+- (2) ((bbbbbbbbbbbbbb)) A ship's program planted the ship's own row under the realm right round it. The seed made no
+  carrier, so a small ship in a carrier ended with a panic at each start. Now the row stands in the nearest realm round
+  it that has a row. Whom the ship speaks to comes from its lineage, as before.
+- **Example.** A freighter flew into System 7 at 10 km/s, and its row stands 28.5 km outside. System 7's computer stops
+  when nobody is there, and it starts again when the next player comes. Before, System 7 stayed closed until somebody
+  changed its file by hand.
+
+B-15. A SHIP THAT FLEW INTO ANOTHER REALM HANDS THINGS DOWN INTO WHAT STANDS IN IT (shard
+`stub/{conversion,regions,containment}.rs`; older, since the ruler switch's slice 2; class 3; (cccccccccccccc); found by
+M40, the real-path cell of B-14's second fault).
+- THE FAULT. The way from a ship down into the shuttle in its hangar was looked for up to the root of the ship's rows.
+  Behind a flight into another star system that climb met a realm with no row and gave up, so the record counted as one
+  that goes up, "still inside this realm", and the ship's computer refused each hand-over.
+- THE RULE. The way from one realm to another is looked for AT AND UNDER THE SHARD'S OWN REALM alone, because that is
+  all that the shard places (SL1). Each step is a lookup. A record that left the galaxy down into a star system walked
+  over its 233 220 rows; now it reads the few that it needs.
+- THE SAME A SECOND TIME: while a thing goes down into a child, the shard asks for that child to stay awake, and it
+  named the child by the rows above itself, so nobody took the word. Now it names the child by its own lineage, as each
+  other demand does.
+- **Example.** A freighter flies from System 7 into System 8. Its pilot goes to the hangar, steps aboard the shuttle
+  there, and out again. Before, they walked right through the shuttle until the freighter's computer started again.
+
+B-16. WHO LOGS OUT GIVES THEIR RECORD BACK (shard `stub/{session,realm_head,dot}.rs`; older; class 4, and class 3 from
+P7 on; (dddddddddddddd), (eeeeeeeeeeeeee); found by the sweep with the lease reaper, hull seed 0x19eed00092).
+- THE FAULT. A player logs in and out again before the directory's answer is there. On a good line that is one or two
+  ticks. Behind a broken line to the gateway it is always so, because both words come together. The shard dropped the
+  copy, and then the record came: it named that shard for good, and nobody renewed it or gave it back. Where the shard's
+  cable broke then, D-3's reaper took the record for a lost player and left a mark that never went. From P7 on the
+  account's own record would have named a computer that never held the player. The same for a player who logs out of a
+  realm that another computer took.
+- THE RULE: A COPY THAT ASKED FOR A RECORD LEAVES ONLY WHEN THAT RECORD IS GIVEN BACK. A login that ends before its
+  answer departs, as each other player does. It asks on, the first answer tells it the record's fence, and in the next
+  tick it gives the record back. It never becomes the player, and no picture shows it. An answer that names another
+  computer ends it at once. An input slot asked for nothing, so it goes at once, as before.
+- In a realm that another computer took, who leaves gives their record back too: the record is the player's own, not the
+  realm's. Who stays asks nothing there.
+- REFUSED: a shard that gives back each record that names it and that it does not hold (between a commit and the landing
+  it lawfully holds no copy yet, so a late word would take a living player's record away); a list of records beside the
+  book of copies; a question in place of the ask (over a line that does not keep the order of its words "no record" can
+  mean "not yet").
+- **Example.** The line between the gateway and System 7's computer is out. A player starts the game, sees the loading
+  screen and closes the window. Eight ticks behind the heal nothing is left of them. Before, the directory named System
+  7's computer as the holder of that player for good.
+
+REFUSED FOR THE WHOLE: a journal at each sender until an acknowledgement (a list that grows with the cut, and new wire
+arms); one word that names many leavers (a new field, and it can be lost too); a repeated statement of a child's facts
+(the movement contract: they go up on a change); a memory of the ended hand-overs for a time (a cut's length has no
+bound); a crate kept at its living source where the DESTINATION died ((oooo): D-7d's locked choice 1, the owner's word).
+
+**4. The gates (each one written before its rule's code; two shard kinds where a shard acts; RUN).**
+
+- G-LEFT-OUT (client, 8): (1) behind five seconds of pictures without it a figure is gone, one tick before it stands at
+  its last place, and its next row brings it back; (2) 60 s with three of ten datagrams lost lose nobody; (3) one cube
+  of figures is lost for four seconds and nobody goes, for six seconds and they go and come back; (4) a realm that says
+  nothing for a minute loses nobody; (5) the own figure stays; (6) a friend who crossed goes in the last realm alone;
+  (7) the figures of the last realm go 12 ticks behind its last word; (8) a friend who left the next realm before the
+  player came is gone after nine pictures.
+- G-TURNS and G-SAME-PLAN (shard): over any run of ticks each body begins in turn, and the longest wait of one body is
+  as stated; the plan by cubes shows the same figures as the older one, over random crowds.
+- G-CROWD-LEAVES (gateway, shard). At the gateway 5 000 people leave the realm of two players in one tick: no word that
+  counts is lost, and both play on; the one whose client is behind is told none of them, the other one is told each of
+  them once. At the shard forty people leave the reach of three players in one tick, and it says no word of it.
+- G-SLOT-AGAIN (gateway 5, real path 4): the word goes again at each eighth tick until the answer, with the number of
+  the newest move, and never behind it, behind the session's end or in its pause; on the real path the word is lost
+  once, in a star system and on a planet, and its answer is lost once, in the galaxy and in a star system.
+- G-PAUSE-JOIN (shard): the player's slot comes before the pause, in it, and behind the resume; the stick is heard each
+  time.
+- G-CHILD-SAYS (shard 9, real path 3): facts that came too early; a refused reach; a parent's new computer; the newest
+  facts behind a cut; a child on its parent's own computer is told nothing; the bound of the parent's notes (a new
+  parent, and a child that says nothing, have older gates: G-REACH-AT-APPLY, G-LINEAGE-CADENCE); on the real path a ship
+  that starts behind its star system's computer at each of ten ticks, a galaxy and a star system whose computer starts
+  again.
+- G-LONG-CUT (real path, 4): a cut whose waiting words are thrown away. A friend who left a star system, or a planet, in
+  the cut is gone 102 ticks behind the heal (105 at most were asked); a ship whose mass changed in the cut says it
+  again; a player steps aboard a ship and out of it in the cut, and each client draws the player once.
+- G-CRATE-CUT (real path, eight stories, 14 cells, out of a realm and into it) and G-CRATE-ENDS (the machine 1, the
+  orchestrator 6, the shard 3): the source is cut off behind the batch; the crate goes on before the heal; the galaxy's
+  computer starts again in the cut; the realm goes to the spare; the crate comes back behind the heal; the orchestrator
+  starts again in the cut; the cut comes before the adopt, with three fates of the batch; the cut comes before the
+  grant, for eight lengths of it (the keep spends the id).
+- G-ASKED (orchestrator, shard, real path 3): an old request behind an abort, also across a restart of the orchestrator;
+  a flush of a hand-over that is over; a request that was taken back and made anew in a cut. For a player into the
+  galaxy, a player from the planet, and a ship.
+- G-DEMAND-CUT (the kernel 5, real path 2) with G-PACE-DUE and G-PACE-EQUAL: silences of 3, 5, 8 and 12 s; a demand that
+  had ended before; a realm that is taken back; no leases; the random story of the two kernels with leases that end and
+  come back. On the real path an empty ship beside a player in System 7, and the empty System 7 beside a player in the
+  galaxy.
+- G-MARK (the machine 1, the orchestrator 3) and G-NOT-LOST (real path, 6): the mark takes no lock; six stories of a
+  record; a second silence. Out of a star system and out of a planet behind a cut, behind two cuts, and a log-out in the
+  cut.
+- G-ENDED-FILES (launcher 4, real shards 2): the four files in their order; an outbox with a message; the 200 newest
+  last words; the log of a shard that runs; names that the launcher did not make; the disk of another world.
+- G-STORE-MADE (a real program, unit 2): a program is killed forty times while it makes its store; half a store of an
+  earlier life; two programs at one time.
+- G-WAITING-LOGIN (gateway 2, real path 1): three waits and three words about the session; the renewals; and the whole
+  story with the shipped login, cable, reaper and client.
+- B-13 (a), at the shard: G-NOSE-TO-TAIL and G-FLIES-THROUGH, now for a ship on an orbit and for one that its engine
+  moves; G-READ-LONG-AGO (six crates that the scan read 1 to 6 ticks ago); G-CAME-NOW (a ship comes in round a crate);
+  G-SWARM (beside 400 ships a player is asked about none); G-DOOR-TURNS (a shuttle goes round with a turning carrier and
+  flies in); G-MOVERS (60 000 random ways: whatever the verdict can hold is asked about, and nothing that is far away);
+  the roster's lifted child. B-13 (b): G-FITS and G-FITS 2 at the shard, G-FITS-IN and random pairs of shapes in
+  `vd-core`. B-13 (c): a realm is seen as far as a ship at its edge.
+- ON THE REAL PATH, each one in System 7 and in the galaxy: M37 (a pilot flies a ship away, stops it and floats out; a
+  friend goes aboard and out, and the pilot comes back aboard); M38 (two ships of one size meet, and each stays a thing
+  of its star system; and, in System 7 alone, a ship comes in where another one stands); M39 (a shuttle coasts through a
+  ship of 40 m and stays on its line).
+- G-STARTS-AGAIN: (1) and (2) with the program `vd-shard` and a real file: a star system starts with a ship that came in
+  from outside, and a ship starts in the galaxy, in a star system, on a planet and in a carrier; (3) is M40 on the real
+  path: the shuttle's computer starts again in the ship that carries it, the ship hears what it is, the pilot goes
+  aboard it and out, and a crate floats in and out; (4) at the shard, a realm that starts with a ship outside gives it
+  to the realm round it when the ship speaks.
+- G-CARRIER (shard, 3): a player, a hull and a crate go down in a ship that flew into the galaxy, and each record is bit
+  for bit the one of a ship that never flew; the name in the demand; the table of ways. M41 on the real path: a
+  passenger sits in the hangar's shuttle while a friend flies the ship out of System 7, and from the galaxy into System
+  8.
+- G-LATE-GRANT (shard 6, real path 7) and G-RELEASED-LEAVE (shard 2): three ways to end a login before its answer, over
+  three lines; an input slot; a pause that ends with the realm here or at another computer; a record that names another
+  computer; a give-back that is refused, and one that comes a second time. On the real path the login and the log-out
+  come together behind a broken line to the gateway; the log-out comes in the cut of the cable, and just before it; and
+  it comes 1 to 12 ticks behind the player's first word.
+- G-LANDED (shard): a ship falls, rests, flies on and rests again, over 1 475 ticks, and at each tick it is found where
+  its realm wrote it.
+- THE SWEEP OF RANDOM FAULTS has a third family now, with D-3's shipped lease reaper on (H43), and a new law, L6: at the
+  count each living thing stands in the realm that holds it (H44). And the tool learns which way a stick points only
+  from ticks that the computer stepped (H45: a computer that hears no clock applies each input and moves nobody). And a
+  law L7 (H46): each record in the directory names a computer that holds the thing, or an open hand-over, and each
+  living player and ship has a record.
+
+**5. What is registered, and what stays a limit.**
+
+- CURED (their words stand in the registry): (hhhhhhhhhh), (ffffffffffff), (aaaaaaaaaa), (ccccccccc), the first half of
+  (nnnnnnn), and of this part's own findings (lllllllllllll) to (nnnnnnnnnnnnn), (ppppppppppppp) to (ttttttttttttt),
+  (xxxxxxxxxxxxx) to (zzzzzzzzzzzzz) and (aaaaaaaaaaaaaa) to (eeeeeeeeeeeeee). CLOSED by the audit: (ddddddddd),
+  (bbbbbbbbbb).
+- REGISTERED: (ooooooooooooo) a crowd over a line that cannot carry it (F8-17); (uuuuuuuuuuuuu) a ship that comes to
+  rest in another one, or whose row stands outside of its realm (CURED by part C, §3.126); (vvvvvvvvvvvvv) the marks of
+  players who are lost for good stay until P7; (wwwwwwwwwwwww) a lost delete leaves a copy at the older shard.
+- LIMITS, each one stated and small:
+  - A figure whose word is lost, or one that leaves the player's reach, stands for up to five seconds. At the edge of
+    the reach it is about one pixel large.
+  - A client of an older build beside a shard of this build keeps a figure that left its reach until it leaves the
+    realm. Client and server are built together.
+  - Where a cut of minutes lost the releases too, the old copy of a crate is stepped beside the new one for at most
+    about ten ticks behind the heal, until the word that retires it comes. In the runs it was no tick in most stories.
+  - A crate whose new computer dies while the older one still waits for its release is lost with that computer (PH35),
+    and so is a crate's batch in the outbox of a shard that ended.
+  - A crate's hand-over with a computer that died for good, that no launcher started, and whose realm nobody takes stays
+    open. No shipped cluster has such a computer.
+  - A realm that takes a request back and asks anew, while the one way to the orchestrator is cut, waits up to one
+    period of a request (57 ticks) behind the heal. The thing obeys its player all that time.
+  - In an outage of the orchestrator, a parent that died for good gets its children stopped four seconds behind the end
+    of its realm's record, and an orchestrator that restarts inside the cut has lost the held demands.
+  - Half a store under its own name, left by an older build, stays closed until somebody deletes it: a start cannot tell
+    it from a broken store, and it deletes no store. Behind a race of two programs an empty `<name>.new` can stay beside
+    the store.
+  - The log of a shard that runs has no bound, and the logs of an older build go in steps of 200.
+  - A ship outside of the ball of a carrier that turns fast is asked about when it is in that ball, and not 2.85 s
+    before.
+  - Behind a restart of its star system's computer a ship stands where it was parked or came in, as before (the owner's
+    rule of 2026-09-01). Where that is outside of the star system, it stands at the star system's edge, all of it inside
+    (part C, §3.126).
+  - Over a line that does not keep the order of its words, a login's ask that lands behind its own give-back makes the
+    record again, as at each log-out before. The shipped lanes keep the order.
+  - A crate that flies back to a computer that still holds its older copy is safe by one rule alone: the orchestrator
+    gives that hand-over no grant while an older one of the crate left from that computer (rule B-9,
+    `meets_an_old_copy`). At the shard the new batch would bring nothing, and the end of the older hand-over would take
+    the old copy too. So whoever changes that rule must change the shard's `copy_gives_way` with it. One order of events
+    goes round the rule (found by the last reader before the commit; read in the code, NOT RUN): two cuts lie over each
+    other, the older hand-over ended because its destination was silent too, and the crate flies back before the older
+    computer hears that the crate was given up. Where a realm manager runs it stops that destination first, so no
+    shipped cluster meets this order.
+  - A mark of a lost player that the program of an older build left on the disk holds its lock, and the end of such a
+    mark clears none (rule B-11's marks take none). In the shipped cluster each shard ends with the orchestrator's pod,
+    so no living player has such a record.
+
+**6. A crash of each machine, and the cost.**
+
+- A CRASH loses what it lost before (PH35). A gateway that starts again has no sessions, so it has no slot to ask for. A
+  parent that starts again asks its children. An orchestrator that starts again reads its hand-overs and its marks from
+  its disk; the held demands are gone, and its quiesce of four seconds makes them good. A launcher that dies in the
+  middle of its clearing finds the shard's own file and goes on. A shard that stops between a login's ask and its
+  give-back leaves the record with a dead computer, as the record of each player it holds (PH35, until P7).
+- THE COST: at the client one comparison for each figure that it decodes anyway. At a shard no more set of all shown
+  figures for each player: for 1 000 people beside each other that pass took 15.3 ms a tick, and now it takes 0.25
+  (release; PREDICTED 50 to 150 before: FAILED AS WRITTEN). At the gateway one test in a pass that exists. At the
+  orchestrator one read of the directory for a demand that ends by its age, and one decision for each held demand and
+  beat in an outage: at 10 000 realms the paced sweep takes 0.069 ms in the mean (0.067 with part A alone), and one with
+  all rows due 3.65 ms (3.60). One renewal each half second for a login that waits. Two messages more for a login that
+  ends in its first moment. At a shard one index of the children that move for each lane of the scan: beside 1 000
+  players and 10, 100, 600 and 2 400 flying ships the scan takes 0.39, 0.51, 1.39 and 4.49 ms, where it took 0.34, 0.42,
+  0.98 and 3.44 ms (release, the lowest of three rounds by turns). A record that leaves the galaxy down into a star
+  system takes 0.003 ms, where it took 2.2 to 3.0 ms.
+
+**7. The results.**
+
+(a) THE RED RUNS. Each gate FAILED on the text before its rule, and most of them in the predicted form. On the real path
+before the rules: behind a cut of 7 to 12 seconds no player of that computer crossed an edge any more; two computers
+flew a hull, and a player, for 21 ticks; a crate stood in two realms, or in none; two ships of one size lost both crews;
+40 of 40 new stores that were stopped in their making opened for nobody. What was not as predicted stands in (f).
+
+(b) THE GREEN RUNS on the final text: every gate of item 4 PASSES, on the shard kinds that it names. The matrix of real
+crossings has 203 cells now (124 with part A), and all of them PASS: plain, with the order of the shipped lanes, and
+with the slot's word said again at each tick. The gateway's random stories PASS on the five kinds of line: on the final
+text 3 200 new ones, on the text right before it 3 200 more, and the 166 older red draws on both. THE WHOLE RUNS, on the
+joint text of parts A, B and C: vd-core 445, vd-wire 115, vd-connection-plane 626 (627 with the last review's gate,
+§3.126 item 7 (f)), vd-node 413, vd-client-harness 293, vd-harness 139, vd-io-prod 214 (219 with its test hooks), vd-sim
+1 257, the forest queries of vd-physics 8 and the client's 238 touched tests PASS. All 25 scenario programs PASS but the
+two registered reds of `frame_conversion_e2e`, and the 15 programs of the crossing path PASS once more with the order of
+the shipped lanes. Clippy is clean over the slice's crates; its five findings in vd-client are the terrain track's. The
+process programs PASS (`cloud_preflight_process` has its two registered reds, which come from the place of the build
+folder), and so do the demand login's six short tests in a port band of their own.
+
+(c) WHAT A PLAYER COULD MEET BEFORE, in plain words, each one RUN red first unless it says otherwise:
+- ★★ THE CABLE BETWEEN A COMPUTER AND THE ORCHESTRATOR IS OUT FOR 7 TO ABOUT 12 SECONDS, AND EACH PLAYER OF THAT
+  COMPUTER IS LOCKED FOR GOOD. Behind the heal they could cross no edge any more, and behind a log-out their body stayed
+  there and the star system never stopped. Now a player flies out one tick later than with no cut, and a player who
+  logged out in the cut is gone 8 ticks behind the heal.
+- ★★★ A SHIP CAME IN WHERE ANOTHER SHIP OF ITS SIZE STOOD, AND BOTH CREWS WERE LOST. Each ship was taken into the other
+  one and then into itself: after 18 seconds and six hand-overs no star system held them any more. Now each stays where
+  it is.
+- ★★ A star system or a planet into which a ship had flown never started again when its computer had stopped, and a
+  computer stops whenever nobody is there. And a small ship in a carrier never started again.
+- ★★ A pilot who left their ship in space, away from the place where it had come in, could never step aboard again, and
+  neither could a friend, a crate or a shuttle. Now they are aboard after 6 seconds.
+- ★★ In a ship that had flown into another star system nobody could board the shuttle in its hangar: the pilot walked
+  right through it.
+- A ship, or a player, was flown by two computers at one time behind a cut, for 21 ticks in each story, and then the
+  picture jumped back.
+- A crate existed twice behind a cut, or it was counted as lost although nobody lost it.
+- A player who came back to their star system behind another computer's death had no stick for good, where that word was
+  lost in a cut, or where their star system's cable broke in that moment.
+- A star system whose computer starts again never heard how far its planets are seen: always. A ship that starts right
+  behind its star system's computer had a dead engine for good, in three of ten starts where the orchestrator is far
+  away.
+- A friend who logged out while a player's line was cut for minutes stood there until the player left the realm.
+- A pilot who flew past a crowd of over some 4 300 people at speed was logged out.
+- Each empty planet or ship in range stopped in a cut of 4.5 to 12 seconds, and had to start again behind the heal.
+- A player who waited at the loading screen while the gateway's cable was out for over seven seconds got in and was
+  thrown out half a second later.
+- A player who logged out in the first moment of a login left a record in the directory for good, and behind a cut a
+  mark of a lost player too. From P7 on their account would have pointed at a computer that never held them.
+- Behind a new world on the disk of an old one no ship and no planet started. And a planet whose computer ended in the
+  instant in which it made the planet's store was closed for good.
+
+(d) THE SWEEP OF RANDOM FAULTS: of the usual 1 800 seeds (600 old ones, 600 with hangs, 600 with the reaper) 2, 1 and 4
+are red, all of them N3 (registered). Of 48 000 new seeds on six bases each red one is N3 too, but those that named the
+faults and the limits of the tool below. The reaper's family (H43) and the law L6 (H44) are new. Their first run found
+rule B-12's fault in two seeds, and eight ships that stood in the wrong realm: each one had lost its own computer with
+its disk, so its realm knew nothing to say (P7); the tool accounts exactly these. A CHECK OF THE CHECK: with the text
+before B-11 put back, the reaper's 600 seeds have about 60 red ones more. The sweep's rigs arm no realm manager, so they
+do not see B-6's fault; the two kernels' random story stands for it. Its wide run over 9 000 new seeds found three more:
+B-13's fault, the keep's fault in B-9's first form, and a limit of the tool (H45). A second range of 9 000 new seeds
+found B-16's fault, and the law L7 (H46) reads the directory's records since then: with rule B-16 taken out of the text
+it is red in five of the 1 800 usual seeds. The tool's other corrections: H39 to H42, each one traced tick by tick
+before it was made.
+
+(e) THE CONTROLS: 139 for this part, and each rule is RED by a gate of its own.
+
+(f) FAILED AS WRITTEN, and NOT PREDICTED:
+- G-SLOT-AGAIN's two lost words PASSED on the older text at first: the home computer still held the player's older copy,
+  so the stick needed no word there. The story was changed to a new process of the home realm, and then it was red.
+- G-CHILD-SAYS 7 PASSED on the older text twice: a refused word needs an answer about the ship's computer that comes
+  later than the one about its parent's. With the orchestrator far away it is red in three of ten phases.
+- G-CRATE-CUT (5) was red in another form than predicted, and (6) was worse than predicted: two computers stepped the
+  crate for as long as the tape ran.
+- G-STORE-MADE's first aim was too early: 40 of 40 files were still empty, and an empty file opens. Aimed at the first
+  byte, 40 of 40 stores opened for nobody.
+- THE NEW STORE'S FIRST TWO FORMS WERE WRONG. The first one closed the store before it got its name, and the second one
+  took a half store away by its name; in both, one of two programs that start at one time could lose the other one's
+  rows. Both were found by reading, and RUN red, before any commit.
+- G-LEAD turned red in vd-sim's whole library: its fixture flushed a hand-over that nobody had asked for. The fixture
+  was corrected; the list for that rule had missed the file. LESSON: behind a rule that changes a refusal the whole
+  library of the crate runs at once.
+- The control e1 (the mark locks, and it goes): "no more red than before" FAILED AS WRITTEN: 57 seeds more. The end of a
+  mark touches no key, so a lock that a mark takes stays for good.
+- M40 FAILED in the galaxy, NOT PREDICTED: the cell of B-14 found B-15's fault. The same cell in System 7, from where
+  the ship had not flown on, passed.
+- M38's prediction for the older text FAILED AS WRITTEN: two ships that fly toward each other did not go into each other
+  there, because each was looked for where it had come in. The loss needs a ship that comes in where another one stands;
+  that cell was added, and it was red.
+- G-SWARM was red behind B-13's first form, NOT PREDICTED: the lasting index still held the place where a ship had stood
+  last.
+- G-CARRIER 2 passed on the older text at first: the ship's lineage in the fixture had one level only. With the game's
+  three levels it was red.
+- THE COST: at 600 flying ships the scan grew by 0.41 ms where 0.3 was the most that I had written: FAILED AS WRITTEN,
+  and the number stands. For the galaxy's scan 20 ms before was wrong too: its walks stood only where a record leaves.
+- B-16 IN THE CABLE'S CUT: where the player logs out in the middle of the cut the record stood for good, as predicted,
+  but no mark: NOT PREDICTED. The login had asked again until its realm paused, and that renews the record. The seed's
+  own story (the log-out just before the cut) became two cells of its own, and there both stand. And a plain log-out
+  left the record behind for two of twelve lengths, where two to four were predicted: on its first form, with a tape of
+  its own for each length, for one (FAILED AS WRITTEN).
+- Three controls had no red gate (the ball of a child that turns, a ship in a hall that is too small, an area's frame of
+  another planet). Each line is needed, so each one has a gate of its own now.
+- G-LONG-CUT (4)'s third claim asked for too much: the ship's computer lawfully keeps its copy of a player who waits at
+  the ship's door.
+
+(g) READERS. An outside reader looked at the design twice, at rule B-10 once, at rule B-11 twice, at the whole with
+eight points, at B-13 and B-14 with twelve, and at B-16 with six. The points that changed the text: a figure's end by
+the pictures needs a time that a full line survives; the split of the two words about who left; the kept word's anchor
+at the move; the new store's third form; what ends a figure where the player's own row does not come; and how a login
+that ended is told from one that waits.
+
+(h) OLDER TESTS RESTATED, each one by its rule and by name in the tests' own text: for B-2 the two tests of a figure
+that leaves an observer's reach; for B-4 G-LINEAGE-PAID-BY-ME, G-LINEAGE-CADENCE (iv), G-LINEAGE-DOWN and the test of an
+adopted child's lineage; for B-6 the tests of `desired_alive` and two of the ledger; for B-9 G-LATE-1, G-LATE-9,
+G-ONE-ID, G-TWO-IDS (f), G-EXIT-3 and G-EXIT-4, G-TOKEN-END, G-KEEP-RUNTIME (vi), G-KEEP-SOURCE and the killed source of
+`p3_transient`; for B-10 the flushes by hand in `crossing.rs`, `kinds.rs`, `containment.rs`, `late.rs` and G-LEAD; for
+B-11 the three tests of a parked re-home; for B-12 the two tests of the gateway's renewals; for B-13 the roster's test
+of a moving child (renamed `a_moving_child_adopted_at_runtime_is_in_no_lasting_index_and_moves_now`); for B-15 the test
+of a roster with a ring (renamed `a_conversion_path_stays_at_and_under_the_own_realm`); for B-16 the last part of the
+test of a log-out, and the first part of the test that a login before its grant fans no removal. No scenario is gone.
+
+(i) STILL OWED: HR5's coverage of this part and the cluster gates (B74). NEXT: F8-16's part C (§3.126), built on this
+text.
+
+### 3.126 PH83: F8-16, the ends of a hand-over, part C: the small ones (2026-12-25 to 2026-12-26; ruling PH83; the track's decisions under PH30, PH55, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH86's word. It stands on part B's text (§3.125). The design and the gates were
+written before the code. Each fact is read in the code and NOT RUN, unless it says RUN. Its rules have the names C-1 to
+C-6; the code cites them.
+
+**1. What it must do.**
+
+- Six items of the registry were left from the ends of a hand-over: (uuuuuuuuuuuuu), (iiiiiiiiiii) with (ss), the rest
+  of (nnnnnnn), (xxxxxxx), and two about a realm that goes to another computer while its first one lives:
+  (iiiiiiiiiiiii) and (mmmmmm). Each one is cured, or it is closed with the reason.
+- One fault more, found by a control of part A that no gate refused: WHAT STANDS IN A SHIP LEFT EACH PICTURE when the
+  ship flew over the edge of a realm (C-6). And two savings in the gateway's picture, because part A made it dearer.
+- No new wire arm, field, minor or row, so nothing new crosses a realm (SL6). No kind of thing or realm is named (PH55).
+  No pass over things is added to a tick (PH61).
+
+**2. The facts.**
+
+- (X1) A thing rests only in a realm with ground, and that is a planet today. In a star system or in a ship nothing ever
+  rests, so the scan of the edges reads each thing there at each tick.
+- (X2) A CRATE AT REST IS WHERE IT BELONGS. It lies on the planet's own ground, and a ship stands and rests 1 m over the
+  highest ground under it. So a crate that lies on the ground is outside of every ship's walls, and it stays there when
+  the ship takes off. That is right.
+- (X3) A SHIP AT REST CAN BE INSIDE OF ANOTHER SHIP: a shuttle lands in the hangar of a carrier that stands on a planet.
+  It asks for the hand-over from its first tick there, and its request lives for 228 ticks (11.4 s), also behind its
+  rest. When the request ends with no hand-over, nobody reads the shuttle any more, because the scan reads no ship at
+  rest. So it stayed the planet's until its own engine pushed (class 3, in an outage).
+- (X4) A ship crosses 2.85 s before it is at the edge, and its row on the new realm's disk names the place where it came
+  in. For a fast ship that is OUTSIDE of the realm: 28.5 km at 10 km/s. Behind a restart of the realm's computer the
+  ship stands there (rule B-14: the realm starts again now). With nobody aboard its own computer sleeps, so nothing says
+  what the ship is, and no pass reads it. A player who flies to it leaves the star system at the edge, and in the galaxy
+  the scan asks about the galaxy's children alone. So nobody could ever step aboard (class 3).
+- (X5) A planet's computer knows what pulls in its realm, and its ground, from its charter alone, and the star system
+  tells it. Until then the law stepped each body there with no pull and no floor. Parked ships and newborn walkers
+  waited already (PH24). A body in flight, and one that came in, flew straight on: for some ticks on a good line, and
+  for as long as the cut lasts on a cut one (class 5).
+- (X6) The rest of (nnnnnnn): a ship whose own computer sleeps says nothing to a parent that starts again, so it stands
+  until its computer starts. That is when somebody comes into its range (SL7), so nobody sees it stand. The only harm
+  that was left is (X4).
+- (X7) (xxxxxxx): a session id that comes again by chance needs a draw of 64 bits that meets one of the players of the
+  life before: about 5·10⁻¹⁴ for each restart of a gateway with 1 000 players.
+- (Y1) A REALM CAN GO TO ANOTHER COMPUTER WHILE A HAND-OVER INTO IT IS OPEN. A computer that nobody hears pauses its
+  realm after three seconds (F8-3), and some thirteen seconds behind its last word another computer runs the realm.
+  Where its program crashed, the launcher says so at once, and the next one runs some tenths of a second to some seconds
+  later. The hand-over named the old computer to its end. A CRATE: the old computer took it and said so, nothing stepped
+  it there, and it dropped the crate when it heard of the other computer. The crate was lost ((iiiiiiiiiiiii), class 1).
+  A PLAYER OR A SHIP: the old computer can promote nothing without its realm, and the orchestrator said the promote
+  again at each eighth tick, for good ((hhhhhhhhhhhhhh), class 3).
+- (Y2) WHERE THIS CAN HAPPEN. In the game today the launcher ends the old computer before another one takes its realm,
+  so the two never live beside each other. They do where a realm's next computer stands on another machine. The rigs
+  have that, and a cluster of several machines will. A PLAYER AND A SHIP wait for their realm (F7-7), so for them the
+  rule acts wherever a realm moves. A CRATE IS GIVEN UP FIRST ((oooo)): always behind a cut, because the end of its
+  hand-over and the realm's move read one horizon in one tick, and the realm's next computer starts behind it; and
+  behind a crash, but where the next computer starts within about one second at 20 ticks a second (0.4 s at 50). (FOUND
+  by the third reader, with a model of both timelines: of 32 stories with a start of 4.3 s the crate is given up in 32.
+  The first text of this item said that the rule saves the crate behind a cut.)
+- (Y3) The directory says who holds each realm. Rule B-9 reads it for the source of a crate. Nobody read it for the
+  destination.
+- (Y4) A crate that came to rest has a row in its realm's own file, with the number of the hand-over that brought it
+  (PH52). The realm's next computer reads that file in the tick of its lease, behind the words of that tick.
+- (Y5) THE AGE OF A LEASE COUNTED FROM THE ARRIVAL OF THE DIRECTORY'S ANSWER ((mmmmmm), class 2). The two ways between
+  two computers are two lines (F8-15a), so behind a cut one of them heals first. Where that is the way BACK to the old
+  computer, an answer that had waited in the line for ten seconds woke its realm for three seconds, although another
+  computer had the realm: two computers ran one planet (RUN on the real path: 60 ticks).
+- (Y6) Each answer carries the tick at which the lease ends. That is its last renewal plus the lease's length, so the
+  answer says when the orchestrator last heard the holder.
+- (Y7) The clock of the world must never lead the universe (F8-16b), so it stands from 47 ticks behind the
+  orchestrator's last word on. So it cannot say how old a lease is while no word comes.
+- (Y8) The programs of the shard and of the gateway read the time between two renewals from a key of their own, with
+  nought as its default, and not from the set that the boot resolves. So with the cloud profile's own numbers no shard
+  and no gateway renewed a lease ((iiiiiiiiiiiiii), class 1 in a cluster with leases). The game's own cluster runs with
+  no leases today, so nobody met it.
+- (Y9) EACH WORD BETWEEN TWO COMPUTERS IS ACKNOWLEDGED once the other computer's program has it (F8-15a). So the
+  orchestrator's own line says how many of its words a computer has not taken yet. The orchestrator said its clock's
+  word in each tick, whoever was cut off, and the line kept each one: behind a cut of ten seconds 200 words came, and
+  each one but the last was worth nothing.
+- (Y10) WHERE A WHOLE MACHINE STANDS (a frozen virtual machine, a laptop that sleeps), its own clock stands too, and
+  nobody tells its programs. Behind a stand of twelve seconds the first computer of a planet held its realm beside the
+  new holder for up to ten ticks (RUN on the real path).
+- (Y11) THE GATEWAY SAYS IN EACH TICK OF A HAND-OVER that its player sees the next picture, until the orchestrator ends
+  the hand-over. That picture can be an old one of the realm's first computer, which waited on the broken line.
+- (Y12) A PICTURE READS WHAT STANDS IN A SHIP FROM THE COMPUTER OF THE REALM THAT THE SHIP IS IN: that one relays the
+  words of the ship's own computer. The gateway took them only where the same computer names the ship. RUN on the real
+  path, a carrier with a shuttle in it and a player who looks on: out of System 7 five pictures without the shuttle,
+  into System 7 four, through it and out again four more. The carrier is in each of them. So the shuttle blinked for 0.2
+  to 0.25 s (older, class 5).
+- (Y13) The next computer relays it 4 to 5 ticks behind the crossing, because the ship's own computer says it there only
+  when it heard whose child it is now.
+- (Y14) WHO MOVES IN A REALM COMES ON ONE LANE, AND WHO IS IN RANGE ON ANOTHER ONE. Each of the two can come first. And
+  the list of who is in range is of now, while a picture can be of a tick before.
+- (Y15) A row says how a thing faces, and never how it turns. The gateway reads a turn from two rows. It is a turn in
+  the axes of the thing's realm, and that realm can turn itself.
+- (Y16) THE ORCHESTRATOR'S NOTE SAYS WHERE A THING IS NOW, and not where it went when it left a picture. It is said
+  again behind a restart and as an answer, so only the first note of a stay says when the thing came there. And a
+  picture can be two seconds older than the newest note, where the computer of the player's own realm hangs.
+- (Y17) WHERE THE COMPUTER OF THE PLAYER'S OWN SHIP HANGS RIGHT BEHIND A CROSSING, NO PICTURE OF ITS LAST TICK CAN BE
+  MADE BY THE NEW WAY UP: the next computer names the ship in later ticks alone. FOUND by a random story: the gateway
+  let go of the old way up, and the stars and the planets went out until the ship spoke again (older, class 5).
+- (Y18) THE WORDS OF A PICTURE COME OVER MANY LINES, AND ONE OF AN EARLIER TICK CAN COME LATER. So the words of now do
+  not say what the last picture had. The gateway holds each player's last picture anyway.
+
+**3. The rules.**
+
+C-1. THE END OF A REQUEST WAKES A SHIP THAT RESTS (`stub/containment.rs`, `abort_crossing_latch`, the one body of every
+abort; `stub/authored.rs`, `wakes_to_ask`).
+- A ship at rest whose request ends with no hand-over is in the law again: behind the request's last re-drive, behind an
+  abort of the orchestrator, and where the request is taken back. So the next scan reads it. Where it still belongs in
+  another realm it asks anew, under the next number. Where it does not, it rests again after its second.
+- The law holds it on its floor while it is awake, so it does not move: under a micrometre (RUN). A ship that is awake
+  already stays as it is; one that its rising ground carries goes on up.
+- THE COST: one second of steps for each 11.4 s that a ship waits so. Nothing for a ship that is where it belongs.
+- REFUSED: a scan of the things at rest at growing turns, with a grant that takes a crate at rest (a second way to ask,
+  for a case that a crate never has (X2)); a request that never ends (the orchestrator ends requests too, and then
+  nobody would ask).
+- **Example.** A shuttle lies in the hangar of a carrier on the home planet, and the carrier's computer crashed. After
+  20 seconds the carrier has a new computer. Some seconds later the shuttle is the carrier's, and it goes along when the
+  carrier takes off. Before, it stayed on the ground.
+
+C-2. A REALM STANDS EACH SHIP OF ITS FILE INSIDE ITSELF (`vd-physics`' `forest_query.rs`, `stands_inside`).
+- At a start of a realm's computer a ship whose row names a place so far out that a part of it is outside stands at the
+  nearest place where all of it is inside. A ship that is too big for the realm stands as far inside as the realm's
+  shortest side lets it.
+- The row on the disk does not change (`WHY_NO_POSITION`, the owner's rule: no tick writes a place there), so the files
+  of today heal too. The realm authors its children's places (SL1), and the fence that checks the seed's bodies judges
+  no ship (rule B-14).
+- REFUSED: another place in the row at the ship's arrival (the files of today would stay wrong); what the ship is, in
+  the row (a sleeping ship would then fall from its berth at each start, with nobody near).
+- **Example.** A freighter came into System 7 at 10 km/s. Its pilot stopped it and logged out, and System 7's computer
+  starts again: the freighter stands at the star system's edge, and the pilot can step aboard. Before, it stood 28.5 km
+  outside, where nobody could reach it.
+
+C-3. A REALM THAT DID NOT HEAR ITS CHARTER HAS A GROUND THAT IS ON ITS WAY (`stub/stand.rs`, `ground_here`: one function
+gives the passes of the walkers, the loose things and the ships their ground).
+- While the realm is a body's and it does not know what pulls there, that ground answers each read with "it is on its
+  way". Then rule W (F8-15d) does the rest for each kind of thing: no step is taken, the thing keeps the instant of its
+  place, and when the charter comes it takes one step for each tick that it missed. Behind a wait that is longer than
+  the ledger's window it goes on from where it was, as in rule W.
+- A walker that comes in waits too: its step ends at a ground that is on its way, whatever that ground answers.
+- A realm to which no ground comes is as before, and so is a body in flight over a first solve: it has its pull (PH24).
+  With PH22 ("a body in flight never waits"): that rule trusts the coarse ground as its safety net, and before the
+  charter there is no net.
+- **Example.** The home planet's computer crashed, and a new one starts. A pilot flies into the planet's realm four
+  ticks before the star system told the charter. The ship hangs for those four ticks, and then it is where it would be.
+  Before, it flew straight on with no pull, and in a long cut it flew right through the planet.
+
+C-4. A HAND-OVER GOES INTO A REALM, AND THE DIRECTORY SAYS WHICH COMPUTER HAS THAT REALM NOW
+(`saga_runtime/{rehome,deadlines,systems,execute}.rs`, `vd_sim::saga`; at the shard
+`stub/{realm_head,loose_book,rest_rows}.rs`).
+- A LOOSE THING. At each deadline before the proof that the thing lives in its next realm, the orchestrator reads who
+  has that realm. Where it is another computer, the hand-over goes on with that one, at the realm's new fence, and it
+  forgets the number of the old computer's copy. Then the deadline does what it always did, toward the new address: the
+  source ships the batch once more, or the new computer is asked what it holds. "It lives here" (it read the crate from
+  the realm's file) ends the source's copy. "I hold nothing" brings the batch once more, to the new computer. This is
+  read before the deaths, so the death of the OLD computer gives nothing up once its realm has a new one.
+- THE RECORD OF THE COMMIT GOES ALONG. A loose hand-over commits in one record, its go-token, which names the computer
+  and the fence of the next realm (D-7). A move of the realm is a new decision, so the record is written again in the
+  same commit of the tick: once for each move of a realm.
+- A PLAYER OR A SHIP. Where its promote waits and another computer has the realm in which the thing stands, the thing
+  goes back to life from its flushed bytes (D-37's own re-home) at the living holder of the realm of its flushed place.
+  Where it flew DOWN into the realm, that is the realm's new computer. Where it flew UP, it is the realm that it left.
+  Behind a re-home the realm of the flushed place alone is asked.
+- A WORD COUNTS ONLY FROM THE COMPUTER THAT HAS THE REALM. The proof of a promote, a player's or a ship's "it is active
+  here", a request that proves that the crate lives there, and a refusal while the promote waits: from another computer
+  they change nothing, and the next deadline asks again. While nobody has the realm, no word counts. A late "I took it"
+  of the old computer gets the discard of that copy.
+- AND THE GATEWAY'S WORD (Y11): "the player sees their next picture" counts only where the computer that holds the
+  player has the realm of the player's place. Else it moves nothing and is counted, and the gateway says it again in the
+  next tick, so nothing is lost. Before, a late picture of the first computer ended the hand-over in the ticks before
+  the next deadline: no hand-over was open any more, the record named a computer that had lost its realm, and the player
+  stood in no realm for good ((nnnnnnnnnnnnnn), older, class 1). A word that was on its way when the player went back to
+  life elsewhere can count for the new computer some ticks early. Then the picture that the player leaves is let go
+  before the next one opens, and the client holds its film.
+- A REFUSAL WHILE THE PROMOTE WAITS KEEPS THE CRATE AT ITS SOURCE. A destination that lost its copy, and cannot place
+  the batch that comes once more, says that it holds nothing of it. Before, the crate stood in no realm for good
+  ((jjjjjjjjjjjjjj), older): its source had let it go, and each new batch was refused. The refusal counts only where the
+  hand-over knows no number of a copy there; "I hold nothing" for that number forgets it.
+- A COMPUTER THAT DID NOT READ ITS REALM'S FILE YET DOES NOT KNOW WHAT LIES THERE. Asked for a crate of which it finds
+  nothing, it says nothing, and the orchestrator asks again ((kkkkkkkkkkkkkk), older). And where the batch of the very
+  hand-over behind which a crate came to rest comes once more before the read, the file is right: the late copy goes,
+  and the crate lies where it lay ((llllllllllllll), older).
+- WHY NOTHING IS THERE TWICE, AND NOTHING IS LOST. The old computer steps nothing from its third second on, and it drops
+  its loose things when it hears of the new one. The source's copy goes only at a proof, and a proof comes only from the
+  computer that has the realm.
+- WHAT DOES NOT CHANGE: D-7d's LOCKED choice 1 ((oooo)). Where the destination's computer is dead and its realm has no
+  other computer yet, a crate is given up at its source, as before. That is nearly each case of the game today (Y2), and
+  only the owner's word changes it. With a yes the crate stays at its source while no promote left, and else the
+  hand-over waits for the realm's next computer; this rule does the rest. So the gates of this rule move the realm by
+  hand, seven seconds behind the last word, sooner than the realm manager can.
+- REFUSED: the crate stays at its source where its realm moved (the rule's FIRST form: a crate that had come to rest
+  there lies in the realm's file, so it would be there twice; FOUND by a reader, and REPLACED before it reached the
+  tree); "the directory has no record" as a word (a computer that comes back takes its realm again WITH its things).
+- **Example.** A player flies out of System 7 into the galaxy, and the galaxy's computer loses its cable behind the
+  commit. Thirteen seconds later another computer runs the galaxy. The player is at System 7's edge again, and they fly
+  into the galaxy on its new computer. Before, they waited for good.
+- **Example.** A ship gives a crate to a star system, and in that moment the star system's program crashes. The next one
+  runs 0.8 seconds later, and the orchestrator asks that one for the crate. Where the crate came to rest before the
+  crash, it lies in the star system's file. Else the ship gives the crate once more. Before, the crate was lost.
+
+C-5. A LEASE IS AS OLD AS ITS RECORD SAYS (`vd_sim::directory::LeaseTerms`, one function for a realm and for a session;
+`vd_sim::runtime::{LeaseClock, OutboundBox}`; `stub/{realm_head,lease_asks}.rs`; the gateway's
+`{directory,liveness}.rs`; `vd-node`'s `{follower,app,orchestrator}.rs`; `vd-io-prod`'s `runtime.rs`).
+- AN ANSWER OF THE DIRECTORY CONFIRMS A LEASE FROM ITS LAST RENEWAL ON, never from the answer's arrival, and an older
+  answer never takes a newer one back. An answer holds nothing where that renewal is longer ago than the grace, where it
+  is from before this program began, where it lies more than a beat ahead of the lease clock, or where the lease clock
+  does not run yet. Then the computer renews at the answer's own fence and reads once more in the next tick. While each
+  answer leaves one more question, it asks once in each half second.
+- THE LEASE CLOCK SAYS WHERE THE UNIVERSE IS, for the age of a lease alone, and it goes on by the computer's own
+  periods. It must never be BEHIND the universe: a holder that takes its lease for younger than it is runs a realm that
+  another computer has. CAUSE AND EFFECT HOLD IT, in two halves, (a) and (b).
+- (a) THE SENDER. The orchestrator says the clock's next word to a computer only where fewer than four of its words wait
+  for that computer: in the line with no acknowledgement, or in the orchestrator's own staging (Y9). A word of the clock
+  is worth nothing once the next one is said, so nothing is lost by it. What waits is asked at each flush, as for the
+  planet's ground (F8-15a) and the whole picture (F8-15e).
+- (b) THE READER. So each word was said after this computer had the fourth newer word before it, and the universe is at
+  most at that word's tick and the own time since that coming. A lease clock past that sum goes back to it: the
+  orchestrator lost time. One between the word and the sum stays. One behind the word goes to the sum: the orchestrator
+  started again, and it is ahead. The clock knows nothing before its fifth word.
+- WHAT (a) AND (b) NEED: an acknowledgement that comes only once the program's next drain finds the word (the mesh does
+  so, and the transport's contract says it now), one number at both ends, and two clocks that run equally fast. They
+  need no order of the line, no even line and no speed of it. Where all is well the lease clock leads the universe by
+  five ticks.
+- (c) THE PACER COUNTS BEHIND ITS SLEEP TOO. A stop of the program inside the sleep between two ticks was told one tick
+  late, so one whole tick ran on a lease that was over.
+- (d) A MACHINE THAT STOOD (Y10). The first new word of the clock says it: that word is further ahead than any new start
+  of the orchestrator explains (57 ticks). The rest counts as a hang from there on, so the next tick reads its lease as
+  old as it is.
+- (e), (f) BEHIND A HANG THE LINE WAS NOT CUT, so the holder's own words get through. The gateway renews all of its
+  sessions and reads them in its first tick, and a realm does the same in its second one. So the first answer speaks of
+  a renewal of now. Before, it spoke of the one before the hang.
+- (g) NO QUESTION BEFORE AN ANSWER CAN COUNT. A computer asks for its first lease once its lease clock runs, for its own
+  realm and for a realm beside it: five words behind its start.
+- A PAUSED REALM RENEWS NOTHING, AND IT ASKS BY A READ. So each answer that waits in a broken line speaks of a renewal
+  from before the pause, and rule B-6 sees that the realm is silent. Where nobody has the realm, the read says so, and
+  the next tick asks for the lease. A realm that starts, and one that another computer took, asks for the lease as
+  before.
+- THE BEAT SAYS ITS RENEWALS FIRST, and then it reads, so the answer speaks of this very beat.
+- BOTH PROGRAMS TAKE THE RESOLVED SET (Y8).
+- WHERE NOTHING IS RENEWED, or nothing pauses (the dev profile, the unit rigs), the arrival counts as before.
+- WHY IT IS SAFE. The directory gives a realm away 140 ticks of the universe behind its last renewal at the soonest. The
+  holder stops at 61 on its lease clock, and that clock is not behind the universe while the orchestrator runs. So the
+  79 ticks (4 s) between them are left for the one thing that stays, limit (1).
+- THE LIMITS ((mmmmmmmmmmmmmm)). (1) The orchestrator starts again inside a cut: its clock goes ahead by its reserve
+  less the time in which it was away, 57 ticks at most, and no word tells the holder. So 22 of the 79 ticks stay, and
+  the orchestrator gives nothing away for four seconds behind its start. (2) A machine that stood goes on as a holder
+  from its wake to the first new word: at most four ticks in the test network (RUN; ten before). Each of its words
+  carries its old fence, so nobody takes them. A stand of up to 57 periods stays unseen. (3) The orchestrator takes this
+  build before the shards and the gateways do (as for F7-1): an older one says each word, and then (b) has no ground.
+  (4) A SLOW LINE (the third reader's model): up to a round trip of half a second with jitter and loss no realm pauses
+  for nothing; with a round trip of one second, 300 ms of jitter and 1 % loss about three needless pauses a minute; with
+  2.5 seconds they never end. Nobody runs a cluster over such a line.
+- REFUSED: the lease's advance added to the last confirmation (drift and lost time add up over hours); a clock that
+  nothing takes back (an orchestrator that stood for a minute would stop each realm for good); each form that reads how
+  late the words are, alone (item 7 (d)); answers counted against questions (one lost word shifts them for ever); a
+  clock that counts a machine's sleep (a frozen virtual machine does not count there either); a number that goes with a
+  question and comes back with its answer (new data, SL6, and not needed: the acknowledgement of the line is that echo).
+- **Example.** The planet's cable breaks, and thirteen seconds later another computer runs the planet. The cable heals,
+  first toward the old computer, and an answer from before the cut says "the planet is yours". The old computer reads
+  that this is fourteen seconds old, asks again, and stays still. Before, two computers ran the planet for three
+  seconds.
+
+C-6. WHAT STANDS IN A SHIP GOES WITH THE SHIP (the gateway's `window.rs`, `words.rs`,
+`gateway/{window_lane,window_book}.rs`; no shard changes).
+- THE INSIDE OF A REALM STANDS IN THAT REALM WHERE THE PICTURE HAS IT, BY THE NEAREST WORDS OF IT THAT ANYBODY RELAYS.
+  All of them are the words of one author, the ship's own computer, whichever way they came. So between two computers
+  the words that the old one relayed speak on, for as long as a look lives, and the ship stands where the new one says.
+- ★ ALL WORDS ABOUT A REALM ARE READ FIRST, AND THEN IT HAS ITS ROW, IN ONE PLACE (`Folding::settles`; it is also the
+  form of part A's rules 16 and 17 now). Of the words that name the realm, and that are not older than its last word,
+  the nearest to the picture's tick speaks. Where none does, the realm goes on by its last word, for as long as rule 17
+  says. And where the word that speaks stands alone, the nearest other word that tells a turn tells it, a last word too.
+- A REALM FINDS ITS PLACE FIRST, AND THEN WHAT STANDS IN IT IS PLACED. Where a level says the picture's own tick and
+  names the ship, its inside is placed at once. It is so for each ship nearly always. The other ships wait. They come
+  one by one, each one behind those whose words name it or named it last. So all words about a ship are read when its
+  turn comes. And where the orchestrator's note has a ship on its way into another one, that other one has its place
+  first.
+- WHOSE INSIDE A WINDOW SHOWS: of a realm in range; of one that the list let go of at most three levels ago, and of one
+  that left its realm then for as long as its inside is held; of one that the levels name since at most three levels,
+  because its list can be on the way; and of one whose inside was last told before the window's first level (Y14).
+- A REALM ROUND THE PLAYER STANDS AS THE WAY UP HAS IT (it amends part A's rule 16). The hop of the way states it for
+  the picture's tick. Its parent's row is the same statement where it is of that very tick, and else it tells less, so
+  it never places the realm. No other computer's word places or turns it. Before, the hangar of a carrier that turns
+  jumped round whoever sat in it, by about one degree and a half, at each crossing.
+- A TURN GOES OVER AN EDGE IN AXES THAT DO NOT TURN (Y15): the turn of the old realm comes in, and the turn of the new
+  one goes out.
+- A LAST WORD COUNTS THOUGH IT COMES LATE: what a ship said of its inside comes on another lane than the level that
+  names the ship no more. It is read where the author named the ship a moment ago, and where it is from before the
+  window's first level. Before, it waited for a name that never came.
+- ★ THE PICTURE BEFORE SAYS WHO GOES ON (Y18; it takes the place of all three lines of part A's rule 17). A thing that
+  left a computer's words, and that nobody names, goes on by its last word there only where the picture before had it,
+  and by no newer word: of another computer a later one, and of the same computer one from behind the end of that stay
+  (then the thing came back since, and where it was at the end of the older stay says nothing of where it is now). A
+  last word keeps whom the picture has, and it brings nobody in, whatever comes later: a note, a list, the first word of
+  a hangar. The thing goes on for three ticks, and for longer while the orchestrator's newest note has it on its way
+  NOW: into another realm than the word's, or into the same one since a later crossing. That realm is round the player;
+  or it stands now in one that is, and a window shows now who is in it. The picture before is the last fold, which each
+  session holds anyway. All players of one realm share the next picture. So it goes on from the pictures of those who
+  are drawn there and of those who turn to it in this pass, collected before the pass changes anything, and ANY of them
+  that had the thing keeps it. The realm in which an old picture was drawn counts as there, because it was round the
+  player. A login has no picture before. A word of a later tick than the new picture's own is no newer word there: a
+  player who comes to a computer that is later gets a picture of an earlier tick than the last one.
+- NOBODY IS KEPT BY A GUESS (part A's rule 17 had one line more: "a computer is late, so the thing can be with that
+  one"). The note says where the thing went, and it leaves the orchestrator in one flush with the word that takes the
+  thing out of its old realm.
+- A WORD OF AN INSIDE THAT NOBODY RELAYS ANY MORE IS A LAST WORD about each thing that the note has elsewhere since: no
+  next word of it will say who left.
+- ONE AGE FOR ALL LAST WORDS: the ticks in which the world went on, so a silence of everybody ages nobody. The picture
+  judges it, and the rings only keep the notes of who left for longer. And the wait of three ticks counts the ticks of
+  the player's own realm or of the computer that names the thing no more, whichever are more: where the player's own
+  computer hung, the others spoke.
+- ★ NOTHING LEAVES A PICTURE WHILE ITS OWN REALM IS SILENT (Y17): the picture stands then, and where the next one lacks
+  a part that it shows, it stays, for a look's life of pictures at most (it amends part A's rule 12, which let a picture
+  wait only behind a silence).
+- OF TWO WORDS OF ONE INSIDE THAT ARE AS NEAR the one of the computer that has the ship by the nearer word speaks, and
+  where no computer names the ship the earlier one: a picture shows nothing that comes later.
+- OF AN INSIDE THAT ONE WINDOW SHOWS THE WORDS OF ALL WINDOWS ARE READ: who is shown is one question, and what is said
+  of them another one. So an older word never speaks where a newer one is held, also where the window that holds the
+  newer one shows that inside no more. Only a realm that changed its computer a moment ago has words in more than one
+  window, so only such realms are asked for.
+- A WORD GOES ON TO THE LAST TICK BEFORE A SILENCE OF EVERYBODY, and what it says stands there, with its place and its
+  turn (it amends part A's rule 16, which let it stand where the word itself has it). The ticks before the silence did
+  pass.
+- TWO WORDS THAT STAND MORE THAN ONE HOLD APART TELL NO TURN (it amends part A's rule 16; `Beside::spin_of`): everybody
+  can have paused between them, and then nothing turned for a part of that time. The word on the other side of the gap
+  and the one beside that one tell it, where they stand nearer to each other. So the ring keeps two words before a
+  silence, and so does the note of one who left. Before, a ship that rolls rolled at a tenth of its speed for a tick or
+  two behind each outage of the orchestrator, and what lay in its hangar stood askew by up to ten degrees.
+- THE TWO SAVINGS: the first row of a realm in a picture asks nothing of the windows, and a level that names the same
+  children as the one before it is not searched for who left.
+- LIMITS. (1) DEPTH ((pppppppppppppp)): no picture has what stands in a ship that is in ANOTHER realm than those round
+  the player. Its PLACE comes to the gateway already, in the same sealed bytes as the ship's look, and the gateway drops
+  it by a rule that the owner approved (Ask A of the look horizon, 2026-08-17). Its LOOK does not come (the owner's
+  ruling Q3 of that day). So a carrier that flies into System 7 loses its shuttles from the view of a player outside,
+  three beats and a tick behind the crossing. (2) WHO CHANGES THE REALM TOGETHER WITH OTHER SHIPS ((xxxxxxxxxxxxxx)): a
+  picture reads the windows of its own way up, and what was said before the change stands in those of the old way. So
+  ships that cross with the player, or what stands in their hangars, are out for one to five ticks; a shuttle that ended
+  or left can be in its hangar again until the hangar's next word, a look's life at most; and a ship that turns fast can
+  stand up to two degrees off for one picture. The cure of all three is one store of insides in the gateway (F8-17). (3)
+  Where a ship is in nobody's range behind its crossing, what stands in it is drawn up to one beat longer than the ship.
+  (4) A ship that flies out of range keeps its inside for three levels more, and one that comes into a realm out of
+  range shows it for three. (5) A ship that flies into a realm whose computer hangs since before goes out with all that
+  is told of that realm: a look's life behind that computer's last word at most. (6) Behind a silence of over two
+  seconds nobody knows how a ship turned that left right before it, so the first word that names it alone has it stand
+  still until the next one, for a tick or two; so does a ship that is named once before a longer silence and once behind
+  it; a row that states its own turn would end that ((ssssssssssss), an SL6 question). (7) A shuttle that docks into a
+  carrier whose computer hangs, and a ship that ends in the very tick in which it docked, fly on on the old way for up
+  to two seconds, because nobody said more. (8) A note that comes more than three ticks behind the level that names the
+  thing no more brings nobody back: the thing is out until somebody names it. (9) Where somebody comes into a realm with
+  a thing in the old picture, the others there see it too for as long as it goes on.
+- REFUSED: the new computer's row of the ship as the place of the old words (that row does not know the ship's turn yet;
+  the FIRST form); two rounds, first the ships and then who left (a shuttle that docks just before the carrier crosses
+  stood in the sky; the SECOND form); the ship's computer says its inside to both parents (new data, and a child would
+  name its parents by itself, SL1); six forms of the note's condition, each of which asked the words of now what the
+  pictures had known at each tick since the thing left (what the notes said then, which window was open then, whether it
+  relayed the realm's inside since, each stay of the realm since): six random stories in a row asked for one condition
+  more, and each one erred where a word came late or where a window was new; ★ of several pictures before, the one with
+  the newest word (two players who come from two realms know different things, and one of them took a ship out of the
+  other's picture); ★ the window with the newest words as the judge of whether an inside is shown (a carrier that is
+  back would have an empty hangar until its computer speaks), and to read each inside that no window shows (every
+  running ship has one at every window, in range or not, so each picture would pay a step for each far ship); ★ part A's
+  guess about a late computer, kept for a late note's sake (it brought everybody back who had left a hangar); a cure for
+  the hangar's old word alone (the ring of an inside remembers when its ship left; the store of insides makes it
+  needless); ★ a row that is taken or put aside as each word comes (the FOURTH form: 19 of its 69 conditions had no
+  gate, most of them one decision said twice, and each further fault asked for one more; ten of them are gone in the
+  one-place form); a life of the last words in levels (each computer's words then end by their own count, and the older
+  one of two stays was let go of last: eight red stories in one run).
+- **Example.** A carrier with a shuttle in its open hangar flies out of System 7. A player beside the edge sees the
+  shuttle go with it. Before, the shuttle vanished for a fifth of a second and came back.
+
+CLOSED WITH NO CODE: (xxxxxxx) by (X7); the rest of (nnnnnnn) by (X6) and C-2; the other half of (ss), a held ground
+that has no row under a place, does not come up in the game and stays with step 3's frontier rule.
+
+**4. The gates (each one written before its rule's code; on two shard kinds where a shard acts; RUN).**
+
+- G-ASKS-AGAIN (shard, 2): a shuttle rests in a carrier that stands on the plain, and nobody answers. (1) It asks again
+  behind the end of each request, under the next number, five ticks later; behind the orchestrator's end it asks in that
+  very tick; it stays within a micrometre; a shuttle beside the carrier asks nothing and rests on. (2) A guard: the end
+  of a request does not stop a ship that its rising ground carries.
+- G-BERTH-INSIDE (`vd-physics`): a star system and a carrier, with rows far out, 25 km out, just out, a part out, inside
+  and in the middle, and a ship that is too big.
+- G-CHARTER-WAITS (shard, 4): (1) a crate, a walker and a hull are in flight when the planet's computer starts again;
+  the charter comes 1, 5 or 20 ticks later; each stays as it was, and then it is bit for bit where it is in a realm that
+  knew the charter all the time, for 400 ticks, through its fall, its touch and its rest, also over a planet with no
+  solid surface; (2) a player whose suit holds them, a player who falls, a crate and a hull come in before the charter;
+  (3) a wait that is longer than the window; (4) which ground is given to which realm.
+- The program `vd-shard` with a real file starts as before (G-STARTS-AGAIN 1 and 2).
+- G-FOLLOWS 1 (the two functions, 2): for each phase, with the realm at another computer, at the same one and with
+  nobody: the new address of a loose hand-over with its record, and the event of a player's or a ship's deadline.
+- G-FOLLOWS 2 (the orchestrator, a crate in each phase, 4): (a) the deadlines while the realm moves, whatever becomes of
+  the old computer; nobody else gets the realm: the crate is given up as before; (b) no word of a computer that has not
+  the realm moves the hand-over on (its "I took the batch" gets the discard of that copy, and its "I cannot place it",
+  before the next deadline came, keeps the crate at its source); (c) each word of the computer that has it; (d) the
+  record of the commit goes along, also through a restart of the orchestrator.
+- G-FOLLOWS 3 (the orchestrator, 4): a player, acknowledged or not, and a ship go back to life once, at the holder of
+  the realm of their place, also where that realm moves on once more; (b) "it is active here" counts only from that
+  holder; (c) "the player sees their next picture" counts only where that holder has the realm; (d) the same in a story:
+  a late picture ends no hand-over, and the player lives again in the realm that they left.
+- G-FOLLOWS 4 (the real path with the shipped lease times, 14 cells): a crate, a player and a ship leave a star system
+  while the galaxy goes to another computer, and enter a star system that does; a player leaves a planet whose star
+  system does; a crate that came to rest in the star system or in the galaxy; the old computer's late words, with the
+  lines whole again in each of the eight ticks between the realm's move and the next deadline; and the realm's move
+  itself in each of the eight ticks between two deadlines, for a crate, a player and a ship. Each thing stands in its
+  realm once, one computer moves it, and nothing is counted as lost.
+- G-FOLLOWS 5 (shard, 2): (a) a promote that comes before the realm's file is read; (b) the batch of the hand-over that
+  brought a resting crate, once more.
+- G-FOLLOWS 6 (the machine): a refusal in every state.
+- G-CLOCK-WAITS (5): 1 the orchestrator's outbox tells a computer for which four words wait nothing; 2 the test network
+  and 3 the mesh say what waits (with G-WAITING); 4 the node's flush asks it, and the orchestrator does not tell a peer
+  that is behind; 5 the real path, toward a star system and a planet: behind a cut of 200 ticks four words come, 200
+  before.
+- G-LEASE-READ 1 and 2 (`vd_sim`): the lease clock over short stories, and the age of a record, as tables. 3 (the
+  follower's own system): a cut whose oldest word comes alone; (b) several words in one tick, in each order. 4: 300
+  random stories of 3 000 periods each, with both ends of the line as the game has them: the orchestrator's real outbox,
+  which hangs, stands and starts again, six kinds of line that are cut, and a computer that hangs and starts again. The
+  lease clock is never behind the universe (by one reserve where the orchestrator starts again), and it is right within
+  its lead once all was well for a while. 5: a line that stays late takes nothing back. 6: a computer that starts again
+  and hears the words of its last life. 7: a machine that stood.
+- G-PACER (`vd-io-prod`): a stop inside the wait is told to the next tick.
+- G-LATE-ANSWER (shard, 10; the gateway, 3): an old answer wakes no realm and no session; an older answer takes nothing
+  back; a computer that starts again; an old answer beside the word of the new holder; a realm that nobody has; the
+  words of the clock wait; a realm beside the shard's own one; behind a hang the realm renews and reads, and the gateway
+  does so at once; answers that stay too old bring one question in each beat; when a computer asks first.
+- G-BEAT-ORDER (shard): the words of a beat and of a pause, in their order.
+- G-ONE-WAY-HEAL (the real path, 2 cells: a star system and a planet, each phase of the beat): the spare computer holds
+  the realm, and the way to the old one heals alone; and the same where the old computer lost its power in the cut and
+  starts again under its old number. In no tick do both hold the realm.
+- G-FROZEN (the real path, 2 cells, each phase): a machine that stood for twelve seconds holds its old realm beside the
+  new holder for four ticks at most, ten before.
+- G-HANG-BACK (the real path, 2 cells, each phase): behind a hang of 90 ticks the gateway's player plays on two ticks
+  behind its first tick (2 to 11 before), and a realm lives three ticks behind its computer's first one (6 before).
+- G-LEASE-TIMES (`vd-bins`, 2): both programs renew by the resolved set; a guard: a launched program inherits its
+  launcher's environment.
+- G-INSIDE-GOES-ALONG (the gateway's fold, 38): a carrier with a shuttle flies out, the next words of its hangar one,
+  two or five ticks later; in, while the galaxy hangs; the new computer late, so that nobody names the carrier; who left
+  in the gap; away and back; a hangar that nobody relays any more goes on for as long as a look lives; who docked a
+  moment ago stays docked; who docks right before the crossing flies on; no old word brings anybody back; who left is
+  judged by no list of now; the levels are late and the list is not, and the other way round; no word of an older stay;
+  a window that opened since, and a carrier's computer that hangs; the word from outside does not outlive the hangar's
+  one; the note of a later crossing; who docked while the carrier was away; who docks right behind the crossing; of two
+  words that are as near the computer that has the ship speaks; the note of the crossing comes late, and the level does;
+  who docks where the hangar is told late; the list of who is in range comes before a new window's first level; who left
+  while the carrier was away; who docks before the carrier flies into another star system; a hangar that nobody relays
+  brings nobody back who left it; the list names a carrier behind the levels; a hangar out of range stays out; what
+  comes later brings nobody back; who comes in later keeps whom the picture had; who docked last goes with the hangar;
+  where the newest words of a hangar are shown no more no older ones take their place; of two words that are as near the
+  earlier one speaks where nobody names the ship; who ended while the carrier was away is not back with it; the hangar
+  round a player is told by its own computer; where the note of a docking comes late the hangar's word stands, and a
+  note that only says where a ship is takes it from nowhere; who flies in while a carrier flies out sees its hangar; who
+  docks into a carrier that nobody names for some ticks stays. G-WHO-STAYS (the real pass, six cases, and a new picture
+  that is of the tick before the old one; the fold: a word from an earlier stay keeps nobody, and a ship that cuts the
+  corner of a star system whose computer is late stays): from which pictures the next one goes on. G-TURN-ELSEWHERE (2
+  more): a ship that came and went turns on; of two computers that tell the turn the nearer one does. G-NEWEST-WORD: the
+  word of the picture's own tick is no guess. G-LAST-WORD (4 more): it is over where the computer that left the thing
+  out spoke on; of two stays the older one ends first; nobody is back behind a silence of everybody, and nobody behind a
+  hang of the player's own computer. G-STILL (2): the picture of a hull that hangs loses nothing; a realm that is late
+  for good waits for a look's life at most. G-SAID: an inside that nobody relays any more is not quiet. G-AGE (1 more):
+  who left long ago is forgotten. G-QUIET-FOLD: in the steady state nothing is looked at twice. G-NOTE-SINCE (the book
+  of parents): the first note of a stay counts, and the stays before are known. G-NOTE-THEN: a picture that stands still
+  asks for the note of then. G-NOTE-NEW-WINDOW: who changes the realm while a ship crosses keeps the ship.
+  G-PAUSE-STANDS 2 and 3: behind an outage a ship stands and faces as in the last tick before it.
+- G-TURN-OVER-AN-EDGE (6): a ship docks into one that turns, and takes off from it; as those aboard see it; two
+  computers relay one hangar; a ship and the one in it come with one word each; behind a silence of everybody; the
+  hangar round the player, with one word or two of its next realm on each side of the picture's tick. G-NEAR-TURN (1
+  more): behind a pause the words before it tell the turn, and two words that stand one tick more than a hold apart tell
+  none (part A's line of the same gate for a ship with one word on each side RESTATED: it stands as its word says).
+  G-LEAVERS (a new claim): the note keeps two words before the last one. The order of the realms has a gate of its own.
+- G-LAST-RELAY (2): the last word of a hangar behind the level that names the ship no more, and in a window that just
+  opened. G-PASS-WORK: how often a picture asks what a computer knows, as counts.
+- M42 (the real path, 2 cells): a player looks on while a carrier with a shuttle flies out of a star system and into
+  one, and through it: each picture that has the carrier has the shuttle at its berth, to a millimetre.
+- G-TOLD, the random stories of the gateway, have a carrier that turns, with one shuttle parked in it and one that takes
+  off and docks, and a hull with one aboard. ★ A SECOND CAST of seven players makes the states that a rule of who goes
+  on speaks of: one stands in the carrier, one sits in the shuttle in its hangar, one floats in the galaxy; the carrier
+  flies between two star systems and the galaxy; shuttles dock right behind its crossing, take off, end, and are built
+  in the hangar. In each picture on each of five kinds of line: who stands in a ship is told where the nearest word has
+  them, and is there where that word names them; NOBODY IS IN A PICTURE BY AN OLD WORD; WHO IS IN A PICTURE STAYS IN IT
+  for as long as the rule says; NO SHIP BLINKS; and each one stands at its place to a millimetre. The model says all
+  that from the world and from the words that came, and never from what the gateway believes. It states the limits (1)
+  and (2) in the same way.
+- NOT RUN on the real path: C-1 and C-3 need a ground, and the planets of the scenario rigs have none. The shard's gates
+  run its whole schedule.
+
+**5. What is registered.**
+
+- CURED: (uuuuuuuuuuuuu), (iiiiiiiiiii) and the first half of (ss), (iiiiiiiiiiiii), (mmmmmm), and the new
+  (hhhhhhhhhhhhhh), (iiiiiiiiiiiiii), (jjjjjjjjjjjjjj), (kkkkkkkkkkkkkk), (llllllllllllll), (nnnnnnnnnnnnnn),
+  (oooooooooooooo), (qqqqqqqqqqqqqq) to (wwwwwwwwwwwwww), (yyyyyyyyyyyyyy) and (zzzzzzzzzzzzzz). CLOSED: (nnnnnnn),
+  (xxxxxxx).
+- REGISTERED: (ffffffffffffff) NO SHIP HAS A FLOOR YET: a crate that falls into a hangar falls through it to the
+  planet's ground. When ships have floors, the crate must be the ship's before it lands (step 3 of the physics, with
+  PH4). (gggggggggggggg) A CRATE IN A SHIP NEVER RESTS, because nothing rests without ground, so it keeps the ship's
+  computer awake for good (older; class 4; F8-17, or step 6). (mmmmmmmmmmmmmm) what stays of a lease that is read too
+  young: an orchestrator that starts again inside a cut, and a machine that stood (C-5's limits 1 and 2; class 2).
+  (pppppppppppppp) no picture has what stands in a ship that is in another realm than those round the player (C-6's
+  limit 1; class 5; its cure needs the owner's word). (xxxxxxxxxxxxxx) who changes the realm together with other ships
+  (C-6's limit 2; class 5; cured with F8-17's one store of insides).
+- AMENDED: (oooo), the shape of its cure behind C-4; (hhh), the pilot's seat: since rule B-13 a friend can step aboard a
+  ship in flight, and the ship listens to the first player in it who has a stick, so by chance the friend takes the ship
+  from its pilot, and a side key that is held at the boarding turns the ship by a spin that stays. The seat cures it
+  (S1.7, parked by the owner). (jjjjjjjjjjjjj), an orchestrator with an empty disk: a realm that is paused there stays
+  paused now, with its things; before, it stood without a lease.
+- A LIMIT: while a star system's computer is down, whoever stands on a planet whose own computer started again in that
+  time hangs until the star system is back, because nobody else can say what the planet is. Before, they flew off its
+  ground.
+- A LIMIT OF C-4: where each machine has a file of its own, the first machine's file can hold a crate once more when the
+  realm comes back there (P7's shared store, (eeeee)).
+- A NOTE FOR P7 (D-37's Slice 4): the directory's record of a login whose computer died before the player came in stays
+  until P7. P7 must drop a record that has no checkpoint.
+
+**6. A crash, and the cost.** Nothing new is stored and nothing new crosses.
+- C-1 to C-3: a shard that starts again knows no request, and it asks about each ship that moves at once. At a start of
+  a realm's computer: one look-up and one projection for each ship of its file.
+- C-4: the orchestrator's restart reads the hand-over with its new address from the disk, because the hand-over and its
+  record are written in one commit. The cost is one look-up in the directory for each open hand-over at its deadline
+  (each eighth tick) and one for each word; one write more for each move of a realm. No pass is new.
+- C-5: seven numbers a computer. The orchestrator asks its line once for each computer in each tick how many bytes wait
+  there. Behind a cut four words of the clock come, where 20 came for each second of it (50 at 50 ticks a second), and
+  the world's clock is right again four ticks behind the heal in the test network (one before). An age reads up to five
+  ticks too old, so a realm pauses up to a quarter of a second sooner in a cut. A computer that starts in a cluster with
+  leases takes its realm five words later. A realm that comes out of a pause takes one round trip more where the first
+  answer is old.
+- C-6: nothing is stored. A gateway that starts again hears each window anew. The cost in a healthy tick is one short
+  list for each picture; where a ship crosses, some look-ups for each thing in it. MEASURED: in a release build, by
+  turns with F8-15e's text and part A's on a quiet machine, the lowest of seven rounds, the picture pass of an ordinary
+  tick in ms (F8-15e / part A alone / the final text): 100 pilots 0.62 / 0.68 / 0.71; 300 1.90 / 2.14 / 2.16; 1 000 6.69
+  / 8.06 / 7.70; 2 000 13.7 / 16.7 / 16.0; 1 000 beside 200 planets 42.2 / 47.5 / 45.3; 100 beside 1 000 parked ships
+  23.6 / 25.8 / 22.9; 10 beside 10 000 of them 26.9 / 28.7 / 23.6; 1 000 players in one ship 0.32 / 0.60 / 0.32. So a
+  pilot's picture costs up to a sixth more than with F8-15e, and one with many ships at rest an eighth less. All steps
+  of the gateway together take 9.5 ms of a tick of 50 ms for 1 000 pilots (8.3 with F8-15e), and 11.4 in the tick twice
+  a second (10.0).
+- A computer that starts again reads its lease clock from the fifth word of the orchestrator on, and until then it asks
+  nothing and holds nothing. An orchestrator that starts again begins with an empty line, so its first four words are
+  said at once.
+
+**7. The results.**
+
+(a) THE RED RUNS, each one AS PREDICTED where it is not said: G-ASKS-AGAIN FAILED with the two asks of the first request
+alone; G-BERTH-INSIDE at its first row; G-CHARTER-WAITS 1 to 3 at the first tick (each body flew straight on). G-FOLLOWS
+1, 2 and 3 FAILED with the old computer's address at each deadline and the hand-over that waits for good; 5 with "I hold
+nothing" before the file was read, and with the late copy in the book; 6 at its first state; G-FOLLOWS 4 in 9 of 11
+cells: each crate was lost, and each player and ship waited for good. G-LEASE-READ, G-CLOCK-WAITS, G-LATE-ANSWER and
+G-BEAT-ORDER FAILED at their first claims; G-ONE-WAY-HEAL with 60 ticks in which two computers held one realm; G-FROZEN
+with up to 10 of them; G-HANG-BACK with up to 11 ticks for the players and 6 for a realm; G-LEASE-TIMES 1 at the shard's
+program; G-FOLLOWS 3 (c) and (d) and the player's two cells of G-FOLLOWS 4 with a player who stands in no realm.
+G-ASKS-AGAIN 2, G-LATE-ANSWER 12 and G-LEASE-TIMES 2 are guards.
+
+For C-6: each gate FAILED for its own reason, M42 with 5 and 8 pictures without the shuttle, and each line of the
+stories at its first crossing.
+
+(b) THE GREEN RUNS: every gate of item 4 PASSES, on the shard kinds that it names. The whole runs stand in §3.125 item 7
+(b): they ran on the text with this part. ON THE REAL PATH: the realm's new computer has the crate, the player or the
+ship 3 to 18 ticks behind its start, no tick has two computers that move it, and the player's stick stops them after 3
+ticks.
+
+(c) THE CONTROLS: 113 for C-6 and the savings, and 101 for the rest, each one RED by a gate of its own rule, no broken
+build. Five of them had no red gate at first: a player's "it is active here" from the old computer; the promote of a
+copy that is there before the file is read; the oldest word of a tick; the first question about a realm beside the
+shard's own one; a cluster in which no holder ever stops. Each of these lines is needed, so each one has a gate of its
+own now. A sixth line did nothing that matters (behind a hang the gateway renewed only where somebody renews), so the
+line went, and its control with it.
+
+(d) WRONG IN THE FIRST FORMS, each one found before it reached the tree:
+- C-1, by reading before any code: the first form said that nobody wakes a sleeping planet for a crate (the interest
+  counts each crate in flight as an observer); the second one asked for each crate at rest at growing turns, for a case
+  that cannot happen (X2). And the registry's own example of (uuuuuuuuuuuuu), a ship that stops outside of System 7, was
+  wrong: in a star system nothing rests, so the scan reads that ship at each tick.
+- C-4's first form kept the crate at its source where the realm had moved. It was built and it passed its gates. An
+  outside reader showed that it doubles a crate that had come to rest in the realm's own file. Two cells of the real
+  path hold that now; they pass on the older text too, and they are red with the first form.
+- C-5's first form took the lease clock back by pairs of the world's clock and the computer's own time. Behind a cut the
+  oldest word comes alone, and that pair named NOW: 84 of 200 random stories were wrong by up to 158 ticks.
+- C-5's second form took it back by the least lead of one beat of words. The gates passed, and an outside reader showed
+  the hole: a healed line that brings its waiting words over ten ticks or more takes the clock back by all that is left
+  in it.
+- C-5's third form took it back by a lead that stood still: twenty words within three ticks of each other. It was built,
+  its gates and its 58 controls held, and 2 700 stories of a model read right. In one night a model of mine and a second
+  outside reader showed it wrong on both sides. On an uneven line it never comes back, so behind an orchestrator that
+  lost time each realm stays paused for good. On a line that empties slowly it goes back by all that waits (RUN in the
+  gate's stories with one word in each packet: 1 382 ticks). "The orchestrator lost time" and "old words wait in the
+  line" look alike in how late the words are, so no form that reads them alone is right on both. LESSON: where the
+  information is not in the signal, cure the sender, and use what the line knows already.
+- C-5's fourth form, the one that stands, let a word that is ahead take the clock to the word itself. A model showed
+  before any code that the clock then stays behind by that word's way for good. It goes to the sum of (b) now.
+- C-6's first form placed the old words of a hangar by the new computer's row of the ship, and the shuttle stood askew
+  where the ship turns. Its second form passed all of its gates and the real path. 2 000 random stories with a shuttle
+  that docks and takes off found seven causes of 114 red ones: the order of the realms, the list of now, the axes of a
+  turn, an old word that brings a shuttle back, a window that just opened, a late level. So the form was made anew: a
+  realm finds its place first. LESSON: a rule that places a thing in a thing needs the outer one's place to be sure
+  first; and ask of each two lanes in which order their words can come.
+- That form passed its gates and the five fixed stories, and 2 000 random ones found five causes more in 54 red ones:
+  four ways in which an old word brings somebody back, and one of the pause. 6 000 new ones found three more: the note
+  of now for a picture of then, a window that is new because the player moved, and two words that are as near. The
+  condition of the orchestrator's note was written five times. LESSON: each fact that a picture reads beside its words
+  must be the one of the picture's tick; a bound that stands for "a word can have ended" is better asked of the word
+  itself; that an author names a thing no more says nothing where it never named it; and a rule that keeps somebody must
+  hold in each picture since they left.
+- 24 000 more stories on that form found five causes in six red ones: the sky that went out (Y17), a look that went
+  dark, a last word that stands alone, a note that comes late, a wait that counted the wrong computer. And of its 69
+  controls 19 had no red gate. So the form was made anew once more, in one place. LESSON: a condition with no gate is a
+  question to the rule, and not only to the tests; what several rules decide in turn is decided better once, where all
+  words are read.
+- In the same change I let a last word live for so many levels of its own computer. Its wide run had eight red stories
+  on one line when I stopped it. LESSON: an age is one measure for all words that are compared with each other.
+- Then an outside reader read the form, and found four real faults: the hangar of a carrier that was back in a moment
+  filled itself with everybody who had left it (older); a shuttle that docked right before its carrier's crossing flew
+  on alone for a second and a half; a hangar that nobody relays any more outlived the note of who left it; and the
+  number of a ship decided whether it was seen. No gate, no control and no story had seen them. LESSON: the model of the
+  stories held the rule's own belief ("a computer is late, so the thing can be with it"), so it could not judge it; and
+  a condition "somebody tells" must ask whether the next word can come at all.
+- So the stories got two questions more, both about what a PLAYER sees (is anybody there by an old word, and does
+  anybody blink), and the second cast. They found thirteen faults more in 22 400 stories, two of them older
+  ((yyyyyyyyyyyyyy) and (zzzzzzzzzzzzzz)), and two of the examples of limit (2). Four of them were conditions of the
+  note's line, and then the line went: the picture itself is the memory. LESSON: when a rule has got its sixth condition
+  from a red story, look for the state that it tries to rebuild; before a new field is made look whether the thing is
+  held already; ask what the sender really sends before the cost of a cure is judged; and ask what the client does with
+  a lack before a wrong place is put there: it draws on between two pictures, so a thing that one picture lacks is not
+  missed, and a thing in the wrong place jumps.
+- My finding "a program that the launcher starts gets no lease times but one, so it never pauses" was WRONG: it inherits
+  the launcher's whole environment.
+
+(e) NOT PREDICTED, and FAILED AS WRITTEN:
+- With C-4 five crate cells stopped at the harness's own law of the go-tokens: the record of the commit still named the
+  old computer. So the record goes along (G-FOLLOWS 2 (d)).
+- Two cells of G-FOLLOWS 4, the crates at rest, passed before the rule: they are guards of its form.
+- G-LEASE-READ 3's claim about the clock of the WORLD was wrong by one tick: that clock goes on before it hears the
+  words of a tick. G-LEASE-AGES' fourth claim, as I had restated it, forgot that the tick behind the hang is a beat.
+  G-FOLLOWS 5 (b)'s claim on the answer to a promote forgot that a waiting copy says "I took it" once more in that tick.
+  G-HANG-BACK's and G-CLOCK-WAITS 5's first claims forgot how many ticks a word needs in the test network. Each claim
+  was corrected in the test, never the rule.
+- With C-5's last form one cell of the matrix stopped: a player whom a late picture had put into no realm. The clock's
+  new words had moved the timing by a few ticks, and the hole was older. So C-4 got the gateway's word, its gates first.
+- G-CLOCK-WAITS 2 found an older fault in the test network's own count: a word that was acknowledged while a second try
+  of it was on its way was counted twice. CORRECTED in the count alone.
+- G-PAUSE-NONE asked twice in one beat before (g). RESTATED.
+- Of C-6's gates three were red for the reason of their own fixture first, and one found a hole of the last form: the
+  list in time and the level late. The stories' own model was corrected where it knew less than the gateway (what a
+  window shows, how old a last word can be), and never made softer.
+- G-PASS-WORK's red counts were half of what I had written.
+- The gate of the turn behind a silence failed in another way than I had predicted: its silence was longer than the
+  gateway remembers who left, so nobody told a turn at all. RESTATED with a shorter one before the cure, and then it
+  failed exactly as predicted. LESSON: a gate must hold the very condition of the story that found the fault.
+- ★ NOT PREDICTED: behind C-5's last form four older gates of the real path failed, each one by three ticks
+  (G-CLOCK-HANGS twice, one case of G-ONE-TIME, three cells of the flying planet of G-EDGE-PICTURE). Behind a cut or a
+  hang of more than two seconds a computer's clock is right three ticks later than before. C-5's cost says it, and I had
+  not carried it into these gates; I had run the matrix alone behind that form. They read one named number now
+  (`CLOCK_COMES_BACK`), and with that number one too small exactly these cells are RED. LESSON: a cost that a design
+  states goes into each older gate that measures it, in the same change; and behind a rule every scenario program runs.
+
+(f) READERS: An outside reader read C-6 with the code and wrote stories of their own: seven points, four of them real
+faults (two older ones, two of the slice's own text), and all else held. A fifth fault of that kind was found on the
+way. One outside reader read C-4 and C-5 with the code (six findings, each one true, each one worked off); one more read
+the third form of the lease clock (five findings: four true, one of them the end of that form, and one that the new form
+makes void); and a third one attacked the form that stands for an hour with models of its own, and it held; that reader
+found that a crate cannot follow its realm behind a cut, because it is given up first ((oooo), the owner's question),
+and two small points.
+★ THE LAST REVIEW BEFORE THE COMMIT (2026-12-28, on PH86's word) read the final text of parts A, B and C whole. Three
+readers who had no part in the build: one read the shards, the orchestrator, the clocks and the stores; one read the
+gateway and the client; one read the records against the code. The first two looked for an order of events that loses a
+thing, gives it two holders, strands somebody, ends a program, costs a pass over everything at each tick, or makes a
+jump that a player sees. They found NONE that these records do not state already, and they named four smaller things.
+(1) The gateway could judge a way up with no realm in it, so a false word of another computer could have ended its
+program: CURED, with its gate red first (G-RING-IS-NO-WAY, part A's rule 15). (2) A crate that flies back is safe by one
+rule of the orchestrator alone, and one order of events goes round it in a cluster with no realm manager: a limit of
+part B, noted under (oooo) in D-PHYS-1. (3) A mark of a lost player that an older build left on the disk holds its lock:
+a limit of part B. (4) The look at a quick way out of a ship that turns: a limit of part A. The third reader named 45
+points of these records (wrong numbers, two cured items in a list of open ones, a paragraph torn apart), and each one is
+corrected; three old comments in the code were corrected too. RUN behind the cure: vd-connection-plane whole 627 PASS
+(626 before, and the new gate), vd-wire 115, vd-node 413, the text fences and clippy over the slice's crates. The other
+runs were not made again: the text differs from theirs in that one function, its gate and the comments, and with a way
+with no realm in it the gateway's program would have ended in those runs.
+
+(g) OLDER TESTS RESTATED, each one by its rule and by name in the test's own text: for C-4 nine of the orchestrator's
+(they named nobody for the realm that a hand-over goes into, so no word counted), G-KEEP-FSM and G-DORMANT-RESTORE-SKIP;
+for C-5 G-PAUSE-KEEPS, G-PAUSE-NONE and G-LEASE-AGES of the shard, its test of a silent copy in a pause, the gateway's
+test that a session's own head resumes it, and the pacer's test. No scenario is gone.
+
+(h) THE RIGS CORRECTED (test code alone): each roster of the scenario rigs names its own realm, as the game's boot does;
+a rig with no such name took no child's reach, and it doubled its beats. And the sweep's tool (H47): a ship's answer to
+its stick is the size of the change of its velocity, and a record at a computer that is dead at the count stays as a
+login's own (P7). Two seeds of a new range of 9 000 showed these two limits, and each one was traced tick by tick before
+it was called a limit.
+
+(i) STILL OWED: HR5's coverage of this part and the cluster gates (B74). NEXT: F8-17, the shard's own costs.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

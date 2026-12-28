@@ -9,7 +9,7 @@
 //! standing to make one. Nor does it own any pose it emits — it restates, it never computes.
 
 use super::interest::{
-    CellKey, InterestHeld, Observer, PlacedRow, cell_of, interest_rule, plan_interest,
+    CellKey, InterestHeld, Observer, PlacedRow, cell_of, first_body, interest_rule, plan_interest,
 };
 use super::{
     Dot, Dots, FrameCounter, HandoffHolds, HoldRole, Placements, RealmAuthority, RealmRegions,
@@ -27,11 +27,12 @@ use vd_wire::session_flow::ShardToGateway;
 
 /// EMIT-eligibility (1d.5b.3b → slice F): a dot's pose is emitted if it SIMULATES (Owned — the
 /// authority truth) OR is a retained source ghost WHOSE HAND-OFF HOLD IS STILL OPEN — the fill
-/// covers exactly the demote→take-over window, and the leaver VANISHES from bystanders' screens at
-/// hold closure (the SpawnV2 proof + the remove message), never freezing at the boundary. The
+/// covers the demote→take-over window ★ and the [`COPY_TICKS`](super::COPY_TICKS) behind it (F8-16a), and the
+/// leaver VANISHES from bystanders' screens at the hold's end (the remove message), never freezing at the boundary. The
 /// DERIVED union rides BITWISE `&`/`|` (never `&&`/`||`, so each operand's false arm stays
 /// coverable; HR5). Authority/input/oracle truth remains `simulates()` ALONE — a ghost emits its
-/// kinematic mirror but integrates/accepts NOTHING (FG-2).
+/// kinematic mirror but accepts NOTHING (FG-2; ★ AMENDED by F8-16a: while its hold is open the hold
+/// rule steps it on, so the picture does not stand while the promote is on its way).
 #[must_use]
 pub(crate) fn emits(holds: &HandoffHolds, d: &Dot) -> bool {
     d.authority.simulates()
@@ -127,17 +128,16 @@ fn restate_for_own_clients(
 }
 
 /// Emit this tick's snapshot bodies — one per cube of occupants, to the observers that hold that
-/// cube — plus the out-of-interest notices. No realm authority ⇒ no frames (an unowned shard is
-/// silent, never speculative).
+/// cube. No realm authority ⇒ no frames (an unowned shard is silent, never speculative).
 ///
 /// WHAT LEAVES HERE IS THIS SHARD'S OWN OCCUPANTS AND NOTHING ELSE (Step 5 slice E: the entity relay
 /// lane that used to merge neighbouring levels' rows into this feed — and ship this feed up and down
 /// the chain — is deleted; occupant poses no longer cross a realm boundary at steady state, SL2). At
 /// steady state a bystander sees an occupied sibling realm ITSELF as its occupants' proxy (SL7, the
 /// lawful scene lanes). During a crossing: the LEAVER'S OWN client is covered by its dual subs (the
-/// own-avatar row is exempt from the client's one-space filter and the cut flips cleanly); a
-/// BYSTANDER in the source realm gets the retained ghost's frozen fill until its band-exit Despawn,
-/// and then THE REMOVE MESSAGE (D-4(a), minor 14): the teardown emits `EntityRemoved` and the
+/// own-avatar row is exempt from the client's one-space filter and the cut flips cleanly); ★ F8-16a: a
+/// BYSTANDER in the source realm sees the source's copy go on for as long as its hold is open, then
+/// gets THE REMOVE MESSAGE (D-4(a), minor 14): the hold's end emits `EntityRemoved` and the
 /// bystander's client EVICTS the figure — it vanishes instead of freezing.
 ///
 /// ★ THE INTEREST (D-9, foundation slice 2, owner-approved 2026-09-05). It used to be ONE body of
@@ -146,9 +146,15 @@ fn restate_for_own_clients(
 /// shard's own frame (`interest`), every observer — every dot this shard holds, whatever its
 /// authority, at the pose it stands at — holds the cubes around it, and each cube ships as ONE body
 /// to the observers holding it: `FrameFor` names them; a cube every observer holds rides the older
-/// whole-realm `Frame`. A row that could not be placed in this frame ships to everybody, counted. An
-/// occupant that left an observer's hold is told to that observer once (`EntityOutOfInterest`,
-/// reliable), because a client evicts a figure only on a sound signal, never on silence.
+/// whole-realm `Frame`. A row that could not be placed in this frame ships to everybody, counted.
+///
+/// ★ NOBODY IS TOLD THAT AN OCCUPANT LEFT AN OBSERVER'S HOLD (F8-16c, ruling PH83; the step 1 plan's §3.125, rule B-2; it amends
+/// D-9's slice 2). The occupant is about one pixel large there, and the client sees by itself that the pictures leave it
+/// out (`vd_client`'s view, `LEFT_OUT_S`). A word for each occupant and each observer is a product.
+///
+/// **Example.** A thousand players fly away from a festival of five thousand people. Before, the station's computer said five
+/// million words in one tick; and for one player five thousand were already more than may wait for one client, so the
+/// player was logged out. Now it says none.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_frames(
     config: Res<StubConfig>,
@@ -246,6 +252,7 @@ pub(crate) fn emit_frames(
         })
         .collect();
     let plan = plan_interest(rule, &observers, &placed, &mut held);
+    let mut bodies: Vec<(ShardToGateway, Vec<NodeId>)> = Vec::new();
     // The rows of each cube, in the deterministic row order.
     let mut by_cell: std::collections::BTreeMap<CellKey, Vec<EntitySnap>> =
         std::collections::BTreeMap::new();
@@ -290,8 +297,7 @@ pub(crate) fn emit_frames(
                     snapshot_bytes,
                 }
             };
-            stats.interest_bodies += 1;
-            push_snapshot(&mut outbox, &frame, &gateways);
+            bodies.push((frame, gateways.clone()));
         }
     }
     // The degrade: a row this shard could not place ships to everybody, as it always did.
@@ -303,26 +309,15 @@ pub(crate) fn emit_frames(
                 source_tick: clock.local_tick,
                 snapshot_bytes: snapshot_body(frame_id, &clock, chunk),
             };
-            stats.interest_bodies += 1;
-            push_snapshot(&mut outbox, &frame, &all_gateways);
+            bodies.push((frame, all_gateways.clone()));
         }
     }
-    // The notices: RETAINED, like the remove message — a lost one is a figure frozen on a screen.
-    for (session, entity) in &plan.removals {
-        let bytes = postcard::to_allocvec(&ShardToGateway::EntityOutOfInterest {
-            realm_fence,
-            session: *session,
-            entity: *entity,
-            at: clock.universe_tick,
-        })
-        .expect("closed wire enums serialize infallibly");
-        outbox.0.push((
-            gateway_of[session],
-            MsgClass::Control,
-            crate::io::bytes(bytes),
-            Durability::Retained,
-        ));
-        stats.interest_removals += 1;
+    // ★ Each tick begins with another one of its bodies, so a line that is too slow starves no cube ([`first_body`]).
+    let first = first_body(frame_id, bodies.len());
+    bodies.rotate_left(first);
+    stats.interest_bodies += bodies.len() as u64;
+    for (frame, gateways) in &bodies {
+        push_snapshot(&mut outbox, frame, gateways);
     }
 }
 

@@ -69,6 +69,7 @@ fn drawn_copy(state: &mut u64, now: u64) -> Dot {
         adopting: once_in(state, 8),
         gateway: [GATEWAY, ORCH][usize::from(once_in(state, 6))],
         stick_at: TickId(now.saturating_sub(draw(state) % 8)),
+        stick_said: vd_core::UniverseTick(0),
         session_ask_at: TickId(now.saturating_sub(4) + draw(state) % 8),
         entity_fence: Fence(1 + draw(state) % 4),
         ..slice6_dot(entity, config().frame, authority)
@@ -106,6 +107,8 @@ fn drawn_case(state: &mut u64) -> Case {
                 HandoffHold {
                     takeover_fence: Fence(2),
                     opened_at: TickId(1),
+                    taken_at: None,
+                    deleted_at: None,
                 },
             );
         }
@@ -273,6 +276,7 @@ fn reading_the_cost_of_one_beat() {
             let owned = Authority::Owned { fence: Fence(1) };
             let dot = Dot {
                 stick_at: NOW,
+                stick_said: vd_core::UniverseTick(0),
                 ..slice6_dot(thing(n), config().frame, owned)
             };
             (SessionId(u128::from(n) + 1), dot)

@@ -124,7 +124,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         transport,
     );
     let (world, schedule) = node.parts_mut();
-    register_clock_follower(world, schedule, env.node_id("VD_ORCH")?);
+    let clock = vd_bins::clock_bounds(&env, env.parse("VD_TICK_HZ")?)?;
+    register_clock_follower(world, schedule, env.node_id("VD_ORCH")?, clock);
     // D-3 Slice 5: the proactive self-fence cadence is a NODE-side knob the orchestrator never sees, so
     // its split-brain-safety (armed ⇒ a confirmation channel exists AND the grace spans >= 2 recheck
     // cycles, so a healthy holder never self-fences between on-time replies) is validated HERE at boot —
@@ -192,17 +193,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // lives in its PARENT's file, which a sealed shard may not read (HR1), so nothing plants a row for
     // it and the guard below refuses — MEASURED live: a ship shard read its own body, found no row for
     // itself, and stopped. Its own body row carries the two things the row needs (its bound and its
-    // look); the parent's NAME comes off the lineage the spawn already sent. The third field — where it
+    // look); the NAMES of the realms round it come off the lineage the spawn already sent (★ all of them, the root first:
+    // the seed made no carrier, so the row of a ship in a carrier stands in the star system round both; F8-16c, rule
+    // B-14). The third field — where it
     // sits inside its parent — is deliberately not supplied and never learnt (SL1 clauses 3-5).
     //
     // `None` when this realm has no body of its own, which is every seed realm: the generator already
     // placed it, so this adds nothing and its world stays byte-identical.
-    let own_row = stored_body.as_ref().and_then(|body| {
-        declared_coord
-            .as_ref()
-            .and_then(vd_core::realm_coord::RealmCoord::parent)
-            .map(|p| (p.lowered(), body.bound, body.look))
-    });
+    let declared_chain = declared_coord
+        .as_ref()
+        .map(vd_core::realm_coord::RealmCoord::lineage_realms)
+        .unwrap_or_default();
+    let own_row = stored_body
+        .as_ref()
+        .zip(declared_chain.split_last())
+        .map(|(body, (_, round_it))| (round_it, body.bound, body.look));
     let (seed_regions, moving, boot_lit) = vd_bins::boot_world_built(
         universe_seed,
         &held_realms,
@@ -423,8 +428,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // round-trip that re-arms RealmConfirmedAt for the proactive self-fence (D-3 Slice 5).
             realm_recheck_interval,
             // D-3 lease-renewal heartbeat cadence (the holder's local copy of the orchestrator's
-            // lease_renew_interval_ticks). Defaults INERT (0 = no heartbeat) until D-3 is switched on.
-            lease_renew_interval_ticks: env.parse_or("VD_LEASE_RENEW_INTERVAL", 0)?,
+            // lease_renew_interval_ticks). INERT (0 = no heartbeat) where D-3 is off.
+            // ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): both times of a lease come from the one resolved set. Before,
+            // this program read the key alone, so in the cloud profile, which states no key, no shard renewed a lease.
+            lease_renew_interval_ticks: d3.directory.lease_renew_interval_ticks,
+            lease_ttl_ticks: d3.directory.lease_ttl_ticks,
             // D-3 Slice 5 proactive self-fence grace (the holder's local copy of self_fence_grace_ticks).
             // Defaults INERT (0). The grace-vs-ttl ordering is validated orchestrator-side; the
             // grace-vs-recheck cadence (the no-mass-fence guard) is validated above at this node's boot.
@@ -498,22 +506,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // detector's rootless no-op. The reach map is the boot's statement of how far each child's motion
     // can carry it — a mover judged at its APOAPSIS, a static child exactly at its authored offset
     // (the placement arc S4: the fence used to read a mover's zeroed centre and go size-only).
-    vd_core::geometry::guard_regions_nest(
+    // The reach roster derives from THE world for EVERY parent this neighbourhood names —
+    // never from this shard's own `moving` subset, whose gaps judged a non-hosted mover at
+    // its zeroed centre (the batch-review zero-reach hole; one forest, one verdict, on
+    // every shard).
+    let mut reaches = vd_bins::child_reaches(
+        universe_seed,
+        &held_realms,
+        &boot_lineage,
         &regions,
-        // The reach roster derives from THE world for EVERY parent this neighbourhood names —
-        // never from this shard's own `moving` subset, whose gaps judged a non-hosted mover at
-        // its zeroed centre (the batch-review zero-reach hole; one forest, one verdict, on
-        // every shard).
-        &vd_bins::child_reaches(
-            universe_seed,
-            &held_realms,
-            &boot_lineage,
-            &regions,
-            move_speed * time_multiplier,
-            tick_dt,
-        ),
-    )
-    .map_err(|e| {
+        move_speed * time_multiplier,
+        tick_dt,
+    );
+    // ★ A SHIP THAT FLEW IN NEVER CLOSES THE REALM THAT TOOK IT (F8-16c, rule B-14): this realm moves the children of its own
+    // file by the pushes that they state, so nothing bounds where they are, and the fence judges the generator's bodies alone.
+    reaches.extend(
+        stored_berths
+            .iter()
+            .map(|berth| (berth.child, vd_core::geometry::ChildReach::Unbound)),
+    );
+    vd_core::geometry::guard_regions_nest(&regions, &reaches).map_err(|e| {
         format!("malformed realm-region forest for {hosted_realm}: {e} — refusing to boot")
     })?;
     // THE GENERATOR VISIBILITY CHECK (owner ruling 2026-08-15, items 5/10 + the re-solve addendum):
@@ -585,16 +597,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ★ THIS REALM'S GRAVITY FIELD (rulings B143, PH16): its children only — each child body (a star system's star, its
     // planets, its moons) at the place this realm authors for it; never a mass of its own as a region of space. A body
     // adds its own pull when its charter is told (`body_start`). From the same subtree, before the boot caches go.
-    let own_field = vd_bins::field_of_parent(
-        &vd_physics::worldgen::field_masses_of(
-            universe_seed,
-            &vd_bins::process_world_config(move_speed * time_multiplier, tick_dt),
-            &held_realms,
-            &boot_lineage,
-            own_realm,
-        ),
-        &moving,
+    // ★ AND THE BODIES THAT HOLD THE THINGS IN IT (F8-16b), from the same masses.
+    let masses = vd_physics::worldgen::field_masses_of(
+        universe_seed,
+        &vd_bins::process_world_config(move_speed * time_multiplier, tick_dt),
+        &held_realms,
+        &boot_lineage,
+        own_realm,
     );
+    let own_field = vd_bins::field_of_parent(&masses, &moving);
+    let own_bodies = vd_bins::bodies_of_parent(&masses, &moving);
     // This realm's own outline radius — the body it defines once its charter is told.
     let own_look_r = regions
         .iter()
@@ -620,6 +632,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .world_mut()
         .resource_mut::<vd_sim::stub::drive::RealmField>() =
         vd_sim::stub::drive::RealmField(own_field);
+    *node
+        .world_mut()
+        .resource_mut::<vd_sim::stub::drive::RealmBodies>() =
+        vd_sim::stub::drive::RealmBodies(own_bodies);
     // The world every told statement names (a statement of another world is refused).
     *node
         .world_mut()
@@ -998,18 +1014,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let clock_synced = world.resource::<FollowerState>().clock.is_some();
             let held = world.resource::<RealmAuthority>().0.is_some();
             let confirmed = world.resource::<RealmConfirmedAt>().0.0;
+            // ★ F8-16b, rule 8: a lease ages by the time that passed, as the self-fence reads it.
+            let own_time = world.resource::<vd_sim::runtime::ClockSample>().own_time();
             vd_node::health::shard_ready(
                 clock_synced,
                 vd_node::health::shard_authority_ready(
                     held,
-                    local_tick,
+                    own_time.0,
                     confirmed,
                     self_fence_grace_ticks,
                 ),
             )
         };
         vd_io_prod::probe::publish_tick(&health, local_tick, ready);
-        let _ = pacer.wait();
+        node.periods_passed(pacer.wait());
     }
     // S3 drain LINGER (default 0): the shutdown edge already set /readyz=503; linger in Terminating so k8s
     // de-routes before exit (/healthz stays LIVE meanwhile).

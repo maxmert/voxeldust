@@ -280,6 +280,8 @@ fn emitted_entities_ships_the_emitting_union_bit_identical_and_drops_the_silent(
         HandoffHold {
             opened_at: TickId(1),
             takeover_fence: Fence(1),
+            taken_at: None,
+            deleted_at: None,
         },
     );
 
@@ -811,7 +813,6 @@ fn a_flush_into_my_own_child_subtracts_that_childs_placement() {
         &story.ledger(story.system),
         UniverseTick(0),
         &mut stats,
-        true,
     )
     .expect("a star can place its own planet");
     assert_eq!(shipped.frame, story.frame(story.planet));
@@ -847,7 +848,6 @@ fn a_flush_up_to_my_parent_ships_the_pose_verbatim() {
             &story.ledger(story.planet),
             UniverseTick(0),
             &mut stats,
-            true,
         )
         .expect("shipping upward never fails — there is nothing to compute"),
         held,
@@ -885,7 +885,6 @@ fn every_ledger_miss_arm_refuses_loudly() {
             &PlacementLedger::new(8),
             t0,
             &mut stats,
-            true,
         ),
         None,
     );
@@ -947,7 +946,6 @@ fn every_ledger_miss_arm_refuses_loudly() {
             &ledger_with(&[story.galaxy]),
             t0,
             &mut stats,
-            true,
         ),
         None,
     );
@@ -966,7 +964,6 @@ fn every_ledger_miss_arm_refuses_loudly() {
             &ledger_with(&[story.galaxy, story.system]),
             t0,
             &mut stats,
-            true,
         ),
         None,
     );
@@ -1047,6 +1044,7 @@ fn the_detector_counts_a_missing_book_and_skips_the_subject() {
             pose: stale,
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: stale.universe_tick,
             prev_offset: stale.pos,
             stay: vd_wire::intershard::GENESIS_STAY,
         },
@@ -1153,8 +1151,9 @@ fn a_forward_skewed_instant_clamps_to_the_head_counted_and_measured() {
     );
 
     // …and a RETRIED hand-off whose stamp aged BEHIND the window (the process-tier wedge: an
-    // immutably-stamped envelope redelivered while the head advanced) is ALSO accepted at the
-    // receiver's now — never refused forever.
+    // immutably-stamped envelope redelivered while the head advanced) is ALSO accepted, never refused
+    // forever. ★ CORRECTED by F8-16a (§3.124 item 4): at the window's oldest tick (100), and not at the
+    // receiver's now (102), so the thing takes the window's two steps, as its source took them.
     #[allow(clippy::disallowed_methods)] // test twin of the ONE writer
     let aged = {
         let mut ledger = PlacementLedger::new(2);
@@ -1181,8 +1180,8 @@ fn a_forward_skewed_instant_clamps_to_the_head_counted_and_measured() {
         &aged,
         &mut stats,
     )
-    .expect("an aged but healthy hand-off is accepted at the receiver's now, never wedged");
-    assert_eq!(placed.universe_tick, UniverseTick(102));
+    .expect("an aged but healthy hand-off is accepted at the window's oldest tick, never wedged");
+    assert_eq!(placed.universe_tick, UniverseTick(100));
     assert_eq!(stats.placement_skew_clamped, 1);
     assert_eq!(
         stats.placement_skew_behind_max_ticks, 92,
@@ -1208,7 +1207,6 @@ fn a_departure_that_is_no_longer_true_is_refused_at_the_flush() {
             &story.ledger(story.planet),
             UniverseTick(0),
             &mut stats,
-            true,
         ),
         None,
         "an occupant still inside its own realm must not be handed to the parent",
@@ -1239,7 +1237,6 @@ fn an_entry_that_is_no_longer_true_is_refused_at_the_flush() {
             &story.ledger(story.system),
             UniverseTick(0),
             &mut stats,
-            true,
         ),
         None,
         "a pose the destination would not hold must not be shipped into it",
@@ -1268,7 +1265,6 @@ fn a_self_crossing_flush_skips_the_departure_check_and_ships_verbatim() {
             &story.ledger(story.planet),
             UniverseTick(0),
             &mut stats,
-            true,
         ),
         Some(held),
         "a self-crossing ships what it holds — the launder path stays open",
@@ -1302,7 +1298,6 @@ fn a_pose_labelled_with_an_ancestors_frame_warns_and_ships_verbatim() {
             &story.ledger(story.system),
             UniverseTick(0),
             &mut stats,
-            true,
         ),
         Some(held),
         "an ancestor-labelled pose ships un-converted — the arithmetic is not this shard's",
@@ -1333,7 +1328,6 @@ fn a_descent_from_an_unregistered_frame_is_refused_and_counted() {
             &story.ledger(story.system),
             UniverseTick(0),
             &mut stats,
-            true,
         ),
         None,
         "a pose nobody here can measure is refused, never shipped under a guess",
@@ -1366,6 +1360,7 @@ fn a_departure_check_without_an_own_region_ships_verbatim() {
         universe_tick: UniverseTick(0),
         epoch: vd_core::EpochId(1),
         synced: true,
+        ..ClockSample::default()
     };
     assert_eq!(
         flush_pose_for_dest(
@@ -1376,7 +1371,6 @@ fn a_departure_check_without_an_own_region_ships_verbatim() {
             &obs_ledger(&roster, &cfg, &clock0),
             UniverseTick(0),
             &mut stats,
-            true,
         ),
         Some(held),
         "with no own region to measure against, the flush ships as it always did",
@@ -1408,7 +1402,6 @@ fn a_flush_into_my_child_that_cannot_be_computed_is_refused_and_counted() {
             &story.ledger(story.system),
             UniverseTick(0),
             &mut stats,
-            true,
         ),
         None,
         "a pose this shard cannot measure is not shipped",

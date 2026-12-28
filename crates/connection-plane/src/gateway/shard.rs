@@ -11,8 +11,8 @@
 use super::routing::push_bulk;
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, Session, SessionPhase, WindowRow,
-    announce_own_entity, fan_entity_removed, fan_out_of_interest, on_window_relayed, on_window_row,
-    session_target, store_route,
+    announce_own_entity, fan_entity_removed, fan_out_of_interest, on_picture_opened,
+    on_window_relayed, on_window_row, session_target, store_route,
 };
 use vd_core::pose::RealmId;
 use vd_core::{EntityId, Fence, NodeId, SessionId};
@@ -71,7 +71,8 @@ pub(crate) fn on_shard_presence(
 ///   neither of which says which realm that is). The composer reads the realms round it in the book ([`super::Parents`])
 ///   next pass, bumps the origin epoch, and emits the swap level — ordered AFTER the `AuthorityChanged` below on the same
 ///   reliable stream (§2.7).
-/// - THE EYE (ruling B88) is read again off this realm's frames.
+/// - THE EYE (ruling B88) is read again off this realm's frames, ★ and the picture turns to this realm when the first own
+///   row in it is here (F8-16a, [`Session::arrived`]).
 /// - THE READ-PLANE RE-POINT (FORK 0a) announces BOTH signals: a node-aware client re-points its render authority to `sub`
 ///   via `AuthorityChanged`; a pure-renderer client (minor >= 2) already renders this entity latest-wins by EntityId and
 ///   just re-confirms `OwnEntity` (idempotent). The client learns WHICH entity is its avatar, never WHICH node.
@@ -86,6 +87,7 @@ pub(crate) fn avatar_stands_in(
     outbox: &mut OutboundBox,
 ) {
     session.realm = Some(realm);
+    session.arrived = None;
     session.eye.entity = Some(entity);
     session.eye.wanted = true;
     announce_own_entity(
@@ -170,7 +172,8 @@ pub(crate) fn on_shard_control(
                 home_rid = session.home_rid;
                 // D-3 Slice 5b: going Active IS a fresh round-trip confirmation (the directory granted
                 // and the shard attached) — arm the self-fence deadline from here.
-                session.confirmed_at = clock.local_tick;
+                session.confirmed_at = clock.heard_since();
+                session.is_there = true;
             }
             // RLM 5f-3d: the `Active` promote is THE terminator of this session's home bootstrap — it leaves
             // the per-realm wait HERE (the head resolve deliberately does not, so the demand stays re-seeded
@@ -223,12 +226,17 @@ pub(crate) fn on_shard_control(
             // (F8-15e).
             let (realm, now) = (frame.realm(), clock.local_tick);
             sessions.parents.is_served(realm, from, now);
-            let Some(session) = sessions.by_session.get(&session_id) else {
+            let Some(session) = sessions.by_session.get_mut(&session_id) else {
                 stats.transfer_unroutable += 1; // absent session: counted, never a panic
                 return;
             };
+            let is_holder = from == session_target(session, config);
+            session.is_there |= is_holder;
+            session.slot = session.slot.filter(|_| !is_holder); // its answer (F8-16c)
             if session.subs.contains_key(&from) {
-                return; // duplicate SubscriptionReady (at-least-once): idempotent no-op
+                // Its picture is open: the word is said again, or the player came back into it (`avatar_stands_in` ran
+                // with the move of the stick).
+                return;
             }
             // ★ ONLY THE ROUTE'S OWN SHARD SPEAKS FOR THE PLAYER (F4; ruling PH50; the step 1 plan's §3.77 item 5). A shard
             // becomes the holder only after this gateway's `Committed`, and a re-home's holder only after the directory
@@ -236,17 +244,12 @@ pub(crate) fn on_shard_control(
             // took the galaxy's shard as dead and the player is back in System 7; the galaxy's old word comes late and
             // moves nothing. Where the head of a re-home comes after the new holder's word, that word is refused here and
             // the holder says it again when the input slot reaches it.
-            if from != session_target(session, config) {
+            if !is_holder {
                 stats.former_holder_words_refused += 1;
                 return;
             }
-            // Where the player comes from: the realm that the source of the newest hand-over to this shard serves. (The
-            // book keeps the last word of a computer for as long as anybody at this gateway has its picture.)
-            let brought = session.open_progress().filter(|tp| tp.dest == from);
-            let source = brought.map(|tp| tp.source).last();
-            if let Some(left) = source.and_then(|source| sessions.parents.served_by(source)) {
-                sessions.parents.came(realm, left, now);
-            }
+            // (What the way in says of the realm round this one is read each tick, from the prepare on: `window_lane.rs`,
+            // F8-16a.)
             let sub = sessions
                 .open_sub(session_id, from, frame, realm_fence, outbox)
                 .expect("session present (held immutably just above this tick)");
@@ -255,6 +258,8 @@ pub(crate) fn on_shard_control(
                 .get_mut(&session_id)
                 .expect("session present (held immutably just above this tick)");
             avatar_stands_in(session, entity, sub, realm, outbox);
+            let picture = (sub, realm_fence);
+            on_picture_opened(from, session_id, entity, picture, sessions, stats, outbox);
         }
         ShardToGateway::RealmSceneDelta { .. } => {
             // ★TOMBSTONE (Slice C2, minor 19): the per-observer scene delta's PRODUCER is deleted

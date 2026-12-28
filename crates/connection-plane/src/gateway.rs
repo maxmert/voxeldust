@@ -26,7 +26,7 @@
 //! two directions · `shard` what a shard says back · `transfer` the seven-phase transfer-control
 //! consumer · `window_book` the open windows and the index of their places · `window_lane` the window
 //! derivation, admission and composer · `artifact` the realms' grounds, asked for and kept · `ground`
-//! those grounds served by places · `weather` the realms' weather · `parents` who stands in whom ·
+//! those grounds served by places · `early` the rows that come before the word that opens their picture · `weather` the realms' weather · `parents` who stands in whom ·
 //! `home` the dynamic-home derivation · `directory` the directory replies · `liveness` the self-fence,
 //! the retries and the bounded bootstrap · `register` the world build and the inbound dispatch.
 //!
@@ -37,7 +37,9 @@ mod artifact;
 mod client;
 mod config;
 mod directory;
+mod early;
 mod ground;
+mod heads;
 mod home;
 mod liveness;
 mod parents;
@@ -57,6 +59,7 @@ mod tests;
 pub(crate) use client::*;
 pub use config::*;
 pub(crate) use directory::*;
+pub(crate) use heads::*;
 pub(crate) use home::*;
 pub(crate) use liveness::*;
 pub(crate) use parents::*;

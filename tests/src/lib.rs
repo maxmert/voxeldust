@@ -92,6 +92,7 @@ pub fn stub_config() -> StubConfig {
         // D-3 INERT here: the cluster scenarios do not exercise the lease-renewal heartbeat (the D-3
         // cells set it explicitly). 0 = no heartbeat, matching pre-D-3 behavior.
         lease_renew_interval_ticks: 0,
+        lease_ttl_ticks: 0,
         // D-3 Slice 5 INERT here (grace 0 vetoes the proactive self-fence even with recheck active);
         // the self-fence cells set it explicitly. Pre-D-3 behavior: no proactive fence.
         self_fence_grace_ticks: 0,
@@ -130,6 +131,12 @@ pub fn armed_handoff_hold_ticks(tick_hz: f64) -> u32 {
     let rlm = vd_node::rlm_runtime::resolve_rlm_tuning(true, tick_hz as u32, 0, 0);
     let saga = vd_sim::saga::SagaTuning::default();
     u32::try_from(vd_sim::rlm::derive_arrival_shield_ticks(&rlm, &saga)).unwrap_or(u32::MAX)
+}
+
+/// The bounds of the universe's clock at 20 ticks a second, derived exactly as the shipped programs derive them (F8-16b).
+#[must_use]
+pub fn clock_bounds() -> vd_sim::rlm::ClockBounds {
+    vd_sim::rlm::ClockBounds::of_hold(u64::from(armed_handoff_hold_ticks(20.0)), 20)
 }
 
 /// The armed crossing-request ttl, derived exactly as production derives it (`vd-bins`
@@ -421,9 +428,11 @@ pub fn plant_demand_neighbourhood_with_movers_and_regions(
         .collect();
     regions.extend_from_slice(extra_regions);
     with_node(topo, node, |s| {
-        *s.world_mut().resource_mut::<vd_sim::stub::RealmRegions>() =
+        set_roster(
+            s,
             vd_sim::stub::RealmRegions::new(regions)
-                .with_moving_children(vd_physics::motion::kepler_motion_fns(movers.clone()));
+                .with_moving_children(vd_physics::motion::kepler_motion_fns(movers.clone())),
+        );
     });
 }
 
@@ -492,7 +501,7 @@ pub fn galaxy_stub_config() -> StubConfig {
 /// orchestrator drives the universe clock to; EVERY follower shard must be listed or its clock
 /// never advances. Clients are added by the caller.
 /// The cluster orchestrator's config (shared by `build_cluster` + the D-6 orchestrator-kill rebuild, so
-/// a rebuilt orchestrator is built IDENTICALLY — same reserve_chunk/tuning → a clean recover).
+/// a rebuilt orchestrator is built IDENTICALLY — same clock/tuning → a clean recover).
 #[must_use]
 pub fn orch_config(
     clock_peers: Vec<NodeId>,
@@ -500,7 +509,7 @@ pub fn orch_config(
 ) -> OrchestratorConfig {
     OrchestratorConfig {
         epoch: EpochId(1),
-        reserve_chunk: 1024,
+        clock: clock_bounds(),
         clock_peers,
         directory: DirectoryTuning {
             lease_ttl_ticks: 1_000,
@@ -636,12 +645,12 @@ fn mesh_redial_on_links_of(tick_hz: u32, link_lives: u64) -> vd_harness::fabric:
 /// because its follow-up is the realm lifecycle (a reaped realm is launched again), which the rigs do not run.
 ///
 /// **Example.** At 20 ticks a second: a lease of 40 ticks, a renewal and a re-check each 10 ticks, a self-fence 60 ticks
-/// after a node's last confirmation, and a death confirmed by 3 notices within 30 ticks.
+/// after a node's last confirmation, and a death confirmed by 3 notices with no word between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RigD3 {
     /// The orchestrator's directory: `DirectoryTuning::cloud` (the sweep's rigs turn the reaper off).
     pub directory: DirectoryTuning,
-    /// The orchestrator's liveness: `LivenessTuning::cloud` on the mesh's constants.
+    /// The orchestrator's liveness: `LivenessTuning::cloud`.
     pub liveness: LivenessTuning,
     /// Each holder's renewal of its leases (the cloud directory's renewal).
     pub renew_ticks: u64,
@@ -674,12 +683,7 @@ impl RigD3 {
         let directory = DirectoryTuning::cloud(tick_hz);
         RigD3 {
             directory,
-            liveness: LivenessTuning::cloud(
-                tick_hz,
-                MESH_CONFIRM_RETRIES,
-                MESH_BACKOFF_MIN,
-                MESH_BACKOFF_MAX,
-            ),
+            liveness: LivenessTuning::cloud(),
             renew_ticks: directory.lease_renew_interval_ticks,
             recheck_ticks: u64::from(tick_hz) / 2,
             self_fence_grace_ticks: directory.self_fence_grace_ticks,
@@ -692,6 +696,8 @@ impl RigD3 {
         StubConfig {
             realm_recheck_interval: self.recheck_ticks,
             lease_renew_interval_ticks: self.renew_ticks,
+            // ★ F8-16c (§3.126, rule C-5): the holder's own copy of a lease's length.
+            lease_ttl_ticks: self.directory.lease_ttl_ticks,
             self_fence_grace_ticks: self.self_fence_grace_ticks,
             // ★ F7-6 (§3.101 item 3 (a)): the holder's local copy of the reassign deadline's term.
             max_self_fence_grace_ticks: self.directory.max_self_fence_grace_ticks,
@@ -942,6 +948,11 @@ fn build_cluster_kinds_d3(
     topo
 }
 
+/// ★ THE AUDIT OF THE SLOT'S REPEATED WORD (F8-16c, rule B-3; ruling PH83; the step 1 plan's §3.125): with `VD_SLOT_AGAIN=1` each gateway of
+/// a scenario says the word of a player's slot again at EACH tick until its answer, so in each crossing some words of it
+/// come between the commit and the promote. Every scenario passes with it as without.
+const SLOT_KEY: &str = "VD_SLOT_AGAIN";
+
 /// The gateway of a rig as a process that has just started: its transport, the shards it may route to, its session
 /// bound, the rig's D-3 set (`None`: D-3 inert) and the life's draw of the process (F8-4).
 fn rig_gateway(
@@ -958,8 +969,12 @@ fn rig_gateway(
         },
         transport,
     );
+    let mut asks = AskTuning::derive(&vd_sim::saga::SagaTuning::default());
+    if std::env::var(SLOT_KEY).is_ok() {
+        asks.slot_again_ticks = 1;
+    }
     let (world, schedule) = gateway.parts_mut();
-    register_clock_follower(world, schedule, ORCH);
+    register_clock_follower(world, schedule, ORCH, clock_bounds());
     register_gateway(
         world,
         schedule,
@@ -993,6 +1008,7 @@ fn rig_gateway(
             // D-3 INERT: the cluster scenarios do not exercise the session heartbeat (the D-3 cells do; ★ S0's H21
             // arms the shipped cloud set, `d3`).
             lease_renew_interval_ticks: d3.map_or(0, |d3| d3.renew_ticks),
+            lease_ttl_ticks: d3.map_or(0, |d3| d3.directory.lease_ttl_ticks),
             // D-3 Slice 5b INERT here (grace 0 vetoes the proactive self-fence; the self-fence cells set
             // these explicitly). Pre-D-3 behavior: no recheck, no proactive fence.
             session_recheck_interval: d3.map_or(0, |d3| d3.recheck_ticks),
@@ -1013,7 +1029,7 @@ fn rig_gateway(
             tuning: TransportTuning {
                 max_sessions,
                 max_buffered_inputs: TransportTuning::DEFAULT_MAX_BUFFERED_INPUTS,
-                asks: AskTuning::derive(&vd_sim::saga::SagaTuning::default()),
+                asks,
             },
         },
         vd_sim::io::LifeDraw(life),
@@ -1093,7 +1109,7 @@ fn rig_shard(
 ) -> Box<ShardNode<FabricTransport>> {
     let mut shard = build_app(NodeConfig { node_id, kind }, transport);
     let (world, schedule) = shard.parts_mut();
-    register_clock_follower(world, schedule, cfg.orchestrator);
+    register_clock_follower(world, schedule, cfg.orchestrator, clock_bounds());
     register_stub_shard(world, schedule, cfg, vd_sim::io::LifeDraw(life));
     Box::new(shard)
 }
@@ -1448,6 +1464,15 @@ fn with_node<R>(
     f(shard)
 }
 
+/// ★ THE ROSTER OF A COMPUTER, NAMED AS ITS OWN REALM'S (`StubConfig::realm`), as the game's boot names it (`bin/shard.rs`). A
+/// roster with no name keeps no index of its children and takes no reach of them, so each child would owe the lineage for good
+/// (F8-16c, rule B-4; FOUND by the liveness test: a planet said twice as many live bits to its star as the contract states).
+fn set_roster(shard: &mut ShardNode<FabricTransport>, roster: vd_sim::stub::RealmRegions) {
+    let world = shard.world_mut();
+    let own = world.resource::<StubConfig>().realm;
+    *world.resource_mut::<vd_sim::stub::RealmRegions>() = roster.with_own_realm(own);
+}
+
 /// Borrow the orchestrator's concrete node — the saga producer + the directory live there.
 fn with_orchestrator<R>(
     topo: &mut Topology,
@@ -1497,7 +1522,30 @@ pub fn read_subject(topo: &mut Topology) -> (SessionId, EntityId, Fence) {
 /// Trigger a REAL transfer through the orchestrator's saga runtime — the same producer 1d
 /// shards will use (never hand-fed acks): it emits the real
 /// `PrepareSubscribe → RequestCut → FreezeSource → CommitAuthority` over the fabric.
+///
+/// ★ THE SOURCE KNOWS OF IT (F8-16a; the step 1 plan's §3.124): each durable hand-over begins with its source's own request,
+/// and the source's latch names it until it ends. By that latch the flush starts the thing's hold, and an input behind the
+/// record counts at the destination alone. So this rig latches the request as the source does. Before, the flush was a
+/// stranger's for the source, and with the lanes' order the source counted an input behind its record as its own.
 pub fn trigger_transfer(topo: &mut Topology, ctx: SagaCtx) {
+    if let (DurabilityClass::Durable, DirectoryKey::Entity(entity)) = (ctx.class, ctx.subject) {
+        with_node(topo, ctx.source, |source| {
+            let world = source.world_mut();
+            let now = world.resource::<vd_sim::runtime::ClockSample>().local_tick;
+            let mut asked = world.resource_mut::<vd_sim::stub::RequestInFlight>();
+            asked.0.insert(entity, ctx.transfer);
+            let mut progress = world.resource_mut::<vd_sim::stub::CrossingProgress>();
+            let state = progress.0.entry(entity).or_default();
+            state.last_commit_tick = Some(now);
+            state.latched_crossing = Some(vd_sim::stub::LatchedCrossing {
+                to_realm: ctx.to_realm,
+                subject_fence: ctx.expected_fence,
+                session: ctx.session,
+                exterior: false,
+                to_parent: ctx.to_parent,
+            });
+        });
+    }
     with_orchestrator(topo, |orch| {
         orch.world_mut()
             .resource_mut::<SagaRuntimeRes>()
@@ -1517,6 +1565,23 @@ pub fn realm_fence(topo: &mut Topology, realm: RealmId) -> Fence {
             .expect("realm recorded")
             .fence
     })
+}
+
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): the directory names `node` as the holder of `realm` now, at the
+/// next fence, as it does when another computer takes the realm of a computer that nobody hears. So the first computer can hold
+/// no loose thing of the realm any more.
+pub fn realm_goes_to(topo: &mut Topology, realm: RealmId, node: NodeId) {
+    let fence = realm_fence(topo, realm).next();
+    let now = vd_core::UniverseTick(topo.tick().0);
+    with_orchestrator(topo, |orch| {
+        let dir = &mut orch.world_mut().resource_mut::<DirectoryRes>().0;
+        let _ = dir.grant(
+            DirectoryKey::Realm(realm),
+            AuthorityRef::Shard(node),
+            fence,
+            now,
+        );
+    });
 }
 
 /// The seeded Debris origin (D-7b) — the SINGLE source of the crossing pose's `pos0`/`tick0`, shared
@@ -1589,6 +1654,7 @@ pub fn seed_transient_crossing_in_frame(
                     },
                     // Slice 3d: the geometric-trigger prev-offset seed (the test plants no boundaries,
                     // so it is never read — seed to the pose offset for the degenerate first segment).
+                    prev_at: pose.universe_tick,
                     prev_offset: pose.pos,
                     stay: vd_wire::intershard::GENESIS_STAY,
                 },
@@ -1641,8 +1707,7 @@ pub fn plant_crossing_boundaries(
     regions: Vec<vd_core::geometry::RealmRegion>,
 ) {
     with_node(topo, SHARD, |s| {
-        *s.world_mut().resource_mut::<vd_sim::stub::RealmRegions>() =
-            vd_sim::stub::RealmRegions::new(regions);
+        set_roster(s, vd_sim::stub::RealmRegions::new(regions));
     });
 }
 
@@ -1660,8 +1725,7 @@ pub fn plant_seed_neighbourhood(
 ) {
     let regions = vd_physics::worldgen::realm_neighbourhood_for(universe_seed, hosted_realm);
     with_node(topo, node, |s| {
-        *s.world_mut().resource_mut::<vd_sim::stub::RealmRegions>() =
-            vd_sim::stub::RealmRegions::new(regions);
+        set_roster(s, vd_sim::stub::RealmRegions::new(regions));
     });
 }
 
@@ -1679,8 +1743,7 @@ pub fn plant_seed_neighbourhood_held(
 ) {
     let regions = vd_physics::worldgen::realm_neighbourhood_for_held(universe_seed, held);
     with_node(topo, node, |s| {
-        *s.world_mut().resource_mut::<vd_sim::stub::RealmRegions>() =
-            vd_sim::stub::RealmRegions::new(regions);
+        set_roster(s, vd_sim::stub::RealmRegions::new(regions));
     });
 }
 
@@ -1707,9 +1770,11 @@ pub fn plant_regions(
     movers: std::collections::BTreeMap<RealmId, vd_physics::celestial::OrbitalElements>,
 ) {
     with_node(topo, node, |s| {
-        *s.world_mut().resource_mut::<vd_sim::stub::RealmRegions>() =
+        set_roster(
+            s,
             vd_sim::stub::RealmRegions::new(regions.clone())
-                .with_moving_children(vd_physics::motion::kepler_motion_fns(movers.clone()));
+                .with_moving_children(vd_physics::motion::kepler_motion_fns(movers.clone())),
+        );
     });
 }
 
@@ -1722,9 +1787,11 @@ pub fn plant_seed_neighbourhood_with_movers(
 ) {
     let regions = vd_physics::worldgen::realm_neighbourhood_for(universe_seed, hosted_realm);
     with_node(topo, node, |s| {
-        *s.world_mut().resource_mut::<vd_sim::stub::RealmRegions>() =
+        set_roster(
+            s,
             vd_sim::stub::RealmRegions::new(regions)
-                .with_moving_children(vd_physics::motion::kepler_motion_fns(movers.clone()));
+                .with_moving_children(vd_physics::motion::kepler_motion_fns(movers.clone())),
+        );
     });
 }
 
@@ -1978,6 +2045,7 @@ pub fn seed_held_transient(
                     pose,
                     anchor_fence: anchor,
                     status: vd_sim::stub::TransientStatus::Held { outbound: None },
+                    prev_at: pose.universe_tick,
                     prev_offset: pose.pos,
                     stay: vd_wire::intershard::GENESIS_STAY,
                 },
@@ -2012,6 +2080,7 @@ pub fn seed_held_transient_on(
                     // ★ THE SEEDED FRAME'S OWN STEP (slice S9), matching the pose beside it: a
                     // prior counted in a different unit than the position it is compared against is
                     // a swept-membership test over a segment that never happened.
+                    prev_at: vd_core::UniverseTick(0),
                     prev_offset: vd_core::pose::LatticePos::from_metres(pos, frame.tier()),
                     stay: vd_wire::intershard::GENESIS_STAY,
                 },
@@ -2757,6 +2826,10 @@ pub fn assert_end_state(
     }
 }
 
+/// ★ F8-16c: the state in which a loose hand-over waits for its source's word that the old copy is over (a prefix of the
+/// saga's `Debug`).
+pub const AT_AWAIT_COMPLETE: &str = "BatchHandoff { phase: AwaitComplete";
+
 /// Drive ONE crash-matrix scenario for a TRANSIENT batch (D-7d) — the held-set/loss-budget sibling of
 /// [`run_fault_scenario`] (which is directory-shaped to the bone; a transient writes ZERO directory rows,
 /// so forcing both through one driver would need a forbidden match-on-class). REUSES the shared spine
@@ -2837,6 +2910,9 @@ pub fn run_transient_fault_scenario(
     // (the first Timeout re-emit bounces `NodeUnreachable` → marks the node dead; the next due injects
     // the resolution), tombstoning the saga. Dead-aware per-tick TRANSIENT-CONSERVATION holds EVERY tick
     // (a killed participant's corpse is excluded, so a stale Held claim is never a phantom holder).
+    // ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): a hand-over whose source died for good stays open behind the
+    // promote alone. Nobody says here that the source's process ended, and a computer behind a broken cable reads the same.
+    let source_died = matches!(sc.fault, Fault::Kill) & (sc.victim == SHARD);
     let mut settled = false;
     for i in 0..160 {
         topo.step();
@@ -2844,7 +2920,9 @@ pub fn run_transient_fault_scenario(
         let reports = topo.inspect_all();
         verify_transient_conservation_tick_excluding(&reports, &dead, TickId(i))
             .expect("no transient COUNTED-held by two LIVE shards at any tick under the crash");
-        if live_sagas(&mut topo) == 0 {
+        let open = saga_states(&mut topo);
+        let waits = open.iter().all(|s| s.starts_with(AT_AWAIT_COMPLETE));
+        if open.is_empty() | (source_died & waits) {
             settled = true;
             break;
         }
@@ -2941,8 +3019,6 @@ pub fn run_transient_dest_flap(seed: u64) -> (Topology, EntityId) {
             .resource_mut::<SagaRuntimeRes>()
             .set_liveness_tuning(LivenessTuning {
                 n_consecutive_unreachable: 3,
-                unreachable_window_ticks: 64,
-                retry_delay_ticks_hint: 2,
             });
     });
     // WARMUP: both shards win their realm leases (the source to cross from, the dest to adopt into).
@@ -3495,6 +3571,9 @@ pub fn run_orch_kill_after_an_empty_keep_ended(seed: u64) -> (OrchKillOutcome, u
     )
 }
 
+/// For how many ticks a rebuilt orchestrator's links are dialed before its first tick, where its words wait for it.
+const LINKS_STAND: u32 = 8;
+
 /// D-6 e2e: kill-9 the orchestrator mid-saga of a live DURABLE player transfer, then rebuild it — the
 /// P3 headline for the class that carries PLAYERS (zero loss, AUTHORITY-UNIQUE). The durable twin of
 /// [`run_orch_kill_transient`]: a separate driver because the durable path is directory-shaped (a client
@@ -3506,8 +3585,17 @@ pub fn run_orch_kill_after_an_empty_keep_ended(seed: u64) -> (OrchKillOutcome, u
 /// from the retained store (or a FRESH one for the anti-theater control), and let the rehydrated saga
 /// re-drive. POST-commit phases (e.g. `Demoting`) re-drive forward to `Done`; the cell asserts via
 /// [`assert_end_state`]. With `!durable_store` the rebuilt orchestrator recovers NOTHING (the control).
+///
+/// ★ `silent_ticks` (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2): for how many ticks the rebuilt orchestrator hears
+/// nobody, as a new process does while its links are dialed. With nought its links stand before its first tick
+/// ([`LINKS_STAND`]): the words that waited for it lie in its line then, and it reads them before it judges a deadline.
 #[must_use]
-pub fn run_orch_kill_durable(seed: u64, at_phase: &str, durable_store: bool) -> OrchKillOutcome {
+pub fn run_orch_kill_durable(
+    seed: u64,
+    at_phase: &str,
+    durable_store: bool,
+    silent_ticks: u64,
+) -> OrchKillOutcome {
     let fabric = FaultFabric::new(seed, 2);
     let (mut topo, store) = p2_cluster_durable_orch(&fabric, 8);
     topo.add_node(Box::new(p1_client(
@@ -3583,9 +3671,23 @@ pub fn run_orch_kill_durable(seed: u64, at_phase: &str, durable_store: bool) -> 
             recovered_states,
         };
     }
+    // (★ CORRECTED: on a fabric whose links are dialed anew the first tick heard nobody, so the cell with nought leaned on the
+    // plain fabric. FOUND by a run in the lanes' order.)
+    if silent_ticks == 0 {
+        topo.hang(ORCH, LINKS_STAND);
+    }
+    for is_silent in [true, false] {
+        for node in [SHARD, DEST, GATEWAY] {
+            rigs::hold_link(&fabric, node, ORCH, is_silent & (silent_ticks > 0));
+        }
+        for _ in 0..silent_ticks * u64::from(is_silent) {
+            topo.step();
+        }
+    }
     // QUIESCE: the re-hydrated saga re-arms (since=0) → the deadline producer re-drives the choreography
     // (POST-commit phases re-emit Demote/Promote idempotently → forward to Done at DEST; a PRE-commit phase
-    // fires the abort deadline → ThawSource → terminal Aborted at SOURCE). Either way the saga tombstones.
+    // fires the abort deadline → ThawSource → terminal Aborted at SOURCE, ★ F8-16b: unless the word that it waits for
+    // lies in the line, which is read first). Either way the saga tombstones.
     for _ in 0..200 {
         topo.step();
         if live_sagas(&mut topo) == 0 {

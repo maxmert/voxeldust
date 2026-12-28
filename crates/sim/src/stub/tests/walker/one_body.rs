@@ -13,6 +13,8 @@ use super::seam::{
 };
 use super::*;
 
+use crate::stub::pause::RealmPause;
+
 /// The node that held the player before the hand-over whose destination died.
 const OLD_OWNER: NodeId = NodeId(99);
 /// The directory's fence of the re-home: the player's grant at 1, the crossing's commit at 2, the re-home's at 3.
@@ -331,6 +333,33 @@ fn crosses_in(
     played(rig, SUBJECT, from, order)
 }
 
+/// The realm of `rig` pauses with the body that it owns (its lease lapses in a hole of its words), and its head names this
+/// shard again at the tick `N`. No lease lapses after that.
+fn its_realm_pauses_and_goes_on(rig: &mut Rig) {
+    let lapses_after = |rig: &mut Rig, ticks: u64| {
+        let mut timers = rig.world.resource_mut::<StubConfig>();
+        timers.realm_recheck_interval = 2;
+        timers.self_fence_grace_ticks = ticks;
+    };
+    lapses_after(rig, 5);
+    let _ = tick_at(rig, N - 5, vec![]);
+    assert!(
+        rig.world.resource::<RealmPause>().is_paused(),
+        "the realm pauses"
+    );
+    lapses_after(rig, 0);
+    let own = head(DirectoryKey::Realm(config().realm), SHARD, Fence(1));
+    let _ = tick_at(rig, N, vec![own]);
+    assert_eq!(
+        (
+            rig.world.resource::<RealmPause>().is_paused(),
+            walker_on(rig).authority
+        ),
+        (false, Authority::Paused { fence: Fence(2) }),
+        "the realm goes on, and the body waits for its own head"
+    );
+}
+
 /// ★ G-OLDER-BODY (★ ADDED after G-FORMER-HOLDER's red run stopped the galaxy's shard; the step 1 plan's §3.78; written
 /// before its own run). A shard owns a body of the player at fence 2, and the directory gives the player to this shard
 /// again at fence 4. Required: the promote makes that body the owner at fence 4, at the arriving place, with the arriving
@@ -338,6 +367,13 @@ fn crosses_in(
 /// shard and on a planet's shard (HR4). ★ ADDED after the review (written before its run; predicted: PASS, by part 2b's guard
 /// `Authority::step_is_late`): a late promote at fence 2 after it, with its row gone, leaves the body owned at fence 4 and is
 /// counted as late.
+///
+/// ★ CORRECTED by F8-16a (the step 1 plan's §3.124 item 4): the landing stops the older body, so the shard does not say
+/// "the player is here" at the slot, two ticks before the promote; and ★ ADDED: a third rig, whose older body is PAUSED
+/// when the thing arrives anew (the realm's lease lapsed; its head comes one tick before the crossing, and the player's
+/// own head between the slot and the promote). Required of it: the same as of the other two. Before the cure it FAILED as
+/// predicted: the player's own head made the paused body the owner at fence 4, so the promote was late, and the gateway
+/// never heard that the player is here.
 ///
 /// **Example.** The galaxy's shard is cut off from the orchestrator when a player arrives, so the orchestrator takes it as
 /// dead and gives the player back to System 7 at fence 3. Then the link is good again, the held promote at fence 2 comes,
@@ -348,20 +384,18 @@ fn crosses_in(
 fn g_older_body_a_promote_at_a_newer_fence_takes_the_body_that_the_shard_owns() {
     let record = shipped();
     for kind in [system_kind(), planet_kind()] {
-        let mut older = home_rig(kind);
-        let first = crosses_in(
-            &mut older,
-            TransferId(7),
-            Fence(2),
-            T0 + 10,
-            &standing_at(T0 + 9),
-        );
-        let second = crosses_in(&mut older, TransferId(8), Fence(4), N + 1, &record);
+        let [mut older, mut paused] = [home_rig(kind), home_rig(kind)];
+        let [first, _] = [&mut older, &mut paused].map(|rig| {
+            let stood = standing_at(T0 + 9);
+            crosses_in(rig, TransferId(7), Fence(2), T0 + 10, &stood)
+        });
+        its_realm_pauses_and_goes_on(&mut paused);
+        let [second, third] = [&mut older, &mut paused]
+            .map(|rig| crosses_in(rig, TransferId(8), Fence(4), N + 1, &record));
         let mut empty = home_rig(kind);
         let control = crosses_in(&mut empty, TransferId(8), Fence(4), N + 1, &record);
-        // A body that the shard owns at `fence`, and what the shard said at the slot: nothing where the slot made the
-        // body, the word where the body lives there already (§3.77 item 6).
-        let owned_at = |fence: Fence, at_the_slot: Vec<ShardToGateway>| Left {
+        // A body that the shard owns at `fence`. The shard says the player's word at the promote alone.
+        let owned_at = |fence: Fence| Left {
             bodies: 1,
             held: Some((
                 GATEWAY,
@@ -372,23 +406,22 @@ fn g_older_body_a_promote_at_a_newer_fence_takes_the_body_that_the_shard_owns() 
                 Some(LAST_STICK),
             )),
             copy: Some((OLD_OWNER, SESSION)),
-            said: vec![vec![], at_the_slot, vec![], vec![here(SUBJECT)]],
+            said: vec![vec![], vec![], vec![], vec![here(SUBJECT)]],
             sticks: (vec![], vec![]),
             joined: 0,
         };
         assert_eq!(
-            [first, second, control],
-            [
-                owned_at(Fence(2), vec![]),
-                owned_at(Fence(4), vec![here(SUBJECT)]),
-                owned_at(Fence(4), vec![]),
-            ],
-            "{kind:?}: the first hand-over, the next one on the older body, the next one on a shard that held nothing"
+            [first, second, third, control],
+            [Fence(2), Fence(4), Fence(4), Fence(4)].map(owned_at),
+            "{kind:?}: the first hand-over; the next one on the older body, on the paused older body, and on a shard that \
+             held nothing"
         );
-        let label = format!("{kind:?}: the older body against a shard that held nothing");
-        let (a, b) = (walker_on(&older), walker_on(&empty));
-        same_walker(&a, &b, &label);
-        assert_eq!(a.walker(), b.walker(), "{label}: the records");
+        for (name, rig) in [("older", &older), ("paused older", &paused)] {
+            let label = format!("{kind:?}: the {name} body against a shard that held nothing");
+            let (a, b) = (walker_on(rig), walker_on(&empty));
+            same_walker(&a, &b, &label);
+            assert_eq!(a.walker(), b.walker(), "{label}: the records");
+        }
         // ★ ADDED after the review: the older promote comes after the newer one, and its row is gone.
         let late = |rig: &Rig| rig.world.resource::<StubStats>().promotes_late;
         let before = late(&older);

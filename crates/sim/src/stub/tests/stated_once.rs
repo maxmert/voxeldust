@@ -10,7 +10,7 @@
 use super::containment::drive_hull;
 use super::pause::{BERTH, hull};
 use super::*;
-use crate::stub::authored::MovingChildren;
+use crate::stub::authored::{AuthoredMotion, MovingChildren};
 
 /// The rig's beat (ticks): the re-check, the gateway's keep-alive and the relay's re-assert.
 const BEAT: u64 = 10;
@@ -389,6 +389,54 @@ fn g_relay_moving_row_a_row_with_a_velocity_is_never_quiet() {
             rests,
             vec![9, BEAT],
             "{name}: the ticks of the relays when the ship rests"
+        );
+    }
+}
+
+/// The ship turns on the spot by `spin` (rad/s, in the realm's axes) from now on.
+fn turn(rig: &mut Rig, spin: DVec3) {
+    let now = rig.world.resource::<ClockSample>().universe_tick;
+    let mut held = rig.world.resource_mut::<MovingChildren>();
+    let stands = held.motion_of(hull()).expect("the ship is held");
+    let (place, tier) = (stands.place(), stands.tier());
+    let turning = AuthoredMotion::new(place, DVec3::ZERO, stands.orient(), spin, tier);
+    held.adopt(hull(), turning, now);
+}
+
+/// ★ G-RELAY-TURN-ENDS (F8-16a; ruling PH83; the step 1 plan's §3.124 rule 16; FOUND by a review; written before its run): A
+/// TURN THAT ENDED IS SAID TWICE. The ship turns on the spot by half a radian a second up to tick 4, and then its pilot stops
+/// the turn. The relay goes out at the ticks 2, 3 and 4, in each of which the ship faces otherwise; ONCE MORE at tick 5, with
+/// the facing of tick 4; and at the beat at tick 10 alone. The gateway reads how a thing turns off two words of it, so with no
+/// second word of the last facing it turned the ship on until the beat. On two shard kinds (HR4). Predicted before the cure:
+/// FAILS (no relay at tick 5).
+///
+/// **Example.** A pilot turns a parked ship on its pad toward the exit and lets the key go. A player who looks on from System
+/// 7 sees the ship stop. Before, it turned on for half a second in the player's picture, and then it snapped back.
+#[test]
+fn g_relay_turn_ends_the_last_facing_of_a_turn_is_said_twice() {
+    for (kind, name) in [
+        (system_kind(), "a star system's shard"),
+        (planet_kind(), "a planet's shard"),
+    ] {
+        let mut rig = quiet_rig(kind);
+        turn(&mut rig, DVec3::Y * 0.5);
+        let mut said = Vec::new();
+        for local in START..=BEAT + 2 {
+            if local == 5 {
+                turn(&mut rig, DVec3::ZERO);
+            }
+            let sent = step(&mut rig, local, UNIVERSE_AT_START + local, vec![]);
+            let motion = rig.world.resource::<MovingChildren>().motion_of(hull());
+            let faces = motion.expect("the ship is held").orient();
+            said.extend(relayed_as(&sent).iter().map(|_| (local, faces)));
+        }
+        let ticks: Vec<u64> = said.iter().map(|(at, _)| *at).collect();
+        assert_eq!(ticks, [2, 3, 4, 5, BEAT], "{name}: the ticks of the relays");
+        let turned = said.windows(2).map(|two| two[0].1 != two[1].1);
+        assert_eq!(
+            turned.collect::<Vec<bool>>(),
+            [true, true, false, false],
+            "{name}: whether the ship faces otherwise than in the relay before"
         );
     }
 }

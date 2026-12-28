@@ -11,19 +11,23 @@
 //! relay, and never invents a row for a realm that is not running (SL3).
 
 use super::{
-    Chain, GatewayConfig, GatewaySessions, GatewayStats, GatewayWindow, Parents, SessionPhase,
+    Chain, GatewayConfig, GatewaySessions, GatewayStats, GatewayWindow, Parents, Relayed, Session,
     SubState, WindowBook, child_of, push_bulk, push_control, push_directory, push_picture,
     push_to_shard, session_target, turn_of, window_keepalive_cadence, window_tuning,
 };
 use crate::look::LookTable;
 use crate::scene::{Picture, change_in_parts, in_parts};
-use crate::window;
+use crate::window::{self, Turn};
+use crate::words::{Beyond, Stay};
 use bevy_ecs::prelude::{Res, ResMut};
+use std::borrow::Cow;
+use std::cmp::Reverse;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
-use vd_core::UniverseTick;
 use vd_core::pose::{FrameRef, RealmId};
-use vd_core::{EntityId, Fence, NodeId};
+use vd_core::{EntityId, Fence, NodeId, SessionId, TickId, UniverseTick};
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::{ClockSample, OutboundBox};
 use vd_wire::channels::{
@@ -42,34 +46,50 @@ use vd_wire::session_flow::{
 struct DesiredWindow {
     shard: NodeId,
     scope: WindowScope,
-    author_realm: RealmId,
+    /// The realm that the shard serves, where somebody said it.
+    author: Option<RealmId>,
 }
 
 /// Every window that the sessions want open: each place once, in the order that the sessions name them.
 #[derive(Debug, Default)]
 struct Wanted {
     windows: Vec<DesiredWindow>,
-    places: BTreeSet<(NodeId, Option<RealmId>)>,
+    /// Where the window of each place stands in `windows`.
+    places: BTreeMap<(NodeId, Option<RealmId>), usize>,
+    /// ★ Who comes to which computer ([`Session::comes_to`]; F8-16a, rule 14).
+    coming: BTreeMap<NodeId, BTreeSet<SessionId>>,
 }
 
 impl Wanted {
-    /// Windows are SHARED per (shard, scope) across sessions (§2.6.2): the first session that names a place opens it.
-    fn want(&mut self, shard: NodeId, scope: WindowScope, author_realm: RealmId) {
-        if self.places.insert((shard, child_of(scope))) {
-            self.windows.push(DesiredWindow {
-                shard,
-                scope,
-                author_realm,
-            });
+    /// Windows are SHARED per (shard, scope) across sessions (§2.6.2): the first session that names a place opens it, and
+    /// the first one that knows its realm names it.
+    fn want(&mut self, shard: NodeId, scope: WindowScope, author: Option<RealmId>) {
+        match self.places.entry((shard, child_of(scope))) {
+            Entry::Vacant(place) => {
+                place.insert(self.windows.len());
+                self.windows.push(DesiredWindow {
+                    shard,
+                    scope,
+                    author,
+                });
+            }
+            Entry::Occupied(place) => {
+                let wanted = &mut self.windows[*place.get()];
+                wanted.author = wanted.author.or(author);
+            }
         }
     }
 }
 
 /// THE WINDOW DERIVATION, Slice B's session/stream-only FULL chain (`docs/design/window_lane.md`
 /// §2.6.2 — the Slice-A seed-forest parent lookup is DELETED): per Active session,
-/// - an [`WindowScope::Occupants`] window on every ACTIVE subscription's shard (the realm the
+/// - an [`WindowScope::Occupants`] window for the realm of every ACTIVE subscription (the realm the
 ///   sub's own frame names — and during a crossing hand-off BOTH ends, the §2.7 "hold both
-///   chains through the overlap" posture riding the existing dual-sub pattern for free), and
+///   chains through the overlap" posture riding the existing dual-sub pattern for free), ★ on the computer that serves the
+///   realm now (F8-16a): where the subscription's own one died and another one took the realm over, on that one. So a
+///   realm has one such window, and nobody reads a dead computer's,
+/// - ★ the same window on each computer that the player comes to, from the prepare of the hand-over on, and on the one
+///   whose picture is still drawn (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rules 10 and 11), and
 /// - a [`WindowScope::Child`] window per adjacent pair of each chain (parent P ⊃ child C), opened on
 ///   the node [`GatewaySessions::realm_heads`] names for P — the gateway's one book ([`super::Parents`]) says
 ///   WHICH realms, the gateway's routing state + the directory's
@@ -77,14 +97,15 @@ impl Wanted {
 ///   head poll in [`drive_windows`] keeps asking); nothing is guessed. ★ F8-15e (ruling PH83; the step 1 plan's §3.123
 ///   item 3 (a)): each chain is read once for each realm that holds a player.
 ///
-/// Zero Active sessions derive the empty set — zero window state, structurally. ★ Its cost follows the sessions and
+/// (Active, or paused: [`Session::has_a_picture`].) No such session derives the empty set — zero window state,
+/// structurally. ★ Its cost follows the sessions and
 /// what they stand in, never the windows (the physics track's F8-15c, ruling PH83; the step 1 plan's §3.120 item 3
 /// (a)): before, each wanted place searched all the places before it, 1 000 sessions some millions of compares at each
 /// tick.
 fn desired_windows(sessions: &GatewaySessions, chains: &[Chain]) -> Wanted {
     let mut out = Wanted::default();
-    for session in sessions.by_session.values() {
-        if !matches!(session.phase, SessionPhase::Active { .. }) {
+    for (id, session) in &sessions.by_session {
+        if !session.has_a_picture() {
             continue;
         }
         for (node, record) in &session.subs {
@@ -92,21 +113,96 @@ fn desired_windows(sessions: &GatewaySessions, chains: &[Chain]) -> Wanted {
                 continue; // a draining sub is on its way out — never a fresh window
             }
             // A frame always names its realm since S9 — the skip this used to need could not fire.
-            out.want(*node, WindowScope::Occupants, record.frame.realm());
+            let realm = record.frame.realm();
+            let node = sessions.realm_heads.of(realm).unwrap_or(*node);
+            out.want(node, WindowScope::Occupants, Some(realm));
+        }
+        let drawn = session.still_draws();
+        let drawn = drawn.and_then(|realm| Some((realm, sessions.realm_heads.of(realm)?)));
+        if let Some((realm, node)) = drawn {
+            out.want(node, WindowScope::Occupants, Some(realm));
+        }
+        for node in session.comes_to() {
+            let realm = sessions.parents.served_by(node);
+            out.want(node, WindowScope::Occupants, realm);
+            out.coming.entry(node).or_default().insert(*id);
         }
     }
     for pair in chains.iter().flat_map(|chain| chain.realms.windows(2)) {
         let (parent, child) = (pair[0], pair[1]);
-        let Some(parent_node) = sessions.realm_heads.get(&parent) else {
+        let Some(parent_node) = sessions.realm_heads.of(parent) else {
             continue; // no resolved head yet — the cadence poll keeps asking
         };
-        out.want(*parent_node, WindowScope::Child(child), parent);
+        out.want(parent_node, WindowScope::Child(child), Some(parent));
     }
     out
 }
 
+/// ★ WHERE EACH HAND-OVER LEADS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 11): the window that the prepare
+/// opened says which realm the next computer serves, and the way in says what is round that realm ([`Parents::came`]). So
+/// the windows round it open some ticks before the player comes, and the new picture is whole when the player is there.
+/// Before, the gateway heard both with the player, and the picture waited for the windows' round trip.
+///
+/// **Example.** A player in System 7 walks toward a hull that flies by, and nobody at this gateway watches that hull. Two
+/// ticks behind the prepare the hull's own look names it, and the gateway asks System 7 what is round the hull. When the
+/// player is in the hull, the planets, the star and the galaxy are there.
+fn learn_the_ways(sessions: &mut GatewaySessions, now: TickId) {
+    let GatewaySessions {
+        by_session,
+        windows,
+        parents,
+        ..
+    } = sessions;
+    let there = by_session.values();
+    let there = there.filter(|session| session.has_a_picture());
+    for way in there.flat_map(Session::open_progress) {
+        if let Some(realm) = windows.realm_on(way.dest) {
+            parents.is_served(realm, way.dest, now);
+        }
+        let ends = parents
+            .served_by(way.dest)
+            .zip(parents.served_by(way.source));
+        if let Some((realm, left)) = ends {
+            parents.came(realm, left, now);
+        }
+    }
+}
+
+/// ★ WHICH OLD WAYS UP ARE OVER (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 15; [`Parents::before`]):
+/// - the one whose new way shows the realm: each window of it up to the outermost realm speaks for itself, and the one round
+///   the realm that moved said its levels behind the old way's last word ([`window::WindowIngest::is_settled`]);
+/// - and the one that shows nothing: the realm that was left never said a level of the realm that moved, as where the first
+///   word about its parent was wrong.
+///
+/// So the windows of the old way close when the picture needs them no more. (Where the new way never comes, the old one ends
+/// at the beat by its age, [`Parents::let_go`]. ★ And a picture that stands, because its own realm is silent, loses nothing by
+/// the end of a way: [`window::ShadowScene::go_on`], F8-16c.)
+pub(super) fn end_the_old_ways(sessions: &mut GatewaySessions, tuning: &window::WindowTuning) {
+    let GatewaySessions {
+        parents,
+        windows,
+        realm_heads,
+        ..
+    } = sessions;
+    let round = |parent: RealmId, child: RealmId| {
+        let node = realm_heads.of(parent)?;
+        windows.round(node, child)
+    };
+    parents.end_the_old_ways(|parents, realm, left| {
+        let last = round(left, realm).and_then(|held| held.ingest.newest());
+        let is_settled = |pair: &[RealmId]| {
+            let since = last.filter(|_| pair[1] == realm);
+            let held = round(pair[0], pair[1]);
+            held.is_some_and(|held| held.ingest.is_settled(since, tuning))
+        };
+        let new_way = parents.chain(realm);
+        last.is_none() || new_way.realms.windows(2).all(is_settled)
+    });
+}
+
 /// Each live realm-head answer that the gateway's OWN routing state gives: every Active sub's (node, frame) IS one (the
-/// shard serving that realm is the node the sub rides). The directory's `Realm` heads fill the ancestors that no
+/// shard serving that realm is the node the sub rides), ★ at the fence that the shard said with it (`heads.rs`, F8-16a:
+/// a player who stays at a dead computer takes nobody's sky). The directory's `Realm` heads fill the ancestors that no
 /// session subscribed to (`directory::on_directory_reply`, asked again at each beat).
 fn refresh_realm_heads(sessions: &mut GatewaySessions) {
     let GatewaySessions {
@@ -115,13 +211,15 @@ fn refresh_realm_heads(sessions: &mut GatewaySessions) {
         ..
     } = sessions;
     for session in by_session.values() {
-        if !matches!(session.phase, SessionPhase::Active { .. }) {
+        if !session.has_a_picture() {
             continue;
         }
         let active = session.subs.iter();
         let active = active.filter(|(_, record)| record.state == SubState::Active);
         // A frame always names its realm since S9 — the skip this used to need could not fire.
-        realm_heads.extend(active.map(|(node, record)| (record.frame.realm(), *node)));
+        active.for_each(|(node, record)| {
+            realm_heads.holds(record.frame.realm(), *node, record.accepted);
+        });
     }
 }
 
@@ -140,16 +238,14 @@ fn prune_realm_heads(
     let mut named: BTreeSet<RealmId> = grounds.keys().copied().collect();
     named.extend(chained);
     for session in sessions.by_session.values() {
-        if !matches!(session.phase, SessionPhase::Active { .. }) {
+        if !session.has_a_picture() {
             continue;
         }
         let active = session.subs.values();
         let active = active.filter(|record| record.state == SubState::Active);
         named.extend(active.map(|record| record.frame.realm()));
     }
-    sessions
-        .realm_heads
-        .retain(|realm, _| named.contains(realm));
+    sessions.realm_heads.retain(|realm| named.contains(&realm));
 }
 
 /// STATE THE GALAXY to every client that does not hold it (S11).
@@ -278,16 +374,22 @@ pub(crate) fn drive_windows(
     mut outbox: ResMut<OutboundBox>,
 ) {
     let sessions = &mut *sessions;
+    learn_the_ways(sessions, clock.local_tick);
     refresh_realm_heads(sessions);
-    let chains = sessions.chains();
+    let tuning = window_tuning(&config);
+    end_the_old_ways(sessions, &tuning);
+    let chains = sessions.chains(Session::has_a_picture);
     let desired = desired_windows(sessions, &chains);
+    sessions
+        .early
+        .are_for(desired.coming, tuning.hold_ttl_ticks);
     let stale: Vec<WindowId> = sessions
         .windows
         .all()
         .filter(|(_, held)| {
             !desired
                 .places
-                .contains(&(held.shard(), child_of(held.scope())))
+                .contains_key(&(held.shard(), child_of(held.scope())))
         })
         .map(|(id, _)| id)
         .collect();
@@ -306,6 +408,8 @@ pub(crate) fn drive_windows(
     }
     for wanted in desired.windows {
         if sessions.windows.holds(wanted.shard, wanted.scope) {
+            let known = wanted.author.iter();
+            known.for_each(|realm| sessions.windows.names(wanted.shard, *realm));
             continue;
         }
         let id = WindowId(sessions.next_window + 1); // ids start at 1 — 0 is never issued
@@ -324,7 +428,7 @@ pub(crate) fn drive_windows(
         // (No runtime-roster claim: an open window is ITSELF a dispatch source — see the window
         // arm of `is_routable_shard` — so the session-role refcounts stay exactly the three
         // documented roles and a window cannot unbalance them.)
-        let window = GatewayWindow::new(wanted.shard, wanted.scope, wanted.author_realm);
+        let window = GatewayWindow::new(wanted.shard, wanted.scope, wanted.author);
         sessions.windows.open(id, window);
         stats.window_open_sent += 1;
     }
@@ -341,10 +445,7 @@ pub(crate) fn drive_windows(
         let drawn_artifacts = super::artifact::drawn_artifacts(sessions);
         let chained = chains.iter().flat_map(|chain| &chain.realms);
         let chained: BTreeSet<RealmId> = chained.copied().collect();
-        // (What stands round a player whose session pauses stays too.)
-        let mut stays = sessions.round_the_paused();
-        stays.extend(&chained);
-        prune_realm_heads(sessions, &drawn_artifacts, &stays);
+        prune_realm_heads(sessions, &drawn_artifacts, &chained);
         sessions.looks.sweep();
         for (id, held) in sessions.windows.all() {
             push_to_shard(
@@ -366,20 +467,23 @@ pub(crate) fn drive_windows(
         // For every realm round a chain's own one, re-read `HeadRead{Realm(p)}` — the EXISTING
         // directory pair, no new wire arm. Re-polled even when resolved (a re-homed ancestor's
         // head answer self-heals the window's pointing within one beat); deduped across sessions.
-        let round = chains.iter().flat_map(|chain| chain.realms.windows(2));
+        // ★ A SESSION THAT PAUSES ASKS FOR NOTHING (F8-15e; and F8-16a, which keeps its windows open): its gateway does not
+        // hear the orchestrator, and each question would wait in the queue of that cable before a word that counts.
+        let asking = sessions.chains(Session::plays);
+        let round = asking.iter().flat_map(|chain| chain.realms.windows(2));
         let mut parents: BTreeSet<RealmId> = round.map(|pair| pair[0]).collect();
         // ★ THE FAR-VIEW SHIP: the realms whose artifact a picture names and whose head this
         // gateway has not resolved are polled on the same beat, and some of the others again.
-        for realm in drawn_artifacts.keys() {
-            if !sessions.realm_heads.contains_key(realm) {
-                parents.insert(*realm);
-            }
+        if !asking.is_empty() {
+            let known = &sessions.realm_heads;
+            let unknown = drawn_artifacts.keys().copied();
+            parents.extend(unknown.filter(|realm| known.of(*realm).is_none()));
+            parents.extend(holders_turn(
+                &mut sessions.holder_asked,
+                &drawn_artifacts,
+                config.tuning.asks.turns,
+            ));
         }
-        parents.extend(holders_turn(
-            &mut sessions.holder_asked,
-            &drawn_artifacts,
-            config.tuning.asks.turns,
-        ));
         // ★ THE ARTIFACTS: asked for and kept here (`artifact.rs`), served below.
         super::artifact::ask_for_artifacts(
             &config,
@@ -394,7 +498,7 @@ pub(crate) fn drive_windows(
         // ★ WHERE THE REALMS STAND (F8-15e, `parents.rs`): the driven ones, a share of them each beat, and those that
         // nobody placed, on the same pair. The orchestrator answers a read of a realm's exterior key, and of a player's
         // key, with the note of a place.
-        let places = ask_for_places(&config, sessions, &chains, (chained, stays), &clock);
+        let places = ask_for_places(&config, sessions, &asking, chained, &clock);
         let heads = parents.into_iter().map(DirectoryKey::Realm).chain(places);
         for key in heads {
             push_directory(
@@ -410,25 +514,26 @@ pub(crate) fn drive_windows(
 }
 
 /// ★ THE BOOK OF PARENTS AT ITS BEAT (F8-15e): what no chain names leaves the book, and the keys by which this beat asks
-/// for a place come back. `chained` are the realms of the chains, and `stays` are these with the realms round the paused
-/// players; a login that still waits for its home names its home's path too.
+/// for a place come back. `chained` are the realms of all chains, and `asking` the chains of the players who do not pause;
+/// a login that still waits for its home names its home's path too.
 fn ask_for_places(
     config: &GatewayConfig,
     sessions: &mut GatewaySessions,
-    chains: &[Chain],
-    (mut chained, mut stays): (BTreeSet<RealmId>, BTreeSet<RealmId>),
+    asking: &[Chain],
+    mut chained: BTreeSet<RealmId>,
     clock: &ClockSample,
 ) -> Vec<DirectoryKey> {
     let (asks, now) = (&config.tuning.asks, clock.local_tick);
     let homes = sessions.home_bootstraps.values();
     let homes = homes.flat_map(|wait| wait.coord.lineage_realms());
-    let homes: Vec<RealmId> = homes.collect();
-    chained.extend(&homes);
-    stays.extend(&homes);
+    let asked = asking.iter().flat_map(|chain| chain.realms.iter().copied());
+    let asked: BTreeSet<RealmId> = asked.chain(homes).collect();
+    chained.extend(&asked);
     let heads = &sessions.realm_heads;
-    sessions.parents.let_go(&stays, heads, now, asks);
-    let mut keys = sessions.parents.turn(&chained, asks);
-    let open = sessions.parents.open_turn(chains, asks);
+    let holds = |node, realm| heads.of(realm) == Some(node);
+    sessions.parents.let_go(&chained, holds, now, asks);
+    let mut keys = sessions.parents.turn(&asked, asks);
+    let open = sessions.parents.open_turn(asking, asks);
     let beat = now.0 / window_keepalive_cadence(config);
     keys.extend(players_in(sessions, &open, beat));
     keys
@@ -476,11 +581,12 @@ pub(crate) fn holders_turn(
 
 /// THE COMPOSER's per-tick pass (`docs/design/window_lane.md` §2.6/§2.7 — LIVE since Slice C1,
 /// the flag day): per Active session, derive the chain (session/stream-only), pick the fresh
-/// common tick, FOLD once per (origin, tick) shared across sessions (§2.14 — the memo below),
+/// common tick, FOLD once per (origin, tick) shared across sessions (§2.14 — the memo of [`Pass`]),
 /// roll the per-session scene (epoch, holds, dead-hop exits, monotone-T), EMIT the composed
 /// picture — the full level on every epoch bump (ordered after the crossing's AuthorityChanged
 /// on the same reliable stream), the reliable delta on membership/body change, the per-tick
-/// composed datagram on every fresh fold.
+/// composed datagram on every fresh fold. ★ A player who is handed over keeps the old realm's picture until the new
+/// one's is ready (F8-16a, [`Pass::shows`]).
 pub(crate) fn compose_scenes(
     config: Res<GatewayConfig>,
     clock: Res<ClockSample>,
@@ -533,330 +639,490 @@ pub(crate) fn compose_scenes_pass(
         ..
     } = sessions;
     let windows = &*windows;
-    let parents = &*parents;
-    let rows: Vec<window::CatalogRow> = windows
+    // (A window whose computer nobody named yet is a part of no chain.)
+    let named = windows
         .all()
-        .map(|(id, w)| window::CatalogRow {
+        .filter_map(|(id, held)| held.author().map(|author| (id, held, author)));
+    let rows: Vec<window::CatalogRow> = named
+        .map(|(id, held, author)| window::CatalogRow {
             window: id,
-            scope: w.scope(),
-            author: w.author(),
-            confirmed: w.ingest.confirmed(&tuning),
+            scope: held.scope(),
+            author,
+            confirmed: held.ingest.confirmed(&tuning),
         })
         .collect();
-    let catalog = window::Catalog::of(&rows);
-    // The §2.14 shared-fold memo: ONE fold per (origin, tick) per gateway tick, shared across
-    // every session standing in that origin. Local to the pass — nothing global accumulates.
-    let mut memo: BTreeMap<(RealmId, u64), SharedFold> = BTreeMap::new();
-    let mut standings: BTreeMap<RealmId, Standing<'_>> = BTreeMap::new();
-    let mut chains_held = 0u64;
-    let mut sky_anchored = 0u64;
-    for session in by_session.values_mut() {
-        if !matches!(session.phase, SessionPhase::Active { .. }) {
-            continue;
-        }
-        let target = session_target(session, config);
-        let origin_frame = session
-            .subs
-            .get(&target)
-            .filter(|r| r.state == SubState::Active)
-            .map(|r| r.frame);
-        let (Some(origin_frame), Some(origin)) = (origin_frame, origin_frame.map(FrameRef::realm))
-        else {
-            // The login race (§2.6.6): no standing realm yet — the composed feed is WITHHELD,
-            // counted, never guessed.
-            stats.window_unresolved_standing += 1;
-            continue;
-        };
-        let standing = standings.entry(origin).or_insert_with(|| {
-            Standing::of(origin, &catalog, windows, parents, &tuning, restate_due)
+    let there = by_session.values().filter(|session| session.plays());
+    let before = Before::of(there, config);
+    let mut pass = Pass {
+        config,
+        local_tick: clock.local_tick,
+        tuning,
+        restate_due,
+        catalog: window::Catalog::of(&rows),
+        windows,
+        parents,
+        before,
+        standings: BTreeMap::new(),
+        memo: BTreeMap::new(),
+        chains_held: 0,
+        sky_anchored: 0,
+    };
+    let mut says = Says {
+        looks,
+        stats,
+        outbox,
+    };
+    let there = by_session.values_mut();
+    let there = there.filter(|session| session.plays());
+    there.for_each(|session| pass.shows(session, &mut says));
+    let gaps = pass.standings.values().map(|standing| standing.stamp_gap());
+    says.stats.window_chains_held = pass.chains_held;
+    says.stats.window_sky_anchored = pass.sky_anchored;
+    says.stats.window_chain_stamp_gap_max = gaps.max().unwrap_or(0);
+}
+
+/// ONE PASS OF THE COMPOSER: what its sessions read alike, and the counts of the pass.
+struct Pass<'a> {
+    config: &'a GatewayConfig,
+    local_tick: TickId,
+    tuning: window::WindowTuning,
+    /// Whether this is the tick of the keep-alive beat, at which the whole pictures are said again.
+    restate_due: bool,
+    catalog: window::Catalog,
+    windows: &'a WindowBook,
+    parents: &'a Parents,
+    /// ★ The pictures that the players had before this pass (F8-16c, rule 17).
+    before: Before,
+    standings: BTreeMap<RealmId, Rc<Standing<'a>>>,
+    /// The §2.14 shared-fold memo: ONE fold per (origin, tick) per gateway tick, shared across
+    /// every session standing in that origin. Local to the pass — nothing global accumulates.
+    memo: BTreeMap<(RealmId, u64), SharedFold>,
+    chains_held: u64,
+    sky_anchored: u64,
+}
+
+/// The frame of the realm that the player's own subscription shows now, where it speaks.
+fn own_frame(session: &Session, config: &GatewayConfig) -> Option<FrameRef> {
+    let own = session.subs.get(&session_target(session, config));
+    let own = own.filter(|record| record.state == SubState::Active);
+    own.map(|record| record.frame)
+}
+
+/// ★ THE PICTURES THAT THE PLAYERS HAVE WHEN A PASS BEGINS (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17), by the realm whose next picture
+/// goes on from them: the one in which a player's picture is drawn, and the one to which it turns. Each picture stands there once, with the
+/// realm that it is drawn in: the players of one realm share it.
+///
+/// The players of one realm share the next picture too. So where somebody comes in who had a thing in the old picture, the others there have it
+/// too, for as long as it goes on. And nobody who comes in takes a thing from the others, whatever the old picture knew of it.
+///
+/// **Example.** A shuttle docks into a carrier in System 7, and in that moment a pilot flies in from the galaxy. The pilot's first picture in
+/// System 7 goes on from the last one in the galaxy, which has the shuttle.
+#[derive(Default)]
+struct Before(BTreeMap<RealmId, Vec<(RealmId, Arc<window::Composed>)>>);
+
+impl Before {
+    fn of<'s>(sessions: impl Iterator<Item = &'s Session>, config: &GatewayConfig) -> Before {
+        let mut before = Before::default();
+        let pictures = sessions.filter_map(|session| {
+            let drawn = session.shadow.origin.zip(session.shadow.fold.as_ref())?;
+            Some((session, drawn))
         });
-        stats.window_chain_cycle += u64::from(standing.cycled);
-        let Standing {
-            authors,
-            windows: hops,
-            ingests,
-            prefix,
-            newest: t,
-            covers_lineage,
-            hop_pending,
-            ..
-        } = standing;
-        let (prefix, t) = (*prefix, *t);
-        let (covers_lineage, hop_pending) = (*covers_lineage, *hop_pending);
-        if authors.is_empty() {
-            stats.window_unresolved_standing += 1;
-            continue;
+        for (session, (origin, picture)) in pictures {
+            let next = own_frame(session, config).map(FrameRef::realm);
+            let next = next.filter(|next| *next != origin);
+            for realm in [Some(origin), next].into_iter().flatten() {
+                let held = before.0.entry(realm).or_default();
+                if !held.iter().any(|(_, held)| Arc::ptr_eq(held, picture)) {
+                    crate::tally::made("a picture that the next one goes on from");
+                    held.push((origin, Arc::clone(picture)));
+                }
+            }
         }
-        chains_held += 1;
-        // §2.7's same-T swap: a CROSSING's first level in the new origin is composed at the SAME
-        // universe tick as the last old-epoch emission whenever the new chain's rings still
-        // retain that stamp (they hold a derived span, so at the realm-lane cadence they do) —
-        // every body's position across the swap is then the exact same-tick re-expression under
-        // the new chain, screen deltas bounded by one tick of true motion (the crossing
-        // no-flicker gate measures exactly this). If the stamp aged out, the freshest common
-        // stamp serves and the gate still bounds the delta.
-        let crossing = session.shadow.origin.is_some_and(|o| o != origin);
-        // The same-T preference as ONE filtered option (every guard's false side is a reachable
-        // branch INSIDE the closure): keep the old tick only when this IS a crossing, the whole
-        // new chain is fresh, and every ring still retains that stamp. Otherwise the freshest
-        // common stamp serves and the no-flicker gate still bounds the delta.
-        let same_t = session.shadow.last_t.filter(|t_old| {
-            crossing
-                && prefix == ingests.len()
-                && ingests.iter().all(|i| i.level_at(*t_old).is_some())
-        });
-        let t = same_t.or(t);
+        before
+    }
+
+    /// Whether one of the pictures from which the next one in `origin`, of the tick `at`, goes on had `realm`, by no newer word than the last one of
+    /// `stay` ([`window::Composed::had`]). The realm in which a player was is there in that player's old picture: it is round the player.
+    fn had(&self, (origin, at): (RealmId, UniverseTick), realm: RealmId, stay: Stay) -> bool {
+        let mut pictures = self.0.get(&origin).into_iter().flatten();
+        pictures.any(|(drawn_in, picture)| (*drawn_in == realm) || picture.had(realm, stay, at))
+    }
+}
+
+/// What a pass writes into.
+struct Says<'a> {
+    looks: &'a mut LookTable,
+    stats: &'a mut GatewayStats,
+    outbox: &'a mut OutboundBox,
+}
+
+impl<'a> Pass<'a> {
+    /// ★ ONE SESSION'S PICTURE IN THIS TICK (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rules 10 and 12): the
+    /// picture of the realm that is drawn goes on first, then it turns to the realm that the player's own subscription
+    /// shows now, where that is another one and its picture is ready. Where the player's copy in the drawn realm ended
+    /// before that, the picture stands ([`window::ShadowScene::is_left`]).
+    ///
+    /// The commit of a hand-over moves the player's stick, and the new computer has the player some ticks later, or a
+    /// hundred ticks later where its line is cut. Before, the picture followed the stick: from the commit until the new
+    /// realm's picture was made the client was told nothing.
+    ///
+    /// **Example.** A player walks from System 7 into a hull, whose computer has the player five ticks behind the commit. In
+    /// each of these ticks the client gets System 7's picture, and in the sixth tick System 7's first and then the hull's,
+    /// both of one instant.
+    fn shows(&mut self, session: &mut Session, says: &mut Says<'_>) {
+        let next = own_frame(session, self.config);
+        let drawn = session.shadow.frame;
+        // The login race (§2.6.6): no standing realm yet — the composed feed is WITHHELD,
+        // counted, never guessed.
+        says.stats.window_unresolved_standing += u64::from(drawn.or(next).is_none());
+        let realm = drawn.map(FrameRef::realm);
+        let other = next.filter(|next| Some(next.realm()) != realm);
+        // The player is back in the realm that is drawn: its picture goes on.
+        session.shadow.is_left &= next.is_none() | other.is_some();
+        let drawn = drawn.filter(|_| !session.shadow.is_left);
+        let mut is_told = drawn.is_some_and(|drawn| self.goes_on(session, drawn, says));
+        match other {
+            Some(next) => is_told |= self.turns_to(session, next, says),
+            // The player stands in the realm that is drawn, so no other picture is waited for.
+            None => session.shadow.swap_waits = None,
+        }
+        if self.restate_due & !is_told {
+            self.restates(session, says);
+        }
+    }
+
+    /// What the sessions in `origin` read, found once in the pass.
+    fn standing(&mut self, origin: RealmId) -> Rc<Standing<'a>> {
+        let (windows, parents) = (self.windows, self.parents);
+        let (catalog, tuning, says) = (&self.catalog, &self.tuning, self.restate_due);
+        let found = || Standing::of(origin, catalog, windows, parents, tuning, says);
+        let standing = self.standings.entry(origin);
+        Rc::clone(standing.or_insert_with(|| Rc::new(found())))
+    }
+
+    /// ★ THE PICTURE THAT IS DRAWN GOES ON in its own realm ([`window::ShadowScene::go_on`]). Whether the client was told the
+    /// whole of it.
+    fn goes_on(&mut self, session: &mut Session, drawn: FrameRef, says: &mut Says<'_>) -> bool {
+        let standing = self.standing(drawn.realm());
+        if !standing.is_open(says.stats) {
+            return false;
+        }
+        self.chains_held += 1;
+        self.goes_to_the_newest(session, drawn, &standing, says)
+    }
+
+    /// The picture in the frame `drawn` goes on to the newest tick that the windows of `standing` show together.
+    fn goes_to_the_newest(
+        &mut self,
+        session: &mut Session,
+        drawn: FrameRef,
+        standing: &Standing<'_>,
+        says: &mut Says<'_>,
+    ) -> bool {
+        let t = standing.newest;
+        let shadow = &mut session.shadow;
+        shadow.chain_covers_lineage = standing.covers_lineage;
         // Cost discipline (§2.14): a scene already AT this common tick with an unchanged chain
         // has nothing new to fold — skip the fold AND the scene roll (never a hold, never a
         // stall; the ring already carries this tick).
-        let already_current = (t == session.shadow.last_t)
-            & (session.shadow.origin == Some(origin))
-            & (session.shadow.chain_authors == *authors)
-            & t.is_some();
-        let mut level_shipped = false;
-        if !already_current {
-            let fold = t.map(|t| {
-                if let Some(shared) = memo.get_mut(&(origin, t.0)) {
-                    stats.window_fold_hits += 1;
-                    if !shared.verified {
-                        // §2.14's exactness proof, MEASURED once per shared fold: it must equal
-                        // a per-session recompute bit-for-bit (asserted 0 by the parity gate).
-                        let per_session = compose_fresh(
-                            origin,
-                            origin_frame,
-                            t,
-                            authors,
-                            ingests,
-                            prefix,
-                            config.sky_frame,
-                            config.tick_hz,
-                        );
-                        stats.window_fold_divergence += fold_divergence(&shared.fold, &per_session);
-                        shared.verified = true;
-                    }
-                    Arc::clone(&shared.fold)
-                } else {
-                    let fold = compose_fresh(
-                        origin,
-                        origin_frame,
-                        t,
-                        authors,
-                        ingests,
-                        prefix,
-                        config.sky_frame,
-                        config.tick_hz,
-                    );
-                    stats.window_folds += 1;
-                    stats.window_composed_rows += fold.rows.len() as u64;
-                    stats.window_relay_rows_composed += fold.relay_rows;
-                    stats.window_relay_descent_refused += fold.relay_descent_refused;
-                    stats.window_relay_stamp_missing += fold.relay_stamp_missing;
-                    stats.window_relay_unrostered += fold.relay_unrostered;
-                    stats.window_relay_stamp_skew_ticks = stats
-                        .window_relay_stamp_skew_ticks
-                        .max(fold.relay_stamp_skew_ticks);
-                    stats.window_relay_moving_skew_ticks = stats
-                        .window_relay_moving_skew_ticks
-                        .max(fold.relay_moving_skew_ticks);
-                    stats.window_relay_depth_max =
-                        stats.window_relay_depth_max.max(fold.relay_depth_max);
-                    stats.window_instant_mismatch += fold.instant_refused;
-                    stats.window_rotated_refused += fold.rotated_refused;
-                    stats.window_far_rows += fold.far_rows;
-                    stats.window_cross_tier_refused += fold.cross_tier_refused;
-                    stats.window_alien_rows += fold.alien_rows;
-                    stats.window_hop_invalid += fold.hop_invalid;
-                    stats.window_dedup_disagree += fold.dedup_disagree;
-                    stats.window_dedup_max_dev_cells = stats
-                        .window_dedup_max_dev_cells
-                        .max(fold.dedup_max_dev_cells);
-                    stats.window_full_chain_folds +=
-                        u64::from((fold.fresh_levels == authors.len()) & (authors.len() >= 2));
-                    let fold = Arc::new(fold);
-                    memo.insert((origin, t.0), SharedFold::of(Arc::clone(&fold)));
-                    fold
-                }
-            });
-            let prev_t = session.shadow.last_t;
-            let own = ingests.first();
-            session.shadow.own_levels = own.map_or(0, |own| own.levels_between(prev_t, t));
-            let report = session.shadow.advance_covering(
-                origin,
-                authors,
-                fold,
-                &tuning,
-                covers_lineage,
-                hop_pending,
-            );
-            stats.window_compose_hold_ticks += report.holds;
-            stats.window_hop_dead += report.dead_hops;
-            stats.window_t_monotone_stalled += u64::from(report.stalled);
-            stats.window_origin_swap_deferred += u64::from(report.swap_deferred);
-            stats.window_origin_swap_forced += u64::from(report.swap_forced);
-            stats.window_trace_rows += trace_drawn_rows(
-                config.trace_realm_kind,
-                session.client,
-                &session.shadow,
-                authors.len(),
-                prefix,
-                covers_lineage,
-                hop_pending,
-            );
-            // ---- THE LIVE EMISSIONS (Slice C1 — §2.4/§2.7) ----------------------------------
-            let epoch = session.shadow.origin_epoch;
-            // Did THIS pass advance the fold tick? ONE option, computed once (HR5: the two
-            // emission guards below read it without a short-circuit side no run can reach) —
-            // `None` both for a pass that folded nothing (an unconfirmed chain's session) and
-            // for the same-T crossing swap (whose level carries the poses instead).
-            let t_advanced = if session.shadow.last_t == prev_t {
-                None
-            } else {
-                session.shadow.last_t
-            };
-            let picture = Picture {
-                origin,
-                authors,
-                windows: hops,
-                ingests,
-                shadow: &session.shadow,
-            };
-            if report.epoch_bumped {
-                // THE SWAP LEVEL: one full composed level in the new origin — the atomic-swap
-                // signal the client replaces its scene on. Ordered AFTER any AuthorityChanged the
-                // inbound pass pushed this tick, on the same reliable control stream (§2.7).
-                // (No tick: a login whose realm has said no level yet. Its level names that realm alone, at rest.)
-                let t_level = session.shadow.last_t.unwrap_or(vd_core::UniverseTick(0));
-                stats.window_looks_carried +=
-                    session
-                        .scene
-                        .level(&picture, t_level, tuning.hold_ttl_ticks, looks);
-                let rows = session.scene.rows(&picture, origin_frame, t_level, None);
-                push_level(outbox, session.client, (origin, epoch), rows);
-                stats.scene_levels_sent += 1;
-                level_shipped = true;
-            } else if let Some(t_now) = t_advanced {
-                // The reliable DELTA on membership/body change at a stable epoch (§2.6.5 step 8):
-                // each realm that joined, left or looks another way than the client was told. Pose
-                // motion never rides here — it is the datagram's cargo below.
-                //
-                // THE LOOK SHELF (2026-09-04): a drawn row whose chain windows state no look yet
-                // (the hand-over churn) keeps the last look this session emitted, for one hold.
-                let change = session
-                    .scene
-                    .follow(&picture, t_now, tuning.hold_ttl_ticks, looks);
-                stats.window_looks_carried += change.carried;
-                if !change.is_empty() {
-                    let told = Some(&change.told);
-                    let added = session.scene.rows(&picture, origin_frame, t_now, told);
-                    let removed = change.gone;
-                    // ★ WHAT THE CLIENT FORGETS, THE SESSION FORGETS (2026-09-27): a realm that
-                    // leaves the drawn set takes its artifact with it at the client, so this
-                    // session's record of what it holds and was sent for that realm ends too —
-                    // else a realm that leaves and returns between two beats is never served again
-                    // (MEASURED: a far planet whole at the client left its picture for a moment
-                    // and stayed unheld for 900 s).
-                    for realm in &removed {
-                        super::ground::forget_for_session(session, *realm);
-                    }
-                    let words = change_in_parts(added, &removed);
-                    stats.scene_deltas_sent += words.len() as u64;
-                    push_changes(outbox, session.client, (origin, epoch), words);
-                }
-            }
-            // THE PER-TICK COMPOSED DATAGRAM: a fresh fold landed ⇒ ship the drawn set's poses
-            // (fresh rows at T + held strata at their old stamps, declared per row — §2.6.4),
-            // MTU-partitioned, the per-session monotone frame id stamped by this pass (lawful:
-            // a composed row is a NEW row this plane authors from attested inputs). The ORIGIN
-            // never rides a datagram row (its own frame is the tail — the head≠tail law).
-            if let Some(t_now) = t_advanced {
-                // ★ THE SKY ANCHOR RIDES EVERY CHUNK OF THE TICK (owner ruling 2026-09-02 R1), and
-                // a tick with an anchor and NO drawn row still ships one datagram: a pilot alone in
-                // a hull with nothing else in range must still be told where the galaxy is.
-                sky_anchored += u64::from(session.shadow.sky_anchor().is_some());
-                // The rows are encoded once for all the sessions that see this fold and nothing beside it.
-                let shared = memo
-                    .get_mut(&(origin, t_now.0))
-                    .filter(|shared| session.shadow.draws_only(&shared.fold));
-                let own: Vec<Vec<u8>>;
-                let tails: &[Vec<u8>] = match shared {
-                    Some(shared) => shared
-                        .tails
-                        .get_or_insert_with(|| datagram_tails(&session.shadow)),
-                    None => {
-                        own = datagram_tails(&session.shadow);
-                        &own
-                    }
-                };
-                session.realm_feed_frame_id += u64::from(!tails.is_empty());
-                let head = RealmDatagramHead {
-                    sub: SubId(0),
-                    frame_id: session.realm_feed_frame_id,
-                    source_tick: clock.local_tick,
-                    universe_tick: t_now,
-                    origin_epoch: epoch,
-                };
-                for tail in tails {
-                    outbox.0.push((
-                        session.client,
-                        MsgClass::RealmSnapshot,
-                        vd_sim::io::bytes(head.with_tail(tail)),
-                        vd_sim::io::Durability::Ephemeral,
-                    ));
-                    stats.scene_datagrams_sent += 1;
-                }
-            }
+        let is_current = (t == shadow.last_t) & (shadow.chain_authors == standing.authors);
+        if is_current & t.is_some() {
+            return false;
         }
-        // ★ NOT WHILE A SWAP WAITS (F8-15c, the step 1 plan's §3.120 item 3 (g)): until the new chain is whole, the
-        // scene is still the picture of the realm that the player left, and its rows stand in that realm's frame. A
-        // level that names the new realm with those rows throws the whole picture to another place. The client keeps
-        // what it has, and the swap's own level comes within one hold. Example: a walker on the third planet steps
-        // aboard a hull on the beat; before, the planet's rows were stated as if they stood round the hull, for some
-        // ticks.
-        let swapped = session.shadow.origin == Some(origin);
-        let restates = restate_due & !level_shipped & swapped;
-        // ★ NOR TO A CLIENT THAT HAS NOT TAKEN THE WORDS BEFORE IT (F8-15e, the step 1 plan's §3.123 item 3 (e)). Said
-        // twice a second, the whole picture is the one word whose size and pace the line has to carry; on a line that
-        // cannot, each one more makes every other word wait longer. What changes goes as always, and the next beat asks
-        // again. ★ AND A PICTURE THAT ONE WORD DOES NOT HOLD IS NOT SAID AGAIN (a review's finding): its first part alone
-        // would take the rest out of the client's picture until the other parts come.
-        let whole = |outbox: &OutboundBox| {
-            !outbox.is_behind(session.client) & session.scene.fits_one_word()
-        };
-        let waits = restates && !whole(outbox);
-        stats.scene_levels_withheld += u64::from(waits);
-        if let Some(t_level) = session.shadow.last_t.filter(|_| restates & !waits) {
-            // ★ THE LEVEL IS RESTATED ON THE KEEP-ALIVE BEAT (2026-09-04, the sixteenth
-            // flight's lesson): a client that refused one level (it was malformed, or its
-            // decode failed) stays at its old epoch and holds every later datagram until the
-            // next epoch bump — a freeze nobody on the server can see. The beat re-states the
-            // whole level at the CURRENT epoch, so a client behind catches up within two
-            // beats, and a client already current replaces its scene in place (same epoch:
-            // tracks kept, nothing forgotten). The baseline resets with it, so the next delta
-            // diffs against what was actually stated. Example: the client refuses one level
-            // at the hand-over into the star realm; half a second later the beat restates it,
-            // and the pilot sees at most a short hold, never a frozen sky.
-            let picture = Picture {
-                origin,
-                authors,
-                windows: hops,
-                ingests,
-                shadow: &session.shadow,
-            };
-            stats.window_looks_carried +=
-                session
-                    .scene
-                    .level(&picture, t_level, tuning.hold_ttl_ticks, looks);
-            let rows = session.scene.rows(&picture, origin_frame, t_level, None);
-            let epoch = session.shadow.origin_epoch;
-            push_level(outbox, session.client, (origin, epoch), rows);
-            stats.scene_levels_restated += 1;
-        }
-        session.shadow.chain_covers_lineage = covers_lineage;
+        let fold = t.map(|t| self.fold(drawn, standing, t, says.stats));
+        let before = shadow.last_t;
+        let own = standing.ingests.first();
+        let (lacks, spoken) = (&standing.lacks, &self.windows.spoken);
+        shadow.own_levels = own.map_or(0, |own| own.levels_between(before, t));
+        let last = own.and_then(|own| own.newest());
+        let hold = self.tuning.hold_ttl_ticks;
+        shadow.own_is_silent = last.is_some_and(|last| spoken.is_ahead_of(last, hold));
+        let report = shadow.go_on(&standing.authors, fold, &self.tuning, lacks, spoken);
+        self.tells(session, standing, report, before, says)
     }
-    let gaps = standings.values().map(Standing::stamp_gap);
-    stats.window_chains_held = chains_held;
-    stats.window_sky_anchored = sky_anchored;
-    stats.window_chain_stamp_gap_max = gaps.max().unwrap_or(0);
+
+    /// ★ THE PICTURE TURNS TO THE REALM OF `next` where that one is ready ([`window::ShadowScene::turns_now`]): the client is
+    /// told the whole new picture and its poses, both of the tick at which it meets the old one ([`window::meeting_tick`]).
+    /// Whether it was told.
+    ///
+    /// §2.7's same-T swap: every body's position across the change is the exact same-tick re-expression under the new
+    /// chain, so nothing on the screen moves by more than its own true motion (the crossing no-flicker gate measures it).
+    ///
+    /// ★ THE NEW PICTURE GOES ON TO ITS NEWEST TICK IN THE SAME PASS (F8-16a, found on the real path). The player's own
+    /// figure is not made here: its rows come with each tick of the new realm's computer. Where the old picture kept the
+    /// turn waiting, they are some ticks ahead of the tick at which the pictures meet. **Example.** A player floats off a
+    /// planet that moves at 30 km/s, and the planet's computer is not heard any more. The turn comes four ticks after the
+    /// player's first row in System 7. Without this the client drew the player 1.6 ticks ahead of the planet for a frame:
+    /// 2 400 m beside it.
+    fn turns_to(&mut self, session: &mut Session, next: FrameRef, says: &mut Says<'_>) -> bool {
+        let standing = self.standing(next.realm());
+        if !standing.is_open(says.stats) {
+            return false;
+        }
+        let arrived = session.arrived.filter(|(realm, _)| *realm == next.realm());
+        let arrived = arrived.map(|(_, at)| at);
+        // A login has no picture to meet, so it takes the newest tick.
+        let shadow = &session.shadow;
+        let limit = shadow.origin.and(arrived.or(shadow.last_t));
+        let is_whole = standing.is_whole_beside(shadow);
+        let meets = window::meeting_tick(&standing.ingests, limit, &self.tuning);
+        let meets = meets.filter(|_| is_whole);
+        let from = arrived.zip(meets).map(|(arrived, at)| arrived.max(at));
+        let coming = window::Coming {
+            newest: standing.newest_of_its_own(),
+            from,
+        };
+        let turn = session.shadow.turns_now(next.realm(), coming, &self.tuning);
+        says.stats.window_origin_swap_deferred += u64::from(turn == Turn::Waits);
+        says.stats.window_origin_swap_forced += u64::from(turn == Turn::IsForced);
+        if turn == Turn::Waits {
+            return false;
+        }
+        self.chains_held += u64::from(session.shadow.origin.is_none());
+        let at = meets.or(standing.newest);
+        let ends = session.shadow.last_t.zip(at);
+        says.stats.window_origin_swap_apart += u64::from(ends.is_some_and(|(old, new)| new > old));
+        let fold = at.map(|at| self.fold(next, &standing, at, says.stats));
+        let report = session.shadow.turn(next, &standing.authors, fold);
+        session.shadow.chain_covers_lineage = standing.covers_lineage;
+        let told = self.tells(session, &standing, report, None, says);
+        let _ = self.goes_to_the_newest(session, next, &standing, says);
+        told
+    }
+
+    /// The picture that the windows of `standing` show together at the tick `t`, in the frame `frame` of the realm that
+    /// they stand round. It is made for the first session that asks and shared by the others (§2.14).
+    fn fold(
+        &mut self,
+        frame: FrameRef,
+        standing: &Standing<'_>,
+        t: UniverseTick,
+        stats: &mut GatewayStats,
+    ) -> Arc<window::Composed> {
+        let (origin, config) = (frame.realm(), self.config);
+        let went = |realm: RealmId, at: UniverseTick| self.parents.noted(realm, at);
+        let before = |realm: RealmId, stay: Stay| self.before.had((origin, t), realm, stay);
+        let beyond = Beyond {
+            spoken: &self.windows.spoken,
+            went: &went,
+            before: &before,
+        };
+        let compose = || {
+            compose_fresh(
+                origin,
+                frame,
+                t,
+                &standing.authors,
+                &standing.ingests,
+                standing.prefix,
+                config.sky_frame,
+                beyond,
+                &self.tuning,
+            )
+        };
+        if let Some(shared) = self.memo.get_mut(&(origin, t.0)) {
+            stats.window_fold_hits += 1;
+            if !shared.verified {
+                // §2.14's exactness proof, MEASURED once per shared fold: it must equal
+                // a per-session recompute bit-for-bit (asserted 0 by the parity gate).
+                stats.window_fold_divergence += fold_divergence(&shared.fold, &compose());
+                shared.verified = true;
+            }
+            return Arc::clone(&shared.fold);
+        }
+        let fold = compose();
+        stats.window_folds += 1;
+        stats.window_composed_rows += fold.rows.len() as u64;
+        stats.window_relay_rows_composed += fold.relay_rows;
+        stats.window_levels_gone_on += fold.levels_gone_on;
+        stats.window_gone_on_ticks_max = stats.window_gone_on_ticks_max.max(fold.gone_on_ticks);
+        stats.window_rows_kept += fold.rows_kept;
+        stats.window_relay_stamp_missing += fold.relay_stamp_missing;
+        stats.window_relay_unrostered += fold.relay_unrostered;
+        stats.window_relay_stamp_skew_ticks = stats
+            .window_relay_stamp_skew_ticks
+            .max(fold.relay_stamp_skew_ticks);
+        stats.window_relay_moving_skew_ticks = stats
+            .window_relay_moving_skew_ticks
+            .max(fold.relay_moving_skew_ticks);
+        stats.window_relay_depth_max = stats.window_relay_depth_max.max(fold.relay_depth_max);
+        stats.window_instant_mismatch += fold.instant_refused;
+        stats.window_rotated_refused += fold.rotated_refused;
+        stats.window_far_rows += fold.far_rows;
+        stats.window_cross_tier_refused += fold.cross_tier_refused;
+        stats.window_alien_rows += fold.alien_rows;
+        stats.window_hop_invalid += fold.hop_invalid;
+        stats.window_dedup_disagree += fold.dedup_disagree;
+        stats.window_dedup_max_dev_cells = stats
+            .window_dedup_max_dev_cells
+            .max(fold.dedup_max_dev_cells);
+        let hops = standing.authors.len();
+        stats.window_full_chain_folds += u64::from((fold.fresh_levels == hops) & (hops >= 2));
+        let fold = Arc::new(fold);
+        let shared = SharedFold::of(Arc::clone(&fold));
+        self.memo.insert((origin, t.0), shared);
+        fold
+    }
+
+    /// THE LIVE EMISSIONS (Slice C1 — §2.4/§2.7): tell the client what the step `report` did to its picture, whose newest
+    /// tick was `before`: the whole of it where the epoch went up, else what changed in it; and the poses of the picture's
+    /// tick, where that is another one. Whether the whole of it went out.
+    fn tells(
+        &mut self,
+        session: &mut Session,
+        standing: &Standing<'_>,
+        report: window::AdvanceReport,
+        before: Option<UniverseTick>,
+        says: &mut Says<'_>,
+    ) -> bool {
+        let Says {
+            looks,
+            stats,
+            outbox,
+        } = says;
+        stats.window_compose_hold_ticks += report.holds;
+        stats.window_hop_dead += report.dead_hops;
+        stats.window_t_monotone_stalled += u64::from(report.stalled);
+        stats.window_origin_swap_deferred += u64::from(report.swap_deferred);
+        stats.window_origin_swap_forced += u64::from(report.swap_forced);
+        stats.window_trace_rows += trace_drawn_rows(
+            self.config.trace_realm_kind,
+            session.client,
+            &session.shadow,
+            standing.authors.len(),
+            standing.prefix,
+            standing.covers_lineage,
+            standing.hop_pending,
+        );
+        let hold = self.tuning.hold_ttl_ticks;
+        let frame = session.shadow.frame;
+        let frame = frame.expect("a picture that took a step stands in a frame");
+        let (origin, epoch) = (frame.realm(), session.shadow.origin_epoch);
+        // Did THIS step bring another tick? ONE option, computed once (HR5: the two emission guards below read it
+        // without a short-circuit side no run can reach) — `None` for a step that took no fold (an unconfirmed chain).
+        let newer = session.shadow.last_t.filter(|at| before != Some(*at));
+        let picture = standing.picture(origin, &session.shadow);
+        if report.epoch_bumped {
+            // THE SWAP LEVEL: one full composed level in the new origin — the atomic-swap
+            // signal the client replaces its scene on. Ordered AFTER any AuthorityChanged the
+            // inbound pass pushed this tick, on the same reliable control stream (§2.7).
+            // (No tick: a login whose realm has said no level yet. Its level names that realm alone, at rest.)
+            let t_level = session.shadow.last_t.unwrap_or(UniverseTick(0));
+            crate::tally::tells(session.client, &session.shadow);
+            stats.window_looks_carried += session.scene.level(&picture, t_level, hold, looks);
+            let rows = session.scene.rows(&picture, frame, t_level, None);
+            push_level(outbox, session.client, (origin, epoch), rows);
+            stats.scene_levels_sent += 1;
+        } else if let Some(t_now) = newer {
+            // The reliable DELTA on membership/body change at a stable epoch (§2.6.5 step 8):
+            // each realm that joined, left or looks another way than the client was told. Pose
+            // motion never rides here — it is the datagram's cargo below.
+            //
+            // THE LOOK SHELF (2026-09-04): a drawn row whose chain windows state no look yet
+            // (the hand-over churn) keeps the last look this session emitted, for one hold.
+            crate::tally::tells(session.client, &session.shadow);
+            let change = session.scene.follow(&picture, t_now, hold, looks);
+            stats.window_looks_carried += change.carried;
+            if !change.is_empty() {
+                let told = Some(&change.told);
+                let added = session.scene.rows(&picture, frame, t_now, told);
+                let removed = change.gone;
+                // ★ WHAT THE CLIENT FORGETS, THE SESSION FORGETS (2026-09-27): a realm that
+                // leaves the drawn set takes its artifact with it at the client, so this
+                // session's record of what it holds and was sent for that realm ends too —
+                // else a realm that leaves and returns between two beats is never served again
+                // (MEASURED: a far planet whole at the client left its picture for a moment
+                // and stayed unheld for 900 s).
+                for realm in &removed {
+                    super::ground::forget_for_session(session, *realm);
+                }
+                let words = change_in_parts(added, &removed);
+                stats.scene_deltas_sent += words.len() as u64;
+                push_changes(outbox, session.client, (origin, epoch), words);
+            }
+        }
+        // THE PER-TICK COMPOSED DATAGRAM: a fresh fold landed ⇒ ship the drawn set's poses,
+        // MTU-partitioned, the per-session monotone frame id stamped by this pass (lawful:
+        // a composed row is a NEW row this plane authors from attested inputs). The ORIGIN
+        // never rides a datagram row (its own frame is the tail — the head≠tail law).
+        if let Some(t_now) = newer {
+            // ★ THE SKY ANCHOR RIDES EVERY CHUNK OF THE TICK (owner ruling 2026-09-02 R1), and a tick with no drawn row
+            // ships one datagram too: a pilot alone in a hull with nothing else in range must still be told where the
+            // galaxy is, and (F8-16b) up to which tick the picture is whole.
+            self.sky_anchored += u64::from(session.shadow.sky_anchor().is_some());
+            // The rows are encoded once for all the sessions that see this fold: a picture is a fold of this pass, and nothing
+            // beside it.
+            let shared = self.memo.get_mut(&(origin, t_now.0));
+            let shared = shared.expect("the pass made the fold that the picture took");
+            let tails = shared
+                .tails
+                .get_or_insert_with(|| datagram_tails(&session.shadow));
+            session.realm_feed_frame_id += 1;
+            let head = RealmDatagramHead {
+                sub: SubId(0),
+                frame_id: session.realm_feed_frame_id,
+                source_tick: self.local_tick,
+                universe_tick: t_now,
+                origin_epoch: epoch,
+            };
+            for tail in tails.iter() {
+                outbox.0.push((
+                    session.client,
+                    MsgClass::RealmSnapshot,
+                    vd_sim::io::bytes(head.with_tail(tail)),
+                    vd_sim::io::Durability::Ephemeral,
+                ));
+                stats.scene_datagrams_sent += 1;
+            }
+        }
+        report.epoch_bumped
+    }
+
+    /// ★ THE LEVEL IS RESTATED ON THE KEEP-ALIVE BEAT (2026-09-04, the sixteenth
+    /// flight's lesson): a client that refused one level (it was malformed, or its
+    /// decode failed) stays at its old epoch and holds every later datagram until the
+    /// next epoch bump — a freeze nobody on the server can see. The beat re-states the
+    /// whole level at the CURRENT epoch, so a client behind catches up within two
+    /// beats, and a client already current replaces its scene in place (same epoch:
+    /// tracks kept, nothing forgotten). The baseline resets with it, so the next delta
+    /// diffs against what was actually stated. Example: the client refuses one level
+    /// at the hand-over into the star realm; half a second later the beat restates it,
+    /// and the pilot sees at most a short hold, never a frozen sky.
+    ///
+    /// ★ IT IS THE PICTURE OF THE REALM THAT IS DRAWN, in that realm's own frame, also while the next one is waited for
+    /// (F8-15c, the step 1 plan's §3.120 item 3 (g), and F8-16a). Example: a walker on the third planet steps aboard a hull
+    /// on the beat; before F8-15c the planet's rows were stated as if they stood round the hull, for some ticks.
+    ///
+    /// ★ NOT TO A CLIENT THAT HAS NOT TAKEN THE WORDS BEFORE IT (F8-15e, the step 1 plan's §3.123 item 3 (e)). Said
+    /// twice a second, the whole picture is the one word whose size and pace the line has to carry; on a line that
+    /// cannot, each one more makes every other word wait longer. What changes goes as always, and the next beat asks
+    /// again. ★ AND A PICTURE THAT ONE WORD DOES NOT HOLD IS NOT SAID AGAIN (a review's finding): its first part alone
+    /// would take the rest out of the client's picture until the other parts come.
+    fn restates(&mut self, session: &mut Session, says: &mut Says<'_>) {
+        let drawn = session.shadow.frame.zip(session.shadow.last_t);
+        let drawn = drawn.map(|(frame, at)| (frame, at, self.standing(frame.realm())));
+        let drawn = drawn.filter(|(.., standing)| !standing.authors.is_empty());
+        let Some((frame, t_level, standing)) = drawn else {
+            return;
+        };
+        let Says {
+            looks,
+            stats,
+            outbox,
+        } = says;
+        let waits = outbox.is_behind(session.client) | !session.scene.fits_one_word();
+        stats.scene_levels_withheld += u64::from(waits);
+        if waits {
+            return;
+        }
+        let (origin, epoch) = (frame.realm(), session.shadow.origin_epoch);
+        let picture = standing.picture(origin, &session.shadow);
+        let hold = self.tuning.hold_ttl_ticks;
+        stats.window_looks_carried += session.scene.level(&picture, t_level, hold, looks);
+        let rows = session.scene.rows(&picture, frame, t_level, None);
+        push_level(outbox, session.client, (origin, epoch), rows);
+        stats.scene_levels_restated += 1;
+    }
 }
 
 /// ★ TELL `client` THE WHOLE PICTURE in the realm `at.0` and its epoch `at.1`. Where one word does not hold it (F8-15e, a
@@ -905,8 +1171,9 @@ struct Standing<'a> {
     ingests: Vec<&'a window::WindowIngest>,
     /// Whether the chain was cut where it came to one realm twice ([`window::Chain::cycled`]).
     cycled: bool,
-    /// How many windows of the chain, leaf first, share a tick, and the newest tick that they share. None while the
-    /// realm's own window did not say all of its opening ([`window::WindowIngest::confirmed`]).
+    /// How many windows of the chain, leaf first, make the picture, and the newest tick that they say together
+    /// ([`window::fresh_prefix`]). None while the realm's own window did not say all of its opening
+    /// ([`window::WindowIngest::confirmed`]).
     prefix: usize,
     newest: Option<vd_core::UniverseTick>,
     /// ★ Whether the windows show the whole chain that the book names (F8-15e, [`super::Parents::chain`]), and whether
@@ -914,6 +1181,8 @@ struct Standing<'a> {
     /// the realm round the outermost one.
     covers_lineage: bool,
     hop_pending: bool,
+    /// ★ What the picture of these windows lacks (F8-16a). Nothing in the steady state.
+    lacks: window::Lacks,
 }
 
 impl<'a> Standing<'a> {
@@ -926,28 +1195,85 @@ impl<'a> Standing<'a> {
         tuning: &window::WindowTuning,
         says: bool,
     ) -> Standing<'a> {
-        let round = parents.chain(origin);
-        let chain = window::derive_chain(origin, catalog);
-        let ingests = chain.hops.iter().map(|hop| &windows[&hop.window].ingest);
+        let ingest = |window: WindowId| &windows[&window].ingest;
+        let own = catalog.own_of(origin).map(ingest);
+        // ★ OF TWO WAYS UP THE PICTURE TAKES THE ONE THAT SHOWS MORE OF IT (F8-16a, rule 15), of two that show it alike the
+        // one whose words stand nearer to the newest one of the player's own realm, and then the one that the book names. So a
+        // hull that crossed keeps its old way until each window of the new one speaks, and it takes the word of the computer
+        // that has the hull as soon as there is one.
+        let rank = |child: RealmId, way: &[window::ChainHop]| {
+            let off = |hop: &window::ChainHop| {
+                ingest(hop.window).stands_off(own?, &windows.spoken, tuning)
+            };
+            let parts = way.iter().map_while(|hop| Some((hop.author, off(hop)?)));
+            let top = parts.clone().last().map_or(child, |(author, _)| author);
+            (
+                Reverse(parents.chain(top).realms.len()),
+                Reverse(parts.map(|(_, off)| off).max()),
+                parents.is_in(child, way[0].author),
+            )
+        };
+        let chain = window::derive_chain(origin, catalog, &rank);
+        let ingests = chain.hops.iter().map(|hop| ingest(hop.window));
         let ingests: Vec<&window::WindowIngest> = ingests.collect();
-        let own = ingests.first().filter(|own| own.confirmed(tuning));
-        let (prefix, newest) = own.map_or((0, None), |_| window::fresh_prefix(&ingests));
-        let hops = ingests.len();
+        let own = own.filter(|own| own.confirmed(tuning));
+        let prefix = own.map(|_| window::fresh_prefix(&ingests, &windows.spoken, tuning));
+        let (prefix, newest) = prefix.unwrap_or_default();
+        // What stands round the outermost realm of the windows, one more of the chain or nothing at all.
+        let top = chain.hops.last().map(|hop| parents.chain(hop.author));
+        let authors: Vec<RealmId> = chain.hops.iter().map(|hop| hop.author).collect();
+        let asks = |top: &&Chain| window::hop_pending(&top.realms, 1, catalog);
+        let above = top.as_ref().filter(asks);
+        let above = above.and_then(|top| top.realms.split_last());
+        let above = above.map_or(&[][..], |(_, above)| above);
+        let lacks = window::Lacks {
+            parts: authors.iter().skip(prefix).chain(above).copied().collect(),
+            is_open: top.as_ref().is_some_and(|top| top.waits_for_a_name(1)),
+        };
         let standing = Standing {
-            authors: chain.hops.iter().map(|hop| hop.author).collect(),
+            authors,
             windows: chain.hops.iter().map(|hop| hop.window).collect(),
             ingests,
             cycled: chain.cycled,
             prefix,
             newest,
-            covers_lineage: round.is_covered_by(hops),
-            hop_pending: window::hop_pending(&round.realms, hops, catalog)
-                | round.waits_for_a_name(hops),
+            covers_lineage: top.as_ref().is_some_and(|top| top.is_covered_by(1)),
+            hop_pending: !above.is_empty() | lacks.is_open,
+            lacks,
         };
         if says & (prefix < standing.ingests.len()) {
             standing.say_where_it_stops();
         }
         standing
+    }
+
+    /// Whether the realm has a window at all. A realm that has none is not drawn, and that is counted (§2.6.6).
+    fn is_open(&self, stats: &mut GatewayStats) -> bool {
+        stats.window_chain_cycle += u64::from(self.cycled);
+        stats.window_unresolved_standing += u64::from(self.authors.is_empty());
+        !self.authors.is_empty()
+    }
+
+    /// ★ Whether the windows show the whole picture that is to be had beside the drawn one of `shadow` (F8-16a): the realm's
+    /// own window speaks, and the picture lacks no part that the drawn one shows.
+    fn is_whole_beside(&self, shadow: &window::ShadowScene) -> bool {
+        (self.prefix > 0) & !shadow.shows_more_than(&self.lacks)
+    }
+
+    /// The newest tick that the realm's own window heard.
+    fn newest_of_its_own(&self) -> Option<UniverseTick> {
+        self.ingests.first().and_then(|own| own.newest())
+    }
+
+    /// The picture that a session draws of these windows, with the poses of `shadow`.
+    fn picture<'b>(&'b self, origin: RealmId, shadow: &'b window::ShadowScene) -> Picture<'b> {
+        Picture {
+            origin,
+            authors: &self.authors,
+            windows: &self.windows,
+            ingests: &self.ingests,
+            shadow,
+        }
     }
 
     /// ★ SAY WHERE THE CHAIN STOPS (2026-09-02), once a beat: a chain whose fresh prefix is shorter than its length
@@ -988,8 +1314,7 @@ struct SharedFold {
     /// compares bit-level (§2.14's exactness measurement); later ones just share — so the instrument costs at most ONE
     /// extra fold per (origin, tick), never O(sessions).
     verified: bool,
-    /// The fold's rows as the datagrams carry them, made for the first session that sees the fold and nothing beside
-    /// it.
+    /// The fold's rows as the datagrams carry them, made for the first session that sees the fold.
     tails: Option<Vec<Vec<u8>>>,
 }
 
@@ -1017,11 +1342,10 @@ fn datagram_tails(scene: &window::ShadowScene) -> Vec<Vec<u8>> {
 
 /// ★ THE PER-TICK TRACE (2026-09-05): one log line per drawn row of `kind` for this session, at
 /// this fold — the composed pose in the origin's frame (metres), its relative velocity, its
-/// distance, whether it is FRESH (in the newest fold) or HELD (a departed or lagging stratum,
-/// advanced by its velocity), and the chain's state. `target: "vd_trace"`, read off the gateway's
+/// distance, and the chain's state. `target: "vd_trace"`, read off the gateway's
 /// log by a script into a per-tick table. Returns how many rows were logged. `None` logs nothing.
 /// Example: `VD_TRACE_REALM=Star` and a pilot flying past the star: every tick one line says where
-/// the star is relative to the hull and whether that pose is fresh or held.
+/// the star is relative to the hull.
 pub(crate) fn trace_drawn_rows(
     kind: Option<vd_core::realm_path::RealmKindTag>,
     client: NodeId,
@@ -1040,11 +1364,6 @@ pub(crate) fn trace_drawn_rows(
         if vd_core::worldgen::level_of(row.realm).kind != kind {
             continue;
         }
-        let fresh = scene
-            .fold
-            .as_ref()
-            .is_some_and(|c| c.rows.iter().any(|r| r.realm == row.realm));
-        let source = if fresh { "fresh" } else { "held" };
         let pos = row
             .pose
             .pos
@@ -1057,7 +1376,6 @@ pub(crate) fn trace_drawn_rows(
             stamp = row.pose.universe_tick.0,
             client = ?client,
             realm = ?row.realm,
-            source,
             stratum = row.stratum,
             x = pos.x, y = pos.y, z = pos.z,
             vx = vel.x, vy = vel.y, vz = vel.z,
@@ -1078,8 +1396,8 @@ pub(crate) fn fold_divergence(shared: &window::Composed, per_session: &window::C
     u64::from(per_session != shared)
 }
 
-/// One fresh fold: resolve each fresh chain level's stamped-`t` window level and run the
-/// composer. Monomorphic straight-line (HR5) — the branching lives in `window::compose`.
+/// One fresh fold: what each window of the chain says for the tick `t` ([`window::WindowIngest::level_for`]), and the
+/// composer over it. Monomorphic straight-line (HR5) — the branching lives in `window::compose`.
 #[allow(clippy::too_many_arguments)]
 fn compose_fresh(
     origin: RealmId,
@@ -1089,14 +1407,22 @@ fn compose_fresh(
     ingests: &[&window::WindowIngest],
     prefix: usize,
     sky_frame: Option<FrameRef>,
-    tick_hz: u32,
+    beyond: Beyond<'_>,
+    tuning: &window::WindowTuning,
 ) -> window::Composed {
-    let rosters: Vec<window::Roster<'_>> = ingests[..prefix]
-        .iter()
-        .map(|i| {
-            i.roster_at(t)
-                .expect("fresh_prefix only names ticks every prefix level retains")
-        })
+    let fresh = &ingests[..prefix];
+    // (The window above relays the same author's words, one hop later.)
+    let above = fresh.iter().skip(1).zip(authors);
+    let above = above.map(|(above, author)| above.inside_of(*author));
+    let above = above.chain(std::iter::repeat(None));
+    let levels = fresh.iter().zip(above).map(|(ingest, relayed)| {
+        let level = ingest.level_for(t, relayed, tuning);
+        level.expect("a picture's tick is one that each window of its prefix can say")
+    });
+    let levels: Vec<Cow<'_, window::WindowLevel>> = levels.collect();
+    let rosters = ingests.iter().zip(&levels);
+    let rosters: Vec<window::Roster<'_>> = rosters
+        .map(|(ingest, level)| ingest.roster_of(level))
         .collect();
     let mut fold = window::compose_in(
         origin,
@@ -1107,7 +1433,8 @@ fn compose_fresh(
         prefix,
         ingests,
         sky_frame,
-        tick_hz,
+        beyond,
+        tuning,
     );
     if let Some(sky) = sky_frame {
         window::place_sky_anchor(&mut fold, origin_frame, sky);
@@ -1155,13 +1482,21 @@ pub(crate) fn on_window_relayed(
         );
         return;
     }
-    if !held.ingest.rosters(child) {
+    let is_named = held.ingest.named_lately(child);
+    let said = (!is_named).then(|| said_in(statements)).flatten();
+    if !is_named & !held.ingest.opened_behind(said) {
         // PARKED, not dropped (the same first-roster race as the direct markers — the relay is
         // forwarded send-on-change, once): counted, held newest-fence-wins, re-admitted through
         // the full admission the moment the author's level vouches the child. The interior
         // parks WITH its relay (slice 3) — same seal, same race, same drain.
         stats.window_relay_unvouched += 1;
-        held.keep_relay(child, (child_fence, statements.to_vec(), interior));
+        let relay = Relayed {
+            fence: child_fence,
+            said,
+            statements: statements.to_vec(),
+            interior,
+        };
+        held.keep_relay(child, relay);
         return;
     }
     admit_relay(
@@ -1176,8 +1511,19 @@ pub(crate) fn on_window_relayed(
     );
 }
 
+/// The tick of the newest level in a sealed batch of a child's statements. None where it holds none, or does not open. It is asked
+/// of a batch alone whose child nobody named here ([`window::WindowIngest::opened_behind`]).
+fn said_in(statements: &[u8]) -> Option<UniverseTick> {
+    let opened = open_relay_statements(statements).unwrap_or_default();
+    let levels = opened.iter().filter_map(|statement| match statement {
+        RelayedStatement::Level { at, .. } => Some(*at),
+        RelayedStatement::Body { .. } => None,
+    });
+    levels.max()
+}
+
 /// The ONE relay admission (direct + drained-parked), applied AFTER the sender + roster vouches:
-/// the child's fence orders incarnations, the seal opens HERE (the first and only reader), and
+/// the child's fence orders incarnations, the seal opens HERE (the one reader of what it says), and
 /// every inner statement runs the existing predicates against the CHILD's identity. Since look
 /// horizon slice 3 (owner-approved 2026-08-17 — look_horizon.md RULINGS + §2 ASK A) the relay
 /// also carries the child's held GRANDCHILD batches, sealed the whole way: each is vouched
@@ -1394,6 +1740,16 @@ pub(crate) fn on_window_row(
     stats: &mut GatewayStats,
 ) {
     let GatewaySessions { windows, looks, .. } = sessions;
+    // ★ A REALM'S OWN LOOK NAMES ITS COMPUTER (F8-16a, `window_book.rs`): the look is about the realm that says it (SL3), and
+    // the sender is the one that the link proved.
+    if let WindowRow::Body {
+        subject,
+        stmt: BodyStmt::SelfLook { .. },
+        ..
+    } = &row
+    {
+        windows.names(from, *subject);
+    }
     let Some(held) = windows.get_mut(window_id) else {
         stats.window_unknown_row += 1;
         return;
@@ -1413,13 +1769,12 @@ pub(crate) fn on_window_row(
         // held apart and composes nothing, so a late part can no longer take its realms out of the
         // picture for a tick.
         WindowRow::Level { level, part, parts } => {
-            match held
-                .ingest
-                .ingest_part(level, part, parts, &window_tuning(config))
-            {
+            let (at, tuning) = (level.at, window_tuning(config));
+            match held.ingest.ingest_part(level, part, parts, &tuning) {
                 window::Ingested::Applied => {
                     stats.window_rows_ingested += 1;
-                    drain_parked(held, looks, &window_tuning(config), stats);
+                    drain_parked(held, looks, &tuning, stats);
+                    windows.spoken.hear(at, tuning.hold_ttl_ticks);
                 }
                 window::Ingested::Partial => stats.window_parts_held += 1,
                 window::Ingested::BehindRing => stats.window_level_refused += 1,
@@ -1507,11 +1862,13 @@ fn admit_body(
 ) {
     let vouched = held.ingest.rosters(subject).then_some(subject);
     let children: BTreeSet<RealmId> = vouched.into_iter().collect();
-    if !window_body_admissible(&stmt, subject, held.author(), &children) {
+    // (An own look named its window before it came here; what is said of a child asks for no author.)
+    let author = held.author().unwrap_or(subject);
+    if !window_body_admissible(&stmt, subject, author, &children) {
         stats.window_misauthored_body += 1;
         tracing::warn!(
             %subject,
-            author = %held.author(),
+            %author,
             window = window_id.0,
             "mis-authored window body dropped (fail-closed admission)"
         );
@@ -1561,19 +1918,32 @@ pub(crate) fn drain_parked(
         for (stmt, authored_at) in waited.bodies {
             take_body(held, looks, child, &stmt, authored_at, stats);
         }
-        if let Some((child_fence, statements, interior)) = waited.relay {
-            admit_relay(
-                held,
-                looks,
-                child,
-                child_fence,
-                &statements,
-                &interior,
-                tuning,
-                stats,
-            );
+        if let Some(relay) = waited.relay {
+            admit_waited(held, looks, (child, &relay), tuning, stats);
         }
     }
+    for (child, relay) in held.takes_the_early() {
+        admit_waited(held, looks, (child, &relay), tuning, stats);
+    }
+}
+
+/// [`admit_relay`] for a batch that waited.
+fn admit_waited(
+    held: &mut GatewayWindow,
+    looks: &mut LookTable,
+    (child, relay): (RealmId, &Relayed),
+    tuning: &window::WindowTuning,
+    stats: &mut GatewayStats,
+) {
+    let Relayed {
+        fence,
+        statements,
+        interior,
+        ..
+    } = relay;
+    admit_relay(
+        held, looks, child, *fence, statements, interior, tuning, stats,
+    );
 }
 
 /// Ingest one WINDOW LEVEL, arriving on the realm-lane datagram class.

@@ -303,6 +303,12 @@ pub struct RenderHandles {
     /// ★ THE EYES FOR THE DISK CACHE (ruling B86 item 7): the terrain writes each body's eyes here every frame its eye is
     /// a reading in the picture's frame (see `vd_client::artifact_book::FineEye`).
     pub fine_eyes: vd_client::artifact_book::FineEyes,
+    /// ★ THE LOOKS OF THE TOOLS (HR6; F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18): the listener adds each look
+    /// that the mailbox took, and the window turns its camera by them as it does by the mouse. The view and the body are one, so
+    /// a look that the camera did not hear of would be asked back.
+    ///
+    /// **Example.** A tool turns the player by 90° to a station. The window shows the station too.
+    pub tool_looks: Arc<std::sync::Mutex<[f64; 2]>>,
     /// ★ THE STAMP'S READERS (ruling B22 step 2, the design's lever E8(d)): the dev-control
     /// listener adds one on every read of the state. The window assembles the stamp's heavy half —
     /// the band's gap walks and the named lists — only while a reader came within
@@ -360,6 +366,8 @@ struct Net {
     terrain_stamp: Arc<std::sync::Mutex<Option<vd_devproto::DevTerrainStamp>>>,
     /// The eyes for the disk cache (see [`RenderHandles::fine_eyes`]).
     fine_eyes: vd_client::artifact_book::FineEyes,
+    /// The looks of the tools since the last frame (see [`RenderHandles::tool_looks`]).
+    tool_looks: Arc<std::sync::Mutex<[f64; 2]>>,
     /// The dev-control listener's reads of the state (see [`RenderHandles::stamp_reads`]).
     stamp_reads: Arc<AtomicU64>,
     core_alive: Arc<AtomicBool>,
@@ -379,6 +387,18 @@ impl Net {
             return None;
         }
         self.snapshot.load().closing_words()
+    }
+
+    /// Give the core a look. A full mailbox refuses it, and the refusal is counted.
+    fn says_the_look(&self, look: [f32; 2]) {
+        let refused = self.input.try_send(InputAction::Look(look)).is_err();
+        self.dropped.fetch_add(u64::from(refused), Ordering::Relaxed);
+    }
+
+    /// The looks that the tools gave since the last frame.
+    fn takes_the_tools_looks(&self) -> [f64; 2] {
+        let looks = self.tool_looks.lock();
+        std::mem::take(&mut *looks.unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 }
 
@@ -402,8 +422,9 @@ struct CameraState {
     /// §3.27 items 3–4): the parity of the `X` presses. The shard turns the suit's switch over when the bit changes.
     suit_switch: bool,
     /// ★ THE REALM THE PICTURE LAST STOOD IN (owner, 2026-09-02: the facing crosses with the body and
-    /// the view follows it). When it changes — a scene swap — the camera takes its yaw and pitch from
-    /// the DELIVERED facing instead of keeping a local number that now lives in another realm's frame.
+    /// the view follows it). When it changes — a scene swap — the camera's yaw and pitch, which are numbers in that
+    /// realm's frame, are read again in the new one. ★ Since F8-16a the camera itself does that, with the player's body
+    /// ([`FollowCamera::follow`]); this one says when the picture changed.
     /// Without this a hull that has turned makes the view jump by the hull's rotation at boarding.
     /// `None` until the first avatar is delivered, which is also a swap: the server's facing is the truth.
     last_origin: Option<RealmId>,
@@ -417,6 +438,27 @@ struct CameraState {
     /// PLAYER CHOOSES, with a key: nothing here asks what kind of realm holds them, and when a
     /// SEAT exists the seat will say who is at the controls.
     locked: bool,
+}
+
+impl CameraState {
+    /// The camera of a player who logs in, of the window and of a headless capture alike.
+    fn at_the_start() -> CameraState {
+        CameraState {
+            cam: FollowCamera::new(DVec3::Y),
+            last_movement: MovementKeys::default(),
+            throttle_tier: input_map::THROTTLE_TIERS,
+            throttle_now: 0.0,
+            // ★ THE FULL STICK AT THE START (the physics track's S1.6, decision 4, RULED BY PH30): the walker's legs and
+            // suit read the stick as a fraction of their rating (B145), so the window starts at the warp ladder's top
+            // tier, a stick of one. A pilot lowers the tier (`[`) or swaps the ladder (`\`) before pushing a hull.
+            throttle_mode: input_map::ThrottleMode::Warp,
+            suit_switch: false,
+            last_origin: None,
+            // A player starts in the chair; the mode key steps them out. See `CameraMode`.
+            mode: CameraMode::FirstPerson,
+            locked: false,
+        }
+    }
 }
 
 /// ★ THE TWO VIEWS, AND WHY THIS IS A MODE RATHER THAN A DISTANCE (owner ruling 2026-09-01).
@@ -1962,25 +2004,12 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
             star_probe: handles.star_probe,
             terrain_stamp: handles.terrain_stamp,
             fine_eyes: handles.fine_eyes,
+            tool_looks: handles.tool_looks,
             stamp_reads: handles.stamp_reads,
             core_alive: handles.core_alive,
             started_at: handles.started_at,
         })
-        .insert_resource(CameraState {
-            cam: FollowCamera::new(DVec3::Y),
-            last_movement: MovementKeys::default(),
-            throttle_tier: input_map::THROTTLE_TIERS,
-            throttle_now: 0.0,
-            // ★ THE FULL STICK AT THE START (the physics track's S1.6, decision 4, RULED BY PH30): the walker's legs and
-            // suit read the stick as a fraction of their rating (B145), so the window starts at the warp ladder's top
-            // tier, a stick of one. A pilot lowers the tier (`[`) or swaps the ladder (`\`) before pushing a hull.
-            throttle_mode: input_map::ThrottleMode::Warp,
-            suit_switch: false,
-            last_origin: None,
-            // A player starts in the chair; the mode key steps them out. See `CameraMode`.
-            mode: CameraMode::FirstPerson,
-            locked: false,
-        })
+        .insert_resource(CameraState::at_the_start())
         // A window is always the human's own first-person view; the pilot-view switch exists only
         // for the HEADLESS capture path (there is no scene-fitting framing here to decline).
         .insert_resource(CaptureView { pilot: false })
@@ -2421,6 +2450,16 @@ fn input_system(
     net: Res<Net>,
     mut camera: ResMut<CameraState>,
 ) {
+    // ★ THE VIEW AND THE BODY ARE ONE (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18). A look that the server did
+    // not hear goes to it again ([`FollowCamera::take_word`]): the view looks there already. And a tool's look turned the body,
+    // so it turns the view too.
+    if let Some(word) = camera.cam.take_word() {
+        net.says_the_look(word);
+    }
+    let of_a_tool = net.takes_the_tools_looks();
+    if of_a_tool != [0.0; 2] {
+        camera.cam.apply_look(of_a_tool[0], of_a_tool[1]);
+    }
     // ★ THE VIEW KEY SWITCHES THE MODE (D-MOVE-2, owner 2026-09-01). It is a MODE and not a distance
     // because more than the eye changes between them: in the chair you see a cockpit and you ARE the
     // pilot; outside you see the hull, the pilot is not drawn, and the instruments belong around the
@@ -2469,26 +2508,13 @@ fn input_system(
             // ★ LOCK = FACE THE NOSE (owner, 2026-09-02). The push follows the pilot's facing, so a
             // locked view along the nose must be a FACING along the nose, or the hull would fly where
             // the pilot last looked rather than where the locked eye looks. The one look that turns
-            // the delivered facing onto the realm's own forward is sent — input, like any look — and
+            // the view onto the realm's own forward is sent — input, like any look — and
             // the local camera goes there at once. While locked the mouse sends nothing, so the
-            // facing and the eye stay together.
-            let snap = net.snapshot.load();
-            let own = snap.own_entity();
-            let facing = snap
-                .rendered(net.started_at.elapsed().as_secs_f64())
-                .into_iter()
-                .find(|(id, _, _)| Some(*id) == own)
-                .map(|(_, _, pose)| pose.orient);
-            if let Some(facing) = facing {
-                let (yaw, pitch) = vd_core::kinematics::yaw_pitch_from_orient(facing);
-                #[allow(clippy::cast_possible_truncation)] // a look delta is f32 on the wire
-                let to_nose = InputAction::Look([-yaw as f32, -pitch as f32]);
-                if net.input.try_send(to_nose).is_err() {
-                    net.dropped.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            camera.cam.yaw = 0.0;
-            camera.cam.pitch = 0.0;
+            // facing and the eye stay together. (Since F8-16a the look is the view's own, as each look of the mouse: the
+            // delivered facing is older than the looks that are on their way still.)
+            let to_nose = camera.cam.look_toward(DVec3::NEG_Z);
+            camera.cam.apply_look(to_nose[0], to_nose[1]);
+            net.says_the_look(to_nose.map(|angle| angle as f32));
         }
         tracing::info!(
             locked = camera.locked,
@@ -2583,9 +2609,7 @@ fn input_system(
             camera
                 .cam
                 .apply_look(f64::from(look[0]), f64::from(look[1]));
-            if net.input.try_send(InputAction::Look(look)).is_err() {
-                net.dropped.fetch_add(1, Ordering::Relaxed);
-            }
+            net.says_the_look(look);
         }
     }
 }
@@ -2653,52 +2677,55 @@ fn place_camera(
     };
     let own_world = snap.world_pos(own_pose);
     // ★ A SCENE SWAP RE-EXPRESSES THE VIEW (owner, 2026-09-02). The local yaw and pitch are numbers
-    // in the frame the picture is drawn in; when that frame changes they mean another direction. The
-    // delivered facing is the server's own answer in the NEW frame, so the camera takes it — once,
-    // at the swap — and the mouse continues from there. A walker who steps into a hull that has
-    // turned keeps looking where they looked.
+    // in the frame the picture is drawn in; when that frame changes they mean another direction. So the camera's look is
+    // turned once, at the swap, by the turn between the two realms, and the mouse continues from there. A walker who
+    // steps into a hull that has turned keeps looking where they looked. ★ AMENDED BY F8-16a (ruling PH83; the step 1
+    // plan's §3.124 item 3b, rule 14; `FollowCamera::follow`): before, the look was the delivered
+    // facing, which is older than the picture and without the looks that are still on their way. And the look goes over
+    // with the player's BODY, some ticks before the picture does.
     //
-    // ★ WHICH IS WHY THE SERVER MUST STATE A TRUE ONE (2026-09-14, the boarding measurement): the
-    // camera takes this pose's orientation verbatim, so a destination shard that stores an
-    // arriving pose without deriving the look's angle pair from it hands the camera the frame's
-    // default heading — `Dot::adopt_pose` in `vd-sim` is where that rule now lives. The reading
+    // ★ THE UP, AND THE FIRST PICTURE'S LOOK, ARE THE DELIVERED FACING'S (2026-09-14, the boarding measurement): so a
+    // destination shard that stores an arriving pose without deriving the look's angle pair from it hands the camera
+    // the frame's default heading — `Dot::adopt_pose` in `vd-sim` is where that rule now lives. The reading
     // itself is NOT second-guessed here: the client renders what it is told.
-    let origin = snap.origin();
+    let picture = snap.drawn(now_s);
+    let origin = picture.origin();
     // ★ THE CAMERA REFUSES A POSE STATED IN ANOTHER REALM (2026-09-15; the rule itself is
     // `vd_client::ladder_view::camera_stand`, beside the descent's own refusal). The own pose and
-    // the picture's origin ride two lanes with two clocks: at a boarding the pose reads the HULL
-    // while the window still composes the PLANET's picture, and flattening it anyway puts the eye
-    // at the planet's centre, six thousand kilometres under the ground the pilot stands on.
+    // the picture's origin ride two lanes with two clocks: at a boarding the pose read the HULL
+    // while the window still composed the PLANET's picture, and flattening it anyway put the eye
+    // at the planet's centre, six thousand kilometres under the ground the pilot stands on. ★ Since F8-16a the client's
+    // `Pictures` change the figure, the bodies and the stars in one frame, so this refusal is an instrument only.
     //
     // The swap is taken on an agreeing frame ONLY, which is also how the delivered FACING the swap
     // adopts is guaranteed to be a statement in the new origin's own frame — a facing read from a
     // refused pose is a direction in another realm.
     let stated = own_pose.frame.realm();
     let at_home = vd_client::ladder_view::pose_at_home(stated, origin);
+    // ★ THE UP IS THE SERVER'S (ruling V11; 2026-09-20, the owner: "axes on any move of the
+    // occupant are always broken"): the camera turned about the frame's +Y while the body
+    // turns about the up it was BORN with — the delivered facing's own +Y (`Dot::adopt_pose`,
+    // `session.rs`), which on a planet is the radial the stand states — so on any stand whose
+    // radial was not +Y the mouse turned the eye about one axis and the body about another,
+    // and W went where the body faced, not where the eye looked. The camera now takes the
+    // same up and the look's angle pair in that up's frame, the server's own decomposition. ★ AMENDED BY F8-16a (the step 1
+    // plan's §3.124 item 3b, rule 18): the facing's own +Y leans forward by as much as the player looks down, so the camera
+    // reads the up off the turns of the body's looks, and the server hears again what it did not hear of them.
+    let seen = if at_home {
+        camera.cam.follow(&picture)
+    } else {
+        camera.cam
+    };
     if at_home && origin != camera.last_origin {
-        // ★ THE UP IS THE SERVER'S (ruling V11; 2026-09-20, the owner: "axes on any move of the
-        // occupant are always broken"): the camera turned about the frame's +Y while the body
-        // turns about the up it was BORN with — the delivered facing's own +Y (`Dot::adopt_pose`,
-        // `session.rs`), which on a planet is the radial the stand states — so on any stand whose
-        // radial was not +Y the mouse turned the eye about one axis and the body about another,
-        // and W went where the body faced, not where the eye looked. The camera now takes the
-        // same up and the look's angle pair in that up's frame, the server's own decomposition.
-        let up = own_pose.orient * DVec3::Y;
-        let (yaw, pitch) = vd_core::kinematics::yaw_pitch_from_orient(
-            vd_core::kinematics::frame_from_up(up).inverse() * own_pose.orient,
-        );
-        camera.cam.up = up;
-        camera.cam.yaw = yaw;
-        camera.cam.pitch = pitch;
         let from = camera.last_origin;
+        let (yaw, pitch) = (camera.cam.yaw, camera.cam.pitch);
         camera.last_origin = origin;
         // ★ THE BOARDING INSTRUMENT (2026-09-14): what the NEW scene held at the swap. The
         // terrain forgets a realm's ladder the moment that realm's row is absent, so the one
         // number that decides whether a boarding costs the whole band is whether the realm the
         // pilot LEFT — the planet — still has a row in the level that carried the new origin.
-        let swap_scene = snap.scene_now(now_s);
-        let rows = swap_scene.len() as u64;
-        let prev_origin_row = from.is_some_and(|p| swap_scene.get(p).is_some());
+        let rows = picture.level().len() as u64;
+        let prev_origin_row = from.is_some_and(|p| picture.level().get(p).is_some());
         eye.swaps += 1;
         eye.swap = Some(vd_devproto::DevSceneSwap {
             yaw,
@@ -2718,7 +2745,7 @@ fn place_camera(
             prev_origin_row,
             own_frame = ?own_pose.frame,
             swaps = eye.swaps,
-            "scene swap: the view takes the delivered facing"
+            "scene swap: the look goes on in the new realm's frame"
         );
     }
     // PILOT VIEW (the headless acceptance): the avatar's eye along its SERVER-DELIVERED facing,
@@ -2751,8 +2778,8 @@ fn place_camera(
         // A pilot needs this and a walker does not: from inside a hull you cannot see the hull, and a
         // pilot must see which way the nose points to fly at all.
         let (back_m, lift_m) = camera.mode.chase();
-        let e = camera.cam.chase_eye(own_world, back_m, lift_m);
-        (e, camera.cam.forward(), camera.cam.up)
+        let e = seen.chase_eye(own_world, back_m, lift_m);
+        (e, seen.forward(), seen.up)
     };
     // ★ THE EYE ON THE LATTICE (slice S4). The camera's own offset from the avatar is a SMALL local
     // displacement — a few metres — so carrying it as a lattice step is exact at any magnitude, unlike
@@ -3639,7 +3666,7 @@ fn draw_pilot_panel(
         .into_iter()
         .find(|(id, _, _)| Some(*id) == own)
         .map(|(_, _, pose)| snap.world_pos(&pose));
-    let location = snap.location().unwrap_or_else(|| "—".to_owned());
+    let location = snap.location(now_s).unwrap_or_else(|| "—".to_owned());
     let axes = camera.last_movement.axes();
     let sign = |x: f32| match x.partial_cmp(&0.0) {
         Some(std::cmp::Ordering::Greater) => "+",
@@ -3656,7 +3683,7 @@ fn draw_pilot_panel(
                 Some(p) => format!("in realm (m):      {:.1}, {:.1}, {:.1}", p.x, p.y, p.z),
                 None => "in realm (m):      —".to_owned(),
             });
-            match snap.sky_anchor() {
+            match snap.sky_anchor_now(now_s) {
                 Some(a) => {
                     let p = a
                         .pos
@@ -3732,7 +3759,7 @@ fn draw_hud(ctx: &egui::Context, net: &Net) {
                 format!("{:.1}, {:.1}, {:.1}", w.x, w.y, w.z)
             },
         );
-    let location = snap.location().unwrap_or_else(|| "—".to_owned());
+    let location = snap.location(now_s).unwrap_or_else(|| "—".to_owned());
     let entity = own.map(|e| e.to_string()).unwrap_or_else(|| "—".to_owned());
     let drawn = egui::Area::new(egui::Id::new("vd_hud"))
         .anchor(egui::Align2::LEFT_TOP, egui::vec2(10.0, 10.0))
@@ -3963,25 +3990,12 @@ fn run_capture(handles: RenderHandles) -> AppExit {
             star_probe: handles.star_probe,
             terrain_stamp: handles.terrain_stamp,
             fine_eyes: handles.fine_eyes,
+            tool_looks: handles.tool_looks,
             stamp_reads: handles.stamp_reads,
             core_alive: handles.core_alive,
             started_at: handles.started_at,
         })
-        .insert_resource(CameraState {
-            cam: FollowCamera::new(DVec3::Y),
-            last_movement: MovementKeys::default(),
-            throttle_tier: input_map::THROTTLE_TIERS,
-            throttle_now: 0.0,
-            // ★ THE FULL STICK AT THE START (the physics track's S1.6, decision 4, RULED BY PH30): the walker's legs and
-            // suit read the stick as a fraction of their rating (B145), so the window starts at the warp ladder's top
-            // tier, a stick of one. A pilot lowers the tier (`[`) or swaps the ladder (`\`) before pushing a hull.
-            throttle_mode: input_map::ThrottleMode::Warp,
-            suit_switch: false,
-            last_origin: None,
-            // A player starts in the chair; the mode key steps them out. See `CameraMode`.
-            mode: CameraMode::FirstPerson,
-            locked: false,
-        })
+        .insert_resource(CameraState::at_the_start())
         .insert_resource(CaptureView {
             pilot: handles.pilot_view,
         })
@@ -4924,10 +4938,9 @@ fn receive_image_from_buffer(
 mod frame_moment_tests {
     use super::*;
     use vd_client::net::{ClientPhase, CloseCause};
-    use vd_client::realm_scene::RealmScene;
+    use vd_client::pictures::Pictures;
     use vd_client::render_clock::RenderClock;
     use vd_client::tuning::ClientInterpTuning;
-    use vd_client::view::DeliveredView;
     use vd_core::geometry::Boundary;
     use vd_core::pose::{FrameRef, StampedPose};
     use vd_wire::channels::SceneRow;
@@ -4948,14 +4961,13 @@ mod frame_moment_tests {
                 half: DVec3::new(6.0, 3.0, 20.0),
             }),
         };
-        let scene = RealmScene::from_scene_rows(&[row]).expect("one well-formed row");
-        RenderSnapshot::with_scene(
-            DeliveredView::default(),
+        let mut pictures = Pictures::default();
+        assert_eq!(pictures.on_level(origin, 1, &[row]), Ok(true));
+        RenderSnapshot::new(
+            pictures,
             RenderClock::new(ClientInterpTuning::DEFAULT),
             ClientPhase::Active,
-            Arc::new(scene),
         )
-        .with_origin(Some(origin))
     }
 
     /// The core's handle, holding `published` as its newest snapshot.
@@ -4972,6 +4984,7 @@ mod frame_moment_tests {
             star_probe: Arc::default(),
             terrain_stamp: Arc::default(),
             fine_eyes: Arc::default(),
+            tool_looks: Arc::default(),
             stamp_reads: Arc::default(),
             core_alive: Arc::new(AtomicBool::new(true)),
             started_at: Instant::now(),
@@ -4996,7 +5009,7 @@ mod frame_moment_tests {
         ];
         let seen = rows.map(|(runs, cause)| {
             let last = RenderSnapshot::new(
-                DeliveredView::default(),
+                Pictures::default(),
                 RenderClock::new(ClientInterpTuning::DEFAULT),
                 ClientPhase::Closed,
             );
@@ -5015,6 +5028,140 @@ mod frame_moment_tests {
             "[G-WINDOW-SAYS-WHY] for a core that runs, one that died, a player who left, a gateway that ended the \
              session and a link that ended: whether the window has words, and how many of the two apps end"
         );
+    }
+
+    /// ★ G-WINDOW-LOOKS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18; written before its run): the window's
+    /// part of "the view and the body are one". The line loses a player's look of 60 pixels of the mouse. Required: a second
+    /// after the mouse came to rest the window says the same look again, once, and the view does not turn by it; a tool's look
+    /// turns the view, and nobody says it again; and `L` turns the view and the body to the nose by one look.
+    ///
+    /// PREDICTED on the window before: FAILS at each of the three: it says no look again, a tool's look leaves the view where it
+    /// was, and `L` reads the delivered facing.
+    ///
+    /// **Example.** A player turns to a station, and the net drops that datagram. A second later `W` goes to the station.
+    #[test]
+    fn g_window_looks_the_server_hears_again_what_the_line_lost() {
+        use vd_core::kinematics::orient_in_frame;
+        use vd_core::{TickId, UniverseTick};
+        use vd_wire::channels::{
+            EntitySnap, RealmSnap, RealmSnapshotDatagram, SnapshotDatagram, SubId,
+        };
+        const ME: EntityId = EntityId(77);
+        let (home, planet) = (RealmId::System(7), RealmId::Planet(3));
+        let rests = |tick| {
+            let frame = FrameRef::SystemSpace { system_seed: 7 };
+            StampedPose::at_rest(frame, DVec3::ZERO, UniverseTick(tick))
+        };
+        let mut pictures = Pictures::default();
+        pictures.set_own_entity(ME);
+        pictures.set_tick_hz(20.0);
+        let rows = [(home, None), (planet, Some(home))].map(|(realm, parent)| SceneRow {
+            realm,
+            parent,
+            pose: rests(100),
+            bag: vd_core::look::look_bag(&Boundary::Shell { r: 10.0 }),
+        });
+        assert_eq!(pictures.on_level(home, 1, &rows), Ok(true));
+        let last = RenderSnapshot::new(
+            Pictures::default(),
+            RenderClock::new(ClientInterpTuning::DEFAULT),
+            ClientPhase::Active,
+        );
+        let (input, says) = std::sync::mpsc::sync_channel(8);
+        let net = Net {
+            input,
+            ..net_holding(last)
+        };
+        let tool_looks = Arc::clone(&net.tool_looks);
+        let mut app = App::new();
+        app.insert_resource(net)
+            .insert_resource(CameraState::at_the_start())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<Time>()
+            .add_systems(Update, input_system);
+        // The ticks from `from` on, with the body at `look`, and one frame of the window in each: every look that the window says,
+        // and the camera's look behind them.
+        let mut goes = |app: &mut App, ticks: std::ops::Range<u64>, look: [f64; 2]| {
+            for tick in ticks {
+                let (sub, at) = (SubId(0), UniverseTick(tick));
+                pictures.on_poses(RealmSnapshotDatagram {
+                    sub,
+                    frame_id: tick,
+                    source_tick: TickId(tick),
+                    universe_tick: at,
+                    origin_epoch: 1,
+                    sky_anchor: None,
+                    realms: vec![RealmSnap {
+                        realm: planet,
+                        frame: rests(tick).frame,
+                        pose: rests(tick),
+                    }],
+                });
+                let mut pose = rests(tick);
+                pose.orient = orient_in_frame(DVec3::Y, look[0], look[1]);
+                let figure = SnapshotDatagram {
+                    sub,
+                    frame_id: tick,
+                    source_tick: TickId(tick),
+                    universe_tick: at,
+                    entities: vec![EntitySnap { entity: ME, pose }],
+                };
+                pictures.on_figures(&BTreeSet::from([sub]), figure);
+                let moment = tick.saturating_sub(3).max(100) as f64;
+                let mut camera = app.world_mut().resource_mut::<CameraState>();
+                camera.cam.follow(&pictures.drawn_at(moment));
+                app.update();
+            }
+            let cam = app.world().resource::<CameraState>().cam;
+            let said: Vec<InputAction> = says.try_iter().collect();
+            (said, [cam.yaw, cam.pitch])
+        };
+        let near = |one: [f64; 2], other: [f64; 2]| {
+            (one[0] - other[0]).hypot(one[1] - other[1]) < 1.0e-6
+        };
+        assert_eq!(goes(&mut app, 100..104, [0.0; 2]), (vec![], [0.0; 2]));
+
+        // The mouse turns, and the line loses that look.
+        let InputAction::Look(look) = mouse_look(60.0, 20.0) else {
+            unreachable!("the mouse gives a look")
+        };
+        let turned = look.map(f64::from);
+        app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::new(60.0, 20.0);
+        app.update();
+        app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::ZERO;
+        let (said, view) = goes(&mut app, 104..140, [0.0; 2]);
+        let looks: Vec<[f64; 2]> = said
+            .iter()
+            .filter_map(|action| match action {
+                InputAction::Look(look) => Some(look.map(f64::from)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!((said.len(), looks.len()), (2, 2), "[G-WINDOW-LOOKS] {said:?}");
+        assert!(looks.iter().all(|look| near(*look, turned)), "[G-WINDOW-LOOKS] {looks:?} for {turned:?}");
+        assert!(near(view, turned), "[G-WINDOW-LOOKS] the view turned by itself: {view:?}");
+
+        // The server heard it now. Then a tool turns the body.
+        let (said, view) = goes(&mut app, 140..184, turned);
+        assert_eq!(said, vec![]);
+        assert!(near(view, turned), "{view:?}");
+        *tool_looks.lock().expect("nobody panicked with it") = [0.5, 0.25];
+        let with_the_tool = [turned[0] + 0.5, turned[1] + 0.25];
+        let (said, view) = goes(&mut app, 184..224, with_the_tool);
+        assert_eq!(said, vec![], "[G-WINDOW-LOOKS] a tool's look was said again");
+        assert!(near(view, with_the_tool), "[G-WINDOW-LOOKS] the view behind a tool's look: {view:?}");
+
+        // `L`: one look to the nose, for the view and for the body.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyL);
+        app.update();
+        let (said, view) = goes(&mut app, 224..224, [0.0; 2]);
+        assert_eq!(said.len(), 1, "[G-WINDOW-LOOKS] {said:?}");
+        let to_nose = with_the_tool.map(|angle| -angle);
+        assert!(matches!(said[0], InputAction::Look(look) if near(look.map(f64::from), to_nose)), "{said:?}");
+        assert!(near(view, [0.0; 2]), "[G-WINDOW-LOOKS] the view behind `L`: {view:?}");
     }
 
     /// ★ THE BOXES ARE PLACED FROM THE FRAME'S MOMENT (2026-10-02, G-CROSSING at the boarding): the

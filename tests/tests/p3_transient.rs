@@ -22,11 +22,12 @@ use vd_harness::oracle::{verify_transient_authority_held, verify_transient_conse
 use vd_harness::topology::{InspectReport, StaggerPlan, Topology};
 use vd_sim::saga::SagaCtx;
 use vd_tests::{
-    DEST, EndState, Fault, SHARD, Scenario, TRANSIENT_SEED_POS0, TRANSIENT_SEED_TICK0,
-    assert_transient_end_state, dest_stub_config, dest_unreachable_resolutions, durable_subset,
-    held_at_dest, live_sagas, liveness_notices, p1_client, p2_cluster, p2_cluster_staggered,
-    read_subject, realm_fence, run_transient_dest_flap, run_transient_fault_scenario,
-    seed_transient_burst, seed_transient_crossing, seed_transient_crossing_in_frame, shard_stat,
+    AT_AWAIT_COMPLETE, DEST, EndState, Fault, SHARD, Scenario, TRANSIENT_SEED_POS0,
+    TRANSIENT_SEED_TICK0, assert_transient_end_state, dest_stub_config,
+    dest_unreachable_resolutions, durable_subset, held_at_dest, live_sagas, liveness_notices,
+    p1_client, p2_cluster, p2_cluster_staggered, read_subject, realm_fence, realm_goes_to,
+    run_transient_dest_flap, run_transient_fault_scenario, saga_states, seed_transient_burst,
+    seed_transient_crossing, seed_transient_crossing_in_frame, shard_stat,
     source_transients_emitted, source_unreachable_resolutions, stamp_subject_pose_in_dest_frame,
     stub_config, transient_dropped_total, trigger_transfer, walk_forward,
 };
@@ -840,6 +841,11 @@ fn p3_durable_subset_moves_when_durable_saga_perturbed() {
 /// (at `AwaitRelease`) — today's stranded-until-self-fence gap. The go-token authorizes the dest
 /// self-promote, so the debris settles at the DEST with ZERO loss; the dead source's `Held` corpse is
 /// excluded by the dead-aware oracle (never a phantom second holder). Permanent gate.
+///
+/// ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9; D-PHYS-1 (lllllllllllll)): the hand-over does not end
+/// at the self-promote's proof any more. Nobody knows that the source's process ended, and a computer behind a broken cable
+/// still holds the old debris, so the hand-over waits for the source's word. It ends when another shard holds the realm that the
+/// debris left, because the first one can hold no debris of it then.
 #[test]
 fn p3_transient_source_kill_self_promotes_the_dest_zero_loss() {
     let (mut topo, debris, dead) = run_transient_fault_scenario(
@@ -870,6 +876,31 @@ fn p3_transient_source_kill_self_promotes_the_dest_zero_loss() {
         dest_unreachable_resolutions(&mut topo),
         0,
         "no dest resolution"
+    );
+    let open = saga_states(&mut topo);
+    assert_eq!(open.len(), 1, "the hand-over waits: {open:?}");
+    assert!(
+        open[0].starts_with(AT_AWAIT_COMPLETE),
+        "it waits for the source's word that the old copy is over: {open:?}"
+    );
+    realm_goes_to(&mut topo, SRC_REALM, DEST);
+    for _ in 0..24 {
+        topo.step();
+    }
+    assert_eq!(
+        (
+            live_sagas(&mut topo),
+            source_unreachable_resolutions(&mut topo),
+            transient_dropped_total(&mut topo)
+        ),
+        (0, 2, 0),
+        "(open hand-overs, the source's two resolutions, losses) behind the move of the realm that the debris left"
+    );
+    assert_transient_end_state(
+        &mut topo,
+        debris,
+        &dead,
+        EndState::BatchCommittedAt { node: DEST },
     );
 }
 

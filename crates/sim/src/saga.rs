@@ -20,8 +20,6 @@
 //! Source authority is retained until the CAS wins — a failed/slow destination
 //! always returns the player to a live source (B2: never "warp into nothing").
 
-use std::time::Duration;
-
 use serde::{Deserialize, Serialize};
 use vd_core::entity_kind::DurabilityClass;
 use vd_core::pose::RealmId;
@@ -195,23 +193,20 @@ pub fn derive_rows_life_ticks(saga: &SagaTuning) -> u32 {
 }
 
 /// D-3 dead-vs-slow discriminator tuning (ONE reviewed home, beside [`SagaTuning`]). A peer is
-/// confirmed dead only after `n_consecutive_unreachable` `NodeUnreachable` notices within
-/// `unreachable_window_ticks` with NO intervening successful inbound — so a single recoverable blip
-/// toward a HEALTHY peer never confirms it dead (the CSCALE-1 cure). Defaults reproduce today's
-/// kill-only behavior (`n_consecutive_unreachable == 1`) so the inert path is byte-identical pre-D-3.
+/// confirmed dead only after `n_consecutive_unreachable` `NodeUnreachable` notices with NO intervening
+/// word of it — so a single recoverable blip toward a HEALTHY peer never confirms it dead (the CSCALE-1
+/// cure). Defaults reproduce the kill-only behavior (`n_consecutive_unreachable == 1`).
+///
+/// ★ THE NOTICES HAVE NO WINDOW OF TIME (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2, rule 1; FOUND by the sweep of
+/// random faults). A word of the peer takes its notices back, and so does its link where it answers again (F8-15a), so
+/// notices that stand are one silence, however far apart they came. Before, they had to fall inside 30 ticks, and only
+/// the first three of a silence are that close together; where the orchestrator hung for half a second between them, the
+/// peer's death was never confirmed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LivenessTuning {
-    /// Consecutive `NodeUnreachable` notices (within the window, no intervening ack) required before a
-    /// peer's dead bit flips. `1` = today's kill-only stand-in. Prod ≥ 3 (survives a transient blip).
+    /// Consecutive `NodeUnreachable` notices (no intervening word) required before a peer's dead bit
+    /// flips. `1` = the kill-only stand-in of the rigs. Prod ≥ 3 (survives a transient blip).
     pub n_consecutive_unreachable: u32,
-    /// The window (universe ticks) the consecutive notices must fall within; an older first-notice
-    /// resets the run. MUST span `n_consecutive_unreachable` redelivery spacings (else a real dead
-    /// peer's notices arrive too far apart to ever confirm) — enforced by `validate`.
-    pub unreachable_window_ticks: u64,
-    /// The expected redelivery spacing (universe ticks) of `NodeUnreachable` toward a down peer — the
-    /// transport's redial/retry cadence (the harness `FaultFabric` retry delay; io-prod's QUIC idle
-    /// cadence). Only used by `validate` to cross-check the window covers the confirmation run.
-    pub retry_delay_ticks_hint: u64,
 }
 
 /// DEV/test liveness default — kill-only-equivalent (`n_consecutive_unreachable == 1`), so a default
@@ -221,8 +216,6 @@ impl Default for LivenessTuning {
     fn default() -> LivenessTuning {
         LivenessTuning {
             n_consecutive_unreachable: 1,
-            unreachable_window_ticks: 64,
-            retry_delay_ticks_hint: 2,
         }
     }
 }
@@ -234,194 +227,31 @@ pub enum LivenessTuningError {
         "n_consecutive_unreachable must be >= 1 (0 would confirm a peer dead with no evidence)"
     )]
     ZeroConsecutive,
-    #[error(
-        "unreachable_window_ticks ({window}) must be >= n_consecutive_unreachable ({n}) * \
-         retry_delay_ticks_hint ({retry}) = {span}: the window must span the whole confirmation run, \
-         else a genuinely-dead peer's spaced-out notices reset before they ever confirm"
-    )]
-    WindowTooTight {
-        window: u64,
-        n: u32,
-        retry: u64,
-        span: u64,
-    },
 }
 
 impl LivenessTuning {
-    /// Reject a mis-tuned dead-vs-slow budget at boot. `n_consecutive_unreachable` must be ≥ 1, and
-    /// the window must be wide enough to hold `n` notices at the redelivery spacing (else a real dead
-    /// peer is never confirmed — a liveness hole, the dual of CSCALE-1's false-confirm).
+    /// Reject a budget that would confirm a peer dead with no evidence.
     ///
     /// # Errors
-    /// [`LivenessTuningError`] for a zero confirmation count or a window too tight for the run.
+    /// [`LivenessTuningError::ZeroConsecutive`] for a zero confirmation count.
     pub fn validate(&self) -> Result<(), LivenessTuningError> {
-        if self.n_consecutive_unreachable < 1 {
+        if self.n_consecutive_unreachable == 0 {
             return Err(LivenessTuningError::ZeroConsecutive);
         }
-        let span = self
-            .retry_delay_ticks_hint
-            .saturating_mul(self.n_consecutive_unreachable as u64);
-        if self.unreachable_window_ticks < span {
-            return Err(LivenessTuningError::WindowTooTight {
-                window: self.unreachable_window_ticks,
-                n: self.n_consecutive_unreachable,
-                retry: self.retry_delay_ticks_hint,
-                span,
-            });
-        }
         Ok(())
     }
 
-    /// The CLOUD dead-vs-slow set (cloud-ready k3d Slice 2).
+    /// The CLOUD dead-vs-slow set (cloud-ready k3d Slice 2): `n = 3` (CSCALE-1: survives a transient blip).
     ///
-    /// `unreachable_window_ticks` is DERIVED, never a literal: it is the transport redial-backoff run-spread
-    /// ([`transport_run_spread_ticks`], the SAME series [`validate_against`](LivenessTuning::validate_against)
-    /// cross-checks), floored at the linear [`validate`](LivenessTuning::validate) bound (`n * hint`). Its job
-    /// is to make a confirmation RUN reach `n` (so a peer LATCHES [`is_latched_dead`] before a stale reset), so
-    /// it must be ≥ the run-spread — no larger.
-    ///
-    /// IMPORTANT (finding-1 correction): the window is NOT the split-brain safety budget. `should_reap`
-    /// reassigns a lapsed key only PAST `lease_expires + max` (universe ticks), sized in
-    /// [`DirectoryTuning::cloud`](crate::directory::DirectoryTuning::cloud) so `ttl+max > THETA_MAX*grace` —
-    /// THAT is the two-clock-domain margin. Confirmed-dead PERSISTENCE to that reassign horizon comes from the
-    /// MONOTONE `is_latched_dead` latch, NOT this freshness window (the earlier design that inflated the window
-    /// by a `SKEW_FACTOR` to "dominate the self-fence" was inert — the window never enters `should_reap`).
-    /// `n = 3` (CSCALE-1: survives a transient blip). RE-SOLVES automatically if `n` / `confirm_retries` / the
-    /// backoff change. Pairs with [`DirectoryTuning::cloud`](crate::directory::DirectoryTuning::cloud).
-    ///
-    /// [`is_latched_dead`]: the monotone confirmed-dead latch consumed by `should_reap` (crate `vd-node`).
+    /// It is NOT the split-brain safety budget: `should_reap` reassigns a lapsed key only PAST
+    /// `lease_expires + max` (universe ticks), sized in
+    /// [`DirectoryTuning::cloud`](crate::directory::DirectoryTuning::cloud) so `ttl+max > THETA_MAX*grace` — THAT
+    /// is the two-clock-domain margin. Pairs with [`DirectoryTuning::cloud`](crate::directory::DirectoryTuning::cloud).
     #[must_use]
-    pub fn cloud(
-        tick_hz: u32,
-        confirm_retries: u32,
-        backoff_min: Duration,
-        backoff_max: Duration,
-    ) -> LivenessTuning {
-        let n: u32 = 3;
-        let hint = (u64::from(tick_hz) / 2).max(1);
-        let run_spread =
-            transport_run_spread_ticks(confirm_retries, n, backoff_min, backoff_max, tick_hz);
+    pub const fn cloud() -> LivenessTuning {
         LivenessTuning {
-            n_consecutive_unreachable: n,
-            // >= the redial run-spread (so a run reaches `n` and LATCHES before a stale reset), floored at
-            // the linear `validate` bound (`n * hint`) so both `validate` and `validate_against` pass.
-            unreachable_window_ticks: run_spread.max(hint.saturating_mul(u64::from(n))),
-            retry_delay_ticks_hint: hint,
+            n_consecutive_unreachable: 3,
         }
-    }
-}
-
-/// R-4c: sum interval indices `[lo, hi)` (1-based, half-open) of the io-prod link's redial series
-/// `interval(i) = min(backoff_min * 2^(i-1), backoff_max)` — the WALL-CLOCK spacing between successive redial
-/// attempts (traced against mesh.rs: the initial write-error arms the timer at the UN-doubled `backoff_min`
-/// = interval(1), and each subsequent failed replay doubles, capped at `backoff_max`). Pure, monomorphic,
-/// straight-line (HR5(a)): the cap is `Duration::min` (no `if`); the growth is `saturating_mul` (a >=~31-bit
-/// doubling saturates and is pinned by the same cap — never a shift/overflow UB). `lo >= hi` yields ZERO.
-fn backoff_series_sum(lo: u32, hi: u32, backoff_min: Duration, backoff_max: Duration) -> Duration {
-    let mut step = backoff_min.min(backoff_max);
-    // Advance `step` to interval(lo) WITHOUT summing the skipped `[1, lo)` prefix (cap-pinned, so a large
-    // `lo` costs at most `lo` saturating doublings, never UB).
-    for _ in 1..lo {
-        step = step.saturating_mul(2).min(backoff_max);
-    }
-    let mut sum = Duration::ZERO;
-    for _ in lo..hi {
-        sum = sum.saturating_add(step);
-        step = step.saturating_mul(2).min(backoff_max);
-    }
-    sum
-}
-
-/// R-4c: ceiling-divide a `Duration` into whole universe ticks at `tick_hz`. CEILING — a partial tick still
-/// costs a full tick of budget, so the returned latency is never truncated BELOW what the saga must survive.
-/// `tick_hz == 0` clamps to 1 (matches the pacer's `tick_hz.max(1)`, one physical convention, no div-by-zero).
-/// u128 headroom saturates to `u64::MAX` on an (unreachable-in-practice) enormous `Duration`.
-fn duration_to_ticks_ceil(d: Duration, tick_hz: u32) -> u64 {
-    let hz = u128::from(tick_hz.max(1));
-    let ticks = d.as_nanos().saturating_mul(hz).div_ceil(1_000_000_000u128);
-    u64::try_from(ticks).unwrap_or(u64::MAX)
-}
-
-/// R-4c: the whole-tick SPREAD of the `n_consecutive` `NodeUnreachable` notices the orchestrator observes
-/// for a genuinely-dead peer. The transport's FIRST bounce fires on redial-fire `confirm_retries` (= N), and
-/// one notice fires per subsequent redial, so the run spans fires N..N+n-1 — its inter-notice gaps are the
-/// intervals at indices `[N+1, N+n)` (the LATE, near-`backoff_max` segment of the series, NOT the early
-/// `[1, n)` segment — the segment choice is the whole point of the check). `n <= 1` yields ZERO (no spread).
-fn transport_run_spread_ticks(
-    confirm_retries: u32,
-    n_consecutive: u32,
-    backoff_min: Duration,
-    backoff_max: Duration,
-    tick_hz: u32,
-) -> u64 {
-    let lo = confirm_retries.saturating_add(1);
-    let hi = confirm_retries.saturating_add(n_consecutive); // (N+1) + (n-1) = N+n, exclusive
-    duration_to_ticks_ceil(
-        backoff_series_sum(lo, hi, backoff_min, backoff_max),
-        tick_hz,
-    )
-}
-
-/// R-4c cross-config error: the saga liveness WINDOW (ticks) and the transport redial backoff (wall-clock),
-/// validated in isolation elsewhere, are mutually MIS-ORDERED. Fail-loud at orchestrator boot (the ONE
-/// process holding both). Equality-comparable (HR5(d)) so tests assert the whole struct.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum LivenessCrossTuningError {
-    #[error(
-        "unreachable_window_ticks ({window}) must be >= the transport re-bounce SPREAD of an \
-         {n}-notice confirmation run ({run_spread} ticks at {tick_hz} Hz): the orchestrator observes the \
-         run on redial fires confirm_retries+1..+{n}, whose inter-notice gaps are the LATE (near \
-         backoff_max) backoff intervals — a narrower window lets record_unreachable reset the run before \
-         the n-th notice, so the death's latch NEVER sets and a genuinely-dead peer is orphaned"
-    )]
-    WindowNarrowerThanRunSpread {
-        window: u64,
-        run_spread: u64,
-        n: u32,
-        tick_hz: u32,
-    },
-}
-
-impl LivenessTuning {
-    /// R-4c: cross-validate this saga-side liveness window against the RAW io-prod transport redial backoff
-    /// (`MeshReliabilityTuning::confirm_unreachable_after_retries` + `MeshConfig::redial_backoff_min/max`),
-    /// passed as primitives so vd-sim needs NO io-prod dependency (the dependency rule forbids sim→io-prod).
-    /// Called at orchestrator boot AFTER `validate()` — the ONE cross-config gate (nothing else asserts the
-    /// two clocks are ordered). It supersedes the coarse LINEAR `validate()` window floor (which cross-checks
-    /// a hand-entered `retry_delay_ticks_hint` DISCONNECTED from the real GEOMETRIC backoff) with the EXACT
-    /// geometric spread: `unreachable_window_ticks` must span the LATE-segment gaps of the confirmation run,
-    /// else `record_unreachable` resets the run and the peer is never confirmed dead (the never-confirm strand
-    /// — the CRITICAL the design review caught, where the naive check summed the early segment and passed a
-    /// 3.4x-too-narrow window). NOTE (scoped to R-4c): the confirm-dead-vs-abort ordering is a NON-invariant
-    /// at these budgets (a live-but-slow peer emits ZERO transport bounces — it never reaches confirmation;
-    /// audit wf_9d72e38c), so no abort-deadline cross-check is asserted here; the abort-grace tuning is a soft
-    /// follow-up.
-    ///
-    /// # Errors
-    /// [`LivenessCrossTuningError::WindowNarrowerThanRunSpread`] if the window cannot hold the run.
-    pub fn validate_against(
-        &self,
-        confirm_retries: u32,
-        backoff_min: Duration,
-        backoff_max: Duration,
-        tick_hz: u32,
-    ) -> Result<(), LivenessCrossTuningError> {
-        let run_spread = transport_run_spread_ticks(
-            confirm_retries,
-            self.n_consecutive_unreachable,
-            backoff_min,
-            backoff_max,
-            tick_hz,
-        );
-        if self.unreachable_window_ticks < run_spread {
-            return Err(LivenessCrossTuningError::WindowNarrowerThanRunSpread {
-                window: self.unreachable_window_ticks,
-                run_spread,
-                n: self.n_consecutive_unreachable,
-                tick_hz,
-            });
-        }
-        Ok(())
     }
 }
 
@@ -440,6 +270,14 @@ pub enum BatchHandoffPhase {
     AwaitPromote,
     /// Awaiting the source's `SourceRetired` (the new D-7d ack): it dropped the retained `Departing`
     /// copy — the choreography is complete and the saga may tombstone.
+    ///
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9; D-PHYS-1 (lllllllllllll)): A LOOSE THING'S HAND-OVER ENDS
+    /// ONLY WHERE ITS SOURCE HOLDS NO COPY OF IT, OR CAN HOLD NONE. The promote alone comes here too, and the saga leaves
+    /// this phase in two ways alone: the source says that it holds no copy (`SourceRetired`), or it can hold none any more
+    /// (`SourceUnreachable`: its process ended, or another computer holds the realm that the thing left). A source that is
+    /// only cut off keeps the saga here (`SourceSilent`). Example: System 7's computer is cut off for a minute while its
+    /// crate flies into the galaxy, and the galaxy takes the crate alone. System 7's computer still holds the old crate.
+    /// Behind the heal the saga tells it so, and the old crate goes before anybody sees two crates.
     AwaitComplete,
     /// ★ D2b (slice 2; ruling PH48; the step 1 plan's §3.60 item 3 and §3.61): the source is dead after the adopt, so
     /// the orchestrator promotes the destination alone and waits here for the destination's proof (`DestDropApplied`).
@@ -448,6 +286,10 @@ pub enum BatchHandoffPhase {
     /// came meets a live saga and never brings a discard. Appended last, so a stored saga reads the older phases
     /// unchanged. Example: System 7 dies after the galaxy adopted its crate; the saga promotes the galaxy's copy and
     /// waits for the galaxy's proof.
+    ///
+    /// ★ CORRECTED (F8-16c; §3.125, rule B-9): "dead" is what the orchestrator hears, and a computer that is only cut off
+    /// reads the same. So the proof goes on to `AwaitComplete` and not to the end, and a destination that holds no copy
+    /// goes on to `KeepAtSource`: the source can hold the only one.
     PromoteAlone,
     /// ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part (b); D-PHYS-1 (hhhhhhh)): the destination refused the batch
     /// (it cannot place its thing), so the orchestrator tells the source to keep the thing and waits here for the
@@ -456,6 +298,12 @@ pub enum BatchHandoffPhase {
     /// in `AwaitAdopt`. Appended last, so a stored saga reads the older phases unchanged. Example: System 7 refused a
     /// crate that floated out of a hull whose realm still named System 7 as its parent; the ship's shard keeps the
     /// crate, and the saga ends at its acknowledgement.
+    ///
+    /// ★ F8-16c (§3.125, rule B-9): two more ways come here, and in both the source can hold the only copy: a source that is
+    /// silent before the adopt, and the promote alone whose destination holds no copy (it started again behind its adopt).
+    /// A source that is only cut off keeps the saga here (`SourceSilent`). Example: System 7's computer is cut off, the
+    /// galaxy's computer took the crate and starts again. Nobody holds the crate but System 7's computer. Behind the heal
+    /// the saga tells it to keep the crate, and the crate crosses anew.
     KeepAtSource,
 }
 
@@ -473,12 +321,16 @@ pub enum SagaState {
     /// `SourceFrozen` input-drain watermark) AND `flushed` (the source shipped its pose via
     /// `SourceFlushed`). A lost flush therefore BLOCKS the commit; the machine can never emit a
     /// poseless crossing (closing the silent-pose-loss hole). 1d.1.
+    ///
+    /// `marker_seq` is the gateway's placeholder until the record comes, and from then on the newest input that the record
+    /// holds (★ F8-16a, rule 18).
     Freezing {
         marker_seq: u64,
         frozen_drained: Option<u64>,
         flushed: bool,
     },
-    /// The directory CAS is in flight — THE commit point.
+    /// The directory CAS is in flight — THE commit point. `marker_seq`: the newest input that the source's record holds;
+    /// `drained_seq`: the newest one that the gateway gave the source before its cut.
     CommittingCas { marker_seq: u64, drained_seq: u64 },
     /// TRANSIENT (D-7) SHORT-PATH commit: the batched `TransientGo` go-token is in flight (HR2 — the
     /// SAME commit point + `CasWon` feedback as the durable CAS, fanned out by `commit_action`).
@@ -585,6 +437,9 @@ pub enum AbortReason {
     /// logged out, or the reaper revoked the lease of its gateway), so no gateway answers the walk again. The hand-over
     /// clears its lock at once, and the subject's record goes ([`SagaAction::EndSession`]).
     SessionEnded,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-11): a standing re-home whose thing is not lost
+    /// ([`SagaEvent::NotLost`]).
+    NotLost,
 }
 
 /// Everything the saga can observe. Delivery is at-least-once: every handler is
@@ -602,8 +457,8 @@ pub enum SagaEvent {
     },
     /// The SOURCE shipped its authoritative pose (the reply to `FlushSource`). The pose itself
     /// rides the runtime wrapper (`LiveSaga.flushed_pose`), NOT this event — the FSM stays
-    /// pose-free; `drained_seq` is the source's own drain watermark (carried for observability /
-    /// a future cross-check, never the CAS watermark).
+    /// pose-free; `drained_seq` is the newest input that the record holds. ★ Where the gateway cut the stick behind a
+    /// later one, the commit takes the cut back to it (F8-16a, rule 18; [`goes_back_to_the_record`]).
     SourceFlushed {
         drained_seq: u64,
     },
@@ -638,7 +493,9 @@ pub enum SagaEvent {
     /// the source is uncounted BEFORE the dest counts, so the holder set is never `{source, dest}`).
     SourceDropApplied,
     /// D-7d — the DEST acked its promote-confirm `DropApplied`(`TRANSIENT_DROP_STEP`): `Arriving→Held`
-    /// (the dest now counts it) → drives `AwaitPromote→AwaitComplete`.
+    /// (the dest now counts it) → drives `AwaitPromote→AwaitComplete`. ★ F8-16c (§3.125, rule B-9): from the promote alone
+    /// too, and from `AwaitAdopt`: there the destination says that it holds the thing by this very hand-over already (a late
+    /// request started an ended hand-over a second time).
     DestDropApplied,
     /// D-7d — the SOURCE acked it RETIRED the retained `Departing` copy (`TRANSIENT_COMPLETE_STEP`, the
     /// NEW ack `on_release_complete` now emits): the choreography is complete → `AwaitComplete→Done`.
@@ -652,12 +509,18 @@ pub enum SagaEvent {
     /// ★ CORRECTED by D2b (slice 2; the step 1 plan's §3.61): no longer terminal from `AwaitRelease` or
     /// `AwaitPromote` — the saga sends the promote and waits in `BatchHandoffPhase::PromoteAlone` for the proof. The
     /// producer emits it once (`PromoteAlone` is not a post-adopt phase it resolves); a stale one there is a no-op.
+    /// ★ CORRECTED (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9): in `AwaitComplete` it comes only where the
+    /// source can hold no copy any more (its process ended, or another computer holds the realm that the thing left), and
+    /// it ends the saga there. So a source that ended before the promote's proof gives it twice in one hand-over: the
+    /// promote alone, then the end.
     SourceUnreachable,
     /// R-6d3c — the SOURCE is confirmed unreachable while the saga is in `BatchHandoff::AwaitAdopt`
     /// (PRE-adopt: the dest never received the batch). Distinct from [`SourceUnreachable`] (post-adopt,
     /// self-promote): this resolves as an ACCOUNTED LOSS — discard-to-dest + count — NEVER a self-promote
     /// of an empty dest. Terminal on first fire (the producer emits it ONLY for `AwaitAdopt`; a stale one
     /// reaching a post-adopt phase falls through the terminal-absorb no-op catch-all).
+    /// ★ F8-10: in `KeepAtSource` too. ★ CORRECTED (F8-16c; §3.125, rule B-9): in both phases only where the source can hold
+    /// no copy any more. The thing is lost there, and it is counted. A source that is only cut off gives `SourceSilent`.
     SourceUnreachablePreAdopt,
     /// D-7d — the DEST is unreachable mid-`BatchHandoff`: the only promote target is gone, so ABANDON
     /// the source's retained copy as an accounted loss-within-budget. Terminal on first fire.
@@ -680,8 +543,9 @@ pub enum SagaEvent {
     /// ★ D10 with D5 (rulings PH47 and PH48; wire minors 52 and 53; the step 1 plan's §3.62 item 6.4): the
     /// destination's proof says that it holds nothing of the hand-over — no copy in any tier and no kept batch —
     /// for the saga's own adopt id (0 for the query). In `AwaitPromote` the saga sends D5's re-solicit to its source;
-    /// in `PromoteAlone` (the source is dead) no shard holds the thing, and the saga ends with a counted loss. A
-    /// stale one in any other state is the terminal-absorb no-op.
+    /// in `PromoteAlone` the source is silent, and it can hold the only copy: the saga tells it to keep the thing
+    /// (`KeepAtSource`). ★ CORRECTED (F8-16c; §3.125, rule B-9): it ended there with a counted loss, and a source that came
+    /// back held a copy that nobody stepped any more. A stale one in any other state is the terminal-absorb no-op.
     DestHoldsNoCopy,
     /// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5): the directory holds no head of the hand-over's session at
     /// one of its deadlines (`scan_deadlines` reads it only for a hand-over that names a session, in a state that
@@ -717,6 +581,21 @@ pub enum SagaEvent {
     ReHomeAfterDemote {
         target: NodeId,
     },
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): at a deadline of a loose hand-over its source is silent
+    /// past the abort budget and D-3's horizon, and nobody knows that it can hold no copy (no word that its process ended,
+    /// and the realm that the thing left names no other computer). Before the adopt the source holds the thing alone, so
+    /// `AwaitAdopt` moves to `KeepAtSource` and sends the keep. In every other state it changes nothing: `AwaitComplete` and
+    /// `KeepAtSource` wait. No word goes to a computer that reads none, so none piles up on its line, and the source's first
+    /// word brings the phase's re-drive back. The event never leaves the orchestrator. Example: System 7's computer is cut
+    /// off behind its crate, which the galaxy took alone. The hand-over waits for as long as the cut lasts, and behind the
+    /// heal System 7 hears that its old crate is over.
+    SourceSilent,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-11): at a deadline of a STANDING re-home ([`start_rehome`]) its
+    /// thing is not lost: the holder renewed the thing's lease and it runs, or the record went, or it stands at another
+    /// fence. `ReHoming` ends (`Aborted`, `Tombstone`) with no word and no commit; in each other state it is the no-op. The
+    /// event never leaves the orchestrator. Example: the cable of System 7's computer was out for eight seconds, and the
+    /// directory took each of its players for lost. The computer renews their leases behind the heal, and each mark goes.
+    NotLost,
 }
 
 /// What the wrapper must do after a step. The saga never performs effects itself.
@@ -816,6 +695,8 @@ pub enum SagaAction {
     /// D-7d — tell the SOURCE the handoff is complete (`ReleaseComplete`): retire the retained
     /// `Departing` copy + ack `SourceRetired`. Target `SagaCtx.source` + step `TRANSIENT_RELEASE_STEP`.
     /// Emitted on `AwaitPromote+DestDropApplied`; re-emitted on a `Timeout` in `AwaitComplete`.
+    /// ★ F8-16c (§3.125, rule B-9): on each way into `AwaitComplete`. A source that was cut off never heard the release, so
+    /// its copy goes at this word (`Held` with the batch as its outbound, as a `Departing` one).
     EmitReleaseComplete {
         fence: Fence,
     },
@@ -884,7 +765,7 @@ pub enum SagaAction {
     /// destination refused: `CrossingAborted { subject: the thing's key, transfer: the batch }` to `SagaCtx.source`, on
     /// the saga lane. Emitted on `AwaitAdopt+DestRefused`, and again at each timeout (and each dead destination's
     /// notice) in `KeepAtSource`; a second keep changes nothing at the source and is acknowledged. UNIT: the wrapper
-    /// resolves the target and the subject.
+    /// resolves the target and the subject. ★ F8-16c (§3.125, rule B-9): on each way into `KeepAtSource`.
     EmitTransientKeep,
 }
 
@@ -1116,14 +997,9 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             },
             E::SourceFrozen { drained_seq },
         ) => freezing_advance(ctx, marker_seq, Some(drained_seq), flushed),
-        (
-            S::Freezing {
-                marker_seq,
-                frozen_drained,
-                ..
-            },
-            E::SourceFlushed { .. },
-        ) => freezing_advance(ctx, marker_seq, frozen_drained, true),
+        (S::Freezing { frozen_drained, .. }, E::SourceFlushed { drained_seq }) => {
+            freezing_advance(ctx, drained_seq, frozen_drained, true)
+        }
         // Freeze failed/timed out: the source MUST be thawed (the compensator). A pending flush
         // needs no undo (it is a read on the source).
         (S::Freezing { .. }, E::Timeout) => abort_with_thaw(ctx, AbortReason::FreezeTimeout),
@@ -1146,10 +1022,16 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
                 },
             ],
         ),
-        (S::CommittingCas { .. }, E::CasWon { new_fence }) => (
-            S::Swapping { new_fence },
-            vec![
-                A::PersistCheckpoint, // durable point 2: authority flipped
+        (
+            S::CommittingCas {
+                marker_seq,
+                drained_seq,
+            },
+            E::CasWon { new_fence },
+        ) => {
+            let mut won = vec![A::PersistCheckpoint]; // durable point 2: authority flipped
+            won.extend(goes_back_to_the_record(ctx, marker_seq, drained_seq));
+            won.extend([
                 A::Send(TransferControl::CommitAuthority {
                     transfer: ctx.transfer,
                     session: ctx.session,
@@ -1159,8 +1041,9 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
                 // The entity-STATE crossing rides the SAME post-CAS batch (forward-only). The gate
                 // above guarantees a pose was flushed, so the wrapper always has one to ship.
                 A::EmitCrossing { fence: new_fence },
-            ],
-        ),
+            ]);
+            (S::Swapping { new_fence }, won)
+        }
         // The CAS lost: someone else moved the fence. This saga no-ops and unwinds
         // — the source was never demoted, so thaw it and tear down the dest.
         (S::CommittingCas { .. }, E::CasLost { .. }) => abort_with_thaw(ctx, AbortReason::CasLost),
@@ -1223,9 +1106,14 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         ),
         // PHASE 3→4: the dest promote-confirmed (it now counts the batch) → tell the SOURCE to RETIRE
         // its retained `Departing` copy (`ReleaseComplete`).
+        // ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): THE DESTINATION HOLDS THE THING, SO THE SOURCE'S COPY IS
+        // OVER, in each phase in which the destination can say so. The promote alone: its source is silent, and a computer
+        // that is only cut off still holds the old copy, so the hand-over does not end at the proof (it did, with no word to
+        // the source, and behind the heal two computers stepped one crate for good). And `AwaitAdopt`: the hand-over ended
+        // once, and a late request started it again.
         (
             S::BatchHandoff {
-                phase: P::AwaitPromote,
+                phase: P::AwaitAdopt | P::AwaitPromote | P::PromoteAlone,
                 new_fence,
             },
             E::DestDropApplied,
@@ -1291,6 +1179,9 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // dead-source event), so the resolution counts once and the D-37 forever-bounce stays impossible. From
         // `AwaitComplete` the promote is already proven and the dead source holds the only other copy, so the saga
         // ends at once and sends nothing.
+        // ★ CORRECTED (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9): from `AwaitComplete` only where the source
+        // can hold no copy any more; the producer reads that. A source that is only cut off gives `SourceSilent`, which
+        // changes nothing there (the last arm).
         (
             S::BatchHandoff {
                 phase: P::AwaitRelease | P::AwaitPromote,
@@ -1312,8 +1203,8 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             E::SourceUnreachable,
         ) => (S::Done { new_fence }, vec![A::Tombstone]),
         // ★ D2b: the promote alone waits for its proof. A timeout sends the promote again (idempotent at the
-        // destination, which journals the step); the proof ends the saga with no egress (the source is dead, so
-        // no `ReleaseComplete`).
+        // destination, which journals the step). ★ CORRECTED (F8-16c; §3.125, rule B-9): the proof goes on to
+        // `AwaitComplete` (the arm of phase 3 to 4 above).
         (
             S::BatchHandoff {
                 phase: P::PromoteAlone,
@@ -1321,19 +1212,12 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             },
             E::Timeout,
         ) => (state, vec![A::EmitTransientPromote { fence: new_fence }]),
-        (
-            S::BatchHandoff {
-                phase: P::PromoteAlone,
-                new_fence,
-            },
-            E::DestDropApplied,
-        ) => (S::Done { new_fence }, vec![A::Tombstone]),
         // ★ D10 with D5 (rulings PH47 and PH48; the step 1 plan's §3.62 item 6.4): the destination holds nothing of
         // the hand-over (it restarted after its adopt, before the promote). In `AwaitPromote` the source still holds
         // the thing, so the saga asks it to ship the batch again and waits in its phase: the destination adopts the
         // new copy with a new id, its acknowledgement gives the saga that id, and the next timeout's promote names it.
-        // In `PromoteAlone` the source is dead, so no shard holds the thing: the saga ends (the runtime counts the
-        // loss before the delivery).
+        // ★ In `PromoteAlone` the source is silent and can hold the only copy, so it keeps the thing (F8-16c; ruling PH83;
+        // the step 1 plan's §3.125, rule B-9; the arm of the keep below). It ended with a counted loss.
         (
             S::BatchHandoff {
                 phase: P::AwaitPromote,
@@ -1341,29 +1225,23 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             },
             E::DestHoldsNoCopy,
         ) => (state, vec![A::EmitTransientReSolicit { fence: new_fence }]),
-        (
-            S::BatchHandoff {
-                phase: P::PromoteAlone,
-                new_fence,
-            },
-            E::DestHoldsNoCopy,
-        ) => (S::Done { new_fence }, vec![A::Tombstone]),
         // SOURCE dead, PRE-ADOPT (`AwaitAdopt`, entered on `CasWon` with no egress, exited only by
         // `BatchAdopted`): the dest NEVER received the batch → NEVER self-promote an empty dest. Resolve
         // as an ACCOUNTED loss: tell the dest to DISCARD any late-replayed `Arriving` copy + poison its
         // adopt (`EmitTransientDiscard`), count the loss (`CountBatchLostSourceCrash`), and Tombstone. The
         // producer emits `SourceUnreachablePreAdopt` ONLY for `AwaitAdopt` (a restart-within-budget wins
         // via its durable outbox replay first — the budget-gate in `rehome_event_for`).
+        // ★ CORRECTED (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9): only where the source can hold no copy any
+        // more, here and in `KeepAtSource`. A source that is only cut off holds the thing alone: it keeps it (the arm below).
         //
         // CA-1 S3/S4 — this discard is now LIVE and OVER-DISCARD-SAFE (retires the R-6d4-F2 tripwire). The
         // confirm-dead trigger toward the source is made reachable by the AwaitAdopt Timeout's egress above
         // (★ since slice 2's part 2d, D5's re-solicit in place of the probe `EmitReSolicit`). The over-discard
         // hole the tripwire warned of — a LIVE dest that DID adopt but whose `BatchAdopted` ack was
-        // lost/in-flight — is closed by the runtime's
-        // `dest_adopted` latch: `rehome_event_for` emits `SourceUnreachablePreAdopt` ONLY when
-        // `!dest_adopted` (saga_runtime.rs), and the latch is set in a PRE-SCAN inbox pass so a
-        // `BatchAdopted` arriving on the exact budget-maturity tick suppresses the discard THAT tick. The
-        // dest re-drives `BatchAdopted` every tick it holds `Arriving`, so the latch is re-presented
+        // lost/in-flight — is closed by the runtime's order: ★ F8-16b, it reads its line before it judges a
+        // deadline, so a `BatchAdopted` arriving on the exact budget-maturity tick moves the saga out of
+        // `AwaitAdopt` first (before, a latch in a pass of its own). The
+        // dest re-drives `BatchAdopted` every tick it holds `Arriving`, so the word is re-presented
         // continuously (liveness). Residual: a sustained dest→orch shed of EVERY ack across the whole abort
         // window (then the dest is anyway latched dead → the dest-dead arm) — the non-sheddable-ack
         // transport refinement is ledgered (DEFERRED.md). This arm stays the reachable-NOW correctness (a
@@ -1386,14 +1264,35 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
         // cannot place the thing and holds nothing of it, so the source keeps the thing: the saga sends the keep and
         // waits for its acknowledgement. A timeout sends the keep again, and so does a dead destination's notice (it
         // holds nothing, so no abandon may destroy the source's thing; D-7d's choice 1 acts where the destination holds
-        // or can hold the batch). The acknowledgement ends the saga; the go-token leaves with it (2e). A dead source
-        // past its budget is the loss before the adopt (the arm above).
+        // or can hold the batch). The acknowledgement ends the saga; the go-token leaves with it (2e). A source that can
+        // hold no copy any more is the loss before the adopt (the arm above).
+        // ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): THE SOURCE KEEPS THE THING IN TWO MORE CASES, because it
+        // can hold the only copy: it is silent before the adopt (the destination never said that it took the batch; a copy
+        // that it took all the same gets its discard at its own word, `adopt_for`), and the promote alone finds no copy at
+        // the destination. Then the saga waits for the source's word for as long as the source is silent (`SourceSilent`
+        // changes nothing in `KeepAtSource`).
+        // ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): AND WHERE THE PROMOTE WAITS. The destination lost its copy, the
+        // source gave the thing once more, and the destination cannot place it now. The source's copy is the only one.
         (
             S::BatchHandoff {
                 phase: P::AwaitAdopt,
                 new_fence,
             },
+            E::DestRefused | E::SourceSilent,
+        )
+        | (
+            S::BatchHandoff {
+                phase: P::AwaitPromote,
+                new_fence,
+            },
             E::DestRefused,
+        )
+        | (
+            S::BatchHandoff {
+                phase: P::PromoteAlone,
+                new_fence,
+            },
+            E::DestHoldsNoCopy,
         ) => (
             S::BatchHandoff {
                 phase: P::KeepAtSource,
@@ -1640,6 +1539,14 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
             },
             vec![A::Tombstone],
         ),
+        // ★ F8-16c (ruling PH83; §3.125, rule B-11): the thing of a standing re-home is not lost, so the mark goes. It holds
+        // no lock and moved nothing, so nobody hears a word.
+        (S::ReHoming { .. }, E::NotLost) => (
+            S::Aborted {
+                reason: AbortReason::NotLost,
+            },
+            vec![A::Tombstone],
+        ),
         // ---- ★ F8-11 PART A: the re-home of a run of "no copy" answers adopts only when the first destination is
         // fenced (ruling PH80; the step 1 plan's §3.110 part A; D-PHYS-1 (nnnnnn)). The first destination answered each
         // promote, so it is alive, and a promote of the older fence that came after its copy was granted may have
@@ -1732,12 +1639,31 @@ pub fn step(ctx: &SagaCtx, state: SagaState, event: SagaEvent) -> (SagaState, Ve
     }
 }
 
+/// ★ THE CUT GOES BACK TO THE RECORD (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18; FOUND on the real path by
+/// M36): the word to the gateway that the cut stands behind the input `held`, the newest one that the source's record
+/// holds. `cut` is the newest one that the gateway gave the source, and the inputs between the two were on their way when
+/// the record left. The gateway kept a copy of each, so they go to the destination with the ones that waited at the cut,
+/// and each input counts once for the player. `None` where the record holds them all. It is said once, at the win, right
+/// before the commit on the same lane: no thaw can come behind it. No new word: the freeze's own command, a second time.
+///
+/// **Example.** A player flies out of System 7 and turns the mouse all the while. System 7's record leaves with the input 148, and
+/// the gateway gave System 7 the 149 in that tick. The galaxy's computer takes the player up at 148, so it hears the 149
+/// too, and the look of that tick turns the player there. Before, it was lost, and the body faced 4° beside the view.
+fn goes_back_to_the_record(ctx: &SagaCtx, held: u64, cut: u64) -> Option<SagaAction> {
+    (held < cut).then_some(SagaAction::Send(TransferControl::FreezeSource {
+        transfer: ctx.transfer,
+        session: ctx.session,
+        marker_seq: held,
+        dest: ctx.dest,
+    }))
+}
+
 /// The pose-before-promote gate's decision (1d.1), hoisted out of the two `Freezing` arms so the
 /// branch is covered ONCE: the CAS (commit) fires only when BOTH the gateway freeze
 /// (`frozen_drained`) AND the source flush (`flushed`) have landed — otherwise the saga stays in
-/// `Freezing`, recording the condition that just arrived. The watermark threaded into
-/// `CommittingCas` is the GATEWAY's `drained_seq` (the input-conservation seq), never the source
-/// flush watermark.
+/// `Freezing`, recording the condition that just arrived. `CommittingCas` holds both numbers: the
+/// newest input that the gateway gave the source (`drained_seq`) and ★ the newest one that the source's
+/// record holds (`marker_seq`; F8-16a, rule 18, [`goes_back_to_the_record`]).
 fn freezing_advance(
     ctx: &SagaCtx,
     marker_seq: u64,
@@ -2283,7 +2209,8 @@ mod tests {
             );
         }
         // SOURCE-dead after the promote's proof (`AwaitComplete`): the dest holds the batch and the dead source holds
-        // the only other copy, so the saga ends at once and sends nothing (★ CORRECTED by D2b: it sent the promote).
+        // the only other copy, so the saga ends at once and sends nothing (★ CORRECTED by D2b: it sent the promote;
+        // ★ F8-16c: the producer gives the event here only where the source can hold no copy any more).
         let await_complete = SagaState::BatchHandoff {
             phase: BatchHandoffPhase::AwaitComplete,
             new_fence: nf,
@@ -2316,10 +2243,12 @@ mod tests {
     }
 
     /// ★ D2b (slice 2; ruling PH48; the step 1 plan's §3.60 item 3 and §3.61): the promote alone waits for the
-    /// destination's proof. A timeout sends the promote again; the proof ends the saga with no egress (the source is
-    /// dead); a dead destination abandons (the list in the test above); every other event changes nothing, a stale
+    /// destination's proof. A timeout sends the promote again; ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's §3.125,
+    /// rule B-9): the proof goes on to `AwaitComplete` and tells the source that its copy is over (it ended the saga);
+    /// a dead destination abandons (the list in the test above); every other event changes nothing, a stale
     /// dead-source event among them, so the resolution counts once. Example: System 7 died after the galaxy adopted
-    /// its crate; the saga sends the galaxy the promote until the galaxy proves it.
+    /// its crate; the saga sends the galaxy the promote until the galaxy proves it, and then it tells System 7, which
+    /// can be cut off only.
     #[test]
     fn promote_alone_waits_for_the_destinations_proof() {
         let c = ctx_class(false, DurabilityClass::Transient);
@@ -2336,14 +2265,18 @@ mod tests {
         assert_eq!(
             step(&c, st, SagaEvent::DestDropApplied),
             (
-                SagaState::Done { new_fence: nf },
-                vec![SagaAction::Tombstone]
+                SagaState::BatchHandoff {
+                    phase: BatchHandoffPhase::AwaitComplete,
+                    new_fence: nf,
+                },
+                vec![SagaAction::EmitReleaseComplete { fence: nf }]
             ),
-            "the destination's proof ends the saga with no egress"
+            "the destination's proof goes on: the source is told that its copy is over"
         );
         let unchanged: Vec<(SagaState, Vec<SagaAction>)> = [
             SagaEvent::SourceUnreachable,
             SagaEvent::SourceUnreachablePreAdopt,
+            SagaEvent::SourceSilent,
             SagaEvent::BatchAdopted,
             SagaEvent::SourceDropApplied,
             SagaEvent::SourceRetired,
@@ -2353,9 +2286,151 @@ mod tests {
         .collect();
         assert_eq!(
             unchanged,
-            vec![(st, vec![]); 5],
+            vec![(st, vec![]); 6],
             "every other event in PromoteAlone changes nothing"
         );
+    }
+
+    /// ★ G-CRATE-ENDS, THE MACHINE'S PART (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9; D-PHYS-1
+    /// (lllllllllllll)): A LOOSE THING'S HAND-OVER ENDS ONLY WHERE ITS SOURCE HOLDS NO COPY OF IT, OR CAN HOLD NONE.
+    /// Required, all exact:
+    /// - (a) from the promote alone each way to the end passes the source: with the proof it is told that its copy is over,
+    ///   with "no copy" it is told to keep the thing, and the end comes at its own word, or where it can hold no copy any
+    ///   more (then a thing that nobody else holds is counted as lost);
+    /// - (b) a source that is silent before the adopt keeps the thing, and in each other phase its silence changes nothing;
+    /// - (c) a destination that holds the thing by this hand-over already, before the adopt: the source's copy is over.
+    ///
+    /// Example: System 7's computer is cut off for a minute while its crate flies into the galaxy. The galaxy takes the
+    /// crate alone, and the hand-over waits for System 7's word for as long as the cut lasts.
+    #[test]
+    fn g_crate_ends_a_loose_hand_over_ends_where_its_source_holds_no_copy() {
+        let c = ctx_class(false, DurabilityClass::Transient);
+        let nf = Fence(5).next();
+        let at = |phase| SagaState::BatchHandoff {
+            phase,
+            new_fence: nf,
+        };
+        let done = SagaState::Done { new_fence: nf };
+        let ends = |begins: BatchHandoffPhase, events: &[SagaEvent]| {
+            let mut state = at(begins);
+            let mut said = Vec::new();
+            for event in events {
+                let (next, actions) = step(&c, state, *event);
+                state = next;
+                said.extend(actions);
+            }
+            (state, said)
+        };
+        let is_over = SagaAction::EmitReleaseComplete { fence: nf };
+        let keep = SagaAction::EmitTransientKeep;
+        let lost = [
+            SagaAction::EmitTransientDiscard { fence: nf },
+            SagaAction::CountBatchLostSourceCrash,
+            SagaAction::Tombstone,
+        ];
+        let alone = BatchHandoffPhase::PromoteAlone;
+        // (a) The ways out of the promote alone.
+        assert_eq!(
+            [
+                ends(alone, &[SagaEvent::DestDropApplied]),
+                ends(
+                    alone,
+                    &[SagaEvent::DestDropApplied, SagaEvent::SourceRetired]
+                ),
+                ends(
+                    alone,
+                    &[SagaEvent::DestDropApplied, SagaEvent::SourceUnreachable]
+                ),
+                ends(alone, &[SagaEvent::DestHoldsNoCopy]),
+                ends(alone, &[SagaEvent::DestHoldsNoCopy, SagaEvent::SourceKept]),
+                ends(
+                    alone,
+                    &[
+                        SagaEvent::DestHoldsNoCopy,
+                        SagaEvent::SourceUnreachablePreAdopt
+                    ]
+                ),
+            ],
+            [
+                (at(BatchHandoffPhase::AwaitComplete), vec![is_over]),
+                (done, vec![is_over, SagaAction::Tombstone]),
+                (done, vec![is_over, SagaAction::Tombstone]),
+                (at(BatchHandoffPhase::KeepAtSource), vec![keep]),
+                (done, vec![keep, SagaAction::Tombstone]),
+                (done, [vec![keep], lost.to_vec()].concat()),
+            ],
+        );
+        // (b) A silent source, phase by phase.
+        let phases = [
+            BatchHandoffPhase::AwaitAdopt,
+            BatchHandoffPhase::AwaitRelease,
+            BatchHandoffPhase::AwaitPromote,
+            BatchHandoffPhase::AwaitComplete,
+            BatchHandoffPhase::PromoteAlone,
+            BatchHandoffPhase::KeepAtSource,
+        ];
+        let [before_the_adopt, others @ ..] =
+            phases.map(|phase| ends(phase, &[SagaEvent::SourceSilent]));
+        assert_eq!(
+            before_the_adopt,
+            (at(BatchHandoffPhase::KeepAtSource), vec![keep])
+        );
+        let [_, waits @ ..] = phases.map(|phase| (at(phase), vec![]));
+        assert_eq!(others, waits);
+        // (c) A hand-over that a late request started a second time.
+        assert_eq!(
+            ends(
+                BatchHandoffPhase::AwaitAdopt,
+                &[SagaEvent::DestDropApplied, SagaEvent::SourceRetired]
+            ),
+            (done, vec![is_over, SagaAction::Tombstone]),
+        );
+    }
+
+    /// ★ G-FOLLOWS 6, THE MACHINE'S PART (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4): A DESTINATION THAT REFUSES A
+    /// LOOSE THING'S BATCH HOLDS NOTHING OF IT. Required, exact: before the adopt, and where the promote waits for its proof, the
+    /// source keeps the thing and is told so; in each other phase, and in every state of a player's or a ship's hand-over, the
+    /// refusal changes nothing.
+    ///
+    /// Example: a crate floats out of a ship into the galaxy, and the galaxy's computer starts again before the crate's promote.
+    /// The batch comes once more, and the galaxy cannot place the crate now, because the ship flew into System 7 in the meantime.
+    /// The crate floats on in the ship.
+    ///
+    /// PREDICTED before the rule: FAILS where the promote waits: the refusal changes nothing there, and no computer moves the crate
+    /// any more, because its source released it.
+    #[test]
+    fn g_follows_6_a_refused_batch_keeps_its_thing_also_where_the_promote_waits() {
+        let nf = Fence(6);
+        let at = |phase| SagaState::BatchHandoff {
+            phase,
+            new_fence: nf,
+        };
+        let loose = ctx_class(false, DurabilityClass::Transient);
+        let phases = [
+            BatchHandoffPhase::AwaitAdopt,
+            BatchHandoffPhase::AwaitPromote,
+            BatchHandoffPhase::AwaitRelease,
+            BatchHandoffPhase::AwaitComplete,
+            BatchHandoffPhase::PromoteAlone,
+            BatchHandoffPhase::KeepAtSource,
+        ];
+        let keeps = (
+            at(BatchHandoffPhase::KeepAtSource),
+            vec![SagaAction::EmitTransientKeep],
+        );
+        let stays = |phase| (at(phase), vec![]);
+        let [_, _, others @ ..] = phases;
+        let refused = phases.map(|phase| step(&loose, at(phase), SagaEvent::DestRefused));
+        assert_eq!(
+            refused.to_vec(),
+            [vec![keeps; 2], others.map(stays).to_vec()].concat(),
+            "a loose thing's hand-over, by phase"
+        );
+        let is_loose = |state: &SagaState| matches!(state, SagaState::BatchHandoff { .. });
+        for state in every_state().into_iter().filter(|state| !is_loose(state)) {
+            let next = step(&ctx(false), state, SagaEvent::DestRefused);
+            assert_eq!(next, (state, vec![]), "a player's or a ship's hand-over");
+        }
     }
 
     /// ★ G-KEEP-FSM (F8-10; ruling PH79; the step 1 plan's §3.109 item 4 (3), written before its run): the destination
@@ -2363,7 +2438,8 @@ mod tests {
     /// `KeepAtSource` and sends the keep; `KeepAtSource` with `Timeout` sends the keep again; with `SourceKept` it ends
     /// (`Done`, `Tombstone`); with `DestUnreachable` it stays and sends the keep again (the destination holds nothing,
     /// so no abandon); with `SourceUnreachablePreAdopt` it ends with the discard and the counted loss. `DestRefused` in
-    /// each other phase, and `SourceKept` in each phase but `KeepAtSource`, change nothing. Example: System 7 refused a
+    /// each other phase (★ RESTATED, F8-16c: but `AwaitPromote`, G-FOLLOWS 6), and `SourceKept` in each phase but
+    /// `KeepAtSource`, change nothing. Example: System 7 refused a
     /// crate that floated out of a hull; the saga tells the ship's shard to keep it and ends at its acknowledgement.
     /// PREDICTED: does not build on the scaffold (the phase, the events and the action are new); PASSES after the
     /// build.
@@ -2417,7 +2493,6 @@ mod tests {
         );
         let others = [
             BatchHandoffPhase::AwaitRelease,
-            BatchHandoffPhase::AwaitPromote,
             BatchHandoffPhase::AwaitComplete,
             BatchHandoffPhase::PromoteAlone,
             BatchHandoffPhase::KeepAtSource,
@@ -2457,11 +2532,12 @@ mod tests {
 
     /// ★ D10 with D5 (rulings PH47 and PH48; the step 1 plan's §3.62 item 6.4; ★ ADDED with 2c's rules, written
     /// before its run): the destination holds no copy of the hand-over. In `AwaitPromote` the saga asks its source to
-    /// ship the batch again and keeps its phase; in `PromoteAlone` (the source is dead) it ends; in every other phase
+    /// ship the batch again and keeps its phase; ★ RESTATED (F8-16c; §3.125, rule B-9): in `PromoteAlone` it tells its
+    /// source to keep the thing (it ended there); in every other phase
     /// the event changes nothing. Example: the galaxy restarted after it adopted a crate and before the crate's promote;
     /// the saga asks System 7 for the crate's batch again. Predicted: PASS.
     #[test]
-    fn a_destination_with_no_copy_gets_the_batch_again_or_ends_the_promote_alone() {
+    fn a_destination_with_no_copy_gets_the_batch_again_or_leaves_the_thing_at_its_source() {
         let c = ctx_class(false, DurabilityClass::Transient);
         let nf = Fence(5).next();
         let at = |phase| SagaState::BatchHandoff {
@@ -2487,10 +2563,10 @@ mod tests {
                 SagaEvent::DestHoldsNoCopy
             ),
             (
-                SagaState::Done { new_fence: nf },
-                vec![SagaAction::Tombstone]
+                at(BatchHandoffPhase::KeepAtSource),
+                vec![SagaAction::EmitTransientKeep]
             ),
-            "with a dead source, no copy ends the saga"
+            "with a silent source, the thing stays at its source"
         );
         let others = [
             BatchHandoffPhase::AwaitAdopt,
@@ -2945,201 +3021,16 @@ mod tests {
     }
 
     #[test]
-    fn liveness_tuning_validate_rejects_a_mistuned_budget() {
-        // D-3 Slice 0: the dead-vs-slow confirmation budget. The default (kill-only, n=1) validates;
-        // a 0 confirmation count or a window too tight to hold the run is rejected LOUD at boot.
+    fn liveness_tuning_validate_rejects_a_budget_with_no_evidence() {
+        // D-3 Slice 0: the dead-vs-slow confirmation budget. The rigs' default (n=1) and the cloud's (n=3) validate;
+        // a 0 confirmation count would confirm a peer dead with no evidence, and it is rejected LOUD at boot.
         assert_eq!(LivenessTuning::default().validate(), Ok(()));
-        // A prod margin (n=3 within a window spanning 3 retry-spacings) validates.
-        assert_eq!(
-            LivenessTuning {
-                n_consecutive_unreachable: 3,
-                unreachable_window_ticks: 64,
-                retry_delay_ticks_hint: 2,
-            }
-            .validate(),
-            Ok(())
-        );
-        // ZeroConsecutive — would confirm a peer dead with no evidence.
-        assert_eq!(
-            LivenessTuning {
-                n_consecutive_unreachable: 0,
-                ..LivenessTuning::default()
-            }
-            .validate(),
-            Err(LivenessTuningError::ZeroConsecutive)
-        );
-        // WindowTooTight — 3 notices at spacing 2 need a 6-tick span; a 4-tick window never confirms.
-        assert_eq!(
-            LivenessTuning {
-                n_consecutive_unreachable: 3,
-                unreachable_window_ticks: 4,
-                retry_delay_ticks_hint: 2,
-            }
-            .validate(),
-            Err(LivenessTuningError::WindowTooTight {
-                window: 4,
-                n: 3,
-                retry: 2,
-                span: 6,
-            })
-        );
-    }
-
-    #[test]
-    fn r4c_backoff_series_sum_windows() {
-        let (min, max) = (Duration::from_millis(50), Duration::from_secs(5));
-        // interval(i) = min(50ms * 2^(i-1), 5s): 50,100,200,400,800,1600,3200,(6400->5000),5000,...
-        assert_eq!(
-            backoff_series_sum(1, 4, min, max),
-            Duration::from_millis(350)
-        ); // 50+100+200
-        assert_eq!(
-            backoff_series_sum(1, 9, min, max),
-            Duration::from_millis(11350)
-        ); // ...+5000(capped)
-        // Empty window (lo >= hi) is ZERO — a single notice has no spread.
-        assert_eq!(backoff_series_sum(3, 3, min, max), Duration::ZERO);
-        assert_eq!(backoff_series_sum(5, 2, min, max), Duration::ZERO);
-        // The LATE segment [4,6) = 400+800 (the run-spread gaps); the [1,4) prefix is advanced, not summed.
-        assert_eq!(
-            backoff_series_sum(4, 6, min, max),
-            Duration::from_millis(1200)
-        );
-        // A far window sits entirely at the cap.
-        assert_eq!(backoff_series_sum(9, 11, min, max), Duration::from_secs(10)); // 5000 + 5000
-    }
-
-    #[test]
-    fn r4c_series_saturates_on_a_huge_index_never_panics() {
-        let (min, max) = (Duration::from_millis(50), Duration::from_secs(5));
-        // indices 1-7 = 6350ms, indices 8-40 (33 gaps) at the 5s cap = 165000ms.
-        assert_eq!(
-            backoff_series_sum(1, 41, min, max),
-            Duration::from_millis(171350)
-        );
-        // A large `lo` prefix-advance still saturates cleanly.
-        assert_eq!(
-            backoff_series_sum(35, 40, min, max),
-            Duration::from_secs(25)
-        ); // 5 gaps at the cap
-    }
-
-    #[test]
-    fn r4c_duration_to_ticks_ceil_rounds_up_and_guards_zero_hz() {
-        assert_eq!(duration_to_ticks_ceil(Duration::from_millis(350), 20), 7); // exact 7.0
-        assert_eq!(duration_to_ticks_ceil(Duration::from_millis(351), 20), 8); // 7.02 -> ceil 8
-        assert_eq!(duration_to_ticks_ceil(Duration::ZERO, 20), 0);
-        // tick_hz == 0 clamps to 1 (no div-by-zero) — identical to 1 Hz.
-        assert_eq!(
-            duration_to_ticks_ceil(Duration::from_secs(3), 0),
-            duration_to_ticks_ceil(Duration::from_secs(3), 1)
-        );
-        // An enormous Duration saturates to u64::MAX (exercises the try_from Err arm).
-        assert_eq!(
-            duration_to_ticks_ceil(Duration::from_secs(u64::MAX), 2),
-            u64::MAX
-        );
-    }
-
-    #[test]
-    fn r4c_run_spread_sums_the_late_segment() {
-        let (min, max) = (Duration::from_millis(50), Duration::from_secs(5));
-        // The CRITICAL fix: the n-notice run spans redial fires N..N+n-1, whose gaps are indices [N+1, N+n)
-        // — the LATE (near-cap) segment. N=3,n=3: gaps at 4,5 = 400+800 = 1200ms = 24 ticks @ 20Hz (NOT the 7
-        // the naive early-segment [1,n) bug would report — the 3.4x under-estimate the review caught).
-        assert_eq!(transport_run_spread_ticks(3, 3, min, max, 20), 24);
-        assert_eq!(transport_run_spread_ticks(3, 3, min, max, 50), 60);
-        // A run that starts past the cap: gaps at 9,10 = 5000+5000 = 200 ticks @ 20Hz.
-        assert_eq!(transport_run_spread_ticks(8, 3, min, max, 20), 200);
-        // A single notice (or zero) has no spread.
-        assert_eq!(transport_run_spread_ticks(3, 1, min, max, 20), 0);
-        assert_eq!(transport_run_spread_ticks(3, 0, min, max, 20), 0);
-    }
-
-    #[test]
-    fn cloud_liveness_window_is_derived_from_the_run_spread() {
-        // Slice 2 (finding-1 correction): the cloud window is COMPUTED (run_spread, floored at the linear
-        // validate bound n·hint) — never a literal, and NO LONGER inflated by a SKEW_FACTOR. Its only job is
-        // to let a confirmation RUN reach `n` (latching `is_latched_dead`) before a stale reset; the
-        // split-brain margin lives in DirectoryTuning (ttl+max vs THETA_MAX*grace), NOT here.
-        let (min, max) = (Duration::from_millis(50), Duration::from_secs(5));
-        let c = LivenessTuning::cloud(50, 3, min, max);
-        assert_eq!(c.n_consecutive_unreachable, 3);
-        assert_eq!(c.retry_delay_ticks_hint, 25); // hz/2
-        // run_spread(3,3,50ms,5s,50) == 60; n·hint = 3·25 = 75. window = max(60, 75) = 75 (the linear floor).
-        assert_eq!(c.unreachable_window_ticks, 75);
-        assert!(
-            c.unreachable_window_ticks >= transport_run_spread_ticks(3, 3, min, max, 50),
-            "the window must cover the run-spread so a run reaches n before a stale reset"
-        );
-        assert_eq!(c.validate(), Ok(()));
-        assert_eq!(c.validate_against(3, min, max, 50), Ok(()));
-        // RE-SOLVES (not a literal): a DEEP confirm budget makes run_spread exceed the floor, so the window
-        // == run_spread (the run_spread arm of the `.max`).
-        let deep = LivenessTuning::cloud(50, 8, min, max);
-        let deep_rs = transport_run_spread_ticks(8, 3, min, max, 50);
-        assert!(
-            deep_rs > 75,
-            "a deep confirm budget must out-spread the linear floor"
-        );
-        assert_eq!(deep.unreachable_window_ticks, deep_rs);
-        assert_eq!(deep.validate_against(8, min, max, 50), Ok(()));
-        // The LINEAR FLOOR arm of the `.max`: a shallow confirm budget makes run_spread < n·hint, so the
-        // window clamps UP to the floor (75) — both `.max` arms exercised (HR5).
-        let shallow = LivenessTuning::cloud(50, 1, min, max);
-        assert_eq!(shallow.unreachable_window_ticks, 75);
-        assert_eq!(shallow.validate(), Ok(()));
-    }
-
-    #[test]
-    fn r4c_validate_against_window_vs_run_spread() {
-        let (min, max) = (Duration::from_millis(50), Duration::from_secs(5));
-        let prod = |window: u64| LivenessTuning {
-            n_consecutive_unreachable: 3,
-            unreachable_window_ticks: window,
-            retry_delay_ticks_hint: 2,
+        assert_eq!(LivenessTuning::cloud().n_consecutive_unreachable, 3);
+        assert_eq!(LivenessTuning::cloud().validate(), Ok(()));
+        let none = LivenessTuning {
+            n_consecutive_unreachable: 0,
         };
-        // Prod n=3, window 64 >= run_spread 24 @ 20Hz -> Ok.
-        assert_eq!(prod(64).validate_against(3, min, max, 20), Ok(()));
-        // The DEV/kill-only default (n=1) has zero run-spread -> always Ok.
-        assert_eq!(
-            LivenessTuning::default().validate_against(3, min, max, 20),
-            Ok(())
-        );
-        // A narrow window (20 < 24) is REJECTED — the never-confirm strand the naive check missed.
-        assert_eq!(
-            prod(20).validate_against(3, min, max, 20),
-            Err(LivenessCrossTuningError::WindowNarrowerThanRunSpread {
-                window: 20,
-                run_spread: 24,
-                n: 3,
-                tick_hz: 20,
-            })
-        );
-        // Boundary: window == run_spread passes; window == run_spread - 1 fails (the `<` off-by-one guard).
-        assert_eq!(prod(24).validate_against(3, min, max, 20), Ok(()));
-        assert_eq!(
-            prod(23).validate_against(3, min, max, 20),
-            Err(LivenessCrossTuningError::WindowNarrowerThanRunSpread {
-                window: 23,
-                run_spread: 24,
-                n: 3,
-                tick_hz: 20,
-            })
-        );
-    }
-
-    #[test]
-    fn r4c_cross_tuning_error_display_names_its_fields() {
-        let s = LivenessCrossTuningError::WindowNarrowerThanRunSpread {
-            window: 20,
-            run_spread: 24,
-            n: 3,
-            tick_hz: 20,
-        }
-        .to_string();
-        assert!(s.contains("20"), "display names the window: {s}");
-        assert!(s.contains("24"), "display names the run_spread: {s}");
+        assert_eq!(none.validate(), Err(LivenessTuningError::ZeroConsecutive));
     }
 
     #[test]
@@ -3360,8 +3251,8 @@ mod tests {
             }]
         );
 
-        // ORDER B — flush first stays; the freeze completes, and the GATEWAY watermark (7) is the
-        // one threaded into CommittingCas, NOT the source flush watermark (99).
+        // ORDER B — flush first stays; the freeze completes, and CommittingCas holds both: the GATEWAY watermark (7) and the
+        // record's own number (99). ★ RESTATED (F8-16a, rule 18): before, the record's number was thrown away.
         let (after_flush, acts) = step(
             &c,
             in_freezing,
@@ -3370,7 +3261,7 @@ mod tests {
         assert_eq!(
             after_flush,
             SagaState::Freezing {
-                marker_seq: 5,
+                marker_seq: 99,
                 frozen_drained: None,
                 flushed: true,
             }
@@ -3380,10 +3271,10 @@ mod tests {
         assert_eq!(
             committed_b,
             SagaState::CommittingCas {
-                marker_seq: 5,
+                marker_seq: 99,
                 drained_seq: 7,
             },
-            "the gateway drained_seq wins, not the source flush watermark"
+            "each of the two numbers in its place"
         );
         assert_eq!(
             acts,
@@ -3391,6 +3282,73 @@ mod tests {
                 expected: c.expected_fence
             }]
         );
+    }
+
+    /// ★ G-LOOKS, AT THE SAGA: THE CUT GOES BACK TO THE RECORD (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule
+    /// 18; written before its run). The gateway cuts the stick at the newest input that it gave the source, and the record
+    /// can hold fewer: the last ones were on their way when it left. Required: where it does, the word of the win tells the
+    /// gateway the record's own number, once, before the commit; in both orders of the two answers. Where the record holds
+    /// all, or more (a cut that an older build stated), the commit goes alone, and so does a commit that is said again.
+    ///
+    /// PREDICTED on the text before: FAILS where the record holds fewer (the commit goes alone, and nobody ever acts on the
+    /// inputs between the two numbers for the player).
+    ///
+    /// **Example.** A player flies out of System 7 and turns the mouse all the while. System 7's record leaves with the input
+    /// 148, and the gateway gave System 7 the 149 in that tick. The galaxy's computer takes the player up at 148, so the 149
+    /// comes to it too, and the look of that tick turns the player there.
+    #[test]
+    fn g_looks_the_cut_goes_back_to_the_input_that_the_record_holds() {
+        let c = ctx(false);
+        let win = SagaEvent::CasWon {
+            new_fence: Fence(6),
+        };
+        let says = |cut: u64, held: u64, record_first: bool| {
+            let mut answers = [
+                SagaEvent::SourceFrozen { drained_seq: cut },
+                SagaEvent::SourceFlushed { drained_seq: held },
+            ];
+            answers[..].rotate_left(usize::from(record_first));
+            let begins = [
+                SagaEvent::Prepared(PrepareResult::Ready),
+                SagaEvent::CutConfirmed {
+                    marker_seq: u64::MAX,
+                },
+            ];
+            let (state, _) = drive(&c, start(&c).0, &begins);
+            let (state, asks) = drive(&c, state, &answers);
+            assert_eq!(asks, [commit_action(&c)]);
+            let (state, won) = step(&c, state, win);
+            (won, step(&c, state, SagaEvent::Timeout).1)
+        };
+        let goes_back = |held| {
+            SagaAction::Send(TransferControl::FreezeSource {
+                transfer: c.transfer,
+                session: c.session,
+                marker_seq: held,
+                dest: c.dest,
+            })
+        };
+        let commits = [
+            SagaAction::Send(TransferControl::CommitAuthority {
+                transfer: c.transfer,
+                session: c.session,
+                new_fence: Fence(6),
+                subject: c.subject,
+            }),
+            SagaAction::EmitCrossing { fence: Fence(6) },
+        ];
+        for (cut, held) in [(149, 148), (149, 0), (148, 148), (148, 150)] {
+            let mut wants = vec![SagaAction::PersistCheckpoint];
+            wants.extend((held < cut).then(|| goes_back(held)));
+            wants.extend(commits);
+            for record_first in [false, true] {
+                assert_eq!(
+                    says(cut, held, record_first),
+                    (wants.clone(), commits.to_vec()),
+                    "the cut at {cut}, the record at {held}, it came first: {record_first}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -3723,6 +3681,32 @@ mod tests {
                 vec![],
             ),
         );
+    }
+
+    /// ★ G-MARK (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-11): a standing re-home whose thing is not lost ends with
+    /// no word and no commit, and the event changes nothing in any other state. Example: the marked player's computer speaks
+    /// again, and the mark goes; a hand-over in its promote that got this event by a fault would go on.
+    #[test]
+    fn g_mark_a_standing_re_home_whose_thing_is_not_lost_ends_with_no_word() {
+        let c = ctx(false);
+        let (mark, _) = start_rehome(NodeId(5), Fence(3));
+        let went = SagaState::Aborted {
+            reason: AbortReason::NotLost,
+        };
+        assert_eq!(
+            step(&c, mark, SagaEvent::NotLost),
+            (went, vec![SagaAction::Tombstone])
+        );
+        let others = every_state()
+            .into_iter()
+            .filter(|state| !matches!(state, SagaState::ReHoming { .. }));
+        for state in others {
+            assert_eq!(
+                step(&c, state, SagaEvent::NotLost),
+                (state, vec![]),
+                "{state:?}"
+            );
+        }
     }
 
     #[test]
@@ -4348,6 +4332,10 @@ mod tests {
             Just(SagaEvent::SourceKept),
             // ★ F8-11 (ruling PH80; the step 1 plan's §3.110 part A): the re-home of a run of "no copy" answers.
             Just(SagaEvent::ReHomeAfterDemote { target: NodeId(9) }),
+            // ★ F8-16c (§3.125, rule B-9): a silent source, in every state.
+            Just(SagaEvent::SourceSilent),
+            // ★ F8-16c (§3.125, rule B-11): a thing that is not lost, in every state.
+            Just(SagaEvent::NotLost),
         ]
     }
 
@@ -4432,7 +4420,7 @@ mod tests {
                         phase: BatchHandoffPhase::AwaitComplete,
                         ..
                     } => SagaEvent::SourceRetired,
-                    // ★ D2b: the promote alone ends at the destination's proof.
+                    // ★ D2b: the promote alone goes on at the destination's proof (★ F8-16c: to `AwaitComplete`).
                     SagaState::BatchHandoff {
                         phase: BatchHandoffPhase::PromoteAlone,
                         ..

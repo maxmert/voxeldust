@@ -10,7 +10,7 @@
 //!
 //! Does NOT own: the end of a copy once it is departing (`realm_head::pending_grant_op` revokes its lease, and F6-2's
 //! arm of `realm_head::on_directory_reply` removes it at the head with no record), the renewal beat itself
-//! (`realm_head::request_pending_grants`), nor the stick's life (`Dot::stick_is_held`). It names no kind of thing and no
+//! (`realm_head::request_pending_grants`), nor the stick's life (`Dot::stick_is_heard`). It names no kind of thing and no
 //! kind of realm: any copy that a session moves (a walker, the pilot of a hull) follows the same rule.
 //!
 //! **Example.** A player's gateway dies while the player walks on the planet. The orchestrator latches the gateway and
@@ -42,7 +42,7 @@ pub(crate) fn is_silent(
         & !dot.departing
         & dot.has_client(orchestrator)
         & !in_flight.0.contains_key(&dot.entity)
-        & !dot.stick_is_held(now, life)
+        & !dot.stick_is_heard(now, life)
 }
 
 /// ★ THE ASK AT A RENEWAL BEAT (§3.101 item 3 (a)): a silent copy that is due (its schedule at or before `now`) asks

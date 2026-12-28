@@ -64,7 +64,6 @@ spec:
             - { name: VD_ADMIN_ADDR, value: "0.0.0.0:9100" }
             - { name: VD_PROBE_ADDR, value: "0.0.0.0:9002" }
             - { name: VD_EPOCH, value: "1" }
-            - { name: VD_RESERVE_CHUNK, value: "4096" }
             - { name: VD_STORE_PATH, value: "/var/lib/vd/orchestrator.redb" }
             # ★ THE DEMAND SHAPE (foundation slice 5, 2026-09-06): no shard exists until a player needs
             # it. The orchestrator forks realm shards as child processes of THIS pod; they bind the

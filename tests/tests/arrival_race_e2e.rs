@@ -143,8 +143,6 @@ impl Deployment {
             directory: DirectoryTuning::cloud(20),
             liveness: LivenessTuning {
                 n_consecutive_unreachable: 3,
-                unreachable_window_ticks: 30,
-                retry_delay_ticks_hint: 10,
             },
             first_node: DEST,
         }
@@ -154,7 +152,7 @@ impl Deployment {
 fn orch_cfg(deployment: Deployment) -> OrchestratorConfig {
     OrchestratorConfig {
         epoch: EpochId(1),
-        reserve_chunk: 1024,
+        clock: vd_tests::clock_bounds(),
         clock_peers: vec![],
         directory: deployment.directory,
         saga: deployment.saga,

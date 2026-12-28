@@ -22,6 +22,9 @@
 //! pilot of the same gateway flies out of System 7, and the galaxy names System 7 at tick 166. The pilot's new picture
 //! stands at the tick of the old one, 160, and System 7 is in it.
 //!
+//! - ★ A CHILD THAT THE NEWEST STATEMENT NAMES NO MORE has a last word here ([`StillChildren::left_until`], F8-16a): it can
+//!   be a mover in a level that is late, or it can be with another realm whose computer is late.
+//!
 //! Owns: the still rows with their ticks, which of them the list names, the digest of the newest statement. Does NOT
 //! own: the levels and the movers in them ([`crate::window::WindowIngest`]) and the roster that joins the two
 //! ([`crate::window::Roster`]).
@@ -33,6 +36,7 @@ use vd_core::pose::{FrameRef, RealmId, StampedPose};
 use vd_wire::channels::RealmSnap;
 
 use crate::in_range::InRange;
+use crate::words::Leaver;
 
 /// A still child's row with the first tick that it stands for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -148,6 +152,27 @@ impl StillChildren {
         let then = self.ended.values().flatten();
         let then = then.filter(move |ended| ended.stood(at));
         then.map(move |ended| stamped_at(&ended.still.row, at))
+    }
+
+    /// ★ WHO STOOD STILL HERE AND IS NOT NAMED ANY MORE by the statements up to the tick `until` (F8-16a, rule 17), each one
+    /// with its row of the tick before the statement that ended it. In range or not: the list lets go of a child that left in
+    /// the same tick as its author does.
+    ///
+    /// **Example.** A ship that is parked in System 7 flies off at tick 120. The statement that names it no more comes in
+    /// time, and System 7's level of that tick is two ticks late. For these two ticks the ship stands where it was parked.
+    /// Before, it was out of the picture until the level came.
+    pub(crate) fn left_until(&self, until: UniverseTick) -> impl Iterator<Item = Leaver> + '_ {
+        let ended = self.ended.values().flatten();
+        let ended = ended.filter(move |ended| ended.until <= until);
+        ended.map(|ended| {
+            let at = UniverseTick(ended.until.0.saturating_sub(1));
+            Leaver {
+                last: stamped_at(&ended.still.row, at),
+                at,
+                out: ended.until,
+                before: [None; 2],
+            }
+        })
     }
 
     /// The row of `realm` at the tick `at`.
@@ -385,6 +410,59 @@ mod tests {
         say(&mut still, 200, &[elsewhere, parked(5, 50.0)]);
         let read = [169, 185, 195, 200].map(|at| who(&still, at));
         assert_eq!(read, [both, there.clone(), there.clone(), there]);
+    }
+
+    /// ★ G-STILL-LEAVES (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 17; written before its run): who stood
+    /// still here and is named no more has a last word, of the tick before the statement that ended it. Not before that
+    /// statement's tick, in range or not, and for as long as a level of the time before can be asked for. One who stands
+    /// elsewhere now has the word of the old place. One who comes back to the same place did not leave.
+    ///
+    /// **Example.** A ship that is parked in System 7 flies off at tick 120, and System 7's level of that tick is late. The
+    /// ship stands where it was parked until the level comes.
+    #[test]
+    fn g_still_leaves_one_who_is_named_no_more_has_a_last_word() {
+        let nobody_in_range = {
+            let mut range = InRange::default();
+            range.hear(&[], &[]);
+            range
+        };
+        for range in [InRange::default(), nobody_in_range] {
+            let mut still = StillChildren::default();
+            let left = |still: &StillChildren, until: u64| -> Vec<(RealmId, u64, f64)> {
+                let left = still.left_until(UniverseTick(until));
+                let left = left.map(|gone| {
+                    let pose = &gone.last.pose;
+                    assert_eq!((pose.universe_tick, gone.before), (gone.at, [None; 2]));
+                    assert_eq!(gone.out.0, gone.at.0 + 1, "the statement that ended it");
+                    let at_m = pose.pos.delta_m(LatticePos::ORIGIN, SYSTEM.tier());
+                    (gone.last.realm, gone.at.0, at_m.x)
+                });
+                left.collect()
+            };
+            let all = [parked(1, 10.0), parked(2, 20.0), parked(3, 30.0)];
+            still.hear(all.to_vec(), UniverseTick(100), &range);
+            assert_eq!(left(&still, 500), []);
+            // The first planet stands elsewhere from tick 120 on, and the third one is named no more.
+            still.hear(
+                vec![parked(1, 11.0), parked(2, 20.0)],
+                UniverseTick(120),
+                &range,
+            );
+            assert_eq!(left(&still, 119), []);
+            let (first, third) = (RealmId::Planet(1), RealmId::Planet(3));
+            assert_eq!(left(&still, 120), [(first, 119, 10.0), (third, 119, 30.0)]);
+            // The third one is back where it stood.
+            still.hear(
+                [&[parked(1, 11.0)], &all[1..]].concat(),
+                UniverseTick(130),
+                &range,
+            );
+            assert_eq!(left(&still, 130), [(first, 119, 10.0)]);
+            still.trim(UniverseTick(119));
+            assert_eq!(left(&still, 130).len(), 1);
+            still.trim(UniverseTick(120));
+            assert_eq!(left(&still, 130), []);
+        }
     }
 
     /// The list acts at once, on the rows that stand and on the rows that are ended.

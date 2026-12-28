@@ -103,10 +103,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let trust = ClusterTrust::from_der_dir(std::path::Path::new(&env.string("VD_TRUST_DIR")?))?;
     // D-3 lease-liveness config (cloud-ready k3d Slice 2): ONE resolution (HR3) for this `profile`. DevTest =
     // the INERT defaults (byte-identical to before — dev/test/in-process rigs unbroken); Cloud = the DERIVED
-    // active split-brain set (`DirectoryTuning::cloud` + `LivenessTuning::cloud`, whose window dominates the
-    // confirmed-dead run) + the inert-D-3 rejection. `resolve_d3` runs `directory.validate` +
-    // `liveness.validate` + `validate_against` (the R-4c cross-check, against the SAME DEFAULT redial backoff
-    // the mesh dials with — now shared consts, so `mesh_cfg`'s values equal them) + `validate_self_fence_cadence`
+    // active split-brain set (`DirectoryTuning::cloud` + `LivenessTuning::cloud`) + the inert-D-3 rejection.
+    // `resolve_d3` runs `directory.validate` + `liveness.validate` + `validate_self_fence_cadence`
     // internally — those individual validates MOVED there. `profile` was resolved by `enforce_cloud_preflight`
     // at the top (before any durable action). ★ F8-15a: it stands before the mesh, because the leases say how long a
     // silent link lives.
@@ -386,6 +384,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             workdir: old_world.workdir,
             host: fork_host,
             stop: stop_times,
+            logs_kept: env.parse_or("VD_REALM_LOGS_KEPT", vd_bins::proc_launch::LOGS_KEPT)?,
             anchors: spawn_anchors,
         },
     )?;
@@ -473,7 +472,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         schedule,
         &OrchestratorConfig {
             epoch: vd_core::EpochId(env.parse("VD_EPOCH")?),
-            reserve_chunk: env.parse("VD_RESERVE_CHUNK")?,
+            clock: vd_bins::orchestrator_clock_bounds(&saga, tick_hz),
             clock_peers: env.node_list("VD_CLOCK_PEERS")?,
             directory,
             saga,
@@ -542,7 +541,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // stays recovery-covered: rehydrate restores the last durable state + the Slice-2a producer re-drives
     // every saga command idempotently (all egress today is re-driven saga commands + loss-tolerant ClockSync;
     // a future RELIABLE non-re-driven effect would extend the drain's final-flush, the seam is already here).
-    let mut pacer = TickPacer::new(tick_hz); // R-4c hoisted VD_TICK_HZ (also feeds validate_against)
+    let mut pacer = TickPacer::new(tick_hz);
     let mut parked: Option<(TickPrologue, u64)> = None;
     #[cfg(feature = "store-test-hooks")]
     let mut sentinel_injected = false;
@@ -624,7 +623,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // S3: publish the liveness heartbeat + readiness (orchestrator = own-serving, always ready once
         // ticking). `publish_tick` preserves `draining` so a post-SIGTERM tick cannot re-route.
         vd_io_prod::probe::publish_tick(&health, node.tick().0, vd_node::health::orch_ready(true));
-        let _ = pacer.wait();
+        node.periods_passed(pacer.wait());
     }
     // S3 drain LINGER (default 0): the shutdown edge already set /readyz=503; linger in Terminating so k8s
     // de-routes + in-flight admin/mesh work settles before the final flush + exit (/healthz stays LIVE).

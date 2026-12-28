@@ -18,13 +18,13 @@ use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 /// D-3 dead-vs-slow EVIDENCE for one peer: how many CONSECUTIVE `NodeUnreachable` notices (no
 /// intervening successful inbound) have been observed toward it, and when the run STARTED — the
 /// abort-budget anchor, PRESERVED across the run (never re-armed per notice, unlike the saga's `since`).
+/// ★ F8-16b: nothing but a word of the peer, or its link's answer, ends a run.
 #[derive(Clone, Copy, Debug)]
 struct UnreachEvidence {
     consecutive: u32,
     first_unreachable_tick: UniverseTick,
     /// D-3 Strong-AND MONOTONE latch WITH ITS ANCHOR: `Some(F)` from the moment `consecutive` first reaches
-    /// `n_consecutive_unreachable`, where F is the first notice of the run that reached it; held across the later
-    /// window RESETS (the redial backoff spaces late notices past the window, so a fresh run never stands long).
+    /// `n_consecutive_unreachable`, where F is the first notice of the run.
     /// Cleared only by `record_ack` removing the whole entry. `should_reap` gates on the latch at `lease_expires +
     /// max`. ★ F8-1 (ruling PH59; the step 1 plan's §3.89 item 3): the anchor F is the earliest tick from which the
     /// node sent nothing more (each inbound removes the entry), so a hand-over's dead-shard rule acts only past
@@ -34,7 +34,7 @@ struct UnreachEvidence {
 
 /// D-3 the dead-vs-slow discriminator (the CSCALE-1 cure). Replaces the insert-only / never-cleared
 /// `dead_participants` set: a peer is CONFIRMED dead only after `n_consecutive_unreachable`
-/// `NodeUnreachable` notices within `unreachable_window_ticks` with NO intervening successful inbound —
+/// `NodeUnreachable` notices with NO intervening successful inbound —
 /// so a single recoverable blip toward a HEALTHY peer never confirms it dead, and a recovered peer
 /// un-marks itself on its next inbound (clear-on-ack). RAM-only: rebuilt EMPTY on rehydrate (the D-6
 /// freeze — a restarted orchestrator confirms nobody dead until fresh post-restart notices re-accrue,
@@ -152,32 +152,31 @@ impl LivenessTracker {
         [self.seen.len(), self.horizons.len()]
     }
 
-    /// A `NodeUnreachable` toward `node` at `now`: EXTEND its consecutive run, or START a fresh run if
-    /// the window since the run's first notice has elapsed (a stale run is not evidence of a live death).
+    /// A `NodeUnreachable` toward `node` at `now`: one notice more of its run, whose third (`n_consecutive_unreachable`)
+    /// latches the node dead, with its anchor at the run's first notice.
+    ///
+    /// ★ NOTHING BUT A WORD OF THE NODE ENDS A RUN (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2, rule 1; FOUND by the
+    /// sweep of random faults; G-SILENT). Before, a run was over 30 ticks after its first notice. The link dials a silent
+    /// node 8 and 16 ticks after the first notice, and then 32, 64 and each 100 ticks apart, so only the first three
+    /// notices of a silence came that close together. A hang of this computer between them takes its clock on by the
+    /// hang; the run began anew, and no later one could ever reach three. A quiet node that lives needs no window: its
+    /// link takes the notices back where it answers again (F8-15a).
+    ///
+    /// **Example.** The planet's computer loses its power. The orchestrator hears so three times, 107, 115 and 138 ticks
+    /// behind the last word, because it hung for 12 ticks. It latches the planet dead, and the player who was on the way
+    /// down stands in the star system again.
     pub(crate) fn record_unreachable(&mut self, node: NodeId, now: UniverseTick) {
         let ev = self.seen.entry(node).or_insert(UnreachEvidence {
             consecutive: 0,
             first_unreachable_tick: now,
             latched_since: None,
         });
-        if now.0.saturating_sub(ev.first_unreachable_tick.0) > self.tuning.unreachable_window_ticks
-        {
-            // A stale run RESETS its consecutive count + anchor — but the `latched_since` MONOTONE latch and
-            // its anchor are deliberately PRESERVED (only `record_ack` clears them): the redial backoff makes
-            // late notices arrive past the window, so an ongoing partition resets its run repeatedly, yet a
-            // peer that once reached `n` stays latched dead, anchored at its first latching run's first notice.
-            ev.consecutive = 1;
-            ev.first_unreachable_tick = now;
-        } else {
-            ev.consecutive = ev.consecutive.saturating_add(1);
-        }
-        if ev.consecutive >= self.tuning.n_consecutive_unreachable {
-            // ★ F8-1: the FIRST latching run's anchor stays (a later run that reaches `n` again keeps it).
-            if ev.latched_since.is_none() {
-                let since = ev.first_unreachable_tick;
-                ev.latched_since = Some(since);
-                self.latched(node, since); // ★ F8-9b, F8-14c: a new latch
-            }
+        ev.consecutive = ev.consecutive.saturating_add(1);
+        let is_run = ev.consecutive >= self.tuning.n_consecutive_unreachable;
+        if is_run & ev.latched_since.is_none() {
+            let since = ev.first_unreachable_tick;
+            ev.latched_since = Some(since);
+            self.latched(node, since); // ★ F8-9b, F8-14c: a new latch
         }
     }
 
@@ -191,9 +190,9 @@ impl LivenessTracker {
     }
 
     /// D-3 Strong-AND: is `node` PERSISTENTLY confirmed dead — the MONOTONE latch (set the first tick its
-    /// consecutive run reached `n`, held across window resets until a live inbound clears the whole entry). The
-    /// latch survives to `should_reap`'s `lease_expires + max` reassign horizon, so the ttl+max split-brain deadline
-    /// is never defeated by a stale evidence run. RAM-only ⇒ empty on rehydrate (the D-6 mass-orphan freeze holds: a
+    /// consecutive run reached `n`, held until a live inbound clears the whole entry). The
+    /// latch survives to `should_reap`'s `lease_expires + max` reassign horizon. RAM-only ⇒ empty on rehydrate
+    /// (the D-6 mass-orphan freeze holds: a
     /// restarted orchestrator latches nobody until fresh post-restart notices re-accrue). No freshness/`now` term —
     /// the latch IS the persistence; the reassign-timing gate lives in `should_reap` and, for a hand-over's
     /// dead-shard rules, in [`past_reassign_horizon`](LivenessTracker::past_reassign_horizon). ★ F8-1 (ruling PH59;
@@ -357,7 +356,7 @@ pub(crate) fn should_reap_with(
 ///
 /// Collect-then-act (the immutable `entries()` borrow ends before the `revoke`/`pending_rehome` mutations).
 /// INERT when `reaper_interval_ticks == 0` (the pre-D-3 default). Runs INSIDE the D-6 group-commit barrier
-/// (before the directory reconcile, and immediately before `process_rehome_starts`) so a revoke / a locked +
+/// (before the directory reconcile, and immediately before `process_rehome_starts`) so a revoke / an
 /// armed re-home is captured by the same tick's reconcile + commit (durable — never resurrects on a kill-9).
 ///
 /// A standing re-home of an `Entity` key also asks whether a LIVE hand-over already owns the key's recovery, not just

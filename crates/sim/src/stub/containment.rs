@@ -11,6 +11,7 @@
 //! specific and is forbidden (SL4). Nor does it drive the saga: it emits a request and the
 //! orchestrator owns what happens next.
 
+use super::movers::Movers;
 use super::{
     Dots, HandoffHolds, HoldRole, OwnedTransients, Placements, RealmAuthority, RealmRegions,
     StubConfig, StubStats, book_anchor, close_hold, push_demand,
@@ -21,8 +22,8 @@ use bevy_ecs::prelude::{Res, ResMut, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::child_index::ChildIndex;
 use vd_core::entity_kind::{DurabilityClass, durability_of};
-use vd_core::geometry::{DepthKey, RealmRegion, container, should_rehome};
-use vd_core::placement::PlacementBook;
+use vd_core::geometry::{Asked, DepthKey, RealmRegion, container, should_rehome};
+use vd_core::placement::{PlacementBook, PlacementLedger};
 use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose};
 use vd_core::{EntityId, Fence, NodeId, SessionId, TickId, TransferId, UniverseTick};
 use vd_wire::intershard::{
@@ -85,12 +86,13 @@ pub struct CrossingState {
     /// when a new latch is taken (`fan_out_crossing`'s `Vacant` arm) and by the pre-CAS abort clear;
     /// incremented per re-emit by `redrive_stranded_crossings`. Once it reaches
     /// `StubConfig::crossing_redrive_budget` the next ttl expiry takes the LOCAL exhaustion abort
-    /// instead of another re-emit. Meaningful only while the latch is held.
+    /// instead of another re-emit (★ F8-16a: but where the thing's flush left; there the count goes on,
+    /// [`CrossingProgress::awaits_its_order`]). Meaningful only while the latch is held.
     pub redrives_spent: u32,
     /// ★ THE THING TURNED BACK (F4, ruling PH50; the step 1 plan's §3.79, G-TRUE-REQUEST): the last scan found it in another
     /// realm than the one that its request in flight names, so that request is not true any more. `redrive_stranded_crossings`
     /// reads it at the request's expiry. It stays as the last scan wrote it while no scan asks about the thing (a child at
-    /// rest), and it is `false` where no request stands.
+    /// rest, until its request ends: rule C-1), and it is `false` where no request stands.
     pub turned_back: bool,
 }
 
@@ -98,6 +100,36 @@ pub struct CrossingState {
 /// subject; lazily evicted when the subject leaves the shard.
 #[derive(Resource, Debug, Default)]
 pub struct CrossingProgress(pub BTreeMap<EntityId, CrossingState>);
+
+impl CrossingProgress {
+    /// ★ WHETHER THE ORDER THAT ENDS THE CROSSING OF `entity` CAN STILL BE ON ITS WAY (F8-16a; the step 1 plan's §3.124
+    /// item 6; F7-4's test, `stub::stale`): the crossing is in flight here, and its request was said again at most
+    /// `budget` times. Before F8-16a the source took every crossing back at that count. A thing whose flush left keeps its
+    /// crossing now, so past the count a head of its key that names another holder ends it here.
+    ///
+    /// **Example.** A player's hand-over out of System 7 was committed, and its order to demote was lost with a crash of the
+    /// orchestrator. In the first 11.4 s System 7 waits for the order. After that the next head of the player's key, which
+    /// names the galaxy, makes System 7's copy a ghost.
+    pub(crate) fn awaits_its_order(
+        &self,
+        entity: EntityId,
+        in_flight: &RequestInFlight,
+        budget: u32,
+    ) -> bool {
+        let said_again = self.0.get(&entity).map_or(0, |state| state.redrives_spent);
+        in_flight.0.contains_key(&entity) & (said_again <= budget)
+    }
+
+    /// ★ THE FENCE THAT THE CROSSING OF `entity` LEFT AT, where it is in flight here (F8-16a). The first head that names a
+    /// hull's new holder takes the hull's lease, so after it this fence alone says what this realm held.
+    pub(crate) fn left_at(&self, entity: EntityId, in_flight: &RequestInFlight) -> Option<Fence> {
+        self.0
+            .get(&entity)
+            .filter(|_| in_flight.0.contains_key(&entity))
+            .and_then(|state| state.latched_crossing)
+            .map(|crossing| crossing.subject_fence)
+    }
+}
 
 /// Per-entity HYSTERETIC containment membership: THE SET OF REALMS this occupant is currently a member
 /// of (task #135 §2.3).
@@ -163,14 +195,24 @@ pub struct RequestInFlight(pub BTreeMap<EntityId, TransferId>);
 impl RequestInFlight {
     /// ★ WHETHER `transfer` IS THE CROSSING OF `entity` IN FLIGHT HERE (slice 2's part 2d; ruling PH49; the step 1 plan's
     /// §3.68 item 12): the one test of the hold's rule. A HAND-OVER'S HOLD LASTS WHILE ITS CROSSING IS IN FLIGHT HERE: a
-    /// flush holds its thing only where this answers yes, a kept flush is tried again only while it does, and an abort
-    /// ends the hold only where it does.
+    /// flush takes its thing, and holds it, only where this answers yes (★ F8-16c, rule B-10: any other flush is answered
+    /// at once), and an abort ends the hold only where it does.
     ///
     /// **Example.** A hull left the galaxy for System 7 and came back. The galaxy's latch names no crossing of the hull, so
-    /// a late copy of that hand-over's flush holds nothing, and the hull answers its pilot.
+    /// a late copy of that hand-over's flush takes nothing, and the hull answers its pilot.
     #[must_use]
     pub(crate) fn names(&self, entity: EntityId, transfer: TransferId) -> bool {
         self.0.get(&entity) == Some(&transfer)
+    }
+}
+
+/// The thing whose crossing `subject` names: an occupant by its own key, a driven child by its exterior's. A session's and a
+/// realm's key name nothing that crosses. One rule for the words of a crossing in flight here: its flush and its abort.
+#[must_use]
+pub(crate) fn crossing_thing(subject: DirectoryKey) -> Option<EntityId> {
+    match subject {
+        DirectoryKey::Entity(entity) | DirectoryKey::Ship(entity) => Some(entity),
+        DirectoryKey::Session(_) | DirectoryKey::Realm(_) => None,
     }
 }
 
@@ -196,6 +238,9 @@ impl RequestInFlight {
 /// and the hold goes with it, at both aborts. A thing that is no child of this realm is not in the book, and nothing
 /// changes there; a walker's hold reads the latch itself (`stub::walker`). Example: the orchestrator is down, and the
 /// galaxy gives a hull's crossing up after its budget: the pilot has the engine again.
+///
+/// ★ AND IT WAKES A CHILD THAT RESTS (F8-16c, rule C-1; [`crate::stub::authored::MovingChildren::wakes_to_ask`]): the scan reads no
+/// child at rest, so without this nobody asked for a ship again that rests in another one.
 fn abort_crossing_latch(
     entity: EntityId,
     cooldown: Option<TickId>,
@@ -208,6 +253,7 @@ fn abort_crossing_latch(
     close_hold(holds, (entity, HoldRole::Source));
     in_flight.0.remove(&entity);
     driven.free(RealmId::Ship(entity));
+    driven.wakes_to_ask(RealmId::Ship(entity));
     let st = progress.0.entry(entity).or_default();
     st.crossing_attempt = st.crossing_attempt.saturating_add(1);
     st.latched_crossing = None;
@@ -235,8 +281,11 @@ fn abort_crossing_latch(
 ///
 /// ★ F8-10, THE KEEP OF A LOOSE THING (ruling PH79; the step 1 plan's §3.109 part (c); D-PHYS-1 (hhhhhhh)): the same
 /// arm carries the orchestrator's keep after a destination refused a loose thing's batch. Where no durable latch names
-/// the abort's id, a loose thing's moving copy that holds the thing in that batch before its release is kept
-/// ([`keep_at_refusal`]); each other case is counted as before (`crossing_abort_stale`). The acknowledgement goes in
+/// the abort's id, a loose thing's moving copy that holds the thing in that batch is kept
+/// ([`keep_at_refusal`]; ★ F8-16c: a released one too, because the keep comes also where the destination lost its copy, and a
+/// thing that never left, whose stay takes the hand-over's id); `own` is this realm and the fence of its lease, held now or
+/// held when the realm paused;
+/// each other case is counted as before (`crossing_abort_stale`). The acknowledgement goes in
 /// each case. Example: System 7 refused a crate that floated out of a hull; the ship's shard keeps the crate.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_crossing_aborted(
@@ -246,6 +295,7 @@ pub(crate) fn on_crossing_aborted(
     holds: &mut HandoffHolds,
     driven: &mut crate::stub::authored::MovingChildren,
     owned: &mut OwnedTransients,
+    own: (RealmId, Option<Fence>),
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
     orchestrator: NodeId,
@@ -258,15 +308,9 @@ pub(crate) fn on_crossing_aborted(
         &InterShardFlow::CrossingAbortedAck(abort),
     );
     // The ruler switch, slice 2: an exterior's key names its entity, and its latch clears like any subject's.
-    let entity = match abort.subject {
-        DirectoryKey::Ship(entity) => entity,
-        other => {
-            let Some(entity) = other.transfer_subject_entity() else {
-                stats.crossing_abort_no_entity += 1;
-                return;
-            };
-            entity
-        }
+    let Some(entity) = crossing_thing(abort.subject) else {
+        stats.crossing_abort_no_entity += 1;
+        return;
     };
     // Clear ONLY on an exact id match ([`RequestInFlight::names`]). The clear itself
     // is THE shared pre-CAS abort body ([`abort_crossing_latch`] — hold close under the match, latch
@@ -276,12 +320,10 @@ pub(crate) fn on_crossing_aborted(
         abort_crossing_latch(entity, None, in_flight, progress, holds, driven, stats);
         return;
     }
-    // ★ F8-10 (§3.109 part (c)): the keep of a loose thing whose batch its destination refused.
-    match super::keep_at_refusal(owned, entity, abort.transfer) {
-        super::KeepAnswer::Kept => stats.transient_kept_at_refusal += 1,
-        super::KeepAnswer::Departing => stats.transient_keep_departing += 1,
-        super::KeepAnswer::Stale => stats.crossing_abort_stale += 1,
-    }
+    // ★ F8-10 (§3.109 part (c)): the keep of a loose thing whose hand-over took it nowhere.
+    let kept = super::keep_at_refusal(owned, abort, entity, own);
+    stats.transient_kept_at_refusal += u64::from(kept);
+    stats.crossing_abort_stale += u64::from(!kept);
 }
 
 /// Slice 3e — THE per-shard geometric transfer-TRIGGER: evaluate every owned dot + held transient
@@ -354,6 +396,8 @@ pub(crate) fn evaluate_realm_boundaries(
         root_realm: regions.root_realm,
         realm_fence,
     };
+    // ★ F8-16c (rule B-13): the children that move, found where this realm wrote them.
+    let mut movers = Movers::new(&regions, &driven);
     // Per owned dot (only those this shard SIMULATES) — the durable subjects. `.iter_mut()` (not
     // `.values_mut()`) so the `SessionId` key is in scope: a durable crossing carries the subject's
     // session for the saga's gateway-routed `PrepareSubscribe` (Slice 3f).
@@ -384,12 +428,18 @@ pub(crate) fn evaluate_realm_boundaries(
             stats.placement_book_miss += 1;
             continue;
         };
-        let eval = evaluate_one_subject(
+        let asked = asks_about(
+            &placements.0,
+            anchor,
+            (&pose, book),
+            (dot.prev_offset, dot.prev_at),
+        );
+        evaluate_one_subject(
             &ctx,
-            book,
+            &mut movers,
+            &asked,
             dot.entity,
             &pose,
-            dot.prev_offset,
             dot.authority.fence(),
             SubjectLane::ByKind {
                 // ★ A BODY WITH NO CLIENT ASKS FOR NO CROSSING (F4; the step 1 plan's §3.78): no gateway has the key that
@@ -405,7 +455,7 @@ pub(crate) fn evaluate_realm_boundaries(
             &mut stats,
             &mut outbox,
         );
-        dot.prev_offset = eval.prev_offset;
+        (dot.prev_offset, dot.prev_at) = (pose.pos, book.at());
     }
     // Per HELD transient (`is_held()` — the counted tier; Arriving/Departing are excluded) — the
     // transient subjects. The transient carries no per-entity authority fence; its egress rides the
@@ -436,12 +486,14 @@ pub(crate) fn evaluate_realm_boundaries(
                 continue;
             }
         };
-        let eval = evaluate_one_subject(
+        let read_last = (*t.prev_offset, *t.prev_at);
+        let asked = asks_about(&placements.0, anchor, (&pose, book), read_last);
+        evaluate_one_subject(
             &ctx,
-            book,
+            &mut movers,
+            &asked,
             entity,
             &pose,
-            *t.prev_offset,
             realm_fence,
             // A transient carries no session (its batch handoff emits no session-bearing command); it
             // dispatches to the Transient arm, which never reads this. Slice 3f. ★ It carries its STAY, the
@@ -457,7 +509,7 @@ pub(crate) fn evaluate_realm_boundaries(
             &mut stats,
             &mut outbox,
         );
-        *t.prev_offset = eval.prev_offset;
+        (*t.prev_offset, *t.prev_at) = (pose.pos, book.at());
     }
     // ★ THE THIRD LANE — MY DRIVEN CHILDREN (the ruler switch, slice 1; owner 2026-09-02). A hull is a
     // realm the parent authors, and until now it was only an OBJECT the scan measured against, never a
@@ -471,7 +523,8 @@ pub(crate) fn evaluate_realm_boundaries(
     // at the speeds the owner flies, so the point asked about is the position LED by the velocity the
     // parent itself authored, over the request ttl — the saga's own expected duration, derived, never
     // a literal. The pose the source ships at the flush is the truth at the flush tick, so an early
-    // request never plants the hull where it is not.
+    // request never plants the hull where it is not. ★ Each realm is asked with the hull's speed BESIDE it
+    // ([`Asked`]; F8-16b, rule 7): a planet that flies at 30 km/s goes 85 km in that time, and the hull with it.
     //
     // Nothing here names the child's motion, drive or kind (SL4): the state read is the placement
     // the physics pass produced, and the lane is the one every subject takes.
@@ -479,13 +532,14 @@ pub(crate) fn evaluate_realm_boundaries(
         return; // no child of mine flies: this lane has no subjects at all
     }
     let own_frame = regions.own_frame(config.realm);
-    let lead_s = f64::from(config.request_ttl_ticks) * config.tick_dt_s;
+    let lead_s = exterior_lead_s(&config);
     // ONE book for the whole lane, read once: the anchor is this realm itself for every child, and
     // the writer authors every held anchor before this scan runs (the same invariant, and the same
     // wording, the window lane's feed states). Read per child it was a lookup per hull for one value.
+    let own_anchor = book_anchor(&regions.ix_of, config.realm, config.realm);
     let own_book = placements
         .0
-        .head(book_anchor(&regions.ix_of, config.realm, config.realm))
+        .head(own_anchor)
         .expect("the writer authors every held anchor before the scan runs");
     for (child, motion) in driven.written() {
         let Some(entity) = DirectoryKey::exterior_entity(child) else {
@@ -495,37 +549,74 @@ pub(crate) fn evaluate_realm_boundaries(
             stats.exterior_scan_unleased += 1;
             continue;
         };
-        if regions.direct_child(config.realm, child).is_none() {
+        let Some(own) = regions.direct_child(config.realm, child) else {
             continue; // authored but not on my roster this tick: nothing to measure against
-        }
+        };
         let pose = exterior_pose(&motion, own_frame, clock.universe_tick);
-        let led = led_pose(&pose, lead_s);
-        let prev = exterior_scan.0.get(&entity).copied().unwrap_or(led.pos);
-        let eval = evaluate_one_subject(
+        let before = exterior_scan.0.insert(entity, pose);
+        let before = before.and_then(|was| {
+            let page = placements.0.at(own_anchor, was.universe_tick).ok()?;
+            Some((was, page))
+        });
+        let asked = Asked {
+            now: (pose, own_book),
+            before,
+            lead_s,
+        };
+        evaluate_one_subject(
             &ctx,
-            own_book,
+            &mut movers,
+            &asked,
             entity,
-            &led,
-            prev,
+            &pose,
             exterior_fence,
             SubjectLane::Exterior,
             // A child is always inside its own bound; the question is which OTHER region holds it.
-            Some(child),
+            Some(own),
             &mut progress.0,
             &mut membership.0,
             &mut in_flight.0,
             &mut stats,
             &mut outbox,
         );
-        exterior_scan.0.insert(entity, eval.prev_offset);
     }
 }
 
-/// The ruler switch, slice 1 — where each driven child's LED point was at the previous scan, keyed by
-/// the entity its exterior is named by (the swept prior every subject carries; a dot keeps its own on
-/// the `Dot`). Evicted with the live set like every per-subject ledger.
+/// ★ WHAT THE SCAN ASKS ABOUT A THING THAT NOTHING LEADS (F8-16b, rule 7): its `pose` by the `book` of the scan, and the place
+/// and the tick at which the scan read it last, by the page of that tick in the book of `anchor`. Where that page left the
+/// realm's book, the thing is asked at its place alone.
+///
+/// THE MEASUREMENT POSE is stamp-aligned to the book's own instant. For a non-latched dot and a held transient the two
+/// instants are already equal (the caller's selection), so this is the identity; for a LATCHED dot (frozen stamp, head book)
+/// it is the deliberate one-instant rule — the frozen position measured against the world of NOW.
+fn asks_about<'a>(
+    placements: &'a PlacementLedger,
+    anchor: RealmId,
+    (pose, book): (&StampedPose, &'a PlacementBook),
+    (pos, at): (LatticePos, UniverseTick),
+) -> Asked<'a> {
+    let now = StampedPose {
+        universe_tick: book.at(),
+        ..*pose
+    };
+    let was = StampedPose {
+        pos,
+        universe_tick: at,
+        ..*pose
+    };
+    let page = placements.at(anchor, at).ok();
+    Asked {
+        now: (now, book),
+        before: page.map(|page| (was, page)),
+        lead_s: 0.0,
+    }
+}
+
+/// The ruler switch, slice 1 — where each driven child was at the previous scan, and how fast (★ F8-16b: its own pose, and no
+/// longer its LED point), keyed by the entity its exterior is named by (the swept prior every subject carries; a dot keeps its
+/// own on the `Dot`). Evicted with the live set like every per-subject ledger.
 #[derive(Resource, Debug, Default)]
-pub struct ExteriorScan(pub BTreeMap<EntityId, LatticePos>);
+pub struct ExteriorScan(pub BTreeMap<EntityId, StampedPose>);
 
 /// A driven child's authored placement as a stamped pose in the PARENT's own frame — the same point
 /// `placement_row` writes, read as the point the scan measures: the place the physics pass produced (the tiered place
@@ -545,14 +636,10 @@ pub(crate) fn exterior_pose(
     }
 }
 
-/// The pose LED by its own velocity over `lead_s` seconds — the early-start point (M-D). A zero
-/// velocity or a zero lead is the pose itself, bit for bit. ★ F6-3: a hull's flush asks the scan's own
-/// question on the same point (`exterior::flush_exterior`).
-pub(crate) fn led_pose(pose: &StampedPose, lead_s: f64) -> StampedPose {
-    StampedPose {
-        pos: pose.pos.translated(pose.vel * lead_s, pose.frame.tier()),
-        ..*pose
-    }
+/// ★ FOR HOW LONG A HULL IS LED, in seconds (M-D, the early start): the life of a crossing's request. The scan and the flush
+/// ask about the hull at the place that it reaches in that time (F6-3: a hull's flush asks the scan's own question).
+pub(crate) fn exterior_lead_s(config: &StubConfig) -> f64 {
+    f64::from(config.request_ttl_ticks) * config.tick_dt_s
 }
 
 /// Which arm of the fan-out a subject takes — chosen by the LANE that scanned it, never by a kind
@@ -592,41 +679,16 @@ struct CrossingCtx<'a> {
     /// parent's breadth (SL9).
     ancestor_chain: &'a [BTreeSet<RealmId>],
     ix_of: &'a BTreeMap<RealmId, usize>,
-    /// The rows the child index does not answer for (`RealmRegions::unindexed_rows`).
+    /// The rows that are none of this realm's direct children (`RealmRegions::unindexed_rows`).
     unindexed: &'a [RealmId],
     /// THE CHILD INDEX (SL9): which of this shard's static direct children could hold a given point, so
     /// the fold below asks a handful instead of the whole forest. EMPTY on a rig that never named its
     /// own realm, in which case nothing is indexed, nothing is skipped, and the fold is the full scan it
-    /// has always been.
+    /// has always been. (The children that move: [`Movers`].)
     child_index: &'a ChildIndex,
     /// THIS SHARD'S OWN frame — the one the child index is built in, so a subject is expressed there
     /// once per tick instead of once per child.
     own_frame: FrameRef,
-}
-
-/// The prior endpoint expressed in THIS SHARD'S OWN frame, for the candidate lookup. `None` for "no
-/// usable prior" — the same two cases the verdict's own prior recognises, decided the same way.
-///
-/// The degeneracy test is on CELLS, not on the whole position: `LatticePos` compares an f64 offset, so
-/// a whole-position equality would be a float comparison, and a subject that has not moved would then
-/// depend on a float comparing equal to itself.
-fn prior_in_own_frame(
-    pose: &StampedPose,
-    prev_pos: LatticePos,
-    own_frame: FrameRef,
-    book: &PlacementBook,
-) -> Option<LatticePos> {
-    if prev_pos.cell() == pose.pos.cell() {
-        return None;
-    }
-    let prev = StampedPose {
-        pos: prev_pos,
-        ..*pose
-    }
-    .sanitized();
-    vd_core::frame::transfer_frame(&prev, own_frame, book)
-        .ok()
-        .map(|p| p.pos)
 }
 
 /// The DERIVED hysteresis prior for a subject authoritatively in `owning` — SELF ∪ ANCESTORS as a set of
@@ -667,15 +729,6 @@ pub(crate) fn debug_assert_nonlatched_stamp_is_current(
         in_flight.contains_key(&entity) || stamp == now,
         "a non-latched simulating dot's stamp must equal the clock at the detector",
     );
-}
-
-/// The result of one subject's containment evaluation — the frame-local offset the caller records as
-/// `prev_offset`. (Every re-home is now the uniform orchestrator saga — source==dest is the degenerate
-/// case — so the detector emits a `CrossingRequest`/`TransientCrossingRequest` and NEVER rewrites the pose
-/// in place; the crossed pose is placed at the DEST's adopt via `place_arriving_pose`, which is the same
-/// node's adopt on a co-hosted re-home.)
-struct SubjectEval {
-    prev_offset: LatticePos,
 }
 
 /// The subject's OWNING realm, derived from its POSE FRAME (not a co-hosting relabel — that machinery is
@@ -747,7 +800,9 @@ pub(crate) fn outward_dest(
 /// (its own [`vd_core::geometry::ContainmentBand`] over `signed_distance`), fold the members into the
 /// DEEPEST containing realm ([`container`], total by construction — no `None`), and — when that differs
 /// from the realm this shard owns the subject in AND the post-commit cooldown elapsed ([`should_rehome`])
-/// — fan ONE re-home out by the subject's `DurabilityClass`. Returns `cur` for the caller's `prev_offset`.
+/// — fan ONE re-home out by the subject's `DurabilityClass`. The detector emits a request and NEVER rewrites the pose in
+/// place; the crossed pose is placed at the DEST's adopt via `place_arriving_pose`, which is the same node's adopt on a
+/// co-hosted re-home.
 ///
 /// UNIFORM re-home (the un-hosted-child cure, task #149): there is NO node-placement short-circuit. Whether
 /// `head(Realm(dest))` resolves to a FOREIGN node or to THIS node (source==dest, a co-hosted child), the
@@ -763,37 +818,37 @@ pub(crate) fn outward_dest(
 #[allow(clippy::too_many_arguments)]
 fn evaluate_one_subject(
     ctx: &CrossingCtx<'_>,
+    movers: &mut Movers<'_>,
     // The authored book this subject is measured through — selected by the CALLER per lane (head for
-    // a durable dot, the pose's own instant for a held transient), never by a clock in here (SL4).
-    book: &PlacementBook,
+    // a durable dot, the pose's own instant for a held transient), never by a clock in here (SL4) — and WHERE
+    // THIS SUBJECT WAS AT THE PREVIOUS EVALUATION, by the page of that tick. Every membership
+    // question below is asked about the SEGMENT from there to its place, not about the endpoint alone,
+    // so a subject that travels through a child within one tick is still seen.
+    asked: &Asked<'_>,
     entity: EntityId,
+    // The subject's own pose, with its own stamp.
     pose: &StampedPose,
-    // WHERE THIS SUBJECT WAS AT THE PREVIOUS EVALUATION, in the same frame as `pose`. Every membership
-    // question below is asked about the SEGMENT from here to `pose.pos`, not about the endpoint alone,
-    // so a subject that travels through a child within one tick is still seen. Equal to `pose.pos`
-    // means "no prior", which is what every construction site seeds and what the first tick after a
-    // spawn, an adopt or an arrival carries; the verdict then collapses to the point answer exactly.
-    prev_pos: LatticePos,
     subject_fence: Fence,
     // The lane that scanned this subject: a dot carries its session (the durable `CrossingRequest`
     // carries it so the orchestrator's saga can `PrepareSubscribe` to the client's gateway), a
     // transient none but its stay (★ PH46), and a driven child's exterior is its own arm. Slice 3f; the
     // ruler switch, slice 1.
     lane: SubjectLane,
-    // A region the fold must NOT ask about: a driven child's OWN region, which always holds its own
-    // centre and would otherwise be its own deepest container. `None` for a dot.
-    exclude: Option<RealmId>,
+    // The subject's OWN region, where it has one: a driven child. The fold must NOT ask about it, because it always holds
+    // its own centre and would otherwise be its own deepest container; and ★ (F8-16c, rule B-13 (b)) the subject goes only into a
+    // realm that it fits in. `None` for a dot and a loose thing: the scan reads each one as a point, and a point fits anywhere.
+    own: Option<&RealmRegion>,
     progress: &mut BTreeMap<EntityId, CrossingState>,
     membership: &mut BTreeMap<EntityId, RegionMembership>,
     in_flight: &mut BTreeMap<EntityId, TransferId>,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
-) -> SubjectEval {
-    let cur = pose.pos;
+) {
+    let book = asked.now.1;
     // The ambient root seeds the `container` fold (always `Some` — the system gated on a non-empty
     // registry before building the ctx; the `let-else` keeps this branchless of an `unwrap`).
     let Some(root_realm) = ctx.root_realm else {
-        return SubjectEval { prev_offset: cur };
+        return;
     };
     // FULL SCAN: advance each region's hysteretic membership bit and collect the members' depth keys.
     // Per-region + per-entity (the bitset) → each region's bit advances INDEPENDENTLY (no winner slot to
@@ -829,14 +884,6 @@ fn evaluate_one_subject(
              falling back to the stored-only prior, which is the pre-fix behaviour for this subject"
         );
     }
-    // THE MEASUREMENT POSE: the subject's position, stamp-aligned to the book's own instant. For a
-    // non-latched dot and a held transient the two instants are already equal (the caller's selection),
-    // so this is the identity; for a LATCHED dot (frozen stamp, head book) it is the deliberate
-    // one-instant rule — the frozen position measured against the world of NOW.
-    let measured = StampedPose {
-        universe_tick: book.at(),
-        ..*pose
-    };
     let bits = membership.entry(entity).or_default();
     // THE CANDIDATE LOOKUP (SL9), ONCE per subject rather than once per child. The index is built in
     // this shard's OWN frame, so the subject is expressed there once and asked once. A subject this
@@ -853,37 +900,32 @@ fn evaluate_one_subject(
     // verdict could ever be asked — the arithmetic would be correct and unreachable. A segment of zero
     // length IS the point answer, so a stationary subject pays exactly today's lookup. The tree answers
     // every span (the grid it replaced abstained on a wide one), so the answer is always information.
-    let own_point = vd_core::frame::transfer_frame(&measured, ctx.own_frame, book).map(|p| p.pos);
-    let own_prev = prior_in_own_frame(&measured, prev_pos, ctx.own_frame, book);
-    let mut seg_candidates: Vec<RealmId> = Vec::new();
-    let candidates: &[RealmId] = match (&own_point, &own_prev) {
-        (Ok(p), Some(q)) => {
+    // ★ AND THE CHILDREN THAT MOVE ARE FOUND WHERE THIS REALM WROTE THEM (F8-16c, rule B-13): [`Movers`].
+    let tier = ctx.own_frame.tier();
+    let mut candidates: Vec<RealmId> = Vec::new();
+    match asked.now_in(ctx.own_frame) {
+        Ok(now) => {
+            // (No usable prior: a line of no length, which is the point.)
+            let from = asked
+                .before_in(ctx.own_frame)
+                .map_or(now.pos, |was| was.pos);
             ctx.child_index
-                .candidates_segment(*q, *p, ctx.own_frame.tier(), &mut seg_candidates);
-            &seg_candidates
+                .candidates_segment(from, now.pos, tier, &mut candidates);
+            movers.beside(asked, (from, now.pos), tier, &mut candidates, stats);
         }
-        // No usable prior: the point lookup, unchanged.
-        (Ok(p), None) => {
-            ctx.child_index
-                .candidates_into(*p, ctx.own_frame.tier(), &mut seg_candidates);
-            &seg_candidates
-        }
-        // A subject this shard cannot place in its own frame: no candidates, and every indexed child
-        // therefore falls through to the unconditional evaluation below.
-        // A cross-unit refusal lands here too, and it is COUNTED rather than swallowed: the answer
-        // (no candidates, so every indexed child is evaluated unconditionally) is conservative and
-        // stays exactly as it was, but the reason is no longer invisible.
-        (Err(e), _) => {
+        // A subject this shard cannot place in its own frame (it stands in a co-hosted child's): no candidates. The book of
+        // that child names none of this realm's children, so no verdict could answer for one either.
+        // A cross-unit refusal lands here too, and it is COUNTED rather than swallowed.
+        Err(e) => {
             stats.cross_tier_refused += u64::from(matches!(
                 e,
                 vd_core::frame::FrameError::CrossTierCrossing(_)
             ));
-            &[]
         }
-    };
+    }
     let mut members: Vec<DepthKey> = Vec::new();
     // ★ ASK ONLY THE ROWS THAT CAN ANSWER (SL9, MEASURED on the fifth flight, 2026-09-03): the rows
-    // the index does not answer for (the ancestors, this realm, the movers), the index's candidates
+    // that are none of this realm's direct children (the ancestors, this realm), the two indexes' candidates
     // for this subject, the rows it was a member of, and its prior's chain. Every other row is an
     // indexed child the lookup already ruled out — `the ask list` said no to each of them, one at a
     // time, 233 220 times per subject per tick on the galaxy: 325 ms a tick, a stale window, a frozen
@@ -904,7 +946,7 @@ fn evaluate_one_subject(
     for ix in ask {
         let region = &ctx.regions[ix];
         let depth_key = ctx.depths[ix];
-        if Some(region.realm) == exclude {
+        if own.is_some_and(|own| own.realm == region.realm) {
             continue; // the subject's own region: it holds its own centre by construction
         }
         // The prior is STORED-OR-DERIVED (see `owned_mask` above): the remembered bit, OR the fact
@@ -917,9 +959,7 @@ fn evaluate_one_subject(
         // every magnitude, bit-identical across hosts, no float and no square root on the deciding
         // path. The f64 signed distance rides beside it as the LOG GAUGE only. A frame the shard
         // cannot name (`Err`) SAFE-DEGRADES to non-member — never a spurious container.
-        let (now, sd) = match vd_core::geometry::region_verdict(
-            &measured, prev_pos, region, book, was_member,
-        ) {
+        let (now, sd) = match vd_core::geometry::region_verdict(asked, region, was_member) {
             Ok(v) => (v.member, v.signed_distance_m),
             // SAFE-DEGRADE, UNCHANGED — but a cross-unit refusal is counted, because "I cannot say" and
             // "definitely not a member" are different answers and only one of them is true here.
@@ -932,6 +972,10 @@ fn evaluate_one_subject(
                 (false, f64::MAX)
             }
         };
+        // ★ A SHIP GOES ONLY INTO A REALM THAT IT FITS IN (F8-16c, rule B-13 (b); [`vd_core::geometry::Boundary::fits_in`];
+        // D-PHYS-1 (yyyyyyyyyyyyy)). Without this two ships that meet each went into the other one: their realm let go of both,
+        // and nobody held either. The rule is for the way in alone: a member stays one.
+        let now = now & (was_member | own.is_none_or(|own| own.shape.fits_in(&region.shape)));
         // ★ THE BOARDING'S DIAGNOSIS (2026-11-22, the owner could not board a berthed hull on the moved world): how often a
         // ship's region is asked about a subject, how often it holds it, and — one ask in five hundred — the answer itself.
         if matches!(region.realm, RealmId::Ship(_)) {
@@ -946,7 +990,8 @@ fn evaluate_one_subject(
                     signed_distance_m = sd,
                     placement = ?book.of(region.frame).map(|p| p.origin),
                     pose_at = %vd_core::pose::describe(pose.pos, pose.frame),
-                    reframed = ?vd_core::frame::transfer_frame(&measured, region.frame, book)
+                    reframed = ?asked
+                        .now_in(region.frame)
                         .map(|p| p.pos.delta_m(vd_core::pose::LatticePos::ORIGIN, p.frame.tier())),
                     "THE BOARDING'S DIAGNOSIS: a ship's region asked about a subject"
                 );
@@ -985,7 +1030,8 @@ fn evaluate_one_subject(
                 // THE REFRAMED POSITION ITSELF — the number the boundary is actually measured against.
                 // Without it the line above cannot distinguish "the placement was wrong" from "the
                 // subtraction was wrong", and the two need different fixes.
-                reframed = ?vd_core::frame::transfer_frame(&measured, region.frame, book)
+                reframed = ?asked
+                    .now_in(region.frame)
                     .map(|p| {
                         let full = p.pos.delta_m(vd_core::pose::LatticePos::ORIGIN, p.frame.tier());
                         (full, p.pos.cell(), full.length())
@@ -1035,11 +1081,11 @@ fn evaluate_one_subject(
     // (`rebind_pose_to_dest`) is DELETED (D-PLACE-1); the dest forms an `Area` frame from its own
     // ROSTER (`arrival_frame` — the region carries the planet parent there). Still stamped because the
     // frozen request shape carries the field (postcard is positional); flag-day removal D-WIRE-1.
+    // (★ F8-16c: a lookup. A walk over the roster stood here, 233 220 rows in the galaxy, for each subject at each tick.)
     let to_parent = ctx
-        .regions
-        .iter()
-        .find(|r| r.realm == container_realm)
-        .and_then(|r| r.parent);
+        .ix_of
+        .get(&container_realm)
+        .and_then(|ix| ctx.regions[*ix].parent);
     // (`owning` was computed above the region scan — the derived hysteresis prior needs it.)
     // The post-commit cooldown from the per-entity CrossingState.
     let state = progress.entry(entity).or_default();
@@ -1086,7 +1132,6 @@ fn evaluate_one_subject(
             outbox,
         );
     }
-    SubjectEval { prev_offset: cur }
 }
 
 /// Fan the committed RE-HOME out by the subject's `DurabilityClass` — the ONE dispatch site (HR2 policy
@@ -1338,6 +1383,15 @@ fn keep_kind_with_no_row(
 /// (the `k_dwell` dwell bounds a parked dweller's re-fire). The entity stays simulated at the
 /// source throughout — no saga ever started, so there is nothing to thaw beyond the latch itself.
 ///
+/// ★ A CROSSING WHOSE FLUSH LEFT IS NEVER TAKEN BACK HERE (F8-16a; the step 1 plan's §3.124 item 6). Its record is on its
+/// way, and the hand-over can be committed already, so the thing must not walk on at its source by its stick. The request
+/// is said again at each expiry, and the orchestrator ends it: with the order to demote, with its abort, with a new
+/// hand-over where it lost this one, or with a head of the thing's key that names another holder (`stub::stale`).
+///
+/// **Example.** A player walks out of a hull, and the gateway's line to the orchestrator is cut for eight seconds. After
+/// its budget of 4.6 s (at 50 Hz) the hull's shard gave the player the stick back, the player walked 20 m on, and then
+/// stood at the door again. Now the player stands beside the door until the hand-over ends.
+///
 /// ★ A REQUEST IS SAID AGAIN ONLY WHILE IT IS TRUE (F4, ruling PH50; the step 1 plan's §3.79, G-TRUE-REQUEST). Where the
 /// source's own last scan found the thing in another realm than the one that the request names (it turned back, or it is in a
 /// third realm), the expiry takes the request back by that same local abort, with no dwell: a thing that goes out again asks
@@ -1419,7 +1473,12 @@ pub(crate) fn redrive_stranded_crossings(
             // cannot name — a built realm it does not host, the case the old `expect` here named as the
             // P8 ship-realm work — gets no keep-alive from here and is COUNTED, never assumed (the ruler
             // switch, slice 1).
-            match regions.coord_of(lc.to_realm) {
+            // ★ A CHILD IS NAMED BY THIS REALM'S OWN LINEAGE, as in every other demand (F8-16c, rule B-15): the rows above a ship are
+            // those of its start, so behind a flight into another realm they name another lineage, and the demand was refused.
+            let to = lc.to_realm;
+            let mine = regions.direct_child(config.realm, to).is_some();
+            let by_my_name = || config.own_coord.child(vd_core::worldgen::level_of(to));
+            match mine.then(by_my_name).or_else(|| regions.coord_of(to)) {
                 Some(coord) => push_demand(
                     &mut outbox,
                     config.orchestrator,
@@ -1455,7 +1514,7 @@ pub(crate) fn redrive_stranded_crossings(
                     // ★ A REQUEST THAT IS NOT TRUE ANY MORE (F4, G-TRUE-REQUEST): never said again. Collected; taken
                     // back after the pass.
                     taken_back.push((*entity, lc.to_realm));
-                } else if state.redrives_spent < config.crossing_redrive_budget {
+                } else if handed_over | (state.redrives_spent < config.crossing_redrive_budget) {
                     // The byte-identical request again, on the arm the latch was minted for: the SAME
                     // attempt (it bumps only on a post-abort re-latch) and the SAME parent provenance.
                     let flow = if lc.exterior {
@@ -1495,7 +1554,7 @@ pub(crate) fn redrive_stranded_crossings(
     for (entity, asked_for) in taken_back {
         // ★ The one local abort, with no dwell: the thing is not where its request says, so nothing can ask again until it
         // goes there. A copy of this request that is still on its way to the orchestrator names the older attempt, and
-        // the source refuses its flush while the thing is inside (the stale exit, `conversion.rs`).
+        // the source refuses its flush at once, wherever the thing is then (F8-16c, rule B-10).
         abort_crossing_latch(
             entity,
             None,

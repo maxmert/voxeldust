@@ -18,7 +18,7 @@ use super::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use vd_core::{Fence, NodeId};
+use vd_core::{EntityId, Fence, NodeId, SessionId, UniverseTick};
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
 use vd_wire::channels::{ServerControlMsg, SubId};
@@ -235,6 +235,24 @@ pub(crate) fn push_control(outbox: &mut OutboundBox, to: NodeId, msg: &ServerCon
     ));
 }
 
+/// ★ THE WORD THAT A FIGURE LEFT, TO ONE CLIENT (F8-16c, ruling PH83; the step 1 plan's §3.125, rule B-2): A PASSING WORD
+/// ([`vd_sim::io::Durability::Passing`]), so where too much waits it goes before any word that counts, and it ends no
+/// session. A client that is behind with its words ([`OutboundBox::is_behind`]) is not told at all. In both cases the
+/// client takes the figure for gone five seconds later, because the pictures leave it out (`vd_client`'s view).
+///
+/// **Example.** A thousand people leave a station's hall in one tick, and one of the players who stay has a slow line. That player's
+/// client loses some of these words and no other one. Before, it lost its session.
+pub(crate) fn push_left(outbox: &mut OutboundBox, to: NodeId, entity: EntityId, at: UniverseTick) {
+    if outbox.is_behind(to) {
+        return;
+    }
+    let left = vd_wire::channels::EventMsg::EntityRemoved { entity, at };
+    let bytes = postcard::to_allocvec(&ServerControlMsg::Event(left))
+        .expect("closed wire enums serialize infallibly");
+    let (bytes, passing) = (vd_sim::io::bytes(bytes), vd_sim::io::Durability::Passing);
+    outbox.0.push((to, MsgClass::Control, bytes, passing));
+}
+
 /// ★ THE WHOLE PICTURE OF ONE CLIENT (F8-15e, ruling PH83; the step 1 plan's §3.123 item 3 (e)): a word as each other one
 /// of [`push_control`], and the largest. The flush asks after it whether the client is behind
 /// ([`OutboundBox::is_behind`]).
@@ -272,6 +290,33 @@ pub(crate) fn push_passing(outbox: &mut OutboundBox, to: NodeId, msg: &GatewayTo
     let bytes = postcard::to_allocvec(msg).expect("closed wire enums serialize infallibly");
     let (bytes, passing) = (vd_sim::io::bytes(bytes), vd_sim::io::Durability::Passing);
     outbox.0.push((to, MsgClass::Control, bytes, passing));
+}
+
+/// ★ ONE INPUT OF A PLAYER TO THE COMPUTER THAT HAS THE STICK (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18).
+/// It is a datagram. But until that computer says that the player is there ([`Session::is_there`]) the input goes behind the
+/// word of the slot on that word's own lane, which keeps its order. A datagram can overtake the slot, and a computer that
+/// knows no slot refuses the input and its look with it. Where the cable is cut these inputs go before any other word
+/// ([`push_passing`]).
+///
+/// **Example.** A player steps aboard a ship and turns the mouse. The slot is on its way to the ship's computer, and the looks
+/// of the next ticks come behind it. When the ship's computer has the player, the inputs are datagrams again.
+pub(crate) fn push_input(
+    outbox: &mut OutboundBox,
+    to: NodeId,
+    session_id: SessionId,
+    session: &Session,
+    input_bytes: Vec<u8>,
+) {
+    let input = GatewayToShard::SessionInput {
+        session: session_id,
+        fence: session.fence, // session-grant fence (NOT a commit's; R-FENCE/D-25)
+        input_bytes,
+    };
+    if session.is_there {
+        push_to_shard(outbox, to, MsgClass::Input, &input);
+    } else {
+        push_passing(outbox, to, &input);
+    }
 }
 
 pub(crate) fn push_directory(outbox: &mut OutboundBox, to: NodeId, op: DirectoryOp) {

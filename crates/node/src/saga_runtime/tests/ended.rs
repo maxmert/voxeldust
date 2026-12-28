@@ -275,6 +275,12 @@ fn g_ended_party_f_nothing_starts_to_cross_toward_a_process_that_ended() {
             AuthorityRef::Gateway(GATEWAY),
             Fence(3),
         );
+        // ★ F8-16c (the step 1 plan's §3.125, rule B-9): the source holds the realm that its crate leaves.
+        rig.grant_key(
+            DirectoryKey::Realm(FROM_REALM),
+            AuthorityRef::Shard(SOURCE),
+            Fence(2),
+        );
         // The launcher minted the shards 2 and 3; the second one's process ended with no word on the wire.
         let launcher = MemSpawner::new(MemHub::new(), SOURCE, 8);
         for seed in [7, 8] {
@@ -328,8 +334,6 @@ fn g_horizon_named_the_tracker_names_each_end_of_a_horizon_once() {
     let run = |horizon: u64| {
         let mut lv = LivenessTracker::new(LivenessTuning {
             n_consecutive_unreachable: 2,
-            unreachable_window_ticks: 30,
-            retry_delay_ticks_hint: 2,
         });
         let notices = [
             (1, 5),
@@ -413,8 +417,6 @@ fn g_hears_nobody_the_tracker_judges_from_the_first_word_on() {
     let run = |fixed: &[u64], started: Option<u64>, notices: &[(u64, u64)], word_of_1: u64| {
         let mut lv = LivenessTracker::new(LivenessTuning {
             n_consecutive_unreachable: 2,
-            unreachable_window_ticks: 30,
-            retry_delay_ticks_hint: 2,
         });
         let fixed: Vec<NodeId> = fixed.iter().copied().map(NodeId).collect();
         let (mut changes, mut named, mut counts) = (Vec::new(), Names::new(), None);
@@ -488,8 +490,6 @@ fn g_tracker_bounded_it_knows_nothing_about_a_process_that_ended() {
     world.insert_resource(DirectoryRes(cloud_directory()));
     let liveness = LivenessTuning {
         n_consecutive_unreachable: 3,
-        unreachable_window_ticks: 30,
-        retry_delay_ticks_hint: 10,
     };
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
     runtime.set_liveness_tuning(liveness);

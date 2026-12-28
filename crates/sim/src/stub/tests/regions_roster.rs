@@ -52,22 +52,126 @@ fn driven_at_rest() -> DrivenChild {
     }
 }
 
+/// ★ RESTATED with F8-16c (rule B-13): a child that moves is in no index that lasts, and it is no longer a row that every thing
+/// asks about. The roster names it as one that moves now, and the scan finds it where this realm wrote it (`stub::movers`). So does a
+/// child that this realm moves by its pushes; one that is not on the roster is named by nobody, nor is one where the forest names
+/// no realm of its own.
 #[test]
-fn a_moving_child_adopted_at_runtime_is_never_indexed_and_always_asked() {
-    let mut regions = RealmRegions::new(vec![root_region(), own_region()])
-        .with_moving_children(BTreeMap::from([(MOVER, a_motion())]))
-        .with_own_realm(OWN_REALM);
+fn a_moving_child_adopted_at_runtime_is_in_no_lasting_index_and_moves_now() {
+    let forest = || {
+        RealmRegions::new(vec![root_region(), own_region()])
+            .with_moving_children(BTreeMap::from([(MOVER, a_motion())]))
+    };
+    let mut regions = forest().with_own_realm(OWN_REALM);
     regions.adopt_child(live(MOVER, DVec3::new(2_000.0, 0.0, 0.0), 100.0));
-    assert!(regions.unindexed_rows().contains(&MOVER));
+    regions.adopt_child(live(STATIC_FAR, DVec3::new(9_000.0, 0.0, 0.0), 100.0));
+    assert!(!regions.unindexed_rows().contains(&MOVER));
     assert!(!regions.child_index().answers_for(MOVER));
     assert!(!regions.aoi_index().answers_for(MOVER));
     // And it is one of the realm's moving children, driven or not.
-    let driven = MovingChildren::default();
+    let mut driven = MovingChildren::default();
     assert!(
         regions
             .moving_children_of(OWN_REALM, &driven)
             .contains(&MOVER)
     );
+    let named = |regions: &RealmRegions, driven: &MovingChildren| {
+        let moving = regions.moving_now(driven).map(|r| r.realm);
+        moving.collect::<Vec<_>>()
+    };
+    let by_time_alone = named(&regions, &driven);
+    let book = &mut driven.integrator_mut().0;
+    let _ = book.insert(STATIC_FAR, driven_at_rest());
+    let _ = book.insert(STATIC_SAME, driven_at_rest());
+    let in_no_realm = named(&forest(), &driven);
+    assert_eq!(
+        [by_time_alone, named(&regions, &driven), in_no_realm],
+        [vec![MOVER], vec![MOVER, STATIC_FAR], vec![]],
+        "(moved by the time alone, with one that its realm pushes, in a forest that names no realm of its own)"
+    );
+}
+
+/// ★ F8-16c, rule B-13: a parked child that its ground lifts is found where it stands, in the tick in which the lift moves it, and
+/// so it stays when the lift folds into its centre. PREDICTED on the text before: FAILS while the lift stands: the child is found at
+/// its berth, and not where it stands.
+///
+/// **Example.** The home planet's fine ground comes, and it carries a parked ship 420 m up. The pilot who stands beside the ship
+/// opens the door and is aboard, also while the ground carries it.
+#[test]
+fn a_lifted_child_is_found_where_it_stands() {
+    let (berth, lift) = (DVec3::X * 30_000.0, DVec3::Y * 2_000.0);
+    let mut regions = RealmRegions::new(vec![
+        root_region(),
+        own_region(),
+        region(STATIC_FAR, Some(OWN_REALM), berth, 100.0),
+    ])
+    .with_own_realm(OWN_REALM);
+    let found = |regions: &RealmRegions| {
+        [berth, berth + lift].map(|at| {
+            let tier = vd_core::pose::Tier::Fine;
+            let at = LatticePos::from_metres(at, tier);
+            regions.child_index().candidates(at, tier) == [STATIC_FAR]
+        })
+    };
+    let parked = found(&regions);
+    regions.set_lift(STATIC_FAR, lift);
+    let lifted = found(&regions);
+    regions.fold_lift(STATIC_FAR);
+    let folded = found(&regions);
+    assert_eq!(
+        [parked, lifted, folded],
+        [[true, false], [false, true], [false, true]],
+        "(found at its berth, found 2 km over it), parked, lifted, and with the lift folded"
+    );
+}
+
+/// ★ F8-16c, rule B-15 (written after a control that had no red gate): the roster knows a frame by the very frame of its realm's row.
+/// An area's frame carries its planet's seed too, so the frame of an area of the same number on another planet names nothing here.
+/// PREDICTED: PASSES; where the name alone decides, the other planet's area FAILS.
+///
+/// **Example.** The harbour on planet 42 is area 5. A pose that comes with "area 5 of planet 43" is not a place in that harbour.
+#[test]
+fn a_frame_is_known_by_its_realms_very_frame() {
+    let harbour = RealmId::Area(5);
+    let on = |planet_seed| FrameRef::AreaLocal {
+        planet_seed,
+        area_seed: 5,
+    };
+    let area = region_framed(harbour, Some(OTHER_REALM), DVec3::X * 40.0, 10.0, on(42));
+    let planet = region(OTHER_REALM, Some(OWN_REALM), DVec3::ZERO, 100.0);
+    let regions = RealmRegions::new(vec![root_region(), own_region(), planet, area])
+        .with_own_realm(OWN_REALM);
+    let known = [
+        on(42),
+        on(43),
+        frame_of(OTHER_REALM),
+        frame_of(RealmId::Planet(43)),
+    ]
+    .map(|frame| regions.realm_of_frame(frame));
+    assert_eq!(known, [Some(harbour), None, Some(OTHER_REALM), None]);
+}
+
+/// ★ F8-16c, rule B-13 (c): how far a realm is seen counts a ship at the realm's edge, wherever the ship came in. PREDICTED on the
+/// text before: FAILS: it counts the ship at the place where it came in.
+///
+/// **Example.** A ship came into System 7 near its star, and its pilot flew it to the star system's edge. A player who floats 5 km
+/// outside of that edge sees the ship.
+#[test]
+fn a_realm_is_seen_as_far_as_a_ship_at_its_edge() {
+    let ship = RealmId::Ship(EntityId::pack(EntityKind::Ship, 1, 1, 0));
+    let own = RealmRegion {
+        look: None,
+        ..own_region()
+    };
+    let seen = [40.0, 99_000.0].map(|came_in_m| {
+        let hull = region(ship, Some(OWN_REALM), DVec3::X * came_in_m, 20.0);
+        let regions = RealmRegions::new(vec![root_region(), own, hull]).with_own_realm(OWN_REALM);
+        regions.own_reach(OWN_REALM, None).0
+    });
+    let theta = vd_core::geometry::VISIBILITY_THETA_MIN_RAD;
+    let ship_is_seen_m = vd_core::geometry::visibility_reach_m(20.0, theta);
+    let wanted = (own.shape.circumscribed_extent() + ship_is_seen_m).round() as u64;
+    assert_eq!(seen, [wanted; 2], "metres");
 }
 
 #[test]

@@ -18,6 +18,8 @@ use std::sync::Arc;
 
 use glam::DVec3;
 
+use crate::pose::RealmId;
+
 /// ★ A REALM'S GRAVITY FIELD: a point in the realm's own frame (metres from its origin) and an instant (seconds since the
 /// universe's epoch) give the acceleration there (m/s²) — opaque, as [`crate::placement::MotionFn`] is: the composition
 /// root builds it from what the realm IS (its told charter) and what it authors (its children's places), the integrators
@@ -36,6 +38,84 @@ impl FieldFn {
 impl std::fmt::Debug for FieldFn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("FieldFn(..)")
+    }
+}
+
+/// ★ THE BODIES THAT HOLD THE THINGS OF A REALM, BY THE INSTANT (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2,
+/// rule 5): seconds since the universe's epoch name them, each where the realm authors it then — opaque, as [`FieldFn`] is:
+/// the composition root builds it from the masses that the field is made of.
+#[derive(Clone)]
+pub struct BodiesFn(pub Arc<dyn Fn(f64) -> Bodies + Send + Sync>);
+
+impl BodiesFn {
+    /// The bodies of the realm at `secs`.
+    #[must_use]
+    pub fn at(&self, secs: f64) -> Bodies {
+        (self.0)(secs)
+    }
+}
+
+impl std::fmt::Debug for BodiesFn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BodiesFn(..)")
+    }
+}
+
+/// ★ THE BODIES OF A REALM AT ONE INSTANT, as the question which of them holds a thing reads them ([`Bodies::holder`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bodies(Vec<Body>);
+
+/// One body: whose it is, its `G·M` (m³/s²), its centre in the realm's frame (metres), and the pull of the other bodies on it
+/// there (m/s²).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Body {
+    realm: RealmId,
+    gm: f64,
+    centre: DVec3,
+    falls: DVec3,
+}
+
+impl Bodies {
+    /// The bodies of one instant: each one's realm, its `G·M` (m³/s², more than nought) and its centre (metres). Each body
+    /// asks each other one, once for the instant and not once for each thing.
+    #[must_use]
+    pub fn new(bodies: &[(RealmId, f64, DVec3)]) -> Bodies {
+        let of = |(n, (realm, gm, centre)): (usize, &(RealmId, f64, DVec3))| {
+            let others = bodies.iter().enumerate().filter(|(other, _)| *other != n);
+            Body {
+                realm: *realm,
+                gm: *gm,
+                centre: *centre,
+                falls: others
+                    .map(|(_, (_, gm, from))| point_mass_pull(*gm, *centre - *from))
+                    .sum(),
+            }
+        };
+        Bodies(bodies.iter().enumerate().map(of).collect())
+    }
+
+    /// ★ WHICH BODY HOLDS A THING AT `at`: the one in whose SPHERE OF INFLUENCE it is, by Laplace's definition. Seen from one
+    /// body, a thing falls toward it by that body's pull, and the other bodies disturb that fall by the difference between
+    /// their pull on the thing and their pull on the body. The body for which the disturbance is the smallest part of its own
+    /// pull holds the thing. (Between two bodies the edge is where the two parts are equal: Cavallari et al. 2022, arXiv
+    /// 2205.09340, eqs. 35 and 36.) `None` where there is no body.
+    ///
+    /// **Example.** A hull is 300 000 km from a planet like Earth, on the way to its moon. The star pulls the hull harder than
+    /// the planet does, but it pulls the planet as hard, so the hull falls toward the planet: the planet holds it. 10 000 km
+    /// from the moon the moon holds it.
+    #[must_use]
+    pub fn holder(&self, at: DVec3) -> Option<RealmId> {
+        let pull = |body: &Body| point_mass_pull(body.gm, at - body.centre);
+        let all: DVec3 = self.0.iter().map(pull).sum();
+        let part = |body: &Body| {
+            let disturbs = all - pull(body) - body.falls;
+            (
+                disturbs.length() * (at - body.centre).length_squared() / body.gm,
+                body.realm,
+            )
+        };
+        let least = self.0.iter().map(part).min_by(|a, b| a.0.total_cmp(&b.0));
+        least.map(|(_, realm)| realm)
     }
 }
 
@@ -927,6 +1007,48 @@ mod tests {
         let field = FieldFn(Arc::new(|at, _| point_mass_pull(GM_HOME, at)));
         assert_eq!(field.at(at, 3.0), g);
         assert_eq!(format!("{field:?}"), "FieldFn(..)");
+    }
+
+    /// ★ F8-16b, rule 5: the sphere of influence, with the numbers of the Sun, Earth and the Moon (metres, m³/s²). Its edge
+    /// round Earth stands about 0.8 to 0.93 million km out, by the direction (Laplace's `R·(m/M)^(2/5)` is 0.925).
+    #[test]
+    fn a_thing_is_held_by_the_body_in_whose_sphere_of_influence_it_is() {
+        let (sun, earth, moon) = (1.327_124_4e20, 3.986_004_4e14, 4.904_869_5e12);
+        let earth_at = DVec3::new(1.495_978_7e11, 0.0, 0.0);
+        let moon_at = earth_at + DVec3::new(0.0, 3.844e8, 0.0);
+        let (star, planet, satellite) = (RealmId::Star(7), RealmId::Planet(3), RealmId::Planet(31));
+        let bodies = [
+            (star, sun, DVec3::ZERO),
+            (planet, earth, earth_at),
+            (satellite, moon, moon_at),
+        ];
+        let sky = Bodies::new(&bodies);
+        let holds = |at: DVec3| sky.holder(at);
+        let beside = |at: DVec3, m: f64, toward: DVec3| holds(at + toward * m);
+        // Low over Earth; halfway to the Moon, where the Sun pulls harder than Earth; near the Moon; between the planets.
+        assert_eq!(beside(earth_at, 6.6e6, DVec3::Z), Some(planet));
+        assert_eq!(beside(earth_at, 3.0e8, DVec3::NEG_Y), Some(planet));
+        assert_eq!(beside(moon_at, 1.0e7, DVec3::Z), Some(satellite));
+        assert_eq!(beside(DVec3::ZERO, 2.2e11, DVec3::Y), Some(star));
+        // The edge toward the Sun and across.
+        let edge = |toward: DVec3| {
+            let steps = (1..200).map(|n| f64::from(n) * 1.0e7);
+            let first = steps
+                .clone()
+                .find(|m| beside(earth_at, *m, toward) == Some(star));
+            first.unwrap_or(0.0)
+        };
+        let (sunward, across) = (edge(DVec3::NEG_X), edge(DVec3::Z));
+        assert!((7.0e8..9.0e8).contains(&sunward), "{sunward}");
+        assert!((8.5e8..1.0e9).contains(&across), "{across}");
+        // A thing at a body's own centre, a lone body, and no body.
+        assert_eq!(holds(DVec3::ZERO), Some(star));
+        assert_eq!(Bodies::new(&bodies[1..2]).holder(DVec3::X), Some(planet));
+        assert_eq!(Bodies::new(&[]).holder(DVec3::X), None);
+        let of_the_sky = sky.clone();
+        let sky_at = BodiesFn(Arc::new(move |_| of_the_sky.clone()));
+        assert_eq!(sky_at.at(1.0), sky);
+        assert_eq!(format!("{sky_at:?}"), "BodiesFn(..)");
     }
 
     /// ★ PH15: a body's `G·M` is its charter's word read back exactly — a whole number under 2⁵³, and a number past 2⁵³

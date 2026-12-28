@@ -15,7 +15,7 @@ use vd_core::{EntityId, EpochId, Fence, NodeId, SessionId, TransferId};
 use vd_sim::directory::DirectoryCore;
 use vd_sim::io::MsgClass;
 use vd_sim::runtime::OutboundBox;
-use vd_sim::saga::SagaCtx;
+use vd_sim::saga::{BatchHandoffPhase, SagaCtx, SagaState};
 use vd_wire::intershard::{
     CrossingRequest, ExteriorCrossingRequest, InterShardFlow, STUB_CROSSING_STEP,
     TRANSFER_SCHEMA_VERSION, TransferEnvelope, TransientCrossingGrant, TransientCrossingRequest,
@@ -81,6 +81,8 @@ pub(crate) fn subject_entity(ctx: &SagaCtx) -> Option<EntityId> {
 /// Stash the source's flushed pose onto its live saga, BEFORE the `SourceFlushed` event is
 /// stepped — so an `EmitCrossing` reachable on the same tick reads it. A flush for an unknown /
 /// GC'd saga is a stale reply: dropped (the event deliver is also a no-op).
+///
+/// ★ The line's words come through [`the_record_came`].
 pub(crate) fn stash_flush(
     runtime: &mut SagaRuntimeRes,
     transfer: TransferId,
@@ -90,6 +92,23 @@ pub(crate) fn stash_flush(
     if let Some(live) = runtime.sagas.get_mut(&transfer) {
         live.flushed_pose = Some(pose);
         live.flushed_state = state;
+    }
+}
+
+/// ★ THE SOURCE'S RECORD CAME (F8-16a, rule 18): it counts while its hand-over waits for it alone, as the event does. So the
+/// record that crosses and the number of the newest input in it ([`SagaState::Freezing`]) are of one flush.
+///
+/// **Example.** A line brings the answer of System 7's computer twice, and the second time from the next tick. The player comes to
+/// the galaxy at the place where the first record left, also where the crossing is said again.
+pub(crate) fn the_record_came(
+    runtime: &mut SagaRuntimeRes,
+    transfer: TransferId,
+    pose: StampedPose,
+    state: Vec<u8>,
+) {
+    let live = runtime.sagas.get(&transfer);
+    if live.is_some_and(|live| matches!(live.state, SagaState::Freezing { .. })) {
+        stash_flush(runtime, transfer, pose, state);
     }
 }
 
@@ -179,8 +198,17 @@ pub(crate) fn push_head(
 /// a dot that is not granted yet), so the holder's own request always states the head's fence. A hull's holder can hold
 /// an older fence, and [`handle_exterior_crossing_request`] answers it.
 ///
+/// ★ A REQUEST THAT IS OVER STARTS NOTHING (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-10). This orchestrator aborted
+/// the request's hand-over, and the source did not acknowledge that yet: the abort is on its way, and it goes again until
+/// its acknowledgement comes. On one lane each request of that hand-over goes before the acknowledgement. The source hears the
+/// abort, gives the thing its own push back, and asks again under its next number. So no hand-over lives whose abort is on
+/// its way, and an abort never ends the hold of a second hand-over with the same number. Counted
+/// `crossing_request_over`, with no reply (the abort is the reply); one lookup.
+/// Example: a player leaves System 7 while System 7's cable is cut. The orchestrator gives the hand-over up, and System 7 asked
+/// again before it could hear so. The old request comes with the heal, and nothing starts from it.
+///
 /// MONOMORPHIC (no generic body): ALL branching is the single `match` on the three head reads (NOT a
-/// let-else), so each outcome — redelivered / late / dead destination (F1) / start / unresolved / subject-gone — is a
+/// let-else), so each outcome — redelivered / late / over / dead destination (F1) / start / unresolved / subject-gone — is a
 /// covered region (HR5). An
 /// unresolved crossing is COUNTED + warned, never replied to (no saga ⇒ no abort machinery to reply
 /// from); the SOURCE heals it (D-WORLD-2): its armed ttl re-drive re-presents the SAME id (absorbed
@@ -211,6 +239,10 @@ pub(crate) fn handle_crossing_request(
         // ★ A LATE REQUEST (the doc above): the thing moved on after it. Counted only.
         (Some(subj), _, _) if req.subject_fence.is_stale_against(subj.fence) => {
             runtime.crossing_request_late += 1;
+        }
+        // ★ A REQUEST THAT IS OVER (the doc above): the abort of its hand-over is on its way to the source. Counted only.
+        (Some(_), _, _) if runtime.pending_abort_replies.contains_key(&transfer) => {
+            runtime.crossing_request_over += 1;
         }
         // ★ NO CROSSING STARTS TOWARD A DEAD SHARD (F1; the step 1 plan's §3.37 item 4): the destination realm's owner
         // is latched dead (a failed delivery set the latch; its next message clears it) ★ or gone for good by the
@@ -318,6 +350,25 @@ pub(crate) fn handle_crossing_request(
 /// living source. Example: the galaxy's shard is dead and a crate flies out of System 7. The crate stays in System 7
 /// until the galaxy's shard speaks again, then it crosses.
 ///
+/// ★ A REQUEST STARTS A HAND-OVER ONLY FROM THE COMPUTER THAT HOLDS THE THING'S REALM (F8-16c; ruling PH83; the step 1
+/// plan's §3.125, rule B-9), as a hull's request does: the directory names `from` as the holder of the realm that the
+/// request says the thing leaves, at no newer fence than the request's ([`holds_its_realm`]). A loose thing's authority is
+/// that lease. Counted only (`transient_request_unattested`), no reply: a holder asks again at its own fence. Example:
+/// System 7's computer was cut off, and another computer runs System 7 now. The old computer's requests come behind the
+/// heal and start nothing.
+///
+/// ★ ONE THING, ONE OPEN HAND-OVER BETWEEN TWO COMPUTERS (F8-16c; rule B-9): no new hand-over starts toward a computer that
+/// can still hold an older copy of the thing, because a live hand-over of the thing left from there. Counted only
+/// (`transient_request_waits`), no reply: the thing stays whole where it is, and its shard asks again. Such a hand-over ends
+/// at that computer's own word. Before, the thing came back and met its old copy, and the word that ends the old copy took
+/// the thing with it. One range read of the index; no walk. Example: a crate went from System 7 into the galaxy while System
+/// 7's cable was broken, and it flies back just behind the heal. It waits some ticks, until System 7's old copy is gone.
+///
+/// ★ A HAND-OVER THAT ONLY WAITS FOR ITS SOURCE'S KEEP GRANTS NOTHING (F8-16c; rule B-9): it takes the thing nowhere, so no
+/// request of its id gets a grant, counted as over (`crossing_request_over`), with no reply (the keep is the reply). Behind the
+/// keep the thing asks by its new stay. Example: a crate asked twelve times to leave System 7 while System 7's cable was out;
+/// behind the heal it goes by its next request.
+///
 /// MONOMORPHIC (no generic body): every branch is HR5-covered.
 pub(crate) fn handle_transient_crossing_request(
     dir: &DirectoryCore,
@@ -331,11 +382,21 @@ pub(crate) fn handle_transient_crossing_request(
     // of a loose thing's batch id; the source derives the same id to tell its own stay's grant from another's.
     let batch = transient_batch_id(req.subject, req.from_realm, req.src_realm_fence, req.stay);
     // ★ The echo: the hand-over of that id that lives, or that an earlier request of this tick started. Two lookups.
-    let live = runtime
-        .sagas
-        .get(&batch)
+    let running = runtime.sagas.get(&batch);
+    // ★ F8-16c (rule B-9): one that only waits for its source's keep grants nothing (the doc above).
+    if running.is_some_and(|saga| only_keeps(saga.state)) {
+        runtime.crossing_request_over += 1;
+        return;
+    }
+    let live = running
         .map(|saga| saga.ctx)
         .or_else(|| runtime.loose_starts.get(&batch).map(|start| start.ctx));
+    let is_new = live.is_none();
+    // ★ F8-16c (rule B-9): a new hand-over comes from the holder of its realm (the doc above).
+    if is_new & !holds_its_realm(dir, &req, from) {
+        runtime.transient_request_unattested += 1;
+        return;
+    }
     let Some(ctx) = live.or_else(|| loose_ctx(dir, req, batch, from)) else {
         // Unresolved dest realm: emit nothing (the source re-requests; the grant is idempotent, so a later-resolving
         // realm still grants). Counted only.
@@ -345,6 +406,15 @@ pub(crate) fn handle_transient_crossing_request(
     // ★ No loose hand-over toward a dead shard (the doc above).
     if runtime.reads_gone(ctx.dest, retired) {
         runtime.crossing_dest_dead += 1;
+        return;
+    }
+    // ★ F8-16c (rule B-9): and never toward a computer that can still hold the thing's old copy (the doc above).
+    let meets_an_old_copy = runtime
+        .sagas
+        .of_thing(ctx.subject)
+        .any(|older| older.ctx.source == ctx.dest);
+    if is_new & meets_an_old_copy {
+        runtime.transient_request_waits += 1;
         return;
     }
     // The grant is read from the hand-over's own record alone, so each grant of one id is the same grant.
@@ -361,13 +431,35 @@ pub(crate) fn handle_transient_crossing_request(
         }),
     );
     runtime.transient_crossings_granted += 1;
-    if live.is_none() {
+    if is_new {
         // The `gateway` slot is INERT for a Transient (never read, never rendered by `views`): the in-scope `from`
         // stands in it rather than a made-up node. `process_loose_starts` starts the saga in this tick (D2a).
         runtime
             .loose_starts
             .insert(batch, PendingStart { ctx, gateway: from });
     }
+}
+
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): whether a loose hand-over in `state` took its thing nowhere and
+/// waits only for its source to say so. Monomorphic (HR5).
+fn only_keeps(state: SagaState) -> bool {
+    matches!(
+        state,
+        SagaState::BatchHandoff {
+            phase: BatchHandoffPhase::KeepAtSource,
+            ..
+        }
+    )
+}
+
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): whether `from` holds the realm that the thing of `req` leaves:
+/// the directory names it, at no newer fence than the request's (the fence discipline: a loose thing's authority is its
+/// realm's lease). Monomorphic (HR5).
+fn holds_its_realm(dir: &DirectoryCore, req: &TransientCrossingRequest, from: NodeId) -> bool {
+    dir.head(DirectoryKey::Realm(req.from_realm))
+        .is_some_and(|rec| {
+            (rec.authority.node() == from) & !req.src_realm_fence.is_stale_against(rec.fence)
+        })
 }
 
 /// The record of a new loose hand-over `batch` (D-43 #9): the HR2/HR3 twin of the durable start, with
@@ -426,6 +518,10 @@ fn loose_ctx(
 /// true fence changes nothing at it. Example: System 7 holds a hull at fence 3; an old head at fence 1 comes again, and
 /// the hull flies out. System 7's first attempt states fence 1: it is refused, and the head at fence 3 goes back. The
 /// next attempt states fence 3, and the hull goes into the galaxy.
+///
+/// ★ A REQUEST THAT IS OVER STARTS NOTHING (F8-16c, rule B-10), as for an occupant ([`handle_crossing_request`]). Example: a ship
+/// leaves System 7 behind a cut cable; System 7's old request comes with the heal, behind the abort of its hand-over. The
+/// ship keeps its engine in System 7, and System 7's next request takes it into the galaxy.
 pub(crate) fn handle_exterior_crossing_request(
     runtime: &mut SagaRuntimeRes,
     dir: &DirectoryCore,
@@ -455,6 +551,10 @@ pub(crate) fn handle_exterior_crossing_request(
         (Some(subj), _) if req.subject_fence.is_stale_against(subj.fence) => {
             runtime.crossing_request_late += 1;
             push_head(from, req.subject, dir, outbox);
+        }
+        // ★ A REQUEST THAT IS OVER (the doc above): the abort of its hand-over is on its way to the source. Counted only.
+        (Some(_), _) if runtime.pending_abort_replies.contains_key(&transfer) => {
+            runtime.crossing_request_over += 1;
         }
         // ★ NO CROSSING STARTS TOWARD A DEAD SHARD (F1; the step 1 plan's §3.37 item 4), as for an occupant: the hull
         // keeps flying in its old parent, which re-drives the request until the destination's realm has a live owner.

@@ -22,6 +22,7 @@ fn on_window_relay_holds_the_sealed_batch_verbatim_and_admits_fail_closed() {
         universe_tick: UniverseTick(0),
         epoch: vd_core::EpochId(1),
         synced: true,
+        ..ClockSample::default()
     };
     let mut held = RelayHeld::default();
     let mut stats = StubStats::default();
@@ -164,6 +165,7 @@ fn emit_window_relays_forwards_verbatim_send_on_change_and_prunes_by_the_ttl() {
         universe_tick: UniverseTick(10),
         epoch: vd_core::EpochId(1),
         synced: true,
+        ..ClockSample::default()
     };
     let mut held = RelayHeld::default();
     let mut windows = OpenWindows::default();
@@ -306,6 +308,7 @@ fn g_verbatim_a_grandchilds_sealed_bytes_survive_both_hops_byte_identical() {
         universe_tick: UniverseTick(0),
         epoch: vd_core::EpochId(1),
         synced: true,
+        ..ClockSample::default()
     };
     // THE AUTHOR: the planet's own sealed batch (its own look about ITSELF — SL3).
     let sealed_p = vd_wire::session_flow::seal_relay_statements(&[
@@ -598,6 +601,7 @@ fn slice6_relay_egress_measured_equals_w_times_c_times_blob_times_rate() {
             universe_tick: UniverseTick(0),
             epoch: vd_core::EpochId(1),
             synced: true,
+            ..ClockSample::default()
         };
         let mut held = RelayHeld::default();
         let mut windows = OpenWindows::default();
@@ -2042,7 +2046,7 @@ fn a_dead_gateways_windows_die_by_the_derived_ttl_with_zero_leaked_emissions() {
     // THE SLICE-A CHAOS GATE (window_lane.md §4 Slice A "TTL-expiry chaos"), in-proc form of
     // the process-tier gateway kill (`rlm_demand_login`'s `kill_and_reap`): a gateway opens
     // windows, then DIES — its keep-alives stop. The shard's windows must expire on the
-    // DERIVED TTL (2 beats + 1, owner law 3(a)) and not one emission may leak past expiry.
+    // DERIVED TTL (owner law 3(a)) and not one emission may leak past expiry.
     let mut rig = window_rig();
     let sent = rig.tick(vec![
         wire_msg(
@@ -2065,11 +2069,13 @@ fn a_dead_gateways_windows_die_by_the_derived_ttl_with_zero_leaked_emissions() {
         ),
     ]);
     assert_eq!(window_frames(&sent).len(), 2, "both windows serve");
-    let ttl = window_ttl_ticks(&config());
+    // (★ RESTATED by F8-16b: one window of time more, so that a gateway that only hung finds its windows open.)
+    let ttl = window_life_ticks(&config());
+    let beats = RETAIN_TTL_CADENCE_BEATS * aoi_recheck_cadence(&config()) + 1;
     assert_eq!(
         ttl,
-        RETAIN_TTL_CADENCE_BEATS * aoi_recheck_cadence(&config()) + 1,
-        "the TTL is the derived 2-beats+1, never a literal"
+        u64::from(placement_window_ticks(&config())) + beats,
+        "the TTL is one window of time and the derived 2-beats+1, never a literal"
     );
     // The LAST tick inside the window: a whole TTL of silence is still served (one lost
     // keep-alive never blinks a live subscriber).
@@ -2575,6 +2581,11 @@ fn window_membership_rides_the_one_fold_and_stands_when_the_last_observer_leaves
 /// on a planet's shard with a city (HR4): the child stands at [`WINDOW_CHILD_CENTER`] and is let go three ticks after
 /// the last looker left its range. With the child and a player's place in its range.
 fn list_rig(is_planet: bool) -> (Rig, RealmId, FrameRef) {
+    list_rig_on(is_planet, config())
+}
+
+/// [`list_rig`] with the rest of the shard's configuration from `base`.
+fn list_rig_on(is_planet: bool, base: StubConfig) -> (Rig, RealmId, FrameRef) {
     let (kind, own, frame, child, child_frame) = if is_planet {
         let area = FrameRef::AreaLocal {
             planet_seed: 42,
@@ -2601,7 +2612,7 @@ fn list_rig(is_planet: bool) -> (Rig, RealmId, FrameRef) {
         held_realms: StubConfig::single_realm(own),
         frame,
         own_coord: StubConfig::root_coord(own),
-        ..config()
+        ..base
     };
     let mut rig = Rig::with_config_and_kind(cfg, NodeKind::Shard(kind));
     grant_realm_for(&mut rig, own);
@@ -2772,6 +2783,71 @@ fn g_verdict_leaves_a_realm_that_leaves_at_the_beat_is_said_to_leave() {
     }
 }
 
+/// ★ G-ROSTER-CROSSES (F8-16a; written after the wide sweep of G-TOLD, whose story had this hole and the shard has not): the
+/// keep-alive of a window and a new list of its still children cross on the way. The keep-alive states the digest of the list
+/// before, and in the tick in which it comes the still children are again the ones of that list. The shard says them once
+/// more, because the gateway holds the newer list, where they are not.
+///
+/// The rows carry the tick of their statement ([`OpenWindow`]'s `static_at`), so the digest of an older list is never the one
+/// of the newest rows. PREDICTED: PASSES; with the control "compared at no tick" it FAILS, and the city is out of the picture
+/// until the next keep-alive.
+///
+/// **Example.** A pilot flies along the edge of the range of a city. The city leaves the range and is back a tenth of a
+/// second later, and the gateway's beat falls between the two words.
+#[test]
+fn g_roster_crosses_a_keep_alive_that_left_before_the_newest_list_brings_it_again() {
+    for is_planet in [false, true] {
+        let (mut rig, child, frame) = list_rig(is_planet);
+        let opens = |held: Option<&Vec<RealmSnap>>| {
+            let digest = |rows: &Vec<RealmSnap>| {
+                let encoded = postcard::to_allocvec(rows).expect("the rows encode");
+                crate::stub::relay::statement_digest(&encoded)
+            };
+            let open = GatewayToShard::WindowOpen {
+                window: WindowId(1),
+                scope: WindowScope::Occupants,
+                static_held: held.map(digest),
+            };
+            wire_msg(GATEWAY, MsgClass::Control, &open)
+        };
+        let said = |rig: &mut Rig, tick: u64, inbound: Vec<Inbound>| -> Vec<Vec<RealmSnap>> {
+            let mut clock = rig.world.resource_mut::<ClockSample>();
+            (clock.local_tick, clock.universe_tick) = (TickId(tick), UniverseTick(100 + tick));
+            let sent = rig.tick(inbound);
+            let rosters = window_static_rows(&sent).into_iter();
+            rosters.map(|(_, _, rows)| rows).collect()
+        };
+        let names = |rosters: &[Vec<RealmSnap>]| -> Vec<Vec<RealmId>> {
+            let of = |rows: &Vec<RealmSnap>| rows.iter().map(|row| row.realm).collect();
+            rosters.iter().map(of).collect()
+        };
+        let near = DVec3::new(500.0, 0.0, 0.0);
+        insert_owned_dot_framed(&mut rig, SESSION, player(7), frame, near);
+        let first = said(&mut rig, 1, vec![opens(None)]);
+        assert_eq!(names(&first), [vec![child]]);
+        // The player goes away, and three ticks later the list names the child no more.
+        move_dot(&mut rig, SESSION, DVec3::new(3_000.0, 0.0, 0.0));
+        let away = (2..=5).map(|tick| names(&said(&mut rig, tick, vec![])));
+        assert_eq!(
+            away.collect::<Vec<_>>(),
+            [vec![], vec![], vec![], vec![vec![]]]
+        );
+        // The player is back, and the keep-alive comes that left before the last list was there.
+        move_dot(&mut rig, SESSION, near);
+        let again = said(&mut rig, 6, vec![opens(first.first())]);
+        assert_eq!(
+            names(&again),
+            [vec![child]],
+            "a planet's shard: {is_planet}"
+        );
+        // The gateway holds it now, and nothing is said twice.
+        assert_eq!(
+            names(&said(&mut rig, 7, vec![opens(again.first())])),
+            Vec::<Vec<RealmId>>::new()
+        );
+    }
+}
+
 /// ★ G-VERDICT-STAYS (F8-15e part (d)): the only player of a window is handed over to another computer. Where that one's
 /// word is late, their gateway draws the realm from this window for some ticks more, so the window keeps its list and its
 /// still rows: nobody judged them for another looker. The next player of that gateway brings a new list. The same where a
@@ -2806,6 +2882,57 @@ fn g_verdict_stays_a_window_keeps_its_list_when_its_last_player_leaves() {
         let far = DVec3::new(30_000.0, 0.0, 0.0);
         insert_owned_dot_framed(&mut rig, SessionId(8), player(8), frame, far);
         assert_eq!(list_tick(&mut rig, 22, false).0, [(vec![], vec![child])]);
+    }
+}
+
+/// ★ G-RANGE-GOES-ON (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3a, rule 3; found by M27): a copy that goes on
+/// still looks. Two players of one gateway stand in the realm, the first one near the child and the second one far out of
+/// the child's range. The first one is handed over, and its copy goes on: until the copy's end the window's list names the
+/// child, and it says that the child left in the tick of the end.
+///
+/// **Example.** Two friends are in the galaxy, one at the edge of System 7 and one 60 km out. The first one flies in. Until
+/// System 7's computer shows them, the client draws the galaxy's picture, and System 7 with its ships stands in it.
+///
+/// PREDICTED on the text before: FAILS in the tick of the demote (the far player alone was judged, and the child left the
+/// list 28 ticks before the copy's end).
+#[test]
+fn g_range_goes_on_a_copy_that_goes_on_still_looks_beside_another_player() {
+    for is_planet in [false, true] {
+        let armed = StubConfig {
+            handoff_hold_ttl_ticks: 60,
+            ..config()
+        };
+        let (mut rig, child, frame) = list_rig_on(is_planet, armed);
+        for (session, who, at_m) in [
+            (SESSION, player(7), 500.0),
+            (SessionId(8), player(8), 30_000.0),
+        ] {
+            let place = DVec3::new(at_m, 0.0, 0.0);
+            insert_owned_dot_framed(&mut rig, session, who, frame, place);
+        }
+        assert_eq!(list_tick(&mut rig, 1, true).0, [(vec![child], vec![])]);
+        rig.set_local_tick(2);
+        let sent = rig.tick(vec![demote_msg(player(7), Fence(2))]);
+        let holds = rig.world.resource::<Dots>().0[&SESSION].authority.holds();
+        assert!(!holds, "the player is another computer's now");
+        assert_eq!(window_memberships(&sent), vec![], "a planet: {is_planet}");
+        for tick in 3..=20 {
+            let whole = [(vec![child], vec![])];
+            let said: &[RangeList] = if tick == 10 { &whole } else { &[] };
+            let lists = list_tick(&mut rig, tick, tick == 10).0;
+            assert_eq!(lists, said, "tick {tick}, a planet: {is_planet}");
+        }
+        rig.set_local_tick(21);
+        let sent = rig.tick(vec![ghost_lifecycle(GhostFlow::SpawnV2 {
+            entity: player(7),
+            source_fence: Fence(2),
+        })]);
+        assert_eq!(window_memberships(&sent), vec![]);
+        for tick in 22..21 + COPY_TICKS {
+            assert_eq!(list_tick(&mut rig, tick, false).0, [], "tick {tick}");
+        }
+        let end = list_tick(&mut rig, 21 + COPY_TICKS, false).0;
+        assert_eq!(end, [(vec![], vec![child])], "a planet: {is_planet}");
     }
 }
 
@@ -3102,6 +3229,7 @@ fn measure_the_galaxy_shards_tick_against_its_census() {
             last_stick: None,
             walk_stick: None,
             stick_at: vd_core::TickId(0),
+            stick_said: vd_core::UniverseTick(0),
             session_ask_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity: player(7),
@@ -3124,10 +3252,10 @@ fn measure_the_galaxy_shards_tick_against_its_census() {
             up: vd_core::glam::DVec3::Y,
             last_applied_seq: None,
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
+            prev_at: UniverseTick(0),
             prev_offset: LatticePos::default(),
             before_bytes: None,
             placed_by: None,
-            late_m: None,
         },
     );
     let open = GatewayToShard::WindowOpen {

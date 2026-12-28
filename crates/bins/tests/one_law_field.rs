@@ -65,6 +65,55 @@ fn a_star_systems_field_is_its_star_and_its_bodies_where_their_motions_put_them(
     assert!(vd_bins::field_of_parent(&FieldMasses::default(), &movers).is_none());
 }
 
+/// ★ F8-16b, rule 5 (ruling PH83): each body of the home system holds a thing near it, whatever body it is, and the star
+/// holds a thing far above the planets' plane. A realm whose bodies stand still holds nothing.
+///
+/// **Example.** The home system's computer pauses for five seconds. A hull 200 km over the home planet goes on beside the
+/// home planet, one near a moon beside that moon, and one far from all of them stays where it is beside the star.
+#[test]
+fn each_body_of_the_home_system_holds_the_things_near_it() {
+    let config = UniverseConfig::world(vd_bins::DEV.move_speed, vd_bins::DEV.tick_dt);
+    let held = BTreeSet::from([HOME_SYSTEM]);
+    let lineage = BTreeSet::from([GALAXY]);
+    let masses = field_masses_of(HOME_SEED, &config, &held, &lineage, HOME_SYSTEM);
+    let (_, movers) = shard_boot_world(HOME_SEED, &config, &held, HOME_SYSTEM, &lineage);
+    let movers: BTreeMap<RealmId, vd_physics::motion::Motion> = movers.into_iter().collect();
+    let secs = 1.0e5;
+    let sky = vd_bins::bodies_of_parent(&masses, &movers).expect("its planets move");
+    let sky = sky.at(secs);
+    let centre = |realm: &RealmId| {
+        let stands = movers[realm].state_at(secs).anchor();
+        stands.delta_m(LatticePos::ORIGIN, Tier::Fine)
+    };
+    let home = centre(&HOME_PLANET);
+    let up = home.normalize().any_orthonormal_vector();
+    assert_eq!(
+        sky.holder(home + up * (HOME_LOOK + 2.0e5)),
+        Some(HOME_PLANET)
+    );
+    // Where the body pulls a thing by 1 m/s² (√(G·M) metres from its centre).
+    let near = |(realm, gm, _): &(RealmId, f64, Option<DVec3>)| {
+        let at = centre(realm) + up * gm.sqrt();
+        (sky.holder(at) != Some(*realm)).then_some(*realm)
+    };
+    let moving = masses.children.iter().filter(|(_, _, at)| at.is_none());
+    let lost: Vec<RealmId> = moving.clone().filter_map(near).collect();
+    assert!(moving.count() > 3, "the home system has planets and moons");
+    assert_eq!(
+        lost,
+        vec![],
+        "the bodies that do not hold a thing near them"
+    );
+    let above = up.cross(home.normalize()) * home.length() * 2.0;
+    assert!(matches!(sky.holder(above), Some(RealmId::Star(_))));
+    // Nothing moves: a galaxy's stars, a planet's own realm, a hull's inside.
+    let still = FieldMasses {
+        own_gm: None,
+        children: vec![(RealmId::Star(1), 1.0e20, Some(DVec3::X))],
+    };
+    assert!(vd_bins::bodies_of_parent(&still, &movers).is_none());
+}
+
 /// ★ PH16: a fixed child pulls from the place its parent authors for it, never from the parent's centre; a realm that IS
 /// a body told no charter (a star's) pulls from its own centre. Example: a star 1 AU off a hand-made realm's centre.
 #[test]
@@ -570,6 +619,7 @@ fn body_world(realm: RealmId, frame: vd_core::pose::FrameRef) -> bevy_ecs::world
         input_log_capacity: 0,
         realm_recheck_interval: 0,
         lease_renew_interval_ticks: 0,
+        lease_ttl_ticks: 0,
         snapshot_datagram_budget: 1100,
         self_fence_grace_ticks: 0,
         max_self_fence_grace_ticks: 0,

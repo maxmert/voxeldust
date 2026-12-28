@@ -18,15 +18,17 @@
 //! The planet's law states that the player can go 11.3 m in the next 20 steps, so the area's node keeps its copy of the
 //! player until the player is 11.3 m past the place it crossed. A player that logs out there ends its copy at once.
 
+use super::stale::{SourceHolds, ends_at_the_new_owners_word};
 use super::{
-    Dot, Dots, HandoffHolds, HoldRole, StubStats, close_hold_at_fence, push_entity_removed,
+    Dot, Dots, HoldRole, Placements, RealmRegions, RequestInFlight, StubConfig, StubStats,
+    note_delete, note_take_over, push_entity_removed, stands_past_its_line_m,
 };
 use crate::authority::Authority;
 use crate::io::{Durability, MsgClass};
 use crate::runtime::{ClockSample, OutboundBox};
 use bevy_ecs::prelude::{Res, ResMut, Resource};
 use std::collections::BTreeMap;
-use vd_core::pose::LatticePos;
+use vd_core::pose::{FrameRef, LatticePos, StampedPose};
 use vd_core::{EntityId, Fence, NodeId, SessionId};
 use vd_wire::intershard::{GhostFlow, InterShardFlow};
 
@@ -58,10 +60,10 @@ pub struct GhostNeighbor {
     /// ★ THE COPY'S EDGE, metres from the anchor (§3.48 item 3): fixed once, at the first sweep where the dot states its
     /// reach — its distance from the anchor then (the gap's catch-up) plus that reach. `None` until then.
     pub edge_m: Option<f64>,
-    /// ★ HOW FAR PAST ITS CROSSING LINE THE THING LANDED, metres (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item
-    /// 3 (b)): the promote's crossing or the re-home's own measure; `None` where it was not measured. The first watch
-    /// ends the copy where it passes the reach that the thing states there ([`watch_copy`]).
-    pub late_m: Option<f64>,
+    /// ★ THE SEAM THAT THE THING CROSSED (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item 3 (b)): the frame that its
+    /// record came in. The first watch reads there how far past the line the thing stands, and ends the copy where that
+    /// passes the reach that the thing states ([`watch_copy`]). `None` where no record came.
+    pub seam: Option<FrameRef>,
 }
 
 /// DEST-side ghost FEED registry (1d.5b.3b): for each entity this shard OWNS, the ghost-host
@@ -117,9 +119,10 @@ impl GhostColliderRegistration {
 }
 
 /// SOURCE-side ghost lifecycle consumer (1d.5b.3b → slice F): the dest (new owner) drives
-/// `GhostFlow` to this shard (the ghost-host) — `SpawnV2` is the pose-free take-over proof (closes
-/// the hold, stops the retained ghost's emit, evicts the bystanders' figures) and `Despawn` ends
-/// the lifecycle (1d.5b.3c band-exit tears the retained DOT out). NOTHING here ever writes a pose:
+/// `GhostFlow` to this shard (the ghost-host) — `SpawnV2` is the pose-free take-over proof (the hold
+/// ends [`crate::stub::COPY_TICKS`] later, at the prune, which stops the retained ghost's emit and evicts the
+/// bystanders' figures: F8-16a) and `Despawn` ends the lifecycle (1d.5b.3c band-exit tears the retained DOT
+/// out). NOTHING here ever writes a pose:
 /// `refresh_source_ghost` — the §4u corruption's LAST writer, the fn that painted a foreign-frame
 /// pose into a promotable dot — died with the feed (the tombstoned `Spawn`/`Delta` arms are counted
 /// no-ops). A malformed body is counted + dropped, never mis-applied. Monomorphic.
@@ -129,7 +132,8 @@ pub(crate) fn on_ghost_flow(
     clock: &ClockSample,
     realm_fence: Option<Fence>,
     dots: &mut Dots,
-    holds: &mut HandoffHolds,
+    in_flight: &mut RequestInFlight,
+    (holds, hold_ticks): SourceHolds<'_>,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
@@ -150,34 +154,22 @@ pub(crate) fn on_ghost_flow(
         }
         // THE TAKE-OVER PROOF, pose-free (slice F). The destination owns the entity at
         // `source_fence`, so our part in the hand-off is positively done. A FENCE COMPARE, not a
-        // flag: a replayed proof from a SUPERSEDED crossing cannot close a newer hold. Closing the
-        // hold is what stops the retained ghost EMITTING (`emits` consults the hold), so this is
-        // ALSO the moment every bystander's drawn copy of the leaver must be evicted — the remove
-        // message, retimed here from the band-exit despawn (the leaver VANISHES at hold closure).
-        // The retained DOT stays: it is the return-crossing target until band-exit tears it down.
+        // flag: a replayed proof from a SUPERSEDED crossing cannot end a newer hold. ★ F8-16a: the
+        // copy still goes on for some ticks behind this word, so the pictures of both realms show the
+        // thing at one place and at one tick; the prune ends the hold and says the remove message
+        // (`handoff::note_take_over`). The retained DOT stays: it is the return-crossing target until
+        // band-exit tears it down. ★ Where the order to demote did not come yet, the word does what the order does
+        // (`stale::ends_at_the_new_owners_word`), so it finds the hold that it ends.
         GhostFlow::SpawnV2 {
             entity,
             source_fence,
             ..
         } => {
-            let closed = close_hold_at_fence(holds, (entity, HoldRole::Source), source_fence);
-            // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone.
-            let emitting_ghost = dots
-                .0
-                .copies_of(entity)
-                .any(|(_, d)| (d.entity == entity) & is_retained_ghost(d));
-            match (closed & emitting_ghost, realm_fence) {
-                (true, Some(fence)) => {
-                    push_entity_removed(dots, fence, entity, clock.universe_tick, outbox);
-                }
-                // The stop happened but this shard holds no lease: withheld (an unowned shard is
-                // silent), counted — never silently (see the stat's doc).
-                (true, None) => {
-                    stats.entity_removals_suppressed_no_lease += 1;
-                    tracing::warn!(%entity, "entity removal suppressed: no realm lease");
-                }
-                (false, _) => {}
-            }
+            let at = (source_fence, clock.local_tick);
+            let source = (&mut *holds, hold_ticks);
+            ends_at_the_new_owners_word(entity, at, in_flight, source, dots, stats);
+            let key = (entity, HoldRole::Source);
+            let _ = note_take_over(holds, key, source_fence, clock.local_tick);
         }
         GhostFlow::Despawn {
             entity,
@@ -190,21 +182,16 @@ pub(crate) fn on_ghost_flow(
             // by `remove_retained_ghost`), tears down nothing — a counted no-op
             // (`ghost_despawn_no_host`), never a panic. ★ S1.9 part 3 (§3.48 item 5): only the copy of
             // the delete's own crossing goes, and a copy that a return crossing landed on is refused
-            // (`ghost_despawn_refused_landed`): the return's promote finds it.
-            let removed_dot = match remove_retained_ghost(dots, entity, source_fence) {
-                Removal::Removed => {
-                    stats.ghost_despawns += 1;
-                    true
-                }
-                Removal::NoCopy => {
-                    stats.ghost_despawn_no_host += 1;
-                    false
-                }
-                Removal::Landed => {
-                    stats.ghost_despawn_refused_landed += 1;
-                    false
-                }
-            };
+            // (`ghost_despawn_refused_landed`): the return's promote finds it. ★ F8-16a: while the source's hold is
+            // open the copy still stands in this realm's picture, and it goes with the hold (`handoff::note_delete`).
+            // ★ A delete that comes before the order to demote opens that hold itself, as the take-over's word does.
+            let at = (source_fence, clock.local_tick);
+            let source = (&mut *holds, hold_ticks);
+            ends_at_the_new_owners_word(entity, at, in_flight, source, dots, stats);
+            if note_delete(holds, entity, source_fence, clock.local_tick) {
+                return;
+            }
+            let removed_dot = delete_copy(dots, entity, source_fence, stats);
             // THE REMOVE MESSAGE (D-4(a)): the retained ghost was the LAST emitter of this entity
             // here — the band-exit teardown is the moment a bystander's drawn figure would freeze
             // forever, so their clients are told to evict it now. Gated on the dot actually
@@ -226,6 +213,23 @@ pub(crate) fn on_ghost_flow(
             }
         }
     }
+}
+
+/// ★ The new owner's delete of the copy that its crossing at `fence` left here, counted. Whether the copy went.
+pub(crate) fn delete_copy(
+    dots: &mut Dots,
+    entity: EntityId,
+    fence: Fence,
+    stats: &mut StubStats,
+) -> bool {
+    let removal = remove_retained_ghost(dots, entity, fence);
+    let count = match removal {
+        Removal::Removed => &mut stats.ghost_despawns,
+        Removal::NoCopy => &mut stats.ghost_despawn_no_host,
+        Removal::Landed => &mut stats.ghost_despawn_refused_landed,
+    };
+    *count += 1;
+    removal == Removal::Removed
 }
 
 /// What a delete did to the copy of its crossing (S1.9 part 3; the step 1 plan's §3.48 item 5).
@@ -289,19 +293,24 @@ fn copy_of_crossing(d: &Dot, fence: Fence) -> bool {
 /// ★ THE COPY FOLLOWS THE THING'S OWN MOTION (S1.9 part 3; the step 1 plan's §3.48 items 3 and 4): each registration
 /// finds its dot by its session (one lookup) and [`watch_copy`] decides. The delete goes on the RELIABLE carrier (a lost
 /// delete would leak the copy) with the registration's own fence, and the registration ends; the source tears the copy
-/// down on receipt (`on_ghost_flow`), and its clients were already told to evict it at hold closure (the `SpawnV2` proof).
+/// down on receipt (`on_ghost_flow`), and its clients were already told to evict it at the hold's end (some ticks behind
+/// the `SpawnV2` proof).
 /// The sweep reads no server speed. ★ Each entry is one copy (F7-5): the delete goes to the entry's own node with the
 /// entry's own fence, and only that entry ends.
 pub(crate) fn feed_source_ghosts(
     dots: Res<Dots>,
+    (config, regions, placements): (Res<StubConfig>, Res<RealmRegions>, Res<Placements>),
     mut registration: ResMut<GhostColliderRegistration>,
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
+    let past_its_line = |pose: &StampedPose, seam: FrameRef| {
+        stands_past_its_line_m(pose, seam, &config, &regions, &placements.0)
+    };
     let mut ended: Vec<(EntityId, NodeId)> = Vec::new();
     for (&(entity, source), neighbor) in registration.0.iter_mut() {
         let dot = dots.0.get(&neighbor.session).filter(|d| d.entity == entity);
-        if watch_copy(neighbor, dot, &mut stats) {
+        if watch_copy(neighbor, dot, &past_its_line, &mut stats) {
             outbox.push_flow_durable(
                 source,
                 MsgClass::GhostReliable,
@@ -329,16 +338,21 @@ pub(crate) fn feed_source_ghosts(
 /// - **The edge**, fixed once at the first watch where the dot states its reach (by its row of the table of kinds): its
 ///   distance from the anchor then plus that reach. A dot that states no reach keeps its copy (`ghost_band_unstated`).
 ///   Past the edge: delete (`ghost_band_exits`).
-/// - ★ **A late landing** (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item 3 (c)): at the first watch, a copy
-///   whose crossing landed farther past its line than the reach that the dot states there goes now (`ghost_band_late`):
-///   its thing cannot come back over the seam within the window, so the copy is no return target and no picture at the
-///   seam. Example: a player's hand-over out of the planet waited while System 7's shard was cut off, and the player
-///   walked on; the crossing landed 17.15 m past the line, farther than the player's 8.906 m, so System 7 deletes the
-///   planet's copy at its first watch.
+/// - ★ **A late landing** (F8-8, N4; ruling PH78; the step 1 plan's §3.108 item 3 (c)): at the first watch, the copy of a
+///   thing that stands farther past the line that it crossed than the reach that it states there goes now
+///   (`ghost_band_late`): the thing cannot come back over the seam within the window, so the copy is no return target and no
+///   picture at the seam. ★ The place of NOW counts, behind the steps of the hand-over (F8-16a). Example: a player's
+///   hand-over out of the planet waited while System 7's shard was cut off, and the player walked on; the player stands
+///   17.15 m past the line, farther than the 8.906 m of the reach, so System 7 deletes the planet's copy at its first watch.
 ///
 /// **Example.** A chain: a player walks from Planet 7 into System 7 and on into the galaxy. The galaxy's sweep deletes
 /// System 7's copy past its edge; then System 7's watch finds the player's dot gone and deletes Planet 7's copy.
-fn watch_copy(neighbor: &mut GhostNeighbor, dot: Option<&Dot>, stats: &mut StubStats) -> bool {
+fn watch_copy(
+    neighbor: &mut GhostNeighbor,
+    dot: Option<&Dot>,
+    past_its_line: &dyn Fn(&StampedPose, FrameRef) -> Option<f64>,
+    stats: &mut StubStats,
+) -> bool {
     let Some(dot) = dot else {
         stats.ghost_owner_left += 1;
         return true;
@@ -352,13 +366,17 @@ fn watch_copy(neighbor: &mut GhostNeighbor, dot: Option<&Dot>, stats: &mut StubS
         .pos
         .delta_m(neighbor.anchor, dot.pose.frame.tier())
         .length();
-    if neighbor.edge_m.is_none() {
-        let reach = super::kinds::stated_reach_m(dot);
-        if late_past_reach(neighbor.late_m, reach) {
+    if neighbor.edge_m.is_none()
+        && let Some(reach) = super::kinds::stated_reach_m(dot)
+    {
+        let past = neighbor
+            .seam
+            .and_then(|seam| past_its_line(&dot.pose, seam));
+        if past.is_some_and(|past| past > reach) {
             stats.ghost_band_late += 1;
             return true;
         }
-        neighbor.edge_m = reach.map(|reach| from_anchor + reach);
+        neighbor.edge_m = Some(from_anchor + reach);
     }
     match neighbor.edge_m {
         None => {
@@ -371,15 +389,6 @@ fn watch_copy(neighbor: &mut GhostNeighbor, dot: Option<&Dot>, stats: &mut StubS
         }
         Some(_) => false,
     }
-}
-
-/// ★ Whether a landing stood farther past its crossing line than the reach that its thing states (F8-8; the step 1
-/// plan's §3.108 item 3 (c)). A lateness or a reach that is not stated never ends a copy, and a landing before the line
-/// (a negative lateness) never passes a reach. Monomorphic, one expression.
-fn late_past_reach(late_m: Option<f64>, reach_m: Option<f64>) -> bool {
-    late_m
-        .zip(reach_m)
-        .is_some_and(|(late, reach)| late > reach)
 }
 
 /// Whether a dot is a RETAINED source ghost (1d.5b.3b): a granted, non-departing `Ghost` whose

@@ -231,18 +231,41 @@ impl TickPacer {
         }
     }
 
-    /// Block until the next tick deadline; returns how many FULL periods were
-    /// overrun (0 on schedule — overruns are counted, never silently absorbed).
+    /// Block until the next tick deadline; returns how many periods PASSED since the last one: one on schedule, and one more
+    /// for each deadline that the tick ran over. ★ No time is lost (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2):
+    /// the caller goes on by as many ticks. (Before, it gave back one less than it had passed over, and nobody read it.)
+    ///
+    /// **Example.** A planet's computer writes its store for 70 ms at 20 ticks a second. The tick ran over one deadline, the
+    /// next one comes 100 ms behind the last, and two periods passed.
+    ///
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5 (c); a reader's finding): the deadlines that passed while it slept count
+    /// too, because the machine can stop a program there as well. **Example.** The planet's computer waits for its next tick, and its
+    /// machine takes the processor away for eight seconds. The next tick hears of the eight seconds, so it does not run the planet on a
+    /// lease that is over. Before, the tick behind it heard of them.
     pub fn wait(&mut self) -> u32 {
-        let now = Instant::now();
-        let mut overruns = 0u32;
+        self.wait_on(&mut Instant::now, &mut std::thread::sleep)
+    }
+
+    /// [`wait`](Self::wait) by the clock `now`, which goes on while `sleep` sleeps.
+    fn wait_on(
+        &mut self,
+        now: &mut dyn FnMut() -> Instant,
+        sleep: &mut dyn FnMut(Duration),
+    ) -> u32 {
+        let ran_over = self.deadlines_until(now());
+        sleep(self.next_deadline.saturating_duration_since(now()));
+        self.next_deadline += self.period;
+        1 + ran_over + self.deadlines_until(now())
+    }
+
+    /// How many deadlines passed until `now`. Behind them the next one is ahead.
+    fn deadlines_until(&mut self, now: Instant) -> u32 {
+        let mut passed = 0;
         while now >= self.next_deadline {
             self.next_deadline += self.period;
-            overruns += 1;
+            passed += 1;
         }
-        std::thread::sleep(self.next_deadline - Instant::now());
-        self.next_deadline += self.period;
-        overruns.saturating_sub(1)
+        passed
     }
 }
 
@@ -424,15 +447,15 @@ mod tests {
     }
 
     #[test]
-    fn pacer_holds_the_rate_and_reports_overruns() {
+    fn pacer_holds_the_rate_and_says_how_many_periods_passed() {
         // 200 Hz: 10 ticks should take ~50ms (generous bounds; property not speed).
         const TICKS: u32 = 10;
         let mut pacer = TickPacer::new(200);
         let period = pacer.period;
         let started = Instant::now();
-        let mut overruns = 0;
+        let mut passed = 0;
         for _ in 0..TICKS {
-            overruns += pacer.wait();
+            passed += pacer.wait();
         }
         let elapsed = started.elapsed();
         assert!(elapsed >= Duration::from_millis(45), "paced: {elapsed:?}");
@@ -448,29 +471,38 @@ mod tests {
         // had done exactly the right thing. A gate that fails on load rather than on defect teaches
         // people to re-run it, which is worse than not having it.
         //
-        // The property that IS the pacer's own, and holds on any machine at any load: **every overrun
-        // it reports must be backed by real time actually spent.** It may not invent one, and (the
-        // stall arm below) it may not absorb one silently. One period of slack because the clock is
-        // read just after the pacer is built, so the test's own baseline starts fractionally late.
+        // The property that IS the pacer's own, and holds on any machine at any load: **every period
+        // it reports must be backed by real time actually spent, and no period that passed is lost.** It may
+        // not invent one, and it may not absorb one silently (★ F8-16b: the universe goes on by them). One period
+        // of slack because the clock is read just after the pacer is built, so the test's own baseline starts
+        // fractionally late.
         assert!(
-            elapsed + period >= period * (TICKS + overruns),
-            "an overrun must be real time, not a miscount: {overruns} reported over {elapsed:?}"
+            passed >= TICKS,
+            "each tick is a period at least: {passed} of {TICKS}"
         );
-        // A deliberately slow tick is reported as overrun, then recovered. This arm is where the
+        assert!(
+            elapsed + period >= period * passed,
+            "a period must be real time, not a miscount: {passed} reported over {elapsed:?}"
+        );
+        assert!(
+            elapsed <= pacer.next_deadline - started,
+            "no period is lost: the next deadline is {passed} periods and one behind the start"
+        );
+        // A deliberately slow tick is reported with all its periods, then recovered. This arm is where the
         // consistency rule above earns its keep: on an idle machine that rule collapses into the
         // pacing bound, so the count must also be driven where an overrun REALLY exists.
         const STALL: Duration = Duration::from_millis(30);
         let stalled_at = pacer.next_deadline;
         std::thread::sleep(STALL);
         let reported = pacer.wait();
-        assert!(reported >= 1, "the stall was counted: {reported}");
-        // ...and NOT over-counted. A stall of 30 ms at a 5 ms period is six periods; the pacer may
-        // report the periods it actually skipped and not one more, or "overruns" becomes a number
-        // nobody can act on. The +1 absorbs the period boundary the stall started inside.
+        // A stall of 30 ms at a 5 ms period is six periods, and the deadline that comes next ends one more. The
+        // count is the arithmetic of the deadlines themselves, which owe the scheduler nothing.
         let skipped = (STALL.as_nanos() / period.as_nanos()) as u32;
-        assert!(
-            reported <= skipped + 1,
-            "the stall was counted ONCE over, not inflated: {reported} for {skipped} periods"
+        assert!(reported >= skipped, "the stall was counted: {reported}");
+        assert_eq!(
+            pacer.next_deadline - stalled_at,
+            period * reported,
+            "each period that passed is counted once"
         );
         // NO "and the next tick reports 0" ASSERTION HERE, deliberately. That is the same wall-clock
         // claim about an idle machine that this test was just repaired for — it would pass alone and
@@ -480,6 +512,60 @@ mod tests {
         assert!(
             pacer.next_deadline > stalled_at,
             "the stall did not become a permanent deficit"
+        );
+    }
+
+    /// ★ G-PACER, THE TIME THAT PASSED IS TOLD TO THE NEXT TICK (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (c); written
+    /// before its run; a reader found the gap). The pacer waits on a clock that the test holds, with 50 ms in a period. Each turn is a
+    /// tick that works for some time, and a wait that ends some time later than it was to end. Required, exact: how many periods passed
+    /// since the turn before, for how long the wait was to be, and when it ends. No period is lost, and none is told a turn later:
+    /// - a wait that ends half a second late tells ten periods more at once;
+    /// - one that ends 49 ms late tells one period, and one that ends 50 ms late tells one more.
+    ///
+    /// **Example.** The machine of the planet's computer stops all its programs for ten seconds. The planet's computer waits for its next
+    /// tick for most of its time, so the stop falls into a wait. Its first tick behind it knows that ten seconds passed, and it holds
+    /// nothing until it has asked. Before, that first tick ran as if nothing had happened: 50 ms of a planet that another computer has.
+    ///
+    /// PREDICTED before the rule: FAILS at the third turn: one period, and the ten others in the turn behind it.
+    #[test]
+    fn g_pacer_a_stop_inside_the_wait_is_told_to_the_next_tick() {
+        let ms = Duration::from_millis;
+        let started = Instant::now();
+        let at = std::cell::Cell::new(ms(0));
+        let mut pacer = TickPacer {
+            period: ms(50),
+            next_deadline: started + ms(50),
+        };
+        let mut turn = |works: u64, late: u64| {
+            at.set(at.get() + ms(works));
+            let mut waits = ms(0);
+            let passed = pacer.wait_on(&mut || started + at.get(), &mut |long| {
+                waits = long;
+                at.set(at.get() + long + ms(late));
+            });
+            (passed, waits.as_millis(), at.get().as_millis())
+        };
+        let turns = [
+            turn(10, 0),
+            turn(10, 1),
+            turn(10, 500),
+            turn(10, 0),
+            turn(120, 0),
+            turn(10, 49),
+            turn(10, 50),
+        ];
+        assert_eq!(
+            turns,
+            [
+                (1, 40, 50),
+                (1, 40, 101),
+                (11, 39, 650),
+                (1, 40, 700),
+                (3, 30, 850),
+                (1, 40, 949),
+                (3, 41, 1_050),
+            ],
+            "[G-PACER] (periods that passed, how long it was to wait, when the wait ended) of each turn"
         );
     }
 }

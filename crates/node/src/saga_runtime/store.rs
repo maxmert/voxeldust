@@ -262,7 +262,7 @@ pub(crate) struct Rehydrated {
 /// Timeout arms reconcile correctly without a bespoke head-re-read (that is the io-prod separate-file future).
 pub(crate) fn rehydrate(
     store: &dyn Store,
-    reserve_chunk: u64,
+    bounds: vd_sim::rlm::ClockBounds,
     saga_tuning: SagaTuning,
     liveness: LivenessTuning,
     dir_tuning: DirectoryTuning,
@@ -274,8 +274,7 @@ pub(crate) fn rehydrate(
     let (epoch, ceiling): (EpochId, UniverseTick) =
         postcard::from_bytes(clock_bytes).expect("decode persisted clock ceiling");
     let (mut clock, ClockAction::ReserveCeiling(next)) =
-        CeilingClock::recover(epoch, ceiling, reserve_chunk)
-            .expect("non-zero reserve chunk on recover");
+        CeilingClock::recover(epoch, ceiling, bounds).expect("a reserve that holds time");
     clock
         .confirm_ceiling(next)
         .expect("the recovered reservation confirms in-memory exactly once");
@@ -380,7 +379,7 @@ pub(crate) fn rehydrate(
     // rebuilt orchestrator's RAM demand ledger is EMPTY, so without this freeze a shard that re-asserts
     // `Empty` before its parent's `KeepAlive` re-lands would be reaped despite still being occupied.
     // Measured from the RAW recovered `ceiling` (the resumed `now`) — NOT `clock.confirmed_ceiling()`,
-    // which is already advanced by `reserve_chunk` at the boot insert site.
+    // which is already one window ahead at the boot insert site.
     let rlm_quiesced_until = UniverseTick(ceiling.0.saturating_add(rlm.recovery_grace_ticks));
 
     Some(Rehydrated {

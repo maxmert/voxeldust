@@ -37,6 +37,7 @@ fn silent_config() -> StubConfig {
 /// A shard of the kind `kind` with `cfg` that holds its realm, with a player logged in.
 fn silent_rig(cfg: StubConfig, kind: NodeKind) -> Rig {
     let mut rig = Rig::with_config_and_kind(cfg, kind);
+    rig.hears_the_clock();
     rig.grant_realm();
     let _ = rig.attach();
     rig
@@ -224,9 +225,12 @@ fn g_silent_asks_a_live_a_ghost_a_crossing_a_departing_and_a_paused_copy_ask_not
             dots.1.waiting.join(SESSION, 0);
         });
         let paused = ask_run(
+            // ★ F8-16c (the step 1 plan's §3.126, rule C-5): the rig's heads end at the tick 1 000, and the directory heard the
+            // realm's renewal at the universe's tick of the grant.
             StubConfig {
                 realm_recheck_interval: 1_000,
                 self_fence_grace_ticks: 30,
+                lease_ttl_ticks: 1_000 - UNIVERSE_AT_0,
                 ..silent_config()
             },
             kind,
@@ -410,6 +414,7 @@ fn reading_the_cost_of_the_silent_walk() {
                 let dot = Dot {
                     entity: EntityId::pack(EntityKind::Player, 1, i + 1, 0),
                     stick_at: TickId(stick_at),
+                    stick_said: vd_core::UniverseTick(0),
                     session_ask_at: TickId(0),
                     ..template
                 };

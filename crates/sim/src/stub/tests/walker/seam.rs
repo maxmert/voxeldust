@@ -5,8 +5,10 @@
 //! A crossing is played through the real messages: the source takes the `FlushSource`; the destination takes the input
 //! slot, the directory's head, the crossing and the promote. G-SEAM-GAP 1 (a hull, the book) is in `stub::drive`'s tests.
 
+use super::super::long_gap::{flush_toward, the_record_in};
 use super::*;
 use crate::stub::stand::GroundComing;
+use vd_core::entity_kind::EntityKind;
 use vd_core::occupant::Records;
 use vd_core::tlv::TlvWriter;
 
@@ -31,6 +33,24 @@ pub(super) fn home_rig(kind: NodeKind) -> Rig {
     rig.world
         .insert_resource(GroundSource(Some(Box::new(Round::PLAIN))));
     rig
+}
+
+/// ★ THE REALM AT THE SEAM OF THESE GATES (F8-16a; the step 1 plan's §3.124 item 2): a hull that stands in the planet's
+/// realm, so the planet's realm is the one ROUND the seam, and the hold of a hand-over is the planet's own: it holds the
+/// walker against the planet's turn and follows its level. The hull's axes and its centre are the planet's, so a record in
+/// its frame has the same numbers in both.
+///
+/// **Example.** A player cruises over the plain into the door of a parked hull, or out of it.
+fn the_hull() -> RealmId {
+    RealmId::Ship(EntityId::pack(EntityKind::Ship, 1, 1, 0))
+}
+
+/// The hull stands on `rig`, the planet's shard.
+fn a_hull_stands_on(rig: &mut Rig) {
+    let planet = region(config().realm, Some(ROOT_REALM), DVec3::ZERO, 1.0e8);
+    let hull = region(the_hull(), Some(config().realm), DVec3::ZERO, 1.0e7);
+    *rig.world.resource_mut::<RealmRegions>() =
+        RealmRegions::new(vec![root_region(), planet, hull]).with_own_realm(config().realm);
 }
 
 /// One tick of `rig` at the universe tick `t`, its told row speaking at `t`, with `inbound`.
@@ -84,6 +104,11 @@ fn arrive_at(rig: &mut Rig, record: StampedPose) -> Dot {
 /// The reference of a catch-up: `dot` stepped `k` times by the hold at the instants of the ticks `n + 1` to `n + k`, in
 /// the home planet's realm on its plain ground.
 fn held_steps(dot: &mut Dot, n: u64, k: u64, coming: bool) {
+    steps_by(dot, Intent::Hold, (n, k), coming);
+}
+
+/// As [`held_steps`], `k` steps by `intent`.
+fn steps_by(dot: &mut Dot, intent: Intent, (n, k): (u64, u64), coming: bool) {
     let ambient = home();
     for j in 1..=k {
         let realm = WalkerRealm {
@@ -97,9 +122,11 @@ fn held_steps(dot: &mut Dot, n: u64, k: u64, coming: bool) {
             dt_s: GAME_DT,
             // The reference of a catch-up steps as one.
             catching_up: true,
+            spin: DVec3::ZERO,
+            at_the_seam: false,
         };
         assert!(
-            walker_step(dot, Intent::Hold, &realm).is_some(),
+            walker_step(dot, intent, &realm).is_some(),
             "the reference steps"
         );
     }
@@ -200,7 +227,7 @@ fn g_seam_gap_2_an_arrival_takes_one_ordinary_step_for_each_tick_of_its_gap() {
                 "{label}: the gap"
             );
             assert!(
-                after.walker().arrives & !after.walker().catches_up,
+                after.walker().arrives.is_some() & !after.walker().catches_up,
                 "{label}: it holds until its first stick here, and it steps its gap once"
             );
         }
@@ -376,7 +403,7 @@ fn g_seam_gap_3_the_source_ships_the_walkers_state_after_its_step_at_the_flushs_
             "{name}: the source ships the walker's state after its step at N"
         );
         assert!(
-            after.walker().hands_over,
+            after.walker().hands_over.is_some(),
             "{name}: the hand-over starts at the flush"
         );
         // The control: before the step, the walker stood one step's travel from the shipped place.
@@ -400,6 +427,11 @@ fn g_seam_gap_3_the_source_ships_the_walkers_state_after_its_step_at_the_flushs_
 /// ★ G-SEAM-GAP 4, THE BOUND AND THE FUTURE (§3.29). An arrival whose record is older than the window takes one step,
 /// and `arrival_gap_refused` reads 1. An arrival whose record is after the realm's tick takes no step, and
 /// `arrival_ahead` reads 1. Both are exact.
+///
+/// ★ CORRECTED by F8-16a (§3.124 items 4 and 5): the first case is the step's own defence now. A promote counts such a
+/// record as one of the window's oldest tick (G-GAP-LONG, G-REHOME-RESTORE g), so this gate puts the older record there by
+/// hand. ★ RESTATED with rule 4's last part (G-FIRST-STICK): its one step is the one of the take-over's own tick, and that
+/// one holds, whatever stick came.
 #[test]
 fn g_seam_gap_4_a_record_older_than_the_window_takes_one_step_and_one_ahead_takes_none() {
     let (_, start, stick) = cases()[0];
@@ -411,12 +443,8 @@ fn g_seam_gap_4_a_record_older_than_the_window_takes_one_step_and_one_ahead_take
     let record = walker_on(&rig).pose;
     let mut reference = arrive_at(&mut rig, record);
     let now = N + bound + 3;
-    held_steps(
-        &mut reference,
-        now - 1,
-        1,
-        rig.world.resource::<GroundComing>().0,
-    );
+    let coming = rig.world.resource::<GroundComing>().0;
+    held_steps(&mut reference, now - 1, 1, coming);
     let _ = tick_at(&mut rig, now, vec![]);
     same_walker(&walker_on(&rig), &reference, "older than the window");
     assert_eq!(walker_on(&rig).pose.universe_tick, UniverseTick(now));
@@ -450,14 +478,15 @@ fn g_seam_gap_4_a_record_older_than_the_window_takes_one_step_and_one_ahead_take
 }
 
 /// The steps of one hand-over against the walker that never crossed: the worst speed's and place's step of the
-/// destination from its promote on, of the destination at its promote, and of the source over the gap; the speed and the
-/// radius of the walker at the record's tick; the source's last row before the promote and the destination's walker
+/// destination from its promote on, of the destination at its promote ★ and one tick behind it, where the first stick acts
+/// (rule 4), and of the source over the gap; the speed and the radius of the walker at the record's tick; the source's last row before the promote and the destination's walker
 /// at its promote (G-SEAM-PICTURE); and the rows of the hand-over, the source's from N to the promote and the
 /// destination's from the promote on (the hand-over's G-IDENTICAL).
 #[derive(Debug, Default)]
 struct Seam {
     dest: (f64, f64),
     promote: (f64, f64),
+    behind: (f64, f64),
     source: (f64, f64),
     speed: f64,
     radius: f64,
@@ -483,8 +512,12 @@ fn worst(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
 /// same walker on a source rig: its crossing is in flight from the tick N, it takes the real `FlushSource` at N and, with
 /// its input frozen, holds over the gap. A destination rig with the same field, turn and ground takes the input slot at
 /// N − 2, the directory's head at N − 1, the crossing with B's shipped record at N + 1, and the promote at N + k with the
-/// script's stick (or, for the control, a still stick); then the script's stick, twenty ticks. Every rig is a planet's
-/// shard ([`hand_over_on`] for another kind).
+/// script's stick (or, for the control, a still stick there and in the tick behind it); then the script's stick, twenty
+/// ticks. Every rig is a planet's shard ([`hand_over_on`] for another kind).
+///
+/// ★ CORRECTED by F8-16a (named before the run): the record goes over the edge of a hull that stands on the planet
+/// ([`the_hull`]), as every record in the game goes over the edge of a child. Before, it stood in the planet's own frame, as if
+/// the walker left the planet itself 10 m over its plain; there the walker flies straight on, and is not carried round.
 fn hand_over(
     start: DVec3,
     script: &dyn Fn(u64) -> [f32; 3],
@@ -506,6 +539,7 @@ fn hand_over_on(
     let (mut a, mut b, mut d) = (home_rig(kind), home_rig(kind), home_rig(kind));
     log_in(&mut a, start);
     log_in(&mut b, start);
+    a_hull_stands_on(&mut d);
     let mut seam = Seam::default();
     let mut record = None;
     let mut shipped_state = Vec::new();
@@ -517,10 +551,30 @@ fn hand_over_on(
             let _ = tick_at(&mut b, t, vec![stick_at(t, script(t))]);
         } else if t == N {
             let entity = walker_on(&b).entity;
+            a_hull_stands_on(&mut b);
             super::super::crossing::plant_crossing_in_flight(&mut b, entity);
-            let sent = tick_at(&mut b, t, vec![stick_at(t, script(t)), flush_msg(entity)]);
+            let words = vec![stick_at(t, script(t)), flush_toward(entity, the_hull())];
+            let sent = tick_at(&mut b, t, words);
             let source = walker_on(&b);
-            let shipped = source.pose;
+            // The record has the walker's own numbers in the hull's frame: the place, the speed and the tick bit for bit,
+            // and the facing as the conversion writes it (made one long again).
+            let (shipped, _) = the_record_in(&sent).expect("the source ships its record at N");
+            assert_eq!(
+                (
+                    shipped.frame,
+                    shipped.pos,
+                    shipped.vel,
+                    shipped.universe_tick
+                ),
+                (
+                    frame_of(the_hull()),
+                    source.pose.pos,
+                    source.pose.vel,
+                    UniverseTick(N)
+                ),
+                "the record is the walker's state at N, over the hull's edge"
+            );
+            assert!(shipped.orient.abs_diff_eq(source.pose.orient, 1.0e-15));
             // The source ships its record at N with the walker's records (★ CORRECTED by §3.31 gate 8, named before the
             // run: before cure 1 it shipped no bytes). The destination's crossing carries the bytes the source shipped.
             shipped_state = records_of(&source.walker()).blob(entity);
@@ -534,7 +588,7 @@ fn hand_over_on(
                 },)),
                 "the source ships its record at N with its records"
             );
-            assert_eq!(shipped, walker.pose, "the record is A's state at N");
+            assert_eq!(source.pose, walker.pose, "the record is A's state at N");
             seam.rows.push(walker_on(&b));
             record = Some(shipped);
             seam.speed = walker.pose.vel.length();
@@ -542,7 +596,10 @@ fn hand_over_on(
         } else if t <= promote {
             let _ = tick_at(&mut b, t, vec![]);
             let source = walker_on(&b);
-            assert!(source.walker().hands_over, "tick {t}: the source holds");
+            assert!(
+                source.walker().hands_over.is_some(),
+                "tick {t}: the source holds"
+            );
             seam.source = worst(seam.source, step_between(&source, &walker));
             seam.rows.push(source);
         }
@@ -568,7 +625,9 @@ fn hand_over_on(
                 input_msg(6, Fence(1), stick, [0.0, 0.0]),
             ]
         } else if t > promote {
-            vec![input_msg(6 + t - promote, Fence(1), script(t), [0.0, 0.0])]
+            let is_still = still_at_promote & (t == promote + 1);
+            let stick = [script(t), [0.0; 3]][usize::from(is_still)];
+            vec![input_msg(6 + t - promote, Fence(1), stick, [0.0, 0.0])]
         } else {
             vec![]
         };
@@ -589,6 +648,9 @@ fn hand_over_on(
                     k,
                     "the catch-up steps the gap from N + 1 to N + k"
                 );
+            }
+            if t == promote + 1 {
+                seam.behind = step;
             }
             seam.dest = worst(seam.dest, step);
         }
@@ -638,7 +700,8 @@ fn seam_cases() -> [(&'static str, DVec3, [f32; 3], bool); 3] {
 /// `k × 1 µm/s² × dt + 2 nm/s` and its place's step at most `½ × 1 µm/s² × (k × dt)² + 1 µm` (the cruise adds the level
 /// frame's turn: `v²/r × k × dt` and `½ × v²/r × (k × dt)²`), at the promote and for twenty steps after it; the source's
 /// own steps from N + 1 to N + k meet the same tolerance. The control: a still stick at the destination's promote fails
-/// the walk and the cruise. ★ FAILED in its first run, in the cruise (§3.30: the stick's target turns with the walker's
+/// the walk and the cruise, ★ one tick behind the promote since F8-16a (rule 4: the first stick acts there). ★ FAILED in
+/// its first run, in the cruise (§3.30: the stick's target turns with the walker's
 /// facing, which twists about the up, and the tolerance counts the level's turn only; along the meridian it holds); the
 /// owner's word on the options is owed (§3.30; the track recommends the twist's cure first, this tolerance as written).
 /// CORRECTED after that run (its cases and tolerances unchanged): every row and the control are read before one
@@ -681,10 +744,10 @@ fn g_seam_a_walker_crosses_with_no_step_in_its_speed_or_its_place() {
             let tolerance = seam_tolerance(4, &seam, turns);
             let row = format!(
                 "{name}, k 4, a still stick at the promote: {:.3e} m/s against {:.3e} m/s",
-                seam.promote.0, tolerance.0
+                seam.behind.0, tolerance.0
             );
             eprintln!("G-SEAM CONTROL: {row}");
-            (row, seam.promote.0 > tolerance.0)
+            (row, seam.behind.0 > tolerance.0)
         })
         .collect();
     let unbraked: Vec<&String> = controls
@@ -750,10 +813,10 @@ fn seam_rows(gate: &str, count_turn: bool) -> SeamRows {
             let tolerance = seam_tolerance(4, &seam, turns & count_turn);
             let row = format!(
                 "{name}, k 4, a still stick at the promote: {:.3e} m/s against {:.3e} m/s",
-                seam.promote.0, tolerance.0
+                seam.behind.0, tolerance.0
             );
             eprintln!("{gate} CONTROL: {row}");
-            (row, seam.promote.0 > tolerance.0)
+            (row, seam.behind.0 > tolerance.0)
         })
         .collect();
     (rows, controls)
@@ -788,9 +851,11 @@ fn g_seam_level_a_walker_crosses_with_no_step_and_no_turn_of_its_level() {
 
 /// ★ G-SEAM-PICTURE, THE HAND-OVER'S OWN JUMP (§3.30: a new exact gate, added after G-SEAM's first run; its tolerance
 /// written before its run). For each of G-SEAM's cases and k = 2, 4 and 10: the destination's walker at its promote
-/// equals, bit for bit, one ordinary stick step from the source's last row (the place's cell and offset, the velocity
-/// and the up; the suit's fire and switch), so the player sees one lawful path. The facing is not compared: the adoption
-/// derives the look's angles from the facing again (an older rule that part 1 does not change).
+/// equals, bit for bit, one ordinary step of the hold from the source's last row (the place's cell and offset, the velocity
+/// and the up; the suit's fire and switch), so the player sees one lawful path. (★ RESTATED by F8-16a, rule 4: it was a
+/// step of the stick. The source's copy holds in that tick, so the two computers have the walker at one place in it.) The
+/// facing is not compared: the adoption derives the look's angles from the facing again (an older rule that part 1 does
+/// not change).
 #[test]
 fn g_seam_picture_the_destination_takes_up_the_sources_last_row_by_one_ordinary_step() {
     let ambient = home();
@@ -808,9 +873,11 @@ fn g_seam_picture_the_destination_takes_up_the_sources_last_row_by_one_ordinary_
                 ),
                 dt_s: GAME_DT,
                 catching_up: false,
+                spin: DVec3::ZERO,
+                at_the_seam: false,
             };
             assert!(
-                walker_step(&mut one, Intent::Stick(stick), &realm).is_some(),
+                walker_step(&mut one, Intent::Hold, &realm).is_some(),
                 "the reference steps"
             );
             let dest = seam.at_promote.expect("the destination at its promote");
@@ -1057,10 +1124,13 @@ fn g_records_a_walker_arrives_with_the_records_its_source_shipped() {
             fires: false,
             boost: false,
             waits: false,
-            hands_over: false,
-            arrives: true,
+            hands_over: None,
+            arrives: Some(source.pose.universe_tick),
             catches_up: true,
             takes_up: true,
+            // Its record stands in this realm's own frame: it came down, turns against the realm's own turn and flies
+            // straight on beside the realm.
+            went_on: super::super::kinds::CAME_DOWN,
             // The reach is not in the records (S1.9 part 3; §3.48 item 2): an arrival states none until its first step.
             window_travel_m: None,
             ..source.walker()
@@ -1375,7 +1445,8 @@ fn re_home_against_crossing(kind: NodeKind, start: DVec3, stick: [f32; 3], at: u
 /// ★ G-REHOME-RESTORE f and g (PH33; the step 1 plan's §3.34, the rows added after the first run, their tolerances written
 /// before their run). For G-SEAM's three cases, a re-home to a fresh target with the shipped pose and bytes lands the
 /// walker as a crossing and its promote do, bit for bit. (f) Within the ledger's window (k = 3 and 9) both step the gap
-/// in the same tick. (g) Past the window (w + 3) both refuse the gap and take one step from now. Each tolerance is exact.
+/// in the same tick. (g) Past the window (w + 3) both take one window of steps (★ CORRECTED by F8-16a, §3.124 item 4: both
+/// refused the gap and took one step from now). Each tolerance is exact.
 /// ★ On a star system's shard and on a planet's shard (HR4; added after the second review, its tolerance written before
 /// its run): the two kinds' re-homed walkers are equal bit for bit (G-IDENTICAL).
 /// The reading (not a gate): the re-homed walker against the walker that never crossed.
@@ -1394,7 +1465,7 @@ fn g_rehome_restore_f_g_a_re_home_lands_and_steps_its_gap_as_a_crossing_does() {
             ];
             let runs = kinds.map(|(kind, shard)| {
                 let window = window_of(kind);
-                let (k, refused) = [(3_u64, 0_u64), (9, 0), (window + 3, 1)][row];
+                let k = [3, 9, window + 3][row];
                 let at = N + k;
                 let run = re_home_against_crossing(kind, start, stick, at);
                 let label = format!("{name}, k {k}, {shard}");
@@ -1413,7 +1484,7 @@ fn g_rehome_restore_f_g_a_re_home_lands_and_steps_its_gap_as_a_crossing_does() {
                         [run.crossed.yaw.to_bits(), run.crossed.pitch.to_bits()],
                         UniverseTick(at),
                         UniverseTick(at),
-                        [(k * (1 - refused), refused); 2],
+                        [(k.min(window), 0); 2],
                         false,
                     ),
                     "{label}: the re-home lands as the crossing does"
@@ -1421,7 +1492,7 @@ fn g_rehome_restore_f_g_a_re_home_lands_and_steps_its_gap_as_a_crossing_does() {
                 let (speed, place) = step_between(&run.re_homed, &run.never);
                 eprintln!(
                     "G-REHOME-RESTORE {}: {label}: against the walker that never crossed {speed:.3e} m/s, {place:.3e} m",
-                    ["f", "g"][usize::from(refused == 1)]
+                    ["f", "f", "g"][row]
                 );
                 (window, run)
             });

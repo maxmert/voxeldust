@@ -105,6 +105,7 @@ use vd_core::NodeId;
 use vd_devproto::{DevRequest, DevResponse, SlotPorts, WORKTREE_SLOT_CEILING};
 use vd_io_prod::runtime::hex32_encode;
 use vd_io_prod::runtime::{ConfigError, EnvConfig};
+use vd_sim::rlm::ClockBounds;
 
 // ---- graceful shutdown (cloud-ready k3d, Slice 1) ----------------------------
 
@@ -468,7 +469,6 @@ pub struct DevClusterParams {
     pub tick_hz: u32,
     pub outbound_cap: u32,
     pub epoch: u64,
-    pub reserve_chunk: u64,
     pub lease_ttl: u64,
     pub session_seed: u64,
     pub max_sessions: u32,
@@ -496,7 +496,6 @@ pub const DEV: DevClusterParams = DevClusterParams {
     tick_hz: 50,
     outbound_cap: 256,
     epoch: 1,
-    reserve_chunk: 4096,
     lease_ttl: 10_000,
     session_seed: 23,
     max_sessions: 8,
@@ -1236,14 +1235,49 @@ pub fn field_of_parent(
                 |pull, (gm, centre)| pull + vd_core::law::point_mass_pull(*gm, at - *centre),
             );
             moving.iter().fold(still, |pull, (gm, motion)| {
-                let centre = motion
-                    .state_at(secs)
-                    .anchor()
-                    .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine);
-                pull + vd_core::law::point_mass_pull(*gm, at - centre)
+                pull + vd_core::law::point_mass_pull(*gm, at - centre_of(motion, secs))
             })
         },
     )))
+}
+
+/// Where the motion of a child body puts its centre at `secs`, in its parent's frame, metres.
+fn centre_of(motion: &vd_physics::motion::Motion, secs: f64) -> vd_core::glam::DVec3 {
+    let anchor = motion.state_at(secs).anchor();
+    anchor.delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine)
+}
+
+/// ★ THE BODIES THAT HOLD THE THINGS of a parent's realm (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2, rule 5):
+/// each child body where its parent authors it at the instant; the one in whose sphere of influence a place is holds it
+/// ([`vd_core::law::Bodies::holder`]). It reads the masses and the motions that [`field_of_parent`] reads. `None` where no
+/// child body moves: there a thing that did not live for some time has nothing to go on beside.
+///
+/// **Example.** The home system's star stands at the centre and its planets and moons move. A hull 200 km over the home planet
+/// is held by the home planet, and one between two planets by the star.
+#[must_use]
+pub fn bodies_of_parent(
+    masses: &vd_physics::worldgen::FieldMasses,
+    movers: &std::collections::BTreeMap<vd_core::pose::RealmId, vd_physics::motion::Motion>,
+) -> Option<vd_core::law::BodiesFn> {
+    let bodies: Vec<_> = masses
+        .children
+        .iter()
+        .map(|(realm, gm, at)| (*realm, *gm, *at, movers.get(realm).cloned()))
+        .filter(|(_, gm, at, motion)| (*gm > 0.0) & (at.is_some() | motion.is_some()))
+        .collect();
+    let any_moves = bodies.iter().any(|(_, _, at, _)| at.is_none());
+    any_moves.then(|| {
+        vd_core::law::BodiesFn(std::sync::Arc::new(move |secs| {
+            let stand: Vec<_> = bodies
+                .iter()
+                .map(|(realm, gm, at, motion)| {
+                    let moves = || motion.as_ref().map(|motion| centre_of(motion, secs));
+                    (*realm, *gm, at.or_else(moves).unwrap_or_default())
+                })
+                .collect();
+            vd_core::law::Bodies::new(&stand)
+        }))
+    })
 }
 
 /// ★ A BODY'S OWN PULL ADDED TO ITS REALM'S FIELD (rulings B140, B143, PH15): the `G·M` word of the charter its parent
@@ -1749,6 +1783,9 @@ pub fn shard_spawn_anchor_env(p: &DevClusterParams) -> Vec<(&'static str, String
 /// states the SAME derivation here — `derive_arrival_shield_ticks` over the armed RLM windows at this
 /// cluster's tick rate and the default saga budget, the identical two inputs the demand path reads —
 /// so the two launch modes cannot disagree about the one duration a hand-off has.
+///
+/// ★ The gateway is told too (F8-16b): how far each computer's clock goes on past the orchestrator's newest word is derived
+/// from it ([`clock_bounds`]), and one that nobody told stands where a word is late.
 #[must_use]
 pub fn static_handoff_hold_env(p: &DevClusterParams) -> (&'static str, String) {
     let rlm = vd_node::rlm_runtime::resolve_rlm_tuning(true, p.tick_hz, 0, 0);
@@ -1775,7 +1812,6 @@ fn demand_orchestrator_env(
         str_pair("VD_BIND", a.orchestrator),
         ("VD_PEERS", book(&[(GATEWAY, a.gateway)])), // NO shard — it does not exist until demand spawns it.
         str_pair("VD_EPOCH", p.epoch),
-        str_pair("VD_RESERVE_CHUNK", p.reserve_chunk),
         ("VD_CLOCK_PEERS", GATEWAY.0.to_string()), // drive the universe clock to the gateway (the one booked follower).
         str_pair("VD_LEASE_TTL", p.lease_ttl),
         str_pair("VD_ADMIN_ADDR", a.admin),
@@ -1844,7 +1880,6 @@ pub fn orchestrator_env(
         str_pair("VD_BIND", a.orchestrator),
         ("VD_PEERS", book(&peers)),
         str_pair("VD_EPOCH", p.epoch),
-        str_pair("VD_RESERVE_CHUNK", p.reserve_chunk),
         ("VD_CLOCK_PEERS", clock_peers),
         str_pair("VD_LEASE_TTL", p.lease_ttl),
         str_pair("VD_ADMIN_ADDR", a.admin),
@@ -1903,6 +1938,7 @@ fn demand_gateway_env(
         str_pair("VD_MAX_SESSIONS", p.max_sessions),
         str_pair("VD_MAX_BUFFERED_INPUTS", p.max_buffered_inputs),
         str_pair("VD_PROBE_ADDR", a.gateway_probe),
+        static_handoff_hold_env(p),
         ("VD_DEMAND", "1".to_owned()), // arm the dynamic-home login route + the trusted seed injector.
     ];
     env.extend(world_env(p));
@@ -1973,6 +2009,7 @@ pub fn gateway_env(
         str_pair("VD_MAX_SESSIONS", p.max_sessions),
         str_pair("VD_MAX_BUFFERED_INPUTS", p.max_buffered_inputs),
         str_pair("VD_PROBE_ADDR", a.gateway_probe),
+        static_handoff_hold_env(p),
     ];
     env.extend(world_env(p));
     // RLM RG-4: the gateway publishes its /admin/snapshot (GatewayView) ONLY where the cluster booked an
@@ -2331,8 +2368,9 @@ pub fn realm_workdir(ledger: &std::path::Path) -> PathBuf {
 ///
 /// Named by the NODE, in the slot's own work directory, so `down` reaps it with everything else and
 /// two shards in one slot never open one file. A node's outbox holds what it has said and nobody has
-/// acknowledged yet — a departing occupant's out-of-interest notice, say — so the file belongs to the
-/// node that owes the message, not to the realm the node hosts.
+/// acknowledged yet (the batch of a crate that flies to another realm, say), so the file belongs to the
+/// node that owes the message, not to the realm the node hosts. The launcher takes the file of an ended
+/// shard away ([`proc_launch`], rule B-7).
 ///
 /// The twin of [`realm_store_path`]: one place decides WHERE files live, one place decides WHAT a
 /// file is called, so a writer and a reader cannot disagree about either.
@@ -2900,9 +2938,9 @@ pub fn spawn_anchor_keys() -> &'static [&'static str] {
         "VD_INPUT_LOG_CAP",
         // RLM 5f-4: a demand-spawned shard needs these LIVE too — WITHOUT VD_BOOT_TICKS_P99 its predictive
         // AoI horizon is 0 (the walk-in predictive spin-up is silently dead); WITHOUT
-        // VD_LEASE_RENEW_INTERVAL its realm lease is never renewed (liveness inert). The self-fence RECHECK
-        // is deliberately NOT forwarded — the shard's `resolve_node_d3` self-derives a sane active default
-        // from the `n` key (there is no `VD_REALM_RECHECK` read; a spawned shard defaults to hz/2).
+        // VD_LEASE_RENEW_INTERVAL its realm lease is never renewed (liveness inert).
+        // ★ The other lease keys need no line here (F8-16c; the step 1 plan's §3.126): a launched shard inherits the launcher's whole
+        // environment ([`spawn_node_grouped`]), so it resolves the set that its launcher runs by ([`resolve_node_d3`]).
         //
         // `VD_SPAWN_POSES` USED TO RIDE HERE and no longer does. It holds UNIVERSE-ABSOLUTE positions, and
         // a shard has no way to read one: turning it into "3 m from this planet's centre" means subtracting
@@ -3139,6 +3177,34 @@ pub fn handoff_hold_anchor(
             vd_sim::rlm::derive_arrival_shield_ticks(rlm, saga).to_string(),
         )
     })
+}
+
+/// ★ THE BOUNDS OF THIS COMPUTER'S CLOCK (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2), by what its launcher told
+/// it: `VD_HANDOFF_HOLD_TICKS`, for how many ticks a hand-over keeps a thing's own place books. One that was not told goes no
+/// further than the orchestrator's words, so it stands where one is late, and its log says so.
+///
+/// ★ The launchers derive the hold from the SHIPPED budget of a hand-over. So whoever gives the orchestrator another budget
+/// by hand (`VD_SAGA_*`) gives each computer its `VD_HANDOFF_HOLD_TICKS` too.
+///
+/// # Errors
+/// A value that is no number.
+pub fn clock_bounds(env: &EnvConfig, tick_hz: u32) -> Result<ClockBounds, ConfigError> {
+    let hold = env.parse_or("VD_HANDOFF_HOLD_TICKS", 0_u64)?;
+    if hold == 0 {
+        tracing::warn!(
+            "VD_HANDOFF_HOLD_TICKS is not set: this computer's clock stands where a word of the orchestrator is late"
+        );
+    }
+    Ok(ClockBounds::of_hold(hold, tick_hz))
+}
+
+/// ★ THE BOUNDS OF THE UNIVERSE'S CLOCK at the orchestrator (F8-16b): by the same derivation as what the launchers hand down
+/// ([`static_handoff_hold_env`], [`handoff_hold_anchor`]), also where it launches nobody itself. So the disk always holds as
+/// much time as any other computer goes on by.
+#[must_use]
+pub fn orchestrator_clock_bounds(saga: &vd_sim::saga::SagaTuning, tick_hz: u32) -> ClockBounds {
+    let armed = vd_node::rlm_runtime::resolve_rlm_tuning(true, tick_hz, 0, 0);
+    vd_sim::rlm::derive_clock_bounds(&armed, saga, tick_hz)
 }
 
 /// Resolve the shard's realm SUBJECTIVE time multiplier (D-45(a)): `VD_REALM_TIME_MULTIPLIER` (the
@@ -3574,7 +3640,7 @@ pub fn boot_world_built(
     lineage: &std::collections::BTreeSet<vd_core::pose::RealmId>,
     berths: &[(vd_core::pose::RealmId, vd_core::built::Berth)],
     own_row: Option<(
-        vd_core::pose::RealmId,
+        &[vd_core::pose::RealmId],
         vd_core::geometry::Boundary,
         vd_core::geometry::Boundary,
     )>,
@@ -5536,6 +5602,63 @@ mod incarnation_tests {
         );
     }
 
+    /// ★ G-LEASE-TIMES 1 (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-5; D-PHYS-1 (iiiiiiiiiiiiii)): EACH PROGRAM RENEWS ITS
+    /// LEASES AND READS THEIR AGE BY THE ONE RESOLVED SET (`vd_io_prod::boot::resolve_d3`), and none reads a key by itself. (The life of
+    /// a lease is ADDED with the causes' clock: the age of a lease is counted with it.)
+    ///
+    /// **Example.** The cloud profile states no lease key: it derives the set from the tick rate, and at 20 ticks a second a lease is
+    /// renewed at each tenth tick. The orchestrator ran by that set. The computer of a planet read the key alone, found none, and
+    /// renewed nothing.
+    ///
+    /// PREDICTED before the rule: FAILS: both programs read the key.
+    #[test]
+    fn g_lease_times_1_each_program_renews_by_the_resolved_set() {
+        let programs = [
+            ("shard", include_str!("bin/shard.rs")),
+            ("gateway", include_str!("bin/gateway.rs")),
+        ];
+        let keys = ["\"VD_LEASE_RENEW_INTERVAL\"", "\"VD_LEASE_TTL\""];
+        let resolved = [
+            "lease_renew_interval_ticks: d3.directory.lease_renew_interval_ticks,",
+            "lease_ttl_ticks: d3.directory.lease_ttl_ticks,",
+        ];
+        assert_eq!(
+            programs.map(|(name, text)| {
+                let by_itself = keys.iter().any(|key| text.contains(key));
+                let takes_both = resolved.iter().all(|line| text.contains(line));
+                (name, by_itself, takes_both)
+            }),
+            [("shard", false, true), ("gateway", false, true)],
+            "(the program, whether it reads a key by itself, whether it takes both resolved times)"
+        );
+    }
+
+    /// ★ G-LEASE-TIMES 2, A SHARD THAT THE LAUNCHER STARTS runs by the launcher's own lease times, because it inherits the launcher's
+    /// whole environment beside the keys that are stated for it.
+    ///
+    /// PREDICTED before the rule: PASSES. It guards the fact on which the lease times of a launched shard stand.
+    #[test]
+    fn g_lease_times_2_a_launched_program_inherits_the_launchers_environment() {
+        let path = std::env::temp_dir().join(format!("vd-child-env-{}", std::process::id()));
+        let log = std::fs::File::create(&path).expect("a log");
+        let stated = [("VD_FOR_ALL", "1".to_owned())];
+        let own = [("VD_FOR_ONE", "2".to_owned())];
+        let program = std::path::Path::new("/usr/bin/env");
+        let mut child =
+            spawn_node_grouped(program, &stated, &own, std::process::Stdio::null(), log)
+                .expect("a program that prints its environment");
+        assert!(child.wait().expect("its end").success());
+        let said = std::fs::read_to_string(&path).expect("what it printed");
+        std::fs::remove_file(&path).expect("the log goes");
+        let inherited = format!("PATH={}", std::env::var("PATH").expect("a search path"));
+        assert_eq!(
+            [inherited.as_str(), "VD_FOR_ALL=1", "VD_FOR_ONE=2"]
+                .map(|line| said.lines().any(|said| said == line)),
+            [true; 3],
+            "the launcher's own variable, one for each child, one for this child"
+        );
+    }
+
     #[test]
     fn spawn_anchors_forward_the_5f4_keys_and_stay_byte_identical_when_absent() {
         // Absent 5f-4 keys ⇒ EXACTLY the pre-5f-4 anchor set (byte-identical spawned-child env), and each
@@ -6209,7 +6332,6 @@ mod incarnation_tests {
                 ("VD_BIND", a.orchestrator.to_string()),
                 ("VD_PEERS", book(&[(GATEWAY, a.gateway), (SHARD, a.shard)])),
                 ("VD_EPOCH", DEV.epoch.to_string()),
-                ("VD_RESERVE_CHUNK", DEV.reserve_chunk.to_string()),
                 ("VD_CLOCK_PEERS", format!("{},{}", GATEWAY.0, SHARD.0)),
                 ("VD_LEASE_TTL", DEV.lease_ttl.to_string()),
                 ("VD_ADMIN_ADDR", a.admin.to_string()),
@@ -6246,6 +6368,7 @@ mod incarnation_tests {
                     DEV.max_buffered_inputs.to_string()
                 ),
                 ("VD_PROBE_ADDR", a.gateway_probe.to_string()),
+                static_handoff_hold_env(&DEV),
                 // The gateway now BUILDS THE WORLD (it decides which realm a login lands in), so it carries
                 // the same two world inputs every shard always has. It used to resolve logins against a
                 // hardcoded walk-scale universe no matter which one the shards were told to run.

@@ -11,8 +11,8 @@
 use super::ground::SessionGround;
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, InputRouting, RouteSnapshot, Session, SessionHot,
-    SessionMint, SessionPhase, SubTable, push_control, push_directory, push_to_shard, route_input,
-    session_target,
+    SessionMint, SessionPhase, SubTable, push_control, push_directory, push_input, push_left,
+    push_to_shard, route_input, session_target, waits_behind,
 };
 use crate::tickets;
 use crate::window;
@@ -178,6 +178,9 @@ pub(crate) fn on_client_control(
                     // THE WINDOW LANE (Slice B): no home yet ⇒ the player stands in no realm, and an empty shadow
                     // scene — both fill strictly downstream (the descent / the attach frame).
                     realm: None,
+                    arrived: None,
+                    is_there: false,
+                    slot: None,
                     shadow: window::ShadowScene::default(),
                     hot: Arc::new(SessionHot {
                         route: ArcSwap::from_pointee(RouteSnapshot {
@@ -472,12 +475,13 @@ fn remove_session(sessions: &mut GatewaySessions, session_id: SessionId) -> Sess
 }
 
 /// ★ THE END OF A SESSION BY ITS OWN HEAD (F8-3; ruling PH62; the step 1 plan's §3.92 item 3 (f), the track's
-/// decisions under PH30): the head of a session that holds a player names another holder or no record, so its
+/// decisions under PH30): the head of a session that was welcomed names another holder or no record, so its
 /// lease is gone for good and the session ends here. The client is closed (`ServerControlMsg::Close`; the player
 /// logs in again — P3's resume ticket is later). Where no record is left, the shard is told as at a `Bye`, so the
 /// player's body leaves with its session. Where another holder holds the record, the shard is not told: the
 /// session there is that holder's, and a detach at this gateway's old fence would speak for a session it does not
-/// hold. No revoke either way: the record is not this gateway's. The caller holds the session.
+/// hold. ★ A login that waits for the start of its realm asked no shard, so none is told (F8-16c, rule B-12). No revoke
+/// either way: the record is not this gateway's. The caller holds the session.
 ///
 /// Example: the orchestrator ended a hand-over whose session had no head, and revoked the walker's session
 /// (F6-2). The walker's fenced session reads its head when the link heals, finds no record, and is closed; the
@@ -505,7 +509,8 @@ pub(crate) fn close_session_at_head(
             reason: "the session's lease ended".to_owned(),
         },
     );
-    if no_record {
+    let asked_a_shard = !matches!(session.phase, SessionPhase::AwaitingHomeRealm { .. });
+    if no_record & asked_a_shard {
         push_to_shard(
             outbox,
             session_target(&session, config),
@@ -546,16 +551,13 @@ pub(crate) fn on_client_input(
     // HOT: the benched route decision (ArcSwap load + one atomic). Unchanged.
     match route_input(&session.hot, bytes) {
         InputRouting::Forward { to } => {
-            push_to_shard(
-                outbox,
-                to,
-                MsgClass::Input,
-                &GatewayToShard::SessionInput {
-                    session: session_id,
-                    fence: session.fence,
-                    input_bytes: bytes.to_vec(),
-                },
-            );
+            // ★ The record of a player who is about to leave that computer may lack it (F8-16a, rule 18).
+            let leaves = session.transfer.as_mut().filter(|tp| !tp.committed());
+            if let Some(progress) = leaves {
+                let most = config.tuning.max_buffered_inputs;
+                let _ = waits_behind(&mut progress.given, bytes.to_vec(), most);
+            }
+            push_input(outbox, to, session_id, session, bytes.to_vec());
         }
         InputRouting::Buffer => {
             // COLD: hold the seq>marker frame in the session's cut buffer for the dest
@@ -569,11 +571,8 @@ pub(crate) fn on_client_input(
                 .transfer
                 .as_mut()
                 .expect("an installed cut implies an in-flight transfer (apply_freeze sets both)");
-            if tp.dest_buffer.len() >= config.tuning.max_buffered_inputs {
-                tp.dest_buffer.pop_front();
-                stats.dest_inputs_dropped += 1;
-            }
-            tp.dest_buffer.push_back(bytes.to_vec());
+            let most = config.tuning.max_buffered_inputs;
+            stats.dest_inputs_dropped += waits_behind(&mut tp.dest_buffer, bytes.to_vec(), most);
             stats.inputs_buffered_for_dest += 1;
         }
         InputRouting::Deduped => stats.inputs_deduped += 1,
@@ -587,11 +586,18 @@ pub(crate) fn on_client_input(
 
 /// Fan one shard's `EntityRemoved` to that shard's subscribers as [`ServerControlMsg::Event`] —
 /// the reliable per-entity eviction (the remove message, proto_minor 14). The same subscriber walk
-/// as the frame fan (`subscribers_of`, Active only, per-shard accepted fence), but TYPED and
+/// as the frame fan (`subscribers_of`, per-shard accepted fence), but TYPED and
 /// per-session minor-gated: a peer that negotiated below 14 is withheld the variant
 /// (sender-gates-variants) and keeps the frozen-figure gap this message closes. A removal stale
 /// against a session's accepted fence is refused for THAT session and counted apart
 /// (`stale_removals_dropped`) — a demoted old owner must not evict what the live owner streams.
+///
+/// ★ The session of the removed player is told nothing, and its picture of that realm goes on no longer (F8-16a;
+/// [`window::ShadowScene::is_left`]).
+///
+/// ★ A SESSION THAT PAUSES IS TOLD TOO (F8-16a, ruling PH83; FOUND by a review): the realm's computer says a removal once.
+/// **Example.** The gateway is cut from the orchestrator for four seconds, and a friend walks out of the player's hull
+/// meanwhile. Before, the friend's figure stood in the hull for as long as the player stayed there.
 pub(crate) fn fan_entity_removed(
     from: NodeId,
     realm_fence: Fence,
@@ -601,6 +607,21 @@ pub(crate) fn fan_entity_removed(
     stats: &mut GatewayStats,
     outbox: &mut OutboundBox,
 ) {
+    // ★ THE PLAYER'S OWN COPY ENDED in the realm whose picture the client still has (F8-16a, the end of rule 10). The session
+    // is found by its player: the release of the hand-over can have closed its subscription there already.
+    let GatewaySessions {
+        by_session,
+        by_entity,
+        realm_heads,
+        ..
+    } = &mut *sessions;
+    let own = by_entity.get(&entity);
+    let own = own.and_then(|session| by_session.get_mut(session));
+    own.into_iter().for_each(|session| {
+        let drawn = session.shadow.origin;
+        let shown_by = drawn.and_then(|realm| realm_heads.of(realm));
+        session.shadow.is_left |= shown_by == Some(from);
+    });
     for session_id in sessions.subscribers_of(from) {
         let Some(session) = sessions.by_session.get(&session_id) else {
             stats.frame_sub_desync += 1;
@@ -611,10 +632,7 @@ pub(crate) fn fan_entity_removed(
         // live dest sub — evicting would blink the one figure that must never blink, for exactly
         // one datagram interval, in the middle of a crossing. Bystanders have no other source of
         // the fact; the owner IS the fact's source.
-        let SessionPhase::Active { entity: own } = &session.phase else {
-            continue;
-        };
-        if *own == entity {
+        if session.player() == Some(entity) {
             continue;
         }
         let table = session.hot.subs.load();
@@ -631,17 +649,15 @@ pub(crate) fn fan_entity_removed(
         if session.negotiated_minor < 14 {
             continue;
         }
-        push_control(
-            outbox,
-            session.client,
-            &ServerControlMsg::Event(vd_wire::channels::EventMsg::EntityRemoved { entity, at }),
-        );
+        push_left(outbox, session.client, entity, at);
     }
 }
 
-/// THE INTEREST's remove (D-9, slice 2): `entity` left `session`'s interest on shard `from`. Told to
+/// THE INTEREST's remove (D-9, slice 2; ★ no shard says it any more since F8-16c, and an older shard's word is still
+/// taken): `entity` left `session`'s interest on shard `from`. Told to
 /// that ONE session as the existing `EntityRemoved` — the same fence and minor checks as the fan,
-/// and never for the session's own avatar (the shard never names it, but the guard is structural).
+/// and never for the session's own avatar (the shard never names it, but the guard is structural). A session that pauses is
+/// told too, as in the fan.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fan_out_of_interest(
     from: NodeId,
@@ -657,11 +673,7 @@ pub(crate) fn fan_out_of_interest(
         stats.interest_recipient_unsubscribed += 1;
         return;
     };
-    let SessionPhase::Active { entity: own } = &session.phase else {
-        stats.interest_recipient_unsubscribed += 1;
-        return;
-    };
-    if *own == entity {
+    if session.player() == Some(entity) {
         return;
     }
     let table = session.hot.subs.load();
@@ -678,11 +690,7 @@ pub(crate) fn fan_out_of_interest(
     if session.negotiated_minor < 14 {
         return;
     }
-    push_control(
-        outbox,
-        session.client,
-        &ServerControlMsg::Event(vd_wire::channels::EventMsg::EntityRemoved { entity, at }),
-    );
+    push_left(outbox, session.client, entity, at);
     stats.interest_removals_fanned += 1;
 }
 
@@ -698,19 +706,19 @@ pub(crate) fn on_shard_frame(
     stats: &mut GatewayStats,
     outbox: &mut OutboundBox,
 ) {
-    let (realm_fence, snapshot_bytes, recipients) =
+    let (realm_fence, source_tick, snapshot_bytes, recipients) =
         match postcard::from_bytes::<ShardToGateway>(bytes) {
             Ok(ShardToGateway::Frame {
                 realm_fence,
-                source_tick: _,
+                source_tick,
                 snapshot_bytes,
-            }) => (realm_fence, snapshot_bytes, None),
+            }) => (realm_fence, source_tick, snapshot_bytes, None),
             Ok(ShardToGateway::FrameFor {
                 realm_fence,
-                source_tick: _,
+                source_tick,
                 recipients,
                 snapshot_bytes,
-            }) => (realm_fence, snapshot_bytes, Some(recipients)),
+            }) => (realm_fence, source_tick, snapshot_bytes, Some(recipients)),
             Ok(_) | Err(_) => {
                 stats.undecodable += 1;
                 return;
@@ -724,22 +732,12 @@ pub(crate) fn on_shard_frame(
         stats.undecodable += 1;
         return;
     }
-    // SCALE-1: re-tag the snapshot body ONCE per distinct sub-id into a SHARED `Arc`; the
-    // per-session fan-out is then a cheap fence check + refcount bump, never an O(entities)
-    // re-allocation per subscriber.
-    //
-    // There is NO per-pin memo beside it any more, because there is nothing to memoise: the shard already
-    // shipped every occupant measured in the frame of the realm the session is standing in. A router that
-    // re-expressed the body per pin had to hold every parent's authored placement of every child to do it —
-    // the world-wide graph this arc deleted — and it paid an O(entities) decode-and-re-encode per distinct
-    // pin on the one hop that must stay sub-millisecond. The re-tag below is a leading-varint splice with
-    // no decode at all.
-    let mut retagged: BTreeMap<SubId, vd_sim::io::Bytes> = BTreeMap::new();
-    // ★ THE BODY, DECODED AT MOST ONCE (ruling B88), and only when a session behind it wants its eye this beat.
-    let mut decoded = None;
+    let mut body = ShardBody::new(from, realm_fence, &snapshot_bytes);
     // ★ F6-4 (ruling PH74; the step 1 plan's §3.104 item 3 (b)): the sessions whose hand-over saw its own picture for the
     // first time in this frame; they join the gateway's set after the loop, which holds `&mut` of a session.
     let mut seen = Vec::new();
+    // ★ The named sessions that have no picture of `from`: one of them can be a player who comes there (F8-16a, rule 14).
+    let mut unopened = named.then(Vec::new);
     let targets = recipients.unwrap_or_else(|| sessions.subscribers_of(from));
     for session_id in targets {
         let Some(session) = sessions.by_session.get_mut(&session_id) else {
@@ -775,48 +773,132 @@ pub(crate) fn on_shard_frame(
             } else {
                 stats.frame_sub_desync += 1;
             }
+            unopened.iter_mut().for_each(|ids| ids.push(session_id));
             continue;
         };
-        let sub = entry.sub;
-        let accepted = entry.accepted;
-        let client = session.client;
+        let picture = (entry.sub, entry.accepted);
         drop(table);
+        if body.goes_to(session, picture, stats, outbox) {
+            seen.push(session_id);
+        }
+    }
+    sessions.own_pictures_seen.extend(seen);
+    let said = (source_tick, realm_fence);
+    sessions.early.hear(from, said, unopened, &snapshot_bytes);
+}
+
+/// ★ THE BODIES THAT CAME BEFORE THE WORD "THE PLAYER IS HERE" go to the client behind it (F8-16a, ruling PH83; the step 1
+/// plan's §3.124 item 3b, rule 14; [`super::early`]): the word opened `picture`, the number of the picture and the fence
+/// from which it accepts a body. A session that pauses gets no body, as in each tick of its pause.
+///
+/// **Example.** A player flies into their own ship, and the ship's row of the player comes one tick before the word. The
+/// client gets the word and then that row.
+pub(crate) fn on_picture_opened(
+    from: NodeId,
+    session_id: SessionId,
+    entity: EntityId,
+    picture: (SubId, Fence),
+    sessions: &mut GatewaySessions,
+    stats: &mut GatewayStats,
+    outbox: &mut OutboundBox,
+) {
+    let early = sessions.early.behind_the_word(from, session_id, entity);
+    let session = sessions.by_session.get_mut(&session_id);
+    let Some(session) = session.filter(|session| session.plays()) else {
+        return;
+    };
+    let mut sees = false;
+    for came in &early {
+        let mut body = ShardBody::new(from, came.realm_fence, &came.bytes);
+        sees |= body.goes_to(session, picture, stats, outbox);
+    }
+    sessions
+        .own_pictures_seen
+        .extend(sees.then_some(session_id));
+}
+
+/// One body of a computer on its way to the clients that read it.
+struct ShardBody<'a> {
+    from: NodeId,
+    realm_fence: Fence,
+    bytes: &'a [u8],
+    /// SCALE-1: the snapshot body re-tagged ONCE per distinct sub-id into a SHARED `Arc`; the
+    /// per-session fan-out is then a cheap fence check + refcount bump, never an O(entities)
+    /// re-allocation per subscriber.
+    ///
+    /// There is NO per-pin memo beside it any more, because there is nothing to memoise: the shard already
+    /// shipped every occupant measured in the frame of the realm the session is standing in. A router that
+    /// re-expressed the body per pin had to hold every parent's authored placement of every child to do it —
+    /// the world-wide graph this arc deleted — and it paid an O(entities) decode-and-re-encode per distinct
+    /// pin on the one hop that must stay sub-millisecond. The re-tag is a leading-varint splice with
+    /// no decode at all.
+    retagged: BTreeMap<SubId, vd_sim::io::Bytes>,
+    /// ★ THE BODY, DECODED AT MOST ONCE (ruling B88), and only when a session behind it wants its eye this beat.
+    decoded: Option<Option<vd_wire::channels::SnapshotDatagram>>,
+}
+
+impl<'a> ShardBody<'a> {
+    /// The body `bytes` of the computer `from`, whose sub id was read already ([`peek_snapshot_frame_id`]).
+    fn new(from: NodeId, realm_fence: Fence, bytes: &'a [u8]) -> Self {
+        ShardBody {
+            from,
+            realm_fence,
+            bytes,
+            retagged: BTreeMap::new(),
+            decoded: None,
+        }
+    }
+
+    /// The body goes to the client of `session` on its picture `sub`, which accepts it from the fence `accepted` on.
+    /// Whether a hand-over of the session saw its own picture for the first time with it.
+    fn goes_to(
+        &mut self,
+        session: &mut Session,
+        (sub, accepted): (SubId, Fence),
+        stats: &mut GatewayStats,
+        outbox: &mut OutboundBox,
+    ) -> bool {
         // Per-shard fence (NOT the session-global route fence): the source sub accepts source
         // frames at the source realm fence; the dest sub accepts dest frames at the dest realm
         // fence. A demoted old owner's stale frame is dropped + counted (fence rule 5).
-        if realm_fence.is_stale_against(accepted) {
+        if self.realm_fence.is_stale_against(accepted) {
             stats.stale_frames_dropped += 1;
-            continue;
+            return false;
         }
         // ★ THE EYE, ONCE A BEAT (ruling B88): the avatar's position in the realm it stands in, read off an accepted
         // frame of that realm's own shard; a frame that does not hold the avatar leaves the want for the next one.
+        // ★ IN THE REALM THAT THE PLAYER STANDS IN, AND IN NO OTHER (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b): in
+        // the ticks round a hand-over two computers say the player's row, the new one and the copy at the old one. The first
+        // row that is read in a realm is the tick from which the client can be shown that realm ([`Session::arrived`]). And
+        // only from the word on that the player is there ([`Session::is_there`]).
         if session.eye.wanted
+            && session.is_there
             && let Some(entity) = session.eye.entity
-            && let Some((realm, at, vel)) =
-                super::artifact::avatar_at(&mut decoded, &snapshot_bytes, entity)
+            && let Some(seen) = super::artifact::avatar_at(&mut self.decoded, self.bytes, entity)
+            && session.realm == Some(seen.realm)
         {
-            session.eye.at = Some((realm, at));
-            session.eye.vel = vel;
+            session.eye.at = Some((seen.realm, seen.at));
+            session.eye.vel = seen.vel;
             session.eye.wanted = false;
+            session.arrived.get_or_insert((seen.realm, seen.tick));
         }
         // ★ F6-4 (ruling PH74; the step 1 plan's §3.104 item 3 (a)): an ACCEPTED frame forwarded to this session is its
         // own picture of `from`; each of its open hand-overs past its commit toward `from` has now seen it. A stale-dropped
         // frame (above) counts for nothing.
-        if session.see_own_picture(from) {
-            seen.push(session_id);
-        }
+        let sees = session.see_own_picture(self.from);
+        let bytes = self.bytes;
         let body =
-            retagged.entry(sub).or_insert_with(|| {
-                vd_sim::io::bytes(retag_snapshot_sub(&snapshot_bytes, sub).expect(
+            self.retagged.entry(sub).or_insert_with(|| {
+                vd_sim::io::bytes(retag_snapshot_sub(bytes, sub).expect(
                     "the frame_id peek validated the sub varint, so the re-tag is infallible",
                 ))
             });
         outbox.0.push((
-            client,
+            session.client,
             MsgClass::Snapshot,
             body.clone(),
             vd_sim::io::Durability::Ephemeral,
         ));
+        sees
     }
-    sessions.own_pictures_seen.extend(seen);
 }

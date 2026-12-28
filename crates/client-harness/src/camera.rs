@@ -4,15 +4,61 @@
 //! turns the camera immediately; the rendered ENTITY orientation stays server-delivered
 //! (NOT prediction).
 
-use glam::DVec3;
+use glam::{DQuat, DVec3};
+use std::f64::consts::{PI, TAU};
+use vd_client::pictures::{Body, Drawn, Went};
+use vd_core::geometry::drawable_theta_min_rad;
 use vd_core::kinematics;
 use vd_core::pose::{LatticePos, Tier};
 
-/// Max pitch (radians, ~89°) — just under straight-up to avoid the gimbal flip.
-pub const PITCH_LIMIT: f64 = 1.553_343;
-
 /// First-person eye height above the entity origin (m), along `up`.
 pub const DEFAULT_EYE_OFFSET: f64 = vd_client::ladder_view::EYE_HEIGHT_M;
+
+/// For how long (s of the film) the mouse rests before each look of it has landed, or is lost ([`FollowCamera::follow`]). A look
+/// needs a quarter of a second to the server and back into the picture. A line that needs more doubles this wait, and the
+/// answer to the next word that the body needed says how long the line needs: the camera waits for twice as long at most.
+const REST_S: f64 = 1.0;
+
+/// In which time (s) the eye's up comes most of the way (63 %) to the level of the body: the horizon is straight before the
+/// next step, and nothing snaps.
+const LEVEL_S: f64 = 0.1;
+
+/// ★ How fast (rad/s) a body turns at most where the world turns it with its level: 20° a second. A run round a moon of one
+/// kilometre turns the level by 0.3° a second. A body that turns faster takes a look.
+const A_LOOK_RAD_S: f64 = PI / 9.0;
+
+/// How near (rad) two readings of one level lie: 1° ([`told_level`]).
+const AGREE_RAD: f64 = PI / 180.0;
+
+/// By how many times more than the world a look turns the body that tells its level. The camera takes the world's turn of the last
+/// rest out of the look, so this counts only where the world turns the body in another way since.
+const TELLS: f64 = 10.0;
+
+/// ★ WHAT THE CAMERA KNOWS OF THE PLAYER'S BODY, from the frame before ([`FollowCamera::follow`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Beside {
+    /// The way of the body up to the realm in whose axes the camera's up and look are stated.
+    went: Went,
+    /// The moment, in ticks of the film.
+    at: f64,
+    /// The way that the body faced.
+    facing: DQuat,
+    /// The up about which the server turns the body's look, as well as the body's facings told it.
+    level: DVec3,
+    /// The moment since which the mouse rests, and no look throws the body off the view.
+    still: f64,
+    /// How the world turned the body in the last frame in which the view went with it: a turn's axis times its angle, a tick.
+    /// `None` before the first such frame in a realm.
+    world: Option<DVec3>,
+    /// The moment of the camera's newest word.
+    said: f64,
+    /// That word, for as long as no turn of the body answered it, and after how long (s) it is said again.
+    asks: Option<([f64; 2], f64)>,
+    /// For how long (s) a look can be on its way ([`REST_S`]).
+    waits_s: f64,
+    /// The end of the tick in which a look lands.
+    lands: f64,
+}
 
 /// A follow camera's orientation state (the entity position is supplied per frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,10 +67,17 @@ pub struct FollowCamera {
     pub up: DVec3,
     /// Heading around `up` (radians).
     pub yaw: f64,
-    /// Tilt toward `up` (radians, clamped to ±[`PITCH_LIMIT`]).
+    /// Tilt toward `up` (radians), up to the server's own limit ([`kinematics::PITCH_LIMIT`]): the view and the body stop at
+    /// one angle, so they go on as one.
     pub pitch: f64,
     /// First-person eye offset along `up`.
     pub eye_offset: f64,
+    /// The player's body, as the last frame showed it. `None` before the first picture.
+    beside: Option<Beside>,
+    /// Whether the mouse moved since the last frame.
+    looked: bool,
+    /// The look that the server has to hear ([`FollowCamera::take_word`]).
+    word: Option<[f32; 2]>,
 }
 
 impl FollowCamera {
@@ -35,13 +88,232 @@ impl FollowCamera {
             yaw: 0.0,
             pitch: 0.0,
             eye_offset: DEFAULT_EYE_OFFSET,
+            beside: None,
+            looked: false,
+            word: None,
         }
     }
 
-    /// Accumulate a look delta — yaw is free, pitch clamps to ±[`PITCH_LIMIT`].
+    /// Accumulate a look delta — yaw is free, pitch clamps to ±[`kinematics::PITCH_LIMIT`].
     pub fn apply_look(&mut self, delta_yaw: f64, delta_pitch: f64) {
         self.yaw += delta_yaw;
-        self.pitch = (self.pitch + delta_pitch).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        self.pitch = kinematics::clamp_pitch(self.pitch + delta_pitch);
+        self.looked = true;
+    }
+
+    /// ★ THE LOOK THAT THE SERVER HAS TO HEAR so that the body looks where the player looks, once ([`FollowCamera::follow`]). The
+    /// window sends it as it sends each look of the mouse, and the view does not turn by it: it looks there already.
+    pub fn take_word(&mut self) -> Option<[f32; 2]> {
+        self.word.take()
+    }
+
+    /// The look that turns this camera to `forward`, a direction in the axes of the realm that the body stands in.
+    #[must_use]
+    pub fn look_toward(&self, forward: DVec3) -> [f64; 2] {
+        let level = kinematics::frame_from_up(self.up).inverse();
+        turn_between(
+            (self.yaw, self.pitch),
+            kinematics::forward_to_yaw_pitch(level * forward),
+        )
+    }
+
+    /// ★ THE CAMERA OF ONE FRAME (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 14; found by a review). The look
+    /// stands in the axes of the realm that the player's BODY stands in ([`Drawn::body`]), and it goes over with the body.
+    /// Gives this camera in the axes of the picture that is drawn: for some ticks that is still the realm before.
+    ///
+    /// ★ BEFORE, the look went over in the frame in which the picture changed, some ticks after the body did. In that time the
+    /// body turned with its new realm, and the look did not. The server hears a look only as a difference, so the two stayed
+    /// apart for the whole stay.
+    ///
+    /// ★ AND IT GOES OVER WITH THE BODY'S WAY ([`Went`]; FOUND by a second review): the window can stand still while the player goes
+    /// over, and the player can go through two realms meanwhile. The way holds the turn of each step in its own tick.
+    ///
+    /// **Example.** A friend flies into a ship that turns by 50° a second. The body goes over at tick 500 and the picture at
+    /// tick 501. Before, the friend's body faced 2.5° beside the view from then on, and `W` pushed the ship that way: 4 m
+    /// beside the station that the friend looks at, for each 100 m.
+    ///
+    /// ★ THE VIEW AND THE BODY ARE ONE (F8-16a; the step 1 plan's §3.124 item 3b, rule 18). The view turns with the mouse at once,
+    /// and the body some ticks later, by the same looks. A second after the mouse came to rest each of them has landed, or is
+    /// lost, and from then on nothing but the world and the camera's own word turns the body:
+    /// - THE VIEW GOES WITH EACH TURN OF THE BODY: the world turns it with its level, round a planet or a moon. It does not go
+    ///   with one that brings the body to the look: that is a look which lands. In that tick the view goes on with the world as in
+    ///   the tick before.
+    /// - WHERE THE TWO ARE NOT ONE, the server did not hear a look: the line lost it, or the session paused. The camera asks for
+    ///   it in one word ([`FollowCamera::take_word`]), and the view does not move by it. A word that nothing answers is said again
+    ///   a second later, then after two and four seconds and so on (the body can stand at its own limit, straight up). Where
+    ///   the body answered one, the next one waits for nothing.
+    /// - THE EYE'S UP COMES TO THE LEVEL OF THE BODY ([`told_level`]), and the look stays ([`kinematics::level_look`]). The picture
+    ///   goes there evenly, by the same share of the way that is left in each frame.
+    ///
+    /// ★ THE TWO ARE COMPARED WHOLE, the look and its heading (FOUND by a random story): the ways of two looks straight down are one
+    /// whatever their headings are, and `W` goes where the heading says.
+    ///
+    /// All its times are the film's, so nobody judges while the picture stands still. While the mouse moves, the view does not go
+    /// with the level: that is 0.005° a second at 500 m/s round the home planet, and the next rest heals it.
+    ///
+    /// **Example.** The net drops eight datagrams while a player turns round beside a station. A second later the body looks where
+    /// the player looks. Before, `W` went 40° beside the view for good.
+    pub fn follow(&mut self, drawn: &Drawn<'_>) -> FollowCamera {
+        let Some(body) = drawn.body() else {
+            return *self;
+        };
+        let now = match self.beside {
+            Some(before) if before.went == body.went => {
+                self.goes_on(before, &body, (drawn.at(), drawn.tick_hz()))
+            }
+            before => self.steps_over(before, &body, drawn.at()),
+        };
+        self.beside = Some(now);
+        self.looked = false;
+        body.lies.map_or(*self, |lies| {
+            let mut seen = *self;
+            seen.looks(lies * self.up, lies * self.view());
+            seen
+        })
+    }
+
+    /// The view as one turn: the look, and how the picture lies round it.
+    fn view(&self) -> DQuat {
+        kinematics::orient_in_frame(self.up, self.yaw, self.pitch)
+    }
+
+    /// The camera looks as `view` does, with its up at `up`: the law by which the server stands a body on another level.
+    fn looks(&mut self, up: DVec3, view: DQuat) {
+        let (yaw, pitch) = kinematics::level_look(up, view);
+        (self.up, self.yaw, self.pitch) = (up, yaw, pitch);
+    }
+
+    /// ★ THE BODY STANDS IN ANOTHER REALM NOW: the look and the eye's up go over with the body's way (F8-16a, ruling PH83; the
+    /// step 1 plan's §3.124 item 3b, rules 14 and 18). So the eye looks at the same star as in the frame before, and its
+    /// horizon lies as it lay. From the next frame on the level is the one that the body's facing allows nearest to that, and the
+    /// eye's up comes to it. The first picture, and one whose way nobody told, takes the facing whole.
+    ///
+    /// ★ BEFORE, THE DELIVERED FACING WAS THE LOOK. It is older than the picture's frame by the buffer and the line, and
+    /// a look that is still on its way to the server is not in it. The server takes that look all the same, so from then
+    /// on the eye looked beside the body's own facing. ★ And the facing's own up was the eye's: it leans forward by as much as
+    /// the player looks down.
+    ///
+    /// **Example.** A pilot steps out of a hull that is turned by 90°, and turns the mouse at 100° a second. The facing
+    /// that comes with the star system's first picture is 0.2 s old. Before, the view jumped back by 20° in that frame. And a
+    /// player who looks 40° down to the sill as they step aboard keeps the eye where it is. Before, it jumped by 1.1 m, and the
+    /// ship stood askew by those 40° for the whole stay.
+    fn steps_over(&mut self, before: Option<Beside>, body: &Body, at: f64) -> Beside {
+        let first = Beside {
+            went: body.went,
+            at,
+            facing: body.facing,
+            level: body.facing * DVec3::Y,
+            still: f64::NEG_INFINITY,
+            world: None,
+            said: f64::NEG_INFINITY,
+            asks: None,
+            waits_s: REST_S,
+            lands: f64::NEG_INFINITY,
+        };
+        let way = before.and_then(|before| Some((before, body.went.since(before.went)?)));
+        let Some((before, turn)) = way else {
+            self.looks(first.level, body.facing);
+            return first;
+        };
+        self.looks(turn * self.up, turn * self.view());
+        Beside {
+            went: body.went,
+            at,
+            facing: body.facing,
+            level: turn * before.level,
+            world: None,
+            ..before
+        }
+    }
+
+    /// One more frame in the realm of the frame before ([`FollowCamera::follow`]), at the moment `at` of a film with `hz` ticks a
+    /// second.
+    fn goes_on(&mut self, before: Beside, body: &Body, (at, hz): (f64, f64)) -> Beside {
+        // (Before the clock is anchored the picture stands at no moment.)
+        let at = if at.is_finite() { at } else { before.at };
+        let passed = (at - before.at).max(0.0);
+        let mut now = Beside {
+            at,
+            facing: body.facing,
+            still: before.still.min(at),
+            said: before.said.min(at),
+            ..before
+        };
+        let (mut up, mut view) = (self.up, self.view());
+        let turn = body.facing * before.facing.inverse();
+        let turned = turned_by(before.facing, body.facing);
+        let quick = A_LOOK_RAD_S / hz;
+        let least = now.world.map_or(quick, |world| {
+            (TELLS * world.length()).clamp(drawable_theta_min_rad(), quick)
+        });
+        // What the body's looks did in the film's last two ticks: its facing before and after them, without the world's own turn.
+        let world = now.world.unwrap_or_default();
+        let [first, second, third] = body.rows;
+        let looks = [(first, second), (second, third)]
+            .map(|(from, to)| (kinematics::turned(from, world, 1.0), to));
+        now.asks = now.asks.filter(|_| now.said > now.still);
+        let answered = now.asks.map(|(word, _)| word);
+        let answered = answered.filter(|word| is_the_answer(looks[1], *word));
+        now.asks = now.asks.filter(|_| answered.is_none());
+        // ★ A LOOK LANDS where the body answers the camera's word; and where it turns by more than a pixel a tick, and more than half
+        // of its swing brings it to the way it faces once each look has landed. (The world turns it by less: by a fifth of a
+        // pixel at 500 m/s round a moon of 100 km.) It lands in one tick, so the frames up to the end of that tick are its own
+        // too.
+        // (★ A film that stands turns nobody: one moment read twice differs by a rounding. FOUND by a random story.)
+        let there = stands_on(before.level, view);
+        let comes = turned_by(before.facing, there) - turned_by(body.facing, there) > 0.5 * turned;
+        let turns_by_more = |a_tick: f64| (passed > 0.0) & (turned > a_tick * passed);
+        if answered.is_some() | (comes & turns_by_more(drawable_theta_min_rad())) {
+            now.lands = body.next;
+        }
+        let lands = before.at < now.lands;
+        let is_quick = turns_by_more(quick);
+        // A word landed that the body did not need any more: the looks of the mouse were on their way still.
+        let is_too_much =
+            answered.is_some_and(|word| turned_by(before.facing, there) < 0.5 * whole_turn(word));
+        let is_thrown = is_too_much | (is_quick & !lands);
+        if is_thrown & (now.said > now.still) {
+            now.waits_s *= 2.0;
+        } else if answered.is_some() {
+            let needs_s = (at - now.said) / hz;
+            now.waits_s = now.waits_s.min(REST_S.max(2.0 * needs_s));
+        }
+        if self.looked | is_thrown {
+            now.still = at;
+        }
+        let waits = now.waits_s * hz;
+        let rests = at - now.still >= waits;
+        if rests {
+            let goes = if lands {
+                kinematics::turned(DQuat::IDENTITY, world, passed)
+            } else {
+                turn
+            };
+            (up, view, now.level) = (goes * up, goes * view, goes * now.level);
+            if !lands & (passed > 0.0) {
+                now.world = Some(turn.to_scaled_axis() / passed);
+            }
+        }
+        let told = answered
+            .filter(|word| word[0].abs() >= least)
+            .map(|word| level_of_an_answer(looks[1], word[0]))
+            .or_else(|| told_level(looks, least));
+        // (Between two rows of a quick turn the body lies askew, so its level is the one of the later row.)
+        let stands = if lands | is_quick { third } else { body.facing };
+        now.level = kinematics::up_beside(stands, told.unwrap_or(now.level));
+        let share = 1.0 - (-passed / (LEVEL_S * hz)).exp();
+        let levels = DQuat::IDENTITY.slerp(kinematics::carry(up, now.level), share);
+        let view = view.slerp(stands_on(now.level, view), share);
+        self.looks(kinematics::up_beside(view, levels * up), view);
+        // One, within a pixel of the reference view: or the server has to hear the rest.
+        let word = missing(now.level, body.facing, self.view());
+        let is_one = word[0].hypot(word[1]) <= drawable_theta_min_rad();
+        let again_s = now.asks.map_or(0.0, |(_, again_s)| again_s);
+        if rests & !lands & !is_one & (at - now.said >= again_s * hz) {
+            self.word = Some(word.map(|angle| angle as f32));
+            (now.said, now.asks) = (at, Some((word, now.waits_s.max(2.0 * again_s))));
+        }
+        now
     }
 
     /// The world-space look direction from `(yaw, pitch)` around `up`. A PURE CONSUMER
@@ -76,6 +348,79 @@ impl FollowCamera {
     pub fn chase_eye(&self, own_pos: DVec3, chase_m: f64, lift_m: f64) -> DVec3 {
         self.eye(own_pos) - self.forward() * chase_m + self.up.normalize() * lift_m
     }
+}
+
+/// The angle between two directions, exact for a small one.
+fn between(a: DVec3, b: DVec3) -> f64 {
+    a.cross(b).length().atan2(a.dot(b))
+}
+
+/// The facing of a body that stands on `level` and looks as `view` does.
+fn stands_on(level: DVec3, view: DQuat) -> DQuat {
+    let (yaw, pitch) = kinematics::level_look(level, view);
+    kinematics::orient_in_frame(level, yaw, pitch)
+}
+
+/// The angle between two views or facings, the roll about the look too, exact for a small one.
+fn turned_by(from: DQuat, to: DQuat) -> f64 {
+    let turn = to * from.inverse();
+    2.0 * turn.xyz().length().atan2(turn.w.abs())
+}
+
+/// The look (yaw and pitch) about `level` that a body with the facing `body` misses to look as `view` does.
+fn missing(level: DVec3, body: DQuat, view: DQuat) -> [f64; 2] {
+    let [body, view] = [body, view].map(|facing| kinematics::level_look(level, facing));
+    turn_between(body, view)
+}
+
+/// The look (yaw and pitch) between two looks about one up, the short way round.
+fn turn_between(from: (f64, f64), to: (f64, f64)) -> [f64; 2] {
+    let yaw = to.0 - from.0;
+    [yaw - TAU * (yaw / TAU).round(), to.1 - from.1]
+}
+
+/// ★ THE UP THAT A BODY'S LOOKS TELL (rule 18), read off its facing before and after its look in each of two ticks, the older one
+/// first. A look turns a body about its up and tilts it about its own right-hand side. So that side turns about the up alone.
+/// One turn of it does not say the up: the body can have come to another level in that tick. But two turns in a row that agree
+/// do, of `least` rad each at least.
+///
+/// Such a turn does not say which end of its axis is up. The body's own up does, because a look stops before the pole.
+///
+/// **Example.** A player steps aboard a ship that lies askew in space, and turns the mouse. Behind the third row the eye knows
+/// the deck's level.
+fn told_level(looks: [(DQuat, DQuat); 2], least: f64) -> Option<DVec3> {
+    let [(before, turned), (axis, turns)] = looks.map(|(from, to)| {
+        let [from, to] = [from, to].map(|facing| facing * DVec3::X);
+        (from.cross(to).normalize_or_zero(), between(from, to))
+    });
+    let own = looks[1].1 * DVec3::Y;
+    let [before, up] = [before, axis].map(|axis| axis * axis.dot(own).signum());
+    let agree = (turned.min(turns) >= least) & (between(before, up) <= AGREE_RAD);
+    agree.then_some(up)
+}
+
+/// By how much a look turns a body in all. It turns it about its up, then about its right-hand side. The two lie square to each
+/// other whatever the level is, so this says nothing of the level.
+fn whole_turn(look: [f64; 2]) -> f64 {
+    let [yaw, pitch] = look.map(|angle| (0.5 * angle).sin().powi(2));
+    2.0 * (yaw + pitch - yaw * pitch).sqrt().asin()
+}
+
+/// Whether a body that looked as `from` before and as `to` after its look answered a word of the camera: it turned by as much as
+/// the word says, within a tenth; or its right-hand side turned by the word's yaw alone, because a body that looks straight up
+/// already takes no pitch. (A yaw of a tenth of a pixel is none.)
+fn is_the_answer((from, to): (DQuat, DQuat), word: [f64; 2]) -> bool {
+    let is_it = |turned: f64, asked: f64| (turned - asked).abs() < 0.1 * asked;
+    let yaw = word[0].abs();
+    let yaws = is_it(between(from * DVec3::X, to * DVec3::X), yaw);
+    is_it(turned_by(from, to), whole_turn(word)) | (yaws & (yaw > 0.1 * drawable_theta_min_rad()))
+}
+
+/// ★ THE UP THAT THE ANSWER TO A WORD OF THE CAMERA TELLS: the body's right-hand side turned round it by the word's `yaw`, to the
+/// left where that is more than nought. So one such turn says which end is up too.
+fn level_of_an_answer((from, to): (DQuat, DQuat), yaw: f64) -> DVec3 {
+    let [from, to] = [from, to].map(|facing| facing * DVec3::X);
+    from.cross(to).normalize_or_zero() * yaw.signum()
 }
 
 // ---------------------------------------------------------------------------
@@ -540,6 +885,8 @@ mod tests {
     // longer builds a matrix — see `project_point`): glam's own right-handed view matrix.
     use glam::dcamera::rh::view::look_at_mat4;
 
+    mod one;
+
     fn close(a: DVec3, b: DVec3) -> bool {
         (a - b).length() < 1e-9
     }
@@ -628,11 +975,210 @@ mod tests {
         let mut cam = FollowCamera::new(DVec3::Y);
         cam.apply_look(0.0, 0.5);
         assert!(cam.forward().y > 0.0, "pitched up");
-        // Beyond the limit clamps (does not exceed PITCH_LIMIT).
+        // Beyond the limit clamps (the server's own limit).
         cam.apply_look(0.0, 100.0);
-        assert!((cam.pitch - PITCH_LIMIT).abs() < 1e-9);
+        assert_eq!(cam.pitch, kinematics::PITCH_LIMIT);
         cam.apply_look(0.0, -1000.0);
-        assert!((cam.pitch + PITCH_LIMIT).abs() < 1e-9);
+        assert_eq!(cam.pitch, -kinematics::PITCH_LIMIT);
+    }
+
+    /// ★ G-LOOK-GOES-ON (F8-16a, ruling PH83; the step 1 plan's §3.124 item 5): THE EYE LOOKS AT THE SAME STAR, AND ITS HORIZON
+    /// LIES AS IT LAY, IN THE FRAME IN WHICH THE BODY STANDS IN ANOTHER REALM. A player turns the mouse on through the change,
+    /// so the delivered facing is 0.35 rad behind the camera's look. The realms lie in twelve ways to each other, and the looks
+    /// are level and pitched. Required: the look's direction in space and the eye's up are the same within 10⁻¹², and the
+    /// camera knows the level about which the server turns the body there. PREDICTED on the rule before (the delivered facing is
+    /// the look): FAILS by 0.35 rad.
+    ///
+    /// ★ RESTATED (rule 18): the up was the delivered facing's own, which leans forward by the look's pitch, 46° here at most. So
+    /// the eye of a player who looks down jumped in that frame.
+    ///
+    /// With no realm before (the first picture) the camera takes the delivered facing.
+    #[test]
+    fn g_look_goes_on_the_eye_looks_at_the_same_star_when_the_pictures_realm_changes() {
+        const BEHIND: f64 = 0.35;
+        let body = |facing: DQuat, went: Went| Body {
+            realm: vd_core::pose::RealmId::System(7),
+            lies: None,
+            facing,
+            rows: [facing; 3],
+            next: 100.0,
+            went,
+        };
+        let mut cases = 0;
+        for axis in [
+            DVec3::X,
+            DVec3::Y,
+            DVec3::Z,
+            DVec3::new(1.0, -2.0, 0.5).normalize(),
+        ] {
+            for angle in [0.0, 1.2, 3.0] {
+                for pitch in [-0.8, 0.0, 0.6] {
+                    let turn = DQuat::from_axis_angle(axis, angle);
+                    let mut cam = FollowCamera::new(DVec3::Y);
+                    let there = body(DQuat::IDENTITY, Went::default());
+                    let before = cam.steps_over(None, &there, 100.0);
+                    cam.apply_look(0.7, pitch);
+                    let look = cam.forward();
+                    // What the server states of the same player in the new realm: the facing before the last looks.
+                    let behind = kinematics::orient_from_yaw_pitch(0.7 - BEHIND, pitch);
+                    let delivered = turn * behind;
+                    let over = body(delivered, Went::default().over(Some(turn)));
+                    let after = cam.steps_over(Some(before), &over, 101.0);
+                    let now = cam.forward();
+                    assert!(
+                        now.distance(turn * look) <= 1e-12,
+                        "[G-LOOK-GOES-ON] {now:?}"
+                    );
+                    assert!(
+                        now.distance(delivered * DVec3::NEG_Z) > 0.2,
+                        "the facing is behind"
+                    );
+                    let up = turn * DVec3::Y;
+                    assert!(cam.up.distance(up) <= 1e-12, "the up goes over too");
+                    assert!(after.level.distance(up) <= 1e-12, "the server's up");
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!(cases, 36);
+
+        let delivered = kinematics::orient_in_frame(DVec3::X, 0.4, -0.3);
+        let mut first = FollowCamera::new(DVec3::Y);
+        first.apply_look(2.0, 0.5);
+        let _ = first.steps_over(None, &body(delivered, Went::default()), 100.0);
+        assert!(first.forward().distance(delivered * DVec3::NEG_Z) <= 1e-12);
+        assert_eq!(first.up, delivered * DVec3::Y);
+    }
+
+    /// ★ G-LOOK-AND-BODY AT THE CAMERA (F8-16a, rule 14; found by a review): the shipped camera's look is the way that the player's
+    /// body faces, in each frame of a boarding.
+    ///
+    /// Example: a ship turns by 2.5° a tick at tick 21. Its computer takes a friend over in that tick, and the picture becomes
+    /// the ship's at tick 23. The friend's look keeps its star up to tick 21, and turns with the ship from there on. Then the
+    /// friend moves the mouse, and the look turns about the ship's own up.
+    #[test]
+    fn g_look_and_body_the_camera_goes_over_with_the_body() {
+        use std::collections::BTreeSet;
+        use vd_client::pictures::Pictures;
+        use vd_core::entity_kind::EntityKind;
+        use vd_core::geometry::Boundary;
+        use vd_core::look::look_bag;
+        use vd_core::pose::{RealmId, StampedPose, frame_for_realm};
+        use vd_core::{EntityId, TickId, UniverseTick};
+        use vd_wire::channels::{
+            EntitySnap, RealmSnap, RealmSnapshotDatagram, SceneRow, SnapshotDatagram, SubId,
+        };
+        const SHIP: RealmId = RealmId::Planet(3);
+        const SPACE: RealmId = RealmId::System(7);
+        let me = EntityId::pack(EntityKind::Player, 1, 1, 1);
+        let turned = |tick: f64| DQuat::from_rotation_y(0.0436 * tick);
+        let at = |realm: RealmId, facing: DQuat, tick: u64| {
+            let frame = frame_for_realm(realm, None).expect("a seeded realm resolves");
+            let mut pose = StampedPose::at_rest(frame, DVec3::ZERO, UniverseTick(tick));
+            pose.orient = facing;
+            pose
+        };
+        // How the other realm lies in the picture round `origin`.
+        let other = |origin: RealmId, tick: u64| {
+            let (realm, facing) = if origin == SPACE {
+                (SHIP, turned(tick as f64))
+            } else {
+                (SPACE, turned(tick as f64).inverse())
+            };
+            (realm, at(origin, facing, tick))
+        };
+        let mut pictures = Pictures::default();
+        pictures.set_own_entity(me);
+        let begins = |pictures: &mut Pictures, origin: RealmId, epoch: u64, tick: u64| {
+            let rows = [
+                (origin, at(origin, DQuat::IDENTITY, tick)),
+                other(origin, tick),
+            ];
+            let rows = rows.map(|(realm, pose)| SceneRow {
+                realm,
+                parent: (realm != origin).then_some(origin),
+                pose,
+                bag: look_bag(&Boundary::Shell { r: 10.0 }),
+            });
+            assert_eq!(pictures.on_level(origin, epoch, &rows), Ok(true));
+        };
+        let says = |pictures: &mut Pictures, origin: RealmId, epoch: u64, tick: u64| {
+            let (realm, pose) = other(origin, tick);
+            pictures.on_poses(RealmSnapshotDatagram {
+                sub: SubId(0),
+                frame_id: tick,
+                source_tick: TickId(tick),
+                universe_tick: UniverseTick(tick),
+                origin_epoch: epoch,
+                sky_anchor: None,
+                realms: vec![RealmSnap {
+                    realm,
+                    frame: pose.frame,
+                    pose,
+                }],
+            });
+        };
+        let faces = kinematics::orient_from_yaw_pitch(0.4, 0.2);
+        let aboard = turned(21.0).inverse() * faces;
+        let stands = |pictures: &mut Pictures, realm: RealmId, sub: u32, tick: u64| {
+            let facing = if realm == SPACE { faces } else { aboard };
+            let entities = vec![EntitySnap {
+                entity: me,
+                pose: at(realm, facing, tick),
+            }];
+            let held = BTreeSet::from([SubId(0), SubId(1)]);
+            let figure = SnapshotDatagram {
+                sub: SubId(sub),
+                frame_id: tick,
+                source_tick: TickId(tick),
+                universe_tick: UniverseTick(tick),
+                entities,
+            };
+            pictures.on_figures(&held, figure);
+        };
+        let mut cam = FollowCamera::new(DVec3::Y);
+        let nobody = cam.follow(&pictures.drawn_at(10.0));
+        assert_eq!((nobody, cam.beside), (FollowCamera::new(DVec3::Y), None));
+        begins(&mut pictures, SPACE, 1, 14);
+        for tick in 14..=23 {
+            says(&mut pictures, SPACE, 1, tick);
+            stands(&mut pictures, SPACE, 0, tick);
+        }
+        for tick in 21..=30 {
+            stands(&mut pictures, SHIP, 1, tick);
+        }
+        begins(&mut pictures, SHIP, 2, 23);
+        for tick in 23..=30 {
+            says(&mut pictures, SHIP, 2, tick);
+        }
+        let mut turns = 0;
+        let first = pictures.drawn_at(20.0).body().map(|body| body.went);
+        for frame in 0..=80 {
+            let moment = 20.0 + 0.1 * f64::from(frame);
+            let drawn = pictures.drawn_at(moment);
+            let seen = cam.follow(&drawn);
+            // In the axes of space: the body kept its star, and then the ship turned it.
+            let body = turned((moment - 21.0).max(0.0)) * faces;
+            let axes = if drawn.origin() == Some(SPACE) {
+                DQuat::IDENTITY
+            } else {
+                turned(moment)
+            };
+            let look = axes * seen.forward();
+            let off = look.distance(body * DVec3::NEG_Z);
+            assert!(off <= 1e-7, "at {moment}: {off}");
+            let up = (axes * seen.up).distance(body * DVec3::Y);
+            assert!(up <= 1e-7, "the up at {moment}: {up}");
+            turns += u32::from(cam.beside.map(|beside| beside.went) != first);
+        }
+        assert_eq!(turns, 71);
+        // The mouse turns the look about the ship's own up.
+        cam.apply_look(0.3, 0.0);
+        let seen = cam.follow(&pictures.drawn_at(29.0));
+        assert_eq!(seen, cam);
+        let about = DQuat::from_axis_angle(aboard * DVec3::Y, 0.3);
+        let looks = about * (aboard * DVec3::NEG_Z);
+        assert!(seen.forward().distance(looks) <= 1e-7);
     }
 
     #[test]
@@ -648,10 +1194,9 @@ mod tests {
                     let yaw = f64::from(yi) * 0.4;
                     let pitch = f64::from(pi) * 0.4; // |pitch| <= 1.2 < PITCH_LIMIT
                     let cam = FollowCamera {
-                        up,
                         yaw,
                         pitch,
-                        eye_offset: 0.0,
+                        ..FollowCamera::new(up)
                     };
                     let got = cam.forward();
                     let want = forward_in_frame(up, yaw, pitch);

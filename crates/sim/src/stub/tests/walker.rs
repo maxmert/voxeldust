@@ -5,6 +5,7 @@
 //! from the first step that reads the stick (step 1).
 
 use super::*;
+use crate::stub::WentOn;
 use crate::stub::drive::{Ambient, FrameTurn, RealmField, RealmLevel};
 use crate::stub::stand::{Ground, GroundSource, Patch, floor_under};
 use crate::stub::told::{HeldRow, ToldPlacement};
@@ -137,9 +138,11 @@ fn login() -> Walker {
         boost: false,
         switch_seen: None,
         waits: false,
-        hands_over: false,
-        arrives: false,
+        hands_over: None,
+        arrives: None,
         catches_up: false,
+        went_on: WentOn::NOWHERE,
+        flies_until: None,
         waited: None,
         takes_up: false,
         window_travel_m: None,
@@ -215,6 +218,8 @@ fn step_at(
         ),
         dt_s,
         catching_up: false,
+        spin: DVec3::ZERO,
+        at_the_seam: false,
     };
     walker_step(dot, Intent::Stick(stick), &realm)
 }

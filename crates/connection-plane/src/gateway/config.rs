@@ -32,13 +32,16 @@ pub struct TransportTuning {
     /// landed; `Bye`-mid-transfer, D-23) can hold the cut open across unbounded ticks. The
     /// HARD durable backstop (the seq-range interval map) stays 1d/P3 (D-8).
     ///
+    /// ★ It bounds the copies of the inputs that the player's record may lack too (`TransferProgress.given`; F8-16a), and
+    /// where the cut goes back to the record both lists together hold no more.
+    ///
     /// INVARIANT (drain-burst bound): `apply_commit` drains the WHOLE buffer to the dest in ONE
-    /// tick as unreliable `SessionInput` frames, so this cap also bounds that single-tick burst.
-    /// It MUST stay well below the transport's per-tick capacity (the dest `BoundedInbox`
-    /// capacity and the sender `OutboundStagingCap`) or the conserved resume batch — riding the
-    /// unreliable Input class — becomes the designated shed casualty under congestion. The
-    /// reliable-carrier-vs-durable-watermark redesign that removes this fragility is owed 1d/P3
-    /// (D-8); until then keep this at [`Self::DEFAULT_MAX_BUFFERED_INPUTS`]-scale.
+    /// tick, so this cap also bounds that single-tick burst. It MUST stay well below the
+    /// transport's per-tick capacity (the dest `BoundedInbox` capacity and the sender
+    /// `OutboundStagingCap`). ★ The burst goes behind the slot's word on that word's own lane, as passing
+    /// words (F8-16a, rule 18; before, as datagrams), so where a line is cut it goes before any other word. The
+    /// durable watermark is owed 1d/P3 (D-8); until then keep this at
+    /// [`Self::DEFAULT_MAX_BUFFERED_INPUTS`]-scale.
     pub max_buffered_inputs: usize,
     /// How the gateway asks again where the things are that its players see.
     pub asks: AskTuning,
@@ -58,6 +61,10 @@ pub struct AskTuning {
     /// For how many ticks the book of parents keeps a word that no chain names: the life of a hand-over's rows, so a
     /// passenger whose hand-over began before the word still finds it.
     pub place_life_ticks: u64,
+    /// ★ How many ticks after the move of a player's stick, and after each word of it, the gateway says the word of the
+    /// slot again until its answer (F8-16c, ruling PH83; [`super::session::SlotWord`]): the time after which a hand-over
+    /// says a word again that nobody answered.
+    pub slot_again_ticks: u64,
 }
 
 impl AskTuning {
@@ -68,6 +75,7 @@ impl AskTuning {
             turns: 10,
             places_a_beat: 32,
             place_life_ticks: u64::from(derive_rows_life_ticks(saga)),
+            slot_again_ticks: saga.redrive_deadline_ticks,
         }
     }
 }
@@ -332,6 +340,9 @@ pub struct GatewayConfig {
     /// copy of `DirectoryTuning::lease_renew_interval_ticks` (same env knob), so the producer gates on
     /// `local_tick` without reaching across the directory seam.
     pub lease_renew_interval_ticks: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): how long a lease lives behind a renewal, the gateway's own copy
+    /// of `DirectoryTuning::lease_ttl_ticks`, in ticks of the universe ([`GatewayConfig::lease_terms`]).
+    pub lease_ttl_ticks: u64,
     /// D-3 Slice 5b — how often (the gateway's LOCAL ticks) to re-read each Active session's `Session`
     /// head: the ROUND-TRIP confirmation channel that re-arms `Session.confirmed_at` (the partition
     /// detector). `0` = INERT (no recheck — the pre-D-3 default); mirrors the shard's
@@ -424,6 +435,16 @@ pub fn parse_realm_kind(word: &str) -> Option<vd_core::realm_path::RealmKindTag>
 }
 
 impl GatewayConfig {
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): how this gateway reads the age of a session's lease.
+    #[must_use]
+    pub fn lease_terms(&self) -> vd_sim::directory::LeaseTerms {
+        vd_sim::directory::LeaseTerms {
+            ttl: self.lease_ttl_ticks,
+            renew: self.lease_renew_interval_ticks,
+            grace: self.self_fence_grace_ticks,
+        }
+    }
+
     /// Is `from` a routable shard per the FROZEN config roster (STABLE node-class dispatch — FORK 5)?
     /// Seeded from the cluster's shard roster, provably disjoint from client NodeIds, so it can never
     /// mis-class a client datagram as a shard frame regardless of subscription churn. The RUNTIME half of
@@ -464,8 +485,8 @@ impl GatewayConfig {
 /// rhythm: the ARMED recheck channel when present (`session_recheck_interval` — the gateway's
 /// local copy of the same env knob family the shard's `realm_recheck_interval` rides), else a
 /// tick-DERIVED half-second cadence off the cluster tick rate — never a free literal. The shard's
-/// TTL is 2 beats + 1 of the SAME derivation, so one lost keep-alive is bridged and a dead
-/// gateway expires within ~two beats.
+/// TTL is one window of time, and 2 beats + 1 of the SAME derivation: a gateway that hung for one window finds
+/// its windows open, one lost keep-alive is bridged, and a dead gateway's windows end.
 pub(crate) fn window_keepalive_cadence(config: &GatewayConfig) -> u64 {
     if config.session_recheck_interval > 0 {
         config.session_recheck_interval

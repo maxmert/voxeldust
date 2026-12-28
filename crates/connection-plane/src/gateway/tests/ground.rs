@@ -403,13 +403,9 @@ fn fly(flight: Flight) -> (usize, usize, usize) {
     let beside = over + DVec3::new(0.0, 200.0, 0.0);
     let (at_m, vel) = story.stands_at(PLANET, 0);
     story.puts(ship(2), 0, SYSTEM, at_m + over, vel);
+    let players = [PILOT, OTHER];
+    story.keeps(&mut rig, &players[..2 - usize::from(flight.alone)]);
     let mut sessions = rig.world.resource_mut::<GatewaySessions>();
-    let keeps = |client: &NodeId| (*client == PILOT) | ((*client == OTHER) & !flight.alone);
-    story.players.retain(|(client, _)| keeps(client));
-    sessions.by_client.retain(|client, _| keeps(client));
-    sessions
-        .by_session
-        .retain(|_, session| keeps(&session.client));
     for session in sessions.by_session.values_mut() {
         session.negotiated_minor = vd_wire::version::PROTO_MINOR;
     }

@@ -892,6 +892,7 @@ fn player_run(kind: NodeKind, player: bool) -> Vec<(u64, usize, bool, [bool; 2])
                     pose,
                     anchor_fence: Fence(1),
                     status: TransientStatus::Held { outbound: None },
+                    prev_at: pose.universe_tick,
                     prev_offset: pose.pos,
                     stay: GENESIS_STAY,
                 },
@@ -1007,7 +1008,8 @@ fn g_dormant_unreadable_a_row_of_bad_bytes_is_kept_and_counted() {
 /// whose thing the book holds already plants nothing, and it is counted. Before the clock syncs, the book holds crate
 /// 1's moving copy and crate 2 at rest at another place; the file holds a row of each. At the sync both rows are
 /// skipped, and each crate stays as the book holds it. On both shard kinds. Predicted: FAILS on F5's build (no count),
-/// PASSES after PH52's build.
+/// PASSES after PH52's build. ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4): crate 1's moving copy is of
+/// another stay than its row. In the row's own stay the row is right (G-FOLLOWS 5).
 #[test]
 fn g_dormant_restore_skip_a_row_of_a_thing_the_book_holds_plants_nothing() {
     for kind in [system_kind(), planet_kind()] {
@@ -1021,6 +1023,8 @@ fn g_dormant_restore_skip_a_row_of_a_thing_the_book_holds_plants_nothing() {
         };
         let mut rig = LooseRig::booted(kind, home_regions(), boot);
         rig.let_go(debris(1), DVec3::Y * (HOME_LEVEL_M + 100.0), GRANT_TICK);
+        let mut owned = rig.rig.world.resource_mut::<OwnedTransients>();
+        owned.0.restay(debris(1), TransferId(0x0051_9E05));
         rig.let_go(debris(2), DVec3::Z * HOME_LEVEL_M, GRANT_TICK);
         rig.rig
             .world
@@ -1337,6 +1341,7 @@ fn the_books_log_nets_each_things_changes_and_its_pins_end_with_their_batch() {
             pose,
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: pose.universe_tick,
             prev_offset: pose.pos,
             stay: GENESIS_STAY,
         }

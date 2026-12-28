@@ -149,6 +149,11 @@ pub struct StubConfig {
     /// `DirectoryTuning::lease_renew_interval_ticks` (set from the same env knob), so the producer gates
     /// on `local_tick` without reaching across the directory seam.
     pub lease_renew_interval_ticks: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): how long a lease lives behind a renewal, the holder's own copy
+    /// of `DirectoryTuning::lease_ttl_ticks`, in ticks of the universe. A record says when it ends, so less this length it says
+    /// when the directory last heard this shard ([`StubConfig::lease_terms`]). Read only where something is renewed. Example: at
+    /// 20 ticks a second in the cloud set it is 40, so a record that ends at the tick 1 040 was renewed at 1 000.
+    pub lease_ttl_ticks: u64,
     /// Per-datagram byte budget for snapshot partitioning (audit GW-1): a full-world
     /// snapshot is split into chunks each encoding under this, so none exceeds the
     /// QUIC datagram MTU. Operational param (never an inline literal in systems).
@@ -274,6 +279,16 @@ pub struct StubConfig {
 }
 
 impl StubConfig {
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): how this shard reads the age of its realm's lease.
+    #[must_use]
+    pub fn lease_terms(&self) -> crate::directory::LeaseTerms {
+        crate::directory::LeaseTerms {
+            ttl: self.lease_ttl_ticks,
+            renew: self.lease_renew_interval_ticks,
+            grace: self.self_fence_grace_ticks,
+        }
+    }
+
     /// The default single-realm ROOT coord for `realm` — a one-level lineage (the inert-AoI default; a
     /// live-AoI shard's boot replaces it with the full seed lineage).
     ///
@@ -323,6 +338,18 @@ impl StubConfig {
     }
 }
 
+/// ★ HOW LONG THE SOURCE OF A HAND-OVER KEEPS THE THING IN ITS PICTURE after the demote, ticks (F8-16a; the step 1 plan's
+/// §3.124 item 3): as long as a hand-over's rows live ([`StubConfig::rows_life_ticks`]), and never shorter than the hold's
+/// own budget; `0` where the hold is disarmed. In a healthy hand-over the word of the take-over ends it two ticks later.
+///
+/// **Example.** A player floats out of the third planet, and the line to System 7's computer is cut for five seconds just
+/// after the commit. The planet's picture shows the player's figure for that whole time. With the hold's own budget alone
+/// (2.8 s) the figure vanished half way.
+pub(crate) fn source_hold_ticks(config: &StubConfig) -> u32 {
+    let budget = config.handoff_hold_ttl_ticks;
+    u32::from(budget > 0) * budget.max(config.rows_life_ticks)
+}
+
 /// The ledger's backward window, in ticks: wide enough that every message-carried instant a lane can
 /// legitimately ask for is still retained — the hand-off hold window (a retained ghost's stamp is at
 /// most `handoff_hold_ttl_ticks` old) and the retain TTL of the words this realm keeps
@@ -340,15 +367,27 @@ pub(crate) fn placement_window_ticks(config: &StubConfig) -> u32 {
     .unwrap_or(u32::MAX)
 }
 
-/// THE WINDOW KEEP-ALIVE TTL, a tick COUNT (owner law 3(a), `docs/design/
+/// THE WINDOW KEEP-ALIVE'S OWN TIME, a tick COUNT (owner law 3(a), `docs/design/
 /// owner_decisions_2026-08-15.md` item 3: retention is FOREVER DERIVED — at least two cadences
 /// plus one, never a free literal): [`RETAIN_TTL_CADENCE_BEATS`] beats of the SAME AoI cadence
 /// the SL7 bit and the shape lane already beat on ([`aoi_recheck_cadence`] — one cadence source,
 /// HR3), plus one tick of intra-tick prune-vs-receive slack. A subscriber re-asserting once per
-/// cadence survives ONE lost keep-alive; a dead one expires within ~two beats and its fan dies
-/// with it (`docs/design/window_lane.md` §2.3).
+/// cadence survives ONE lost keep-alive (`docs/design/window_lane.md` §2.3).
 pub(crate) fn window_ttl_ticks(config: &StubConfig) -> u64 {
     RETAIN_TTL_CADENCE_BEATS * aoi_recheck_cadence(config) + 1
+}
+
+/// ★ FOR HOW LONG A WINDOW IS SERVED BEHIND ITS LAST KEEP-ALIVE, a tick COUNT (F8-16b, ruling PH83; the step 1 plan's
+/// §3.124 part A2, rule 4): the keep-alive's own time ([`window_ttl_ticks`]), and one window of time more
+/// ([`placement_window_ticks`]). Each computer of the cluster can hang for one window and go on by the time that passed. So
+/// can the gateway: it finds its windows open, and the pictures of its players go on with the players' own figures. 78 ticks
+/// at 20 Hz. A dead gateway's fan ends with it.
+///
+/// **Example.** The gateway hangs for two seconds, and a player floats beside a planet at 30 km/s. Before, each computer had
+/// closed the gateway's windows after one second. Behind the hang the player's own figure went on at once, and the planet
+/// stood until the next keep-alive: it was 56 km off.
+pub(crate) fn window_life_ticks(config: &StubConfig) -> u64 {
+    u64::from(placement_window_ticks(config)) + window_ttl_ticks(config)
 }
 
 /// The AoI parent-resolution / occupant up-relay cadence — the observation cascade rides it to learn (and keep
@@ -418,11 +457,24 @@ pub(crate) fn relay_ttl_ticks(config: &StubConfig) -> u64 {
 /// e2e gates that read it. Example: a player holds `W` and the gateway's link to the planet's shard (50 Hz) stops; the
 /// player walks 7 ticks more and stands.
 pub fn stick_life_ticks(config: &StubConfig) -> u64 {
-    let tick_hz = ((1.0 / config.tick_dt_s).round() as u64).max(1);
-    let period = tick_hz
+    let period = tick_rate_hz(config)
         .div_ceil(u64::from(vd_wire::channels::INPUT_LANE_HZ))
         .max(1);
     RETAIN_TTL_CADENCE_BEATS * period + 1
+}
+
+/// The shard's ticks in one second, a whole number and at least one.
+pub(crate) fn tick_rate_hz(config: &StubConfig) -> u64 {
+    ((1.0 / config.tick_dt_s).round() as u64).max(1)
+}
+
+/// ★ HOW MANY INPUTS OF ONE CLIENT CAN WAIT (F8-16b, rule 6; `stub::late_inputs`): the ones that it says in the longest gap
+/// that a thing lives ([`placement_window_ticks`]), and one more for a gap that begins between two of them. Example: the
+/// window of the home planet's shard is 57 ticks at 20 Hz, and a client says 20 inputs a second, so 58 can wait.
+pub(crate) fn inputs_that_wait(config: &StubConfig) -> usize {
+    let lane = u64::from(placement_window_ticks(config))
+        .saturating_mul(u64::from(vd_wire::channels::INPUT_LANE_HZ));
+    lane.div_ceil(tick_rate_hz(config)) as usize + 1
 }
 
 /// A retained entry is ALIVE iff its last arrival was no more than `ttl` ticks ago, on the holder's OWN

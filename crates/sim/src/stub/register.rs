@@ -22,7 +22,7 @@ use super::{
     request_pending_grants, retain_child_live, self_fence_lapsed_realm,
 };
 use crate::io::{Inbound, MsgClass};
-use crate::runtime::{ClockSample, InboundBox, NodeIdentity, OutboundBox};
+use crate::runtime::{ClockSample, InboundBox, LeaseClock, NodeIdentity, OutboundBox};
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Schedule, World};
 use vd_core::placement::PlacementLedger;
 use vd_wire::intershard::InterShardFlow;
@@ -86,6 +86,8 @@ pub fn register_stub_shard(
     );
     // The placement ledger's window derives from the config BEFORE the config moves into the world.
     let placement_window = placement_window_ticks(&config);
+    // ★ F8-16c (the step 1 plan's §3.126, rule C-5): the clock's follower gives it its beat, where the node has one.
+    world.init_resource::<LeaseClock>();
     world.insert_resource(config);
     world.insert_resource(Placements(PlacementLedger::new(placement_window)));
     world.insert_resource(Dots::default());
@@ -134,6 +136,10 @@ pub fn register_stub_shard(
     world.insert_resource(crate::stub::stand::GroundComing::default());
     world.insert_resource(crate::stub::stand::Standing::default());
     world.insert_resource(crate::stub::lineage::LineageOwed::default());
+    // ★ F8-16c, RULE B-4 (iii): what this realm's node says about its words to the parent (the node runtime writes the
+    // book; a rig with no node has an empty one), and the tick of the last loss.
+    world.init_resource::<crate::runtime::LostWords>();
+    world.insert_resource(crate::stub::lineage::LostUp::default());
     world.insert_resource(crate::stub::lineage::PendingLineage::default());
     world.insert_resource(RealmRegions::default());
     // RLM Step 2 — the per-CHILD AoI hysteresis ledger. Defaults EMPTY; `evaluate_realm_aoi` is inert
@@ -175,6 +181,7 @@ pub fn register_stub_shard(
     world.insert_resource(crate::stub::drive::FrameTurn::default());
     world.insert_resource(crate::stub::drive::RealmLevel::default());
     world.insert_resource(crate::stub::drive::RealmField::default());
+    world.insert_resource(crate::stub::drive::RealmBodies::default());
     world.insert_resource(crate::stub::drive::RealmMedium::default());
     world.insert_resource(crate::stub::almanac::Almanac::default());
     world.insert_resource(crate::stub::weather::WeatherSource::default());
@@ -254,7 +261,12 @@ pub fn register_stub_shard(
             // arrived this tick is the one that travels. Placed here rather than at the head for that
             // reason: at the head it would always send yesterday's stick, adding a tick of lag to every
             // control input for no gain.
-            crate::stub::drive::emit_own_drive.run_if(has_synced),
+            // ★ F8-16c, RULE B-4 (iii): right before it, what this realm said is forgotten where its words were thrown away.
+            (
+                crate::stub::lineage::say_again_behind_a_loss,
+                crate::stub::drive::emit_own_drive.run_if(has_synced),
+            )
+                .chain(),
             // ★ THE REACH (2026-09-04): this realm's own reach, upward, when it changed.
             crate::stub::reach::emit_own_reach.run_if(has_synced),
             // RLM 5f RG-1: the reactive greeting — UNGATED (fires pre-sync/pre-lease, reachability precedes
@@ -421,11 +433,10 @@ fn took_child_facts(
 ) -> bool {
     match postcard::from_bytes::<InterShardFlow>(bytes) {
         Ok(InterShardFlow::ChildFacts(cf)) => {
-            // The ruler switch, slice 3: a child that states its facts has heard its lineage. ★ F8-5, part (b): only
-            // where its coord names this realm as its parent, by its whole lineage (F8-14a).
+            // ★ F8-16c, RULE B-4 (ii) (the step 1 plan's §3.125): facts pay no debt (before, they did, also where this realm
+            // refused them); facts that came before this realm knew the child's computer stay outstanding.
             let child = cf.child.lowered();
-            crate::stub::lineage::heard_by(&cf.child, own_coord, owed);
-            crate::stub::drive::on_child_facts(
+            let came = crate::stub::drive::on_child_facts(
                 cf,
                 from,
                 own_realm,
@@ -435,12 +446,24 @@ fn took_child_facts(
                 driven,
                 stats,
             );
+            let is_mine = regions.parent_of(child) == Some(own_realm);
+            crate::stub::lineage::facts_came(child, came, is_mine, owed);
             true
         }
         // ★ THE REACH (2026-09-04): a child states how far it is seen; the table re-bands it.
         Ok(InterShardFlow::ReachStated(rs)) => {
-            crate::stub::lineage::heard_by(&rs.child, own_coord, owed);
-            crate::stub::reach::on_reach_stated(rs, from, own_realm, child_nodes, regions, stats);
+            // ★ F8-16c, RULE B-4 (ii): only a reach that this realm takes proves that the child heard its lineage (F8-5's
+            // part (b): under this realm's name, by its whole lineage, F8-14a).
+            if crate::stub::reach::on_reach_stated(
+                &rs,
+                from,
+                own_realm,
+                child_nodes,
+                regions,
+                stats,
+            ) {
+                crate::stub::lineage::heard_by(&rs.child, own_coord, owed);
+            }
             true
         }
         // Everything else on this carrier is the directory's business, INCLUDING a message that does
@@ -454,6 +477,18 @@ fn took_child_facts(
 type InboundWants<'w> = (
     ResMut<'w, crate::stub::artifact_ship::ArtifactWants>,
     ResMut<'w, crate::stub::weather::WeatherWants>,
+);
+
+/// What the shard knows about its realm's lease, in one tuple (bevy takes at most 16 parameters): the fence at which it holds the
+/// realm, the own time of the last confirmation, and the leases of the realms beside it.
+/// ★ F8-3 (ruling PH62; the step 1 plan's §3.92): the realm's pause, which the realm's head and each paused thing's own head end.
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): the clock on which the age of a lease is read.
+type RealmLease<'w> = (
+    ResMut<'w, RealmAuthority>,
+    ResMut<'w, RealmConfirmedAt>,
+    ResMut<'w, CoHostedAuthority>,
+    ResMut<'w, crate::stub::pause::RealmPause>,
+    Res<'w, LeaseClock>,
 );
 
 /// Does THIS shard do the physics for what is inside it (D-MOVE-2)?
@@ -493,17 +528,7 @@ pub(crate) fn process_inbound(
     clock: Res<ClockSample>,
     inbox: Res<InboundBox>,
     mut dots: ResMut<Dots>,
-    // Bundled realm-authority tuple `SystemParam` (bevy's 16-param ceiling): the primary realm fence, its
-    // confirmation timestamp, AND the co-hosted child-realm fence map are all the realm-authority stores,
-    // so grouping them is a mechanical arity fix. Destructured to three `&mut` below.
-    realm_auth: (
-        ResMut<RealmAuthority>,
-        ResMut<RealmConfirmedAt>,
-        ResMut<CoHostedAuthority>,
-        // ★ F8-3 (ruling PH62; the step 1 plan's §3.92): the realm's pause, which the realm head and each paused
-        // thing's own head end.
-        ResMut<crate::stub::pause::RealmPause>,
-    ),
+    realm_auth: RealmLease<'_>,
     mut mint: ResMut<EntityMint>,
     mut log: ResMut<InputLog>,
     mut stats: ResMut<StubStats>,
@@ -573,13 +598,14 @@ pub(crate) fn process_inbound(
         (mut artifact_wants, mut weather_wants),
         mut placing,
     ) = pending;
-    let (mut authority, mut confirmed, mut cohosted, mut pause) = realm_auth;
+    let (mut authority, mut confirmed, mut cohosted, mut pause, leases) = realm_auth;
     // UNGATED, and first: an expired hold must be reclaimed even on a shard that has lost its lease and
     // is doing nothing else, or the ledger would outlive the thing it describes. Inert at a zero budget.
     // The EVICTION for an expired Source hold fans AFTER the inbound loop below (review-caught): the
     // lease it is gated on may arrive in THIS tick's directory replies, and a one-shot suppressed on a
     // lease that was one message away would strand the phantom it exists to clear.
-    let expired_holds = prune_holds(&mut holds, clock.local_tick, config.handoff_hold_ttl_ticks);
+    let hold_ticks = crate::stub::source_hold_ticks(&config);
+    let expired_holds = prune_holds(&mut holds, clock.local_tick, hold_ticks);
     // ★ F1b (the step 1 plan's §3.43 (c)): the berth rows that this drain's `Ship` heads re-stamp are staged, and
     // committed once after the loop, so many leases in one drain cost one commit of the realm's store.
     let mut berths_staged = false;
@@ -644,6 +670,7 @@ pub(crate) fn process_inbound(
                 &identity,
                 &mut config,
                 &clock,
+                &leases,
                 &mut regions,
                 &placements.0,
                 &mut authority,
@@ -702,7 +729,8 @@ pub(crate) fn process_inbound(
                     &clock,
                     authority.0,
                     &mut dots,
-                    &mut holds,
+                    &mut in_flight,
+                    (&mut *holds, hold_ticks),
                     &mut stats,
                     &mut outbox,
                 );
@@ -793,8 +821,9 @@ pub(crate) fn process_inbound(
     // The expired-hold evictions, fanned with the lease as THIS TICK's inbound left it (see the
     // prune note above): an expired Source hold with a still-hosted retained ghost is a
     // leaver-vanish the take-over proof never delivered (a logout mid-crossing) — lease-gated,
-    // loud on suppression, exactly like the proof-driven emit.
-    for (entity, role) in expired_holds {
+    // loud on suppression, exactly like the proof-driven emit. ★ F8-16a: a copy that its new owner deleted while the hold
+    // was open goes here, behind the word to the clients (`handoff::note_delete`).
+    for ((entity, role), deleted_at) in expired_holds {
         // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone.
         let ghost_hosted = dots
             .0
@@ -809,6 +838,9 @@ pub(crate) fn process_inbound(
                 tracing::warn!(%entity, "entity removal suppressed: no realm lease");
             }
             (false, _) => {}
+        }
+        if let Some(fence) = deleted_at {
+            let _ = crate::stub::ghost::delete_copy(&mut dots, entity, fence, &mut stats);
         }
     }
 }

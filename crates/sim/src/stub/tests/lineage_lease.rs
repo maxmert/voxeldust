@@ -90,8 +90,13 @@ fn facts_of(node: NodeId, coord: RealmCoord) -> Inbound {
 
 /// How far the hull's realm states that it is seen, from the hull's node, under `coord`.
 fn reach_from(coord: RealmCoord) -> Inbound {
+    reach_of(HULL_NODE, coord)
+}
+
+/// How far a small ship's realm states that it is seen, from its `node`, under `coord`.
+fn reach_of(node: NodeId, coord: RealmCoord) -> Inbound {
     wire_msg(
-        HULL_NODE,
+        node,
         MsgClass::Saga,
         &InterShardFlow::ReachStated(vd_wire::intershard::ReachStated {
             child: coord,
@@ -223,16 +228,22 @@ fn paid_run(kind: NodeKind, name: &str) {
     let _ = rig.tick(vec![reach_from(coord_elsewhere(hull))]);
     let after_reach = stated_at_next_read(&mut rig, hull);
     let _ = rig.tick(vec![facts_from(coord_here(hull))]);
-    let after_mine = stated_at_next_read(&mut rig, hull);
+    let after_my_facts = stated_at_next_read(&mut rig, hull);
+    let _ = rig.tick(vec![reach_from(coord_here(hull))]);
+    let after_my_reach = stated_at_next_read(&mut rig, hull);
     assert_eq!(
-        (after_facts, after_reach, after_mine),
-        (1, 1, 0),
-        "{name}: facts and a reach that name another parent leave the debt; facts that name this realm pay it"
+        (after_facts, after_reach, after_my_facts, after_my_reach),
+        (1, 1, 1, 0),
+        "{name}: facts and a reach that name another parent leave the debt, facts that name this realm leave it too, \
+         and the reach that names this realm pays it"
     );
 }
 
 /// ★ G-LINEAGE-PAID-BY-ME (§3.99 item 6; part (b)): only a statement whose coord names this realm as the hull's parent
 /// pays the debt. Predicted on `1b5e51e4`: FAILS (the misrouted facts pay). On a star system's and a planet's shard kind.
+///
+/// ★ RESTATED by F8-16c's rule B-4 (ii) (the step 1 plan's §3.125): the hull's facts pay nothing any more, also where they
+/// name this realm. The reach that this realm takes pays, and each child says one.
 #[test]
 fn g_lineage_paid_by_me_only_a_statement_that_names_this_realm_pays_on_two_shard_kinds() {
     paid_run(system_kind(), "system");
@@ -375,14 +386,14 @@ fn lineage_cadence_run(kind: NodeKind, name: &str) {
         moved, wanted,
         "{name} (iii): the hull's new node is told at once, and its own wait grows from there"
     );
-    // (iv) The hull's facts that name this realm end the statements.
+    // (iv) The hull's reach that this realm takes ends the statements.
     let (mut rig, hull) = cadence_rig(kind);
-    let heard = facts_from(coord_here(hull));
+    let heard = reach_from(coord_here(hull));
     let ended = stated_over(&mut rig, hull, |_| (HULL_NODE, 2), Some((HEARD_AT, heard)));
     assert_eq!(
         ended,
         to(HULL_NODE, &[0, 4, 12, 28, 60]),
-        "{name} (iv): the hull's facts at tick {HEARD_AT} end the statements"
+        "{name} (iv): the hull's reach at tick {HEARD_AT} ends the statements"
     );
 }
 
@@ -390,8 +401,8 @@ fn lineage_cadence_run(kind: NodeKind, name: &str) {
 /// (vvvvvvv)): at a retry interval of 4 ticks and a max grace of 100, a reply about an owed hull's head comes each 4
 /// ticks for 400 ticks. (i) The realm states the lineage at the ticks 0, 4, 12, 28, 60, 124, 224 and 324. (ii) A live
 /// bit of the hull that names another parent, at tick 130, brings the next statement to the next reply. (iii) Another
-/// node of the hull is told at once. (iv) The hull's facts end the statements. On two shard kinds (HR4). Predicted on
-/// the scaffold: FAILS at (i) (101 statements).
+/// node of the hull is told at once. (iv) The hull's reach ends the statements (★ RESTATED by F8-16c's rule B-4 (ii);
+/// before it, its facts did). On two shard kinds (HR4). Predicted on the scaffold: FAILS at (i) (101 statements).
 ///
 /// **Example.** The galaxy took a ship that left System 7, and the galaxy's link to the ship's computer is cut for 20
 /// s. The galaxy sends the ship 8 statements of its new home in that time, not one at each answer of the directory.
@@ -618,10 +629,10 @@ enum Comes {
     Lease,
     /// The directory's head of a small ship's realm, which names its node.
     Head(RealmId, NodeId),
-    /// A small ship's facts under the carrier's new name.
-    Facts(RealmId, NodeId),
-    /// A small ship's facts under the carrier's OLD name: the ship did not hear the new one yet.
-    OldFacts(RealmId, NodeId),
+    /// A small ship's two words, its facts and then its reach, under the carrier's new name.
+    Words(RealmId, NodeId),
+    /// A small ship's two words under the carrier's OLD name: the ship did not hear the new one yet.
+    OldWords(RealmId, NodeId),
     /// Nothing.
     Quiet,
 }
@@ -684,13 +695,13 @@ fn lineage_down_run(kind: NodeKind, leased: bool, comes: &[Comes]) -> Vec<Sent> 
                 Comes::Holder(node) => vec![ship_head(entity, Some(node), 5, false)],
                 Comes::Lease => vec![realm_head_of(own, SHARD, 1)],
                 Comes::Head(ship, node) => vec![realm_head_of(ship, node, 2)],
-                Comes::Facts(ship, node) => {
+                Comes::Words(ship, node) => {
                     let coord = child_coord_of(ROOT_REALM, own).child(level_of(ship));
-                    vec![facts_of(node, coord)]
+                    vec![facts_of(node, coord.clone()), reach_of(node, coord)]
                 }
-                Comes::OldFacts(ship, node) => {
+                Comes::OldWords(ship, node) => {
                     let coord = child_coord_of(PARENT_REALM, own).child(level_of(ship));
-                    vec![facts_of(node, coord)]
+                    vec![facts_of(node, coord.clone()), reach_of(node, coord)]
                 }
                 Comes::Quiet => vec![],
             };
@@ -708,14 +719,17 @@ fn lineage_down_run(kind: NodeKind, leased: bool, comes: &[Comes]) -> Vec<Sent> 
 /// - (i) in the tick of the statement the first small ship is told `galaxy / carrier / small ship` once, and the realm
 ///   head of the second one is read once; its answer, one tick later, tells the second one; the same statement again
 ///   owes nothing; a head of the first ship inside the retry interval of 4 ticks states nothing, and one after it states
-///   the name again; after the facts of both ships under the new name no head states anything;
+///   the name again; after the two words of both ships under the new name no head states anything;
 /// - (ii) the statement comes from a node that the directory did not name yet: nobody is told, and in the tick in which
 ///   the carrier's own exterior key names that node both ships are owed as in (i);
 /// - (iii) the carrier holds no lease of its own realm yet: the statement tells nobody, the answer about the second ship
 ///   tells nobody, and the carrier's own lease tells both;
-/// - (iv) ★ ADDED after the review of F8-14a's code: the first small ship states its facts under the carrier's OLD name
+/// - (iv) ★ ADDED after the review of F8-14a's code: the first small ship says its two words under the carrier's OLD name
 ///   (its shard was still booting and did not hear). That pays nothing: the next head of the ship after the retry interval
-///   states the new name again, and the ship's facts under the new name end it.
+///   states the new name again, and the ship's two words under the new name end it.
+///
+/// ★ RESTATED by F8-16c's rule B-4 (ii) (the step 1 plan's §3.125): each small ship says both words, as a real one does. The
+/// reach pays now; before, the facts alone did.
 ///
 /// Predicted on the code before F8-14a: FAILS in each case (no small ship is told). (iv) on F8-14a's first text: FAILS (the
 /// facts under the old name pay, because they name the same carrier, so the ship keeps its old name).
@@ -745,8 +759,8 @@ fn g_lineage_down_a_new_ancestry_goes_on_to_each_leased_child_on_two_shard_kinds
                 Comes::Stated(UP),
                 Comes::Head(first, HULL_NODE),
                 Comes::Head(first, HULL_NODE),
-                Comes::Facts(first, HULL_NODE),
-                Comes::Facts(second, SECOND_NODE),
+                Comes::Words(first, HULL_NODE),
+                Comes::Words(second, SECOND_NODE),
                 Comes::Quiet,
                 Comes::Head(first, HULL_NODE),
                 Comes::Head(second, SECOND_NODE),
@@ -802,11 +816,11 @@ fn g_lineage_down_a_new_ancestry_goes_on_to_each_leased_child_on_two_shard_kinds
             &[
                 &[
                     Comes::Stated(UP),
-                    Comes::OldFacts(first, HULL_NODE),
+                    Comes::OldWords(first, HULL_NODE),
                     Comes::Quiet,
                     Comes::Quiet,
                     Comes::Head(first, HULL_NODE),
-                    Comes::Facts(first, HULL_NODE),
+                    Comes::Words(first, HULL_NODE),
                 ][..],
                 &[Comes::Quiet; 7],
                 &[Comes::Head(first, HULL_NODE)],
@@ -818,7 +832,7 @@ fn g_lineage_down_a_new_ancestry_goes_on_to_each_leased_child_on_two_shard_kinds
         wanted[4] = (vec![to_first()], [0, 0]);
         assert_eq!(
             old_name, wanted,
-            "[G-LINEAGE-DOWN (iv)] {name}: facts under the carrier's old name pay nothing"
+            "[G-LINEAGE-DOWN (iv)] {name}: words under the carrier's old name pay nothing"
         );
     }
 }

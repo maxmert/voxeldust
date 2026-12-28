@@ -9,17 +9,18 @@
 //!   body cannot skip the band between ticks.
 //! - **Swept-segment crossing**: membership evaluation tests the tick's whole motion
 //!   segment against the shell, so a fast body cannot tunnel undetected. TRUE FOR `Shell` AND
-//!   `Aabb` since S5, on exact integers ([`region_verdict`]). What it does NOT yet cover, named
+//!   `Aabb` since S5, on exact integers ([`region_verdict`]). ★ The segment is the subject's way BESIDE
+//!   the region (F8-16b; [`Asked`]): each end of it is placed by the placements of its own tick, so a
+//!   subject that flies beside a fast region does not sweep it. What it does NOT yet cover, named
 //!   here so the sentence above is not read wider than it is:
 //!   - **`Obb` is not swept.** A rotated box needs a rotation, and no rotation of an integer
 //!     lattice vector is an integer lattice vector, so its swept form would decide on a
 //!     square-cornered box while its point form decides on a rounded-corner distance field — a
 //!     metre-scale disagreement between the two halves of one verdict. No shipped region is an
 //!     `Obb`. Ledgered.
-//!   - **A MOVING REGION sweeping over a PARKED subject is not covered.** Both endpoints are
-//!     reframed through THIS tick's placement book, so the segment tested is the subject's own
-//!     displacement, not the relative one. Closing it needs the prior endpoint folded through the
-//!     PREVIOUS tick's book. Ledgered.
+//!   - **A MOVING REGION sweeping over a PARKED subject is not covered.** A subject that did not leave
+//!     its cell is asked at its point alone. A region that passed over it within one tick is past it
+//!     when the hand-over's flush asks the point again, so the flush would refuse the hand-over. Ledgered.
 //!   - **One-tick fly-through is detected but not damped.** Acquiring a child and leaving it
 //!     within one tick now issues a re-home the next tick reverses. That needs bands sized from
 //!     real closing speed, which is the next slice; the condition under which it becomes
@@ -466,6 +467,75 @@ impl Boundary {
             Boundary::Aabb { half } => (p.abs() - *half).max_element(),
             Boundary::Obb { .. } => self.signed_distance(p),
         }
+    }
+
+    /// ★ WHETHER A THING OF THIS SHAPE FITS INTO `room` (F8-16c, rule B-13 (b); rulings PH55 and PH83; the step 1 plan's §3.125;
+    /// D-PHYS-1 (yyyyyyyyyyyyy)): it is smaller than the room, turned as it likes.
+    /// - Anything goes into a ball where its farthest point is nearer to its centre than the ball's surface.
+    /// - A ball goes into a box where its radius is shorter than the box's shortest half.
+    /// - A box goes into a box where each of its halves, put in the order of their length, is shorter than the room's.
+    ///
+    /// Nothing fits into a thing of its own size. A thing that fits has the nearer farthest point
+    /// ([`Self::circumscribed_extent`]), so of two things at most one fits into the other one, and things that fit into each other
+    /// never make a ring.
+    ///
+    /// **Example.** A shuttle flies into a freighter's hangar. The freighter never goes into the shuttle, and two freighters of one
+    /// size that meet fly past each other.
+    #[must_use]
+    pub fn fits_in(&self, room: &Boundary) -> bool {
+        match (self, room) {
+            (_, Boundary::Shell { r }) => self.circumscribed_extent() < *r,
+            (Boundary::Shell { r }, _) => *r < room.inscribed_extent(),
+            (
+                Boundary::Aabb { half } | Boundary::Obb { half, .. },
+                Boundary::Aabb { half: room } | Boundary::Obb { half: room, .. },
+            ) => shortest_first(*half).cmplt(shortest_first(*room)).all(),
+        }
+    }
+
+    /// ★ THE WALLS HOLD A POINT (F8-16a, rule 4; ruling PH83; the step 1 plan's §3.124 item 3a): this shape's surface is a wall
+    /// for whoever is inside. Where a point at `p` with the speed `v` is then, and its speed: at least `gap_m` before the
+    /// surface, and with no speed into it. A wall pushes along its normal alone, so the point goes on along the wall. A point
+    /// that is deeper inside keeps both.
+    ///
+    /// **Example.** A player flies into a cabin that is 6 m high, down and ahead at once. At the floor the way down ends, and
+    /// the way ahead goes on.
+    #[must_use]
+    pub fn held_inside(&self, p: DVec3, v: DVec3, gap_m: f64) -> (DVec3, DVec3) {
+        match self {
+            Boundary::Shell { r } => held_in_shell(p, v, r - gap_m),
+            Boundary::Aabb { half } => held_in_box(p, v, *half - gap_m),
+            Boundary::Obb { half, orient } => {
+                let inv = orient.inverse();
+                let (p, v) = held_in_box(inv * p, inv * v, *half - gap_m);
+                (*orient * p, *orient * v)
+            }
+        }
+    }
+}
+
+/// A box's three halves, the shortest one first.
+fn shortest_first(half: DVec3) -> DVec3 {
+    let mut halves = half.to_array();
+    halves.sort_by(f64::total_cmp);
+    DVec3::from_array(halves)
+}
+
+/// [`Boundary::held_inside`] of the box `|p_i| <= half_i`: each pair of walls holds the point along its own axis.
+fn held_in_box(p: DVec3, v: DVec3, half: DVec3) -> (DVec3, DVec3) {
+    let held = p.clamp(-half, half);
+    let into_a_wall = held.cmpne(p) & (p * v).cmpgt(DVec3::ZERO);
+    (held, DVec3::select(into_a_wall, DVec3::ZERO, v))
+}
+
+/// [`Boundary::held_inside`] of the sphere of radius `r`.
+fn held_in_shell(p: DVec3, v: DVec3, r: f64) -> (DVec3, DVec3) {
+    let out = p.normalize_or_zero();
+    let into_the_wall = out * v.dot(out).max(0.0);
+    if p.length() > r {
+        (out * r, v - into_the_wall)
+    } else {
+        (p, v)
     }
 }
 
@@ -1533,6 +1603,79 @@ pub struct RegionVerdict {
     pub signed_distance_m: f64,
 }
 
+/// ★ A THING THAT IS ASKED ABOUT (F8-16b; ruling PH83; the step 1 plan's §3.124 part A2, rule 7): where it is, where it was
+/// when it was asked about last, and how far ahead the question looks. Each place comes with the placements of its own tick.
+/// So the thing's way is its way BESIDE the region that is asked, and the speed by which the question leads it is its speed
+/// beside that region: a region can fly at 30 km/s, and the thing with it.
+///
+/// **Example.** A pilot flies a hull out of a planet, on the side behind the planet's way. The star system asks whether the
+/// planet holds the hull, and leads the hull by 2.85 s. Beside the planet the hull goes away at 10 m/s, so the answer is no.
+/// Before, the question led the hull by its speed in the star system: 85 km on the planet's own way, back into its realm.
+#[derive(Clone, Copy, Debug)]
+pub struct Asked<'a> {
+    /// The thing's pose now, and the placements of its tick.
+    pub now: (StampedPose, &'a PlacementBook),
+    /// Its pose when it was asked about last, in the same frame, with the placements of that tick. `None` where it was never
+    /// asked about, or where nobody holds the placements of that tick any more.
+    pub before: Option<(StampedPose, &'a PlacementBook)>,
+    /// The question is about the place that the thing reaches in so many seconds; nought for the place where it is.
+    pub lead_s: f64,
+}
+
+impl Asked<'_> {
+    /// The thing in the frame `to`, led there by its speed in that frame.
+    ///
+    /// # Errors
+    /// [`FrameError`] as [`transfer_frame`].
+    pub fn now_in(&self, to: FrameRef) -> Result<StampedPose, FrameError> {
+        let (pose, book) = self.now;
+        transfer_frame(&pose, to, book).map(|pose| self.led(pose))
+    }
+
+    /// Where the thing was when it was asked about last, in the frame `to`, led there as [`Asked::now_in`] is; or `None` for
+    /// "no usable prior".
+    ///
+    /// NEVER an error. The current pose's verdict is the shipped answer and may not be lost to a failure about the prior, so
+    /// an unplaceable prior degrades to the point verdict rather than propagating.
+    #[must_use]
+    pub fn before_in(&self, to: FrameRef) -> Option<StampedPose> {
+        let (was, book) = self.before?;
+        // DEGENERACY IS DECIDED ON CELLS, NOT ON THE WHOLE POSITION. `LatticePos` compares an f64
+        // `offset`, so a whole-position equality would be a FLOAT equality and a NaN offset would make an
+        // identical pose compare UNEQUAL — the stationary-identity guarantee would have a hole in exactly
+        // the case it exists for. Cells are integers: this guard is TOTAL.
+        //
+        // Beside a region that stands it is also PROVABLY LOSSLESS. Two NORMALIZED positions with equal cells
+        // differ by under one cell per axis, so the reframed segment spans at most one cell per axis, i.e.
+        // `|d|² ≤ 3`; and a disagreement between the segment and the point rule needs `|d|² ≥ 4` on the shell (a
+        // both-outside pair forces `m² ≥ E²+1`, while `4(m² − E²) ≤ |d|²`) and `|d_i| ≥ 2` on some axis for the box.
+        // The bound is ATTAINED at `a = (−1,0,0) → b = (1,0,0)`, `E = 0`, so it is tight, not padded. (Beside a region
+        // that moves, the module's header names what is lost.)
+        if was.pos.cell() == self.now.0.pos.cell() {
+            return None;
+        }
+        // SANITIZE THE SYNTHESIZED PRIOR. The place where a subject was read last is a bare field no sanitizer touches,
+        // and `transfer_frame` carries unchecked i64 cell arithmetic. `sanitized` passes every in-domain pose
+        // through bit-for-bit, so this constrains only the new input and changes no shipped behaviour.
+        //
+        // An unplaceable prior degrades to the point answer. Reachable: `RotationBeyondExactReach` depends
+        // on the separation MAGNITUDE, so it can refuse the prior while accepting the current pose.
+        let was = transfer_frame(&was.sanitized(), to, book).ok()?;
+        Some(self.led(was))
+    }
+
+    /// `pose` led by its speed in its own frame; with no lead the pose itself, bit for bit.
+    fn led(&self, pose: StampedPose) -> StampedPose {
+        if self.lead_s > 0.0 {
+            let way = pose.vel * self.lead_s;
+            let pos = pose.pos.translated(way, pose.frame.tier());
+            StampedPose { pos, ..pose }
+        } else {
+            pose
+        }
+    }
+}
+
 /// THE INTEGER CONTAINMENT VERDICT (real-scale addendum §A4.8 row 12 / §5.2 item 4, discharging the
 /// standing `cell_index` control-quantization mandate): the hysteretic membership answer computed
 /// **on integers only — no float, no square root — for `Shell` and `Aabb` regions**, so the verdict
@@ -1553,19 +1696,15 @@ pub struct RegionVerdict {
 ///
 /// # The verdict tests the tick's MOTION, not the instant (slice S5)
 ///
-/// `prev_pos` is where this subject was at the previous evaluation, in the same frame as `pose`. The
-/// question asked is about the SEGMENT between them, which adds **exactly one thing** to the shipped
+/// [`Asked::before`] is where this subject was at the previous evaluation. The
+/// question asked is about the SEGMENT from there to now, which adds **exactly one thing** to the shipped
 /// answer: the case where the path dipped inside while BOTH samples were outside. Inside now, inside
 /// then, and LEAVING all keep the shipped verdict bit for bit, and the shipped point answer is asked
 /// FIRST — so the upgrade can only turn `false` into `true`, and no subject that is a member today
 /// can stop being one.
 ///
-/// **"No prior" is spelled as a degenerate segment** (`prev_pos == pose.pos`), which is what every
-/// caller holding a single instant passes and what the first tick after a spawn, an adopt or an
-/// arrival carries. That is not a second rule: it takes the same path and short-circuits before any
-/// new arithmetic runs. It is also LOSSLESS rather than merely cheap — the guard compares CELLS, and
-/// a segment spanning at most one cell per axis provably cannot disagree with the point rule (a
-/// disagreement needs `|d|² ≥ 4` on a shell and two cells on some axis for a box).
+/// **A subject with no prior, or one that did not leave its cell, is asked at its point** ([`Asked::before_in`]). That is
+/// not a second rule: it takes the same path and short-circuits before any new arithmetic runs.
 ///
 /// The segment arithmetic is EXACT AT EVERY MAGNITUDE and needs **256 bits** to be so: the squared
 /// step length alone reaches 2.552e38 and overflows a signed 128-bit integer, and the deciding
@@ -1575,25 +1714,26 @@ pub struct RegionVerdict {
 /// What it does NOT cover (a moving region over a parked subject, `Obb`, one-tick fly-through
 /// damping) is named in this module's own header.
 ///
+/// ★ A subject that is led ([`Asked::lead_s`]) is asked about at its led place, and so is its prior.
+///
 /// # Errors
 /// [`FrameError`] exactly as [`region_signed_distance`]: an instant mismatch or a frame the book
 /// cannot place. Callers treat `Err` as "not a member" (safe degrade), never a container.
 pub fn region_verdict(
-    pose: &StampedPose,
-    prev_pos: LatticePos,
+    asked: &Asked<'_>,
     region: &RealmRegion,
-    book: &PlacementBook,
     was_member: bool,
 ) -> Result<RegionVerdict, FrameError> {
     // STEPS 1-4 ARE THE SHIPPED BODY, IN THE SHIPPED ORDER, WITH NOTHING MOVED ABOVE THEM — including
     // `signed_distance_m` computed UNCONDITIONALLY before the shape fork, so every gauge, log line and
     // sibling-claim diagnostic downstream is byte-identical.
-    let p = transfer_frame(pose, region.frame, book)?;
+    let p = asked.now_in(region.frame)?;
     let tier = p.frame.tier();
     let sep = p.pos.separation(LatticePos::ORIGIN, tier);
     let signed_distance_m = region.shape.signed_distance(sep.metres());
-    // STEP 5: the prior endpoint. An `Option`, never an `Err` — see `prior_separation`.
-    let sep_prev = prior_separation(pose, prev_pos, region.frame, book, tier);
+    // STEP 5: the prior endpoint. An `Option`, never an `Err` — see [`Asked::before_in`].
+    let before = asked.before_in(region.frame);
+    let sep_prev = before.map(|was| was.pos.separation(LatticePos::ORIGIN, tier));
     // STEP 6: ONE shape fork. The swept logic lives INSIDE each shape's own arm, so no two shape
     // matches can drift onto different rules (the rule this type's own doc states).
     let member = match region.shape {
@@ -1612,44 +1752,6 @@ pub fn region_verdict(
         member,
         signed_distance_m,
     })
-}
-
-/// The prior endpoint re-expressed in the region's frame, or `None` for "no usable prior".
-///
-/// NEVER an `Err`. The current pose's verdict is the shipped answer and may not be lost to a failure
-/// about the prior, so an unplaceable prior degrades to the point verdict rather than propagating.
-fn prior_separation(
-    pose: &StampedPose,
-    prev_pos: LatticePos,
-    to: FrameRef,
-    book: &PlacementBook,
-    tier: Tier,
-) -> Option<Separation> {
-    // DEGENERACY IS DECIDED ON CELLS, NOT ON THE WHOLE POSITION. `LatticePos` compares an f64
-    // `offset`, so `prev_pos == pose.pos` would be a FLOAT equality and a NaN offset would make an
-    // identical pose compare UNEQUAL — the stationary-identity guarantee would have a hole in exactly
-    // the case it exists for. Cells are integers: this guard is TOTAL.
-    //
-    // It is also PROVABLY LOSSLESS. Two NORMALIZED positions with equal cells differ by under one cell
-    // per axis, so the reframed segment spans at most one cell per axis, i.e. `|d|² ≤ 3`; and a
-    // disagreement between the segment and the point rule needs `|d|² ≥ 4` on the shell (a both-outside
-    // pair forces `m² ≥ E²+1`, while `4(m² − E²) ≤ |d|²`) and `|d_i| ≥ 2` on some axis for the box.
-    // The bound is ATTAINED at `a = (−1,0,0) → b = (1,0,0)`, `E = 0`, so it is tight, not padded.
-    if prev_pos.cell() == pose.pos.cell() {
-        return None;
-    }
-    // SANITIZE THE SYNTHESIZED PRIOR. `prev_offset` is a bare field no sanitizer touches, and
-    // `transfer_frame` carries unchecked i64 cell arithmetic. `sanitized` passes every in-domain pose
-    // through bit-for-bit, so this constrains only the new input and changes no shipped behaviour.
-    let prev = StampedPose {
-        pos: prev_pos,
-        ..*pose
-    }
-    .sanitized();
-    // An unplaceable prior degrades to the point answer. Reachable: `RotationBeyondExactReach` depends
-    // on the separation MAGNITUDE, so it can refuse the prior while accepting the current pose.
-    let q = transfer_frame(&prev, to, book).ok()?;
-    Some(q.pos.separation(LatticePos::ORIGIN, tier))
 }
 
 /// A band edge in integer cells, with THE rounding rule stated once (§A4.4): the acquire edge
@@ -1996,9 +2098,12 @@ pub enum RegionNestError {
 ///   from the parent's origin (an orbit's APOAPSIS `a(1+e)`, a thruster budget at P8) — direction
 ///   unknown, so the child is judged as a shell swept over the whole excursion.
 ///
-/// This is a statement about GEOMETRY ("an exact point" vs "a radius bound"), never a motion kind: a
-/// moon, a ship on thrusters and a drifting rock all state an `Excursion`; the fence cannot tell them
-/// apart. (The scalar-only form the design sketched was REFUTED by the shipped world: sphere-izing a
+/// - ★ [`Unbound`](ChildReach::Unbound) (F8-16c, rule B-14): nothing bounds where the child can be. The realm moves it by
+///   the pushes that it states, and the child changes its realm at each edge that it passes.
+///
+/// This is a statement about GEOMETRY ("an exact point", "a radius bound", "no bound"), never a motion kind: the fence
+/// cannot tell a moon from a rock that drifts round its parent.
+/// (The scalar-only form the design sketched was REFUTED by the shipped world: sphere-izing a
 /// static box loses its corner exactness — walk Area A reaches 9.06 m of a 10 m planet measured
 /// exactly, but 10.196 m sphere-ized, and that forest is correct.)
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2007,6 +2112,15 @@ pub enum ChildReach {
     Fixed(DVec3),
     /// The worst-instant distance of the child's centre from the parent's origin (metres).
     Excursion(f64),
+    /// ★ No bound, so the fence judges nothing (F8-16c, rule B-14). A hand-over takes a ship in before it is inside and
+    /// lets it go behind the edge, so the place that a realm keeps for its ship can stand outside of the realm. When the
+    /// ship's own computer says what the ship is, the realm gives such a ship to the realm round it. While nobody is near
+    /// the ship its computer does not run, and the ship stays where its realm keeps it.
+    ///
+    /// **Example.** A pilot flies a ship from the galaxy into System 7 at 10 km/s. System 7 takes the ship in 28.5 km before
+    /// its shell and keeps that place in its file. When System 7's computer starts again, the star system must start. Before,
+    /// the fence refused the whole star system because of the one ship, at each start.
+    Unbound,
 }
 
 /// Does a child region fit inside its parent's usable interior AT ITS WORST INSTANT?
@@ -2044,6 +2158,7 @@ fn child_fits_in_parent(
     let reach_m = match reach {
         ChildReach::Fixed(at) => child.shape.max_reach_from(*at),
         ChildReach::Excursion(r) => r + child.shape.max_reach_from(DVec3::ZERO),
+        ChildReach::Unbound => return None,
     };
     let limit = parent.shape.inscribed_extent();
     (reach_m > limit).then_some((reach_m, limit))
@@ -2303,8 +2418,27 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// The verdict asked about ONE INSTANT — a degenerate segment, which is what every caller that
-    /// holds a single pose passes. Every pre-existing membership test below reaches the rule through
+    /// The verdict over the way from `prev_pos` to `pose` beside a region that stands: both ends by the placements of `book`.
+    fn way_verdict(
+        pose: &StampedPose,
+        prev_pos: LatticePos,
+        region: &RealmRegion,
+        book: &PlacementBook,
+        was_member: bool,
+    ) -> Result<RegionVerdict, FrameError> {
+        let was = StampedPose {
+            pos: prev_pos,
+            ..*pose
+        };
+        let asked = Asked {
+            now: (*pose, book),
+            before: Some((was, book)),
+            lead_s: 0.0,
+        };
+        region_verdict(&asked, region, was_member)
+    }
+
+    /// The verdict asked about ONE INSTANT — a degenerate segment. Every pre-existing membership test below reaches the rule through
     /// this alias, carrying the literal expected values it was written with, so the whole suite is a
     /// regression gate on the claim that a subject which has not moved gets exactly the shipped answer.
     fn point_verdict(
@@ -2313,7 +2447,91 @@ mod tests {
         book: &PlacementBook,
         was_member: bool,
     ) -> Result<RegionVerdict, FrameError> {
-        region_verdict(pose, pose.pos, region, book, was_member)
+        way_verdict(pose, pose.pos, region, book, was_member)
+    }
+
+    /// The thing of the gates below, and a region round `centre` at the tick `at`, in the frame of the star system 0: a shell of
+    /// 100 m that flies along X at `mps`.
+    fn beside(at: u64, x_m: f64, mps: f64) -> (StampedPose, PlacementBook) {
+        let tick = crate::ids::UniverseTick(at);
+        let mut pose = pose_at(DVec3::new(x_m, 0.0, 0.0));
+        (pose.universe_tick, pose.vel) = (tick, DVec3::X * mps);
+        let row = crate::frame::FramePlacement::moving(
+            DVec3::X * (mps * at as f64 * 0.05),
+            DVec3::X * mps,
+        );
+        let ship = FrameRef::PlanetCentered { planet_seed: 1 };
+        (
+            pose,
+            PlacementBook::new(pose.frame, tick, vec![(ship, row)]),
+        )
+    }
+
+    /// ★ G-ASKED (F8-16b; the step 1 plan's §3.124 part A2, rule 7; written before its run): a region of 100 m flies at 7.5 km/s,
+    /// and a thing flies with it, 110 m before its centre. In a tick both go on by 375 m.
+    /// 1. The thing's way beside the region is nothing, so the region does not hold it. (Both ends by the placements of now:
+    ///    the way goes through the region.)
+    /// 2. A thing that stands still in the star system, and that the region flies through within that tick, goes through it;
+    ///    but it is asked at its point alone, because it did not leave its cell.
+    /// 3. Led by a second, the thing that flies with the region is where it is beside it, and one that comes in at 50 m/s is
+    ///    50 m nearer.
+    #[test]
+    fn g_asked_a_way_and_a_lead_are_beside_the_region_that_is_asked() {
+        let ship = RealmRegion {
+            frame: FrameRef::PlanetCentered { planet_seed: 1 },
+            ..test_region_r(RealmId::Planet(1), Some(RealmId::System(0)), 100.0)
+        };
+        let (now, page) = beside(1, 375.0 + 110.0, 7_500.0);
+        let (was, page_before) = beside(0, 110.0, 7_500.0);
+        let holds = |before: (StampedPose, &PlacementBook)| {
+            let asked = Asked {
+                now: (now, &page),
+                before: Some(before),
+                lead_s: 0.0,
+            };
+            region_verdict(&asked, &ship, false)
+                .expect("placeable")
+                .member
+        };
+        let by_now = StampedPose {
+            universe_tick: now.universe_tick,
+            ..was
+        };
+        assert_eq!(
+            [holds((was, &page_before)), holds((by_now, &page))],
+            [false, true],
+            "(1) each end by its own placements, both by the placements of now"
+        );
+        let stands = |at: &StampedPose| StampedPose {
+            pos: LatticePos::from_metres(DVec3::X * 187.5, Tier::Fine),
+            ..*at
+        };
+        let parked = Asked {
+            now: (stands(&now), &page),
+            before: Some((stands(&was), &page_before)),
+            lead_s: 0.0,
+        };
+        let parked = region_verdict(&parked, &ship, false).expect("placeable");
+        assert!(!parked.member, "(2) a thing that did not leave its cell");
+        let led_to = |mps: f64| {
+            let comes = StampedPose {
+                vel: DVec3::X * mps,
+                ..now
+            };
+            let asked = Asked {
+                now: (comes, &page),
+                before: Some((was, &page_before)),
+                lead_s: 1.0,
+            };
+            let at = |pose: StampedPose| pose.pos.delta_m(LatticePos::ORIGIN, Tier::Fine).x;
+            let is = asked.now_in(ship.frame).expect("placeable");
+            [Some(at(is)), asked.before_in(ship.frame).map(at)]
+        };
+        assert_eq!(
+            [led_to(7_500.0), led_to(7_450.0)],
+            [[Some(110.0), Some(110.0)], [Some(60.0), Some(110.0)]],
+            "(3) metres before the region's centre, now and then"
+        );
     }
 
     // ======================= SLICE 5 — THE SWEPT MEMBERSHIP GATE =======================
@@ -2484,7 +2702,7 @@ mod tests {
                     for was in [false, true] {
                         let pose = pose_at(v);
                         let got =
-                            region_verdict(&pose, pose.pos, region, &book, was).expect("placeable");
+                            way_verdict(&pose, pose.pos, region, &book, was).expect("placeable");
                         assert_eq!(
                             got.member,
                             frozen_point_member(sep_of(&pose), region, was, Tier::Fine),
@@ -2750,13 +2968,13 @@ mod tests {
         let after = pose_at(DVec3::new(1_000.0, 0.0, 0.0));
         // 2 km of travel across a 20 m child — a hundred diameters in one tick.
         assert!(
-            !region_verdict(&after, after.pos, &region, &book, false)
+            !way_verdict(&after, after.pos, &region, &book, false)
                 .expect("placeable")
                 .member,
             "the point rule cannot see this crossing — that is the defect"
         );
         assert!(
-            region_verdict(&after, before.pos, &region, &book, false)
+            way_verdict(&after, before.pos, &region, &book, false)
                 .expect("placeable")
                 .member,
             "the swept rule must see it"
@@ -2765,7 +2983,7 @@ mod tests {
         let miss_a = pose_at(DVec3::new(-1_000.0, 11.0, 0.0));
         let miss_b = pose_at(DVec3::new(1_000.0, 11.0, 0.0));
         assert!(
-            !region_verdict(&miss_b, miss_a.pos, &region, &book, false)
+            !way_verdict(&miss_b, miss_a.pos, &region, &book, false)
                 .expect("placeable")
                 .member,
             "a pass outside the acquire edge must stay outside"
@@ -2782,7 +3000,7 @@ mod tests {
         let inside = pose_at(DVec3::new(0.0, 0.0, 0.0));
         let gone = pose_at(DVec3::new(1_000.0, 0.0, 0.0));
         assert!(
-            !region_verdict(&gone, inside.pos, &region, &book, true)
+            !way_verdict(&gone, inside.pos, &region, &book, true)
                 .expect("placeable")
                 .member,
             "a subject whose prior was inside and whose sample is outside must release"
@@ -2808,13 +3026,13 @@ mod tests {
         let step = 2.0_f64;
         let graze_a = pose_at(DVec3::new(9.0, -step / 2.0, 0.0));
         let graze_b = pose_at(DVec3::new(9.0, step / 2.0, 0.0));
-        let acquired = region_verdict(&graze_b, graze_a.pos, &region, &book, false)
+        let acquired = way_verdict(&graze_b, graze_a.pos, &region, &book, false)
             .expect("placeable")
             .member;
         assert!(acquired, "a graze inside the acquire edge must acquire");
         let next = pose_at(DVec3::new(9.0, step / 2.0 + step, 0.0));
         assert!(
-            region_verdict(&next, graze_b.pos, &region, &book, true)
+            way_verdict(&next, graze_b.pos, &region, &book, true)
                 .expect("placeable")
                 .member,
             "below the band, one more step must NOT release — this is what stops the flap today"
@@ -2824,14 +3042,14 @@ mod tests {
         let fast_a = pose_at(DVec3::new(-1_000.0, 0.0, 0.0));
         let fast_b = pose_at(DVec3::new(1_000.0, 0.0, 0.0));
         assert!(
-            region_verdict(&fast_b, fast_a.pos, &region, &book, false)
+            way_verdict(&fast_b, fast_a.pos, &region, &book, false)
                 .expect("placeable")
                 .member,
             "the fast crossing acquires"
         );
         let fast_c = pose_at(DVec3::new(3_000.0, 0.0, 0.0));
         assert!(
-            !region_verdict(&fast_c, fast_b.pos, &region, &book, true)
+            !way_verdict(&fast_c, fast_b.pos, &region, &book, true)
                 .expect("placeable")
                 .member,
             "and releases the next tick — the one-tick fly-through, which the band slice cures"
@@ -3015,7 +3233,7 @@ mod tests {
         let near = pose_at(DVec3::new(1.0, 0.0, 0.0));
         // A prior far beyond the exact rotation reach for the Fine tier (2^42 m).
         let far_prior = LatticePos::from_metres(DVec3::new(1.0e14, 0.0, 0.0), Tier::Fine);
-        let got = region_verdict(&near, far_prior, &region, &book, false).expect("placeable");
+        let got = way_verdict(&near, far_prior, &region, &book, false).expect("placeable");
         assert!(
             got.member,
             "the current pose is inside; an unplaceable prior must not take that away"
@@ -3320,6 +3538,40 @@ mod tests {
     }
 
     proptest::proptest! {
+        /// ★ G-FITS-IN, any two shapes (F8-16c, rule B-13 (b); written before its run): of two things at most one fits into the other
+        /// one, and the one that fits has the nearer farthest point. So nothing fits into itself, and no ring of things that fit
+        /// into each other can form. And a box fits into a box exactly where the box, put along the room's axes in one of its six
+        /// ways, is shorter on each axis.
+        #[test]
+        fn of_two_things_at_most_one_fits_into_the_other_one(
+            a in proptest::array::uniform3(1.0f64..200.0),
+            b in proptest::array::uniform3(1.0f64..200.0),
+            (thing_is_a_ball, room_is_a_ball) in (proptest::bool::ANY, proptest::bool::ANY),
+        ) {
+            let shape = |half: [f64; 3], is_a_ball| {
+                if is_a_ball {
+                    Boundary::Shell { r: half[0] }
+                } else {
+                    Boundary::Aabb { half: DVec3::from_array(half) }
+                }
+            };
+            let (thing, room) = (shape(a, thing_is_a_ball), shape(b, room_is_a_ball));
+            let farthest = [thing, room].map(|it| it.circumscribed_extent());
+            for (fits, order) in [
+                (thing.fits_in(&room), farthest[0] < farthest[1]),
+                (room.fits_in(&thing), farthest[1] < farthest[0]),
+            ] {
+                proptest::prop_assert!(!fits | order, "{:?} {:?}", thing, room);
+            }
+            proptest::prop_assert!(!thing.fits_in(&thing));
+            let ways = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+            let goes_in = |way: &[usize; 3]| (0..3).all(|axis| a[way[axis]] < b[axis]);
+            proptest::prop_assert_eq!(
+                shape(a, false).fits_in(&shape(b, false)),
+                ways.iter().any(goes_in)
+            );
+        }
+
         /// THE MEASUREMENT, not the argument. The claim being made is "at a zero whole-number part the
         /// exact form reduces to the old truncating one, so this change is byte-identical today". That is
         /// a claim about bits, so it is checked as one: both forms are computed over a wide range of real
@@ -3844,6 +4096,9 @@ mod tests {
                 limit: 100.0,
             })
         );
+        // ★ The same child with no bound (F8-16c, rule B-14: a ship that its realm moves): the fence judges nothing.
+        reaches.insert(RealmId::Planet(1), ChildReach::Unbound);
+        assert_eq!(guard_regions_nest(&forest, &reaches), Ok(()));
     }
 
     #[test]
@@ -4545,6 +4800,130 @@ mod tests {
             near,
             vec![true; want.len()],
             "the band's own distance on each shape: {readings:?} against {want:?}"
+        );
+    }
+
+    /// ★ G-FITS-IN (F8-16c, rule B-13 (b); the step 1 plan's §3.125; written before its run): which thing fits into which room, for
+    /// each pair of shapes. A box is asked with its halves in the order of their length, so a long shuttle goes into a long hangar
+    /// whatever axis each of them is built along.
+    ///
+    /// **Example.** A shuttle of 12 m by 6 m by 30 m goes into a freighter's hangar of 15 m by 40 m by 8 m, bow first. It does not go
+    /// into a hangar of 15 m by 25 m by 8 m, and a second shuttle of the same size does not go into the first one.
+    #[test]
+    fn g_fits_in_a_thing_goes_only_into_a_larger_room() {
+        let ball = |r| Boundary::Shell { r };
+        let boxed = |x, y, z| Boundary::Aabb {
+            half: DVec3::new(x, y, z),
+        };
+        let turned = |x, y, z| Boundary::Obb {
+            half: DVec3::new(x, y, z),
+            orient: DQuat::from_rotation_y(0.7),
+        };
+        let shuttle = boxed(6.0, 3.0, 15.0);
+        let cases = [
+            // the shuttle: into two hangars, into its own size
+            (shuttle, boxed(7.5, 20.0, 4.0), true),
+            (shuttle, turned(20.0, 4.0, 7.5), true),
+            (shuttle, boxed(7.5, 12.5, 4.0), false),
+            (shuttle, shuttle, false),
+            (turned(3.0, 6.0, 15.0), shuttle, false),
+            // a box into a ball: its corner decides (16.43 m)
+            (shuttle, ball(16.5), true),
+            (shuttle, ball(16.4), false),
+            // a ball into a box: the shortest half decides
+            (ball(2.9), shuttle, true),
+            (ball(3.0), shuttle, false),
+            (ball(2.9), turned(15.0, 6.0, 3.0), true),
+            // a ball into a ball, and a planet's realm into a ship
+            (ball(19.0), ball(20.0), true),
+            (ball(20.0), ball(20.0), false),
+            (ball(1.0e9), shuttle, false),
+        ];
+        let read = cases.map(|(thing, room, _)| thing.fits_in(&room));
+        assert_eq!(read, cases.map(|(.., fits)| fits), "{cases:?}");
+    }
+
+    /// ★ G-WALLS (F8-16a, rule 4; the step 1 plan's §3.124 item 3a; written before its run): each shape's walls hold a point that
+    /// is past them, one `gap` before the surface, and take the speed into the wall alone. A point that is deeper inside keeps
+    /// its place and its speed, bit for bit. A speed away from the wall stays.
+    ///
+    /// **Example.** A player dives into the corner of a cabin: the floor and the wall each stop their own part of the way.
+    #[test]
+    fn g_walls_hold_a_point_inside_and_let_it_go_along_the_wall() {
+        let half = DVec3::new(6.0, 3.0, 20.0);
+        let turned = DQuat::from_euler(crate::glam::EulerRot::YXZ, 0.7, -0.3, 1.1);
+        let (own, gap) = (Boundary::Aabb { half }, 0.25);
+        // (the place, the speed) and where the walls hold it, in the box's own axes.
+        let down_and_ahead = DVec3::new(0.5, -15.0, -4.0);
+        let cases = [
+            // one metre under the floor, on the way down and ahead: it stands at the floor and goes on ahead
+            (
+                (DVec3::new(1.0, -4.0, 2.0), down_and_ahead),
+                (DVec3::new(1.0, -2.75, 2.0), DVec3::new(0.5, 0.0, -4.0)),
+            ),
+            // in the gap already: the same
+            (
+                (DVec3::new(1.0, -2.9, 2.0), down_and_ahead),
+                (DVec3::new(1.0, -2.75, 2.0), DVec3::new(0.5, 0.0, -4.0)),
+            ),
+            // in a corner under the floor and past the bow
+            (
+                (DVec3::new(1.0, -4.0, -21.0), down_and_ahead),
+                (DVec3::new(1.0, -2.75, -19.75), DVec3::new(0.5, 0.0, 0.0)),
+            ),
+            // under the floor, on its way up: the speed stays
+            (
+                (DVec3::new(1.0, -4.0, 2.0), DVec3::Y),
+                (DVec3::new(1.0, -2.75, 2.0), DVec3::Y),
+            ),
+            // deeper inside: all of it stays
+            (
+                (DVec3::new(1.0, -2.5, 2.0), down_and_ahead),
+                (DVec3::new(1.0, -2.5, 2.0), down_and_ahead),
+            ),
+        ];
+        let shapes = [
+            (own, DQuat::IDENTITY),
+            (
+                Boundary::Obb {
+                    half,
+                    orient: turned,
+                },
+                turned,
+            ),
+        ];
+        for (shape, axes) in shapes {
+            for ((p, v), (held, slower)) in cases {
+                let (is, speed) = shape.held_inside(axes * p, axes * v, gap);
+                let off = (is - axes * held)
+                    .length()
+                    .max((speed - axes * slower).length());
+                assert!(off < 1.0e-12, "{shape:?} at {p:?}: {is:?} {speed:?}");
+            }
+        }
+        let shell = Boundary::Shell { r: 20.0 };
+        let side = DVec3::new(0.6, 0.0, 0.8);
+        let along = DVec3::Y * 3.0;
+        assert_eq!(
+            shell.held_inside(side * 19.5, side * 2.0 + along, gap),
+            (side * 19.5, side * 2.0 + along),
+            "deeper inside"
+        );
+        let (is, speed) = shell.held_inside(side * 21.0, side * 2.0 + along, gap);
+        let off = (is - side * 19.75).length().max((speed - along).length());
+        assert!(off < 1.0e-12, "past the shell: {is:?} {speed:?}");
+        let (is, speed) = shell.held_inside(side * 21.0, along - side * 2.0, gap);
+        let off = (is - side * 19.75)
+            .length()
+            .max((speed - along + side * 2.0).length());
+        assert!(
+            off < 1.0e-12,
+            "past the shell, on its way in: {is:?} {speed:?}"
+        );
+        // The centre of a shell has no side.
+        assert_eq!(
+            shell.held_inside(DVec3::ZERO, along, gap),
+            (DVec3::ZERO, along)
         );
     }
 

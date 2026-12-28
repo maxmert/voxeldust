@@ -115,9 +115,10 @@ pub enum GatewayToShard {
     /// [`WindowScope::Occupants`]/[`WindowScope::Child`] scope is information-equivalent to the
     /// SL7 occupancy bit that already crosses (SL2 intact). RELIABLE control with DERIVED
     /// keep-alive semantics: the subscriber re-asserts it on a derived cadence, and the shard
-    /// drops a window not refreshed within the derived TTL of **2 beats + 1** (owner law 3(a),
+    /// drops a window not refreshed within the derived TTL of **one window of time, 2 beats and 1** (owner law 3(a),
     /// `docs/design/owner_decisions_2026-08-15.md` item 3: retention is FOREVER DERIVED — at
-    /// least two cadences plus one, never a free literal), so a dead subscriber can never leak a
+    /// least two cadences plus one, never a free literal; the window of time since F8-16b, for a subscriber that hung),
+    /// so a dead subscriber can never leak a
     /// fan. Idempotent per `window` (a re-open refreshes the TTL). APPENDED variant (postcard-safe
     /// additive shape — a prior arm's discriminant/framing is unchanged). LIVE since Slice A: the
     /// gateway derives + opens the MINIMAL per-session chain windows (own-realm `Occupants`, and
@@ -607,9 +608,11 @@ pub enum ShardToGateway {
     },
     /// ★ OUT OF INTEREST (D-9, foundation slice 2): `entity` left `session`'s interest — it is still
     /// alive on this shard, it is simply no longer shipped to that one observer. The gateway delivers
-    /// it to that session alone as the existing `EventMsg::EntityRemoved` (the client evicts a figure
-    /// only on a sound signal, never on silence, and a later row re-creates it), so the client wire is
-    /// unchanged. Control class, retained. Appended arm.
+    /// it to that session alone as the existing `EventMsg::EntityRemoved`, so the client wire is
+    /// unchanged. Control class. Appended arm.
+    ///
+    /// ★ NO SHARD SAYS IT ANY MORE (F8-16c, ruling PH83; the step 1 plan's §3.125, rule B-2): a client takes a figure that five
+    /// seconds of pictures leave out for gone. A gateway still takes the word of an older shard.
     EntityOutOfInterest {
         realm_fence: Fence,
         session: SessionId,

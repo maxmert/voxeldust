@@ -484,7 +484,7 @@ fn g_place_wait_a_step_with_no_head_leaves_after_w_ticks_counted() {
 /// A held envelope of the hand-over `transfer` at `fence`, as the book keeps it.
 fn held_step(transfer: u128, fence: u64) -> PlacingStep {
     let entity = EntityId::pack(EntityKind::Ship, 1, 1, 0);
-    PlacingStep::Arrival(HeldArrival {
+    PlacingStep::Arrival(Box::new(HeldArrival {
         transfer: TransferId(transfer),
         step_id: STUB_CROSSING_STEP,
         fence: Fence(fence),
@@ -492,9 +492,13 @@ fn held_step(transfer: u128, fence: u64) -> PlacingStep {
         to_realm: OWN_REALM,
         pose: hull_pose(300.0),
         spin: DVec3::ZERO,
+        came: crate::stub::Handed {
+            pose: hull_pose(300.0),
+            spin: DVec3::ZERO,
+            to: OWN_REALM,
+        },
         state: hull_bytes(RealmId::Ship(entity)),
-        late_m: None,
-    })
+    }))
 }
 
 /// The directory's record that names `node` at `fence`.

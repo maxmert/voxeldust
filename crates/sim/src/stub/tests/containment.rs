@@ -744,6 +744,7 @@ fn a_held_transient_re_homing_into_a_cohosted_child_emits_a_transient_request_wi
             ),
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: UniverseTick(0),
             prev_offset: LatticePos::from_metres(
                 DVec3::new(20.0, 0.0, 0.0),
                 vd_core::pose::Tier::Fine,
@@ -786,6 +787,7 @@ fn put_moving_crate(rig: &mut Rig, entity: EntityId, at: DVec3) {
             pose,
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: pose.universe_tick,
             prev_offset: pose.pos,
             stay: vd_wire::intershard::GENESIS_STAY,
         },
@@ -1352,6 +1354,7 @@ fn slice4a_nonzero_cell_is_carried_unchanged_and_the_offset_crossing_still_fires
             last_stick: None,
             walk_stick: None,
             stick_at: vd_core::TickId(0),
+            stick_said: vd_core::UniverseTick(0),
             session_ask_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity,
@@ -1374,10 +1377,10 @@ fn slice4a_nonzero_cell_is_carried_unchanged_and_the_offset_crossing_still_fires
             up: vd_core::glam::DVec3::Y,
             last_applied_seq: None,
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
+            prev_at: UniverseTick(0),
             prev_offset: LatticePos::from_metres(offset_inside, vd_core::pose::Tier::Fine),
             before_bytes: None,
             placed_by: None,
-            late_m: None,
         },
     );
     let mut all: Vec<(NodeId, MsgClass, Vec<u8>)> = Vec::new();
@@ -1422,6 +1425,7 @@ fn the_grant_demux_flips_a_source_transient_to_crossing() {
             pose: transient_pose(),
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: transient_pose().universe_tick,
             prev_offset: transient_pose().pos,
             stay: vd_wire::intershard::GENESIS_STAY,
         },
@@ -1499,6 +1503,7 @@ fn stay_grant_run(kind: NodeKind, lease: bool) -> Vec<StayGrantSeen> {
             pose: transient_pose(),
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: transient_pose().universe_tick,
             prev_offset: transient_pose().pos,
             stay: back,
         },
@@ -1960,7 +1965,7 @@ fn a_graze_continues_unharmed_and_its_request_is_taken_back() {
 
 /// A thing of the shard's realm on each durable lane of the scan, for G-TRUE-REQUEST.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Asker {
+pub(super) enum Asker {
     /// An occupant: a player with its login suit.
     Player,
     /// A driven child of the realm: a hull.
@@ -1970,7 +1975,7 @@ enum Asker {
 /// The places of G-TRUE-REQUEST, in metres from the realm's centre: the realm is a shell of 1 000 m in its parent, a hull is
 /// berthed 500 m below its centre, and a planet of 100 m stands 500 m above it.
 const IN_THE_REALM: DVec3 = DVec3::ZERO;
-const OUTSIDE: DVec3 = DVec3::new(5000.0, 0.0, 0.0);
+pub(super) const OUTSIDE: DVec3 = DVec3::new(5000.0, 0.0, 0.0);
 const IN_THE_PLANET: DVec3 = DVec3::new(0.0, 500.0, 0.0);
 const BERTH: DVec3 = DVec3::new(0.0, -500.0, 0.0);
 
@@ -1982,7 +1987,7 @@ impl Asker {
         }
     }
 
-    fn key(self) -> DirectoryKey {
+    pub(super) fn key(self) -> DirectoryKey {
         match self {
             Asker::Player => DirectoryKey::Entity(self.entity()),
             Asker::Hull => DirectoryKey::Ship(self.entity()),
@@ -1991,7 +1996,7 @@ impl Asker {
 
     /// Put the thing at `place`; a hull flies there at `vel_mps`, and a player stands. A hull that its flush holds stays
     /// held (★ CORRECTED after the first run on the cure: the helper puts a new hull in the book, which nothing held).
-    fn put(self, rig: &mut Rig, place: DVec3, vel_mps: DVec3) {
+    pub(super) fn put(self, rig: &mut Rig, place: DVec3, vel_mps: DVec3) {
         match self {
             Asker::Player => move_dot(rig, TRIG_SESSION, place),
             Asker::Hull => {
@@ -2007,12 +2012,11 @@ impl Asker {
     }
 
     /// Whether the shard holds the thing for a hand-over whose flush left.
-    fn is_held(self, rig: &Rig) -> bool {
+    pub(super) fn is_held(self, rig: &Rig) -> bool {
         match self {
             Asker::Player => {
-                rig.world.resource::<Dots>().0[&TRIG_SESSION]
-                    .walker()
-                    .hands_over
+                let walker = rig.world.resource::<Dots>().0[&TRIG_SESSION].walker();
+                walker.hands_over.is_some()
             }
             Asker::Hull => rig
                 .world
@@ -2036,12 +2040,22 @@ impl Asker {
 }
 
 /// The orchestrator's order to flush the first crossing of `key` (fence 1, attempt 0) toward the realm `to`.
-fn flush_of(key: DirectoryKey, to: RealmId) -> Inbound {
+pub(super) fn flush_of(key: DirectoryKey, to: RealmId) -> Inbound {
+    flush_of_attempt(key, to, 0)
+}
+
+/// [`flush_of`] for the crossing that the shard asked for as its attempt `attempt`.
+pub(super) fn flush_of_attempt(key: DirectoryKey, to: RealmId, attempt: u32) -> Inbound {
+    flush_named(crossing_transfer_id(key, Fence(1), attempt), key, to)
+}
+
+/// The orchestrator's order to flush the hand-over `transfer` of `key` toward the realm `to`.
+pub(super) fn flush_named(transfer: TransferId, key: DirectoryKey, to: RealmId) -> Inbound {
     wire_msg(
         ORCH,
         MsgClass::Saga,
         &InterShardFlow::FlushSource(FlushSource {
-            transfer: crossing_transfer_id(key, Fence(1), 0),
+            transfer,
             subject: key,
             step_id: FLUSH_SOURCE_STEP,
             to_realm: to,
@@ -2051,7 +2065,7 @@ fn flush_of(key: DirectoryKey, to: RealmId) -> Inbound {
 }
 
 /// A shard of the kind `kind` with a request's life of 3 ticks and 2 re-drives, and `thing` in its realm.
-fn asker_rig(kind: NodeKind, thing: Asker) -> Rig {
+pub(super) fn asker_rig(kind: NodeKind, thing: Asker) -> Rig {
     let mut rig = Rig::with_config_and_kind(config_with_ttl_and_budget(XTTL, XBUDGET), kind);
     rig.grant_realm();
     let hull = hull_child().0;
@@ -2080,11 +2094,15 @@ fn asker_rig(kind: NodeKind, thing: Asker) -> Rig {
 /// The realms that the shard asked for at tick `t`, on both durable arms, each with its attempt.
 fn asks_at(rig: &mut Rig, t: u64, inbound: Vec<Inbound>) -> Vec<(RealmId, u32)> {
     rig.set_local_tick(t);
-    let sent = rig.tick(inbound);
-    let occupants = crossing_requests(&sent)
+    asks_of(&rig.tick(inbound))
+}
+
+/// The realms that a shard asked for in one tick's outbound, on both durable arms, each with its attempt.
+pub(super) fn asks_of(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Vec<(RealmId, u32)> {
+    let occupants = crossing_requests(sent)
         .into_iter()
         .map(|r| (r.to_realm, r.attempt));
-    let children = exterior_requests(&sent)
+    let children = exterior_requests(sent)
         .into_iter()
         .map(|r| (r.to_realm, r.attempt));
     occupants.chain(children).collect()
@@ -2216,7 +2234,7 @@ fn g_true_request_a_hull_that_flies_out_still_asks_before_it_reaches_the_edge() 
 
 /// What a shard answered the orchestrator about a flush.
 #[derive(Clone, Debug, PartialEq)]
-enum FlushAnswer {
+pub(super) enum FlushAnswer {
     /// `SourceFlushed` for the hand-over.
     Shipped(TransferId),
     /// `Rejected` for the hand-over, at a step, with its reason.
@@ -2228,7 +2246,7 @@ enum FlushAnswer {
 }
 
 /// The shard's answers to the orchestrator about flushes, in one tick's outbound.
-fn flush_answers(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Vec<FlushAnswer> {
+pub(super) fn flush_answers(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Vec<FlushAnswer> {
     to_orch(sent)
         .into_iter()
         .filter_map(|flow| match flow {
@@ -2307,7 +2325,8 @@ fn run_flush(
 /// - (c) a hull outside its realm's edge whose led point is back inside, and (d) a hull in the planet whose led point is
 ///   out of it: the same, and the hull's drive is not held;
 /// - (e) a hull inside its realm's edge whose led point is out: it ships, and its drive is held, as before;
-/// - (f) a flush of a thing that this shard does not hold (a fault): nothing goes out, as before.
+/// - (f) a flush of a thing that this shard does not hold (a fault): ★ RESTATED (F8-16c, rule B-10, named before its run): its
+///   hand-over is not in flight here, so it is refused at once too. Before, nothing went out.
 ///
 /// (c), (d) and (e) also tell the led point from the place: a rule that asked the hull's place would ship (c) and (d)
 /// and refuse (e).
@@ -2335,7 +2354,11 @@ fn g_flush_not_true_the_flush_asks_the_scans_own_question_again() {
     let flies_off = (DVec3::new(0.0, 450.0, 0.0), DVec3::new(0.0, -3000.0, 0.0));
     // A hull 200 m inside its realm's edge that flies out at 3 000 m/s: its led point is 250 m past the edge.
     let flies_out = (DVec3::new(800.0, 0.0, 0.0), DVec3::new(3000.0, 0.0, 0.0));
-    let nothing: FlushRun = (vec![], false, vec![]);
+    let refused_stranger = |thing: Asker| -> FlushRun {
+        let of = crossing_transfer_id(thing.stranger(), Fence(1), 0);
+        let answer = FlushAnswer::Refused(of, FLUSH_SOURCE_STEP, SpatialPrecondition);
+        (vec![answer], false, vec![])
+    };
     let cases: [FlushCase; 7] = [
         (
             "(a) a player back inside",
@@ -2383,7 +2406,7 @@ fn g_flush_not_true_the_flush_asks_the_scans_own_question_again() {
             up,
             still(OUTSIDE),
             true,
-            nothing.clone(),
+            refused_stranger(Asker::Player),
         ),
         (
             "(f) a hull that the shard does not hold",
@@ -2391,7 +2414,7 @@ fn g_flush_not_true_the_flush_asks_the_scans_own_question_again() {
             up,
             still(OUTSIDE),
             true,
-            nothing,
+            refused_stranger(Asker::Hull),
         ),
     ];
     let mut seen = Vec::new();
@@ -3410,6 +3433,8 @@ fn a_parent_flushes_a_hull_down_into_its_child_before_the_hull_reaches_the_child
     );
     rig.set_local_tick(2);
     let _ = rig.tick(vec![]);
+    // ★ RESTATED (F8-16c, rule B-10): the hull's crossing is in flight here, as on the shipped path.
+    super::crossing::plant_crossing_named(&mut rig, entity, TransferId(44));
     let sent = rig.tick(vec![wire_msg(
         ORCH,
         MsgClass::Saga,
@@ -3542,7 +3567,8 @@ fn a_parent_flushes_its_hulls_exterior_verbatim_in_its_own_frame_and_freezes_its
             .iter()
             .any(|f| matches!(f, InterShardFlow::CrossingAbortedAck(_)))
     );
-    // A flush for an exterior this realm does not hold ships nothing and is counted.
+    // A flush for an exterior this realm does not hold ships no place. ★ RESTATED (F8-16c, rule B-10): it is refused at once,
+    // because its hand-over is not in flight here.
     let stranger = EntityId::pack(EntityKind::Ship, 2, 9, 0);
     let sent = rig.tick(vec![wire_msg(
         ORCH,
@@ -3555,8 +3581,10 @@ fn a_parent_flushes_its_hulls_exterior_verbatim_in_its_own_frame_and_freezes_its
             to_parent: None,
         }),
     )]);
-    assert!(exterior_acks(&sent).is_empty());
-    assert_eq!(rig.world.resource::<StubStats>().exterior_flush_unheld, 1);
+    let refused = InterShardFlow::TransferAck(exterior_acks(&sent)[0].clone());
+    assert_eq!(refused, super::crossing::flush_refused(TransferId(42)));
+    let stats = rig.world.resource::<StubStats>();
+    assert_eq!((stats.exterior_flushed, stats.flushes_late), (1, 1));
 }
 
 #[test]
@@ -3883,7 +3911,7 @@ pub(super) fn lineage_statements(
 }
 
 #[test]
-fn a_parent_states_an_adopted_childs_lineage_on_every_head_read_until_its_facts_arrive() {
+fn a_parent_states_an_adopted_childs_lineage_on_every_head_read_until_the_child_heard() {
     let (hull, _) = hull_child();
     let mut rig = Rig::new();
     rig.grant_realm();
@@ -3929,7 +3957,7 @@ fn a_parent_states_an_adopted_childs_lineage_on_every_head_read_until_its_facts_
     // Re-stated on the next read, while the debt stands.
     let sent = rig.tick(vec![head(77)]);
     assert_eq!(lineage_statements(&sent).len(), 1);
-    // The child's facts arrive: the debt is paid and the next read states nothing.
+    // The child heard (★ F8-16c: this realm took its reach): the debt is paid and the next read states nothing.
     crate::stub::lineage::lineage_heard(
         hull,
         &mut rig
@@ -3985,6 +4013,8 @@ fn told_its_parent() -> LineageStores {
             parent: NodeId(69),
             at: UniverseTick(40),
             values: vec![1],
+            faces: BTreeMap::new(),
+            turned: false,
         })),
         ..LineageStores::default()
     }
@@ -4628,6 +4658,8 @@ fn a_flush_the_ephemeris_cannot_place_ships_nothing_and_is_counted() {
         .0
         .publish(OWN_REALM, book);
     rig.set_local_tick(3);
+    // ★ RESTATED (F8-16c, rule B-10): the hull's crossing is in flight here.
+    super::crossing::plant_crossing_named(&mut rig, entity, TransferId(61));
     let sent = rig.tick(vec![wire_msg(
         ORCH,
         MsgClass::Saga,

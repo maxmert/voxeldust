@@ -26,7 +26,9 @@ use vd_core::ids::NodeId;
 use vd_sim::io::{Bytes, Durability, MsgClass, SendError, Store, bytes};
 
 use crate::mesh::ReplayTransport;
-use crate::store::{DurabilityHandle, RedbStore, StoreError, StoreTuning};
+use crate::store::{
+    DurabilityHandle, RedbStore, StoreError, StoreTuning, scan_refused_for_reaping,
+};
 use vd_core::store_stamp::StoreStamp;
 
 /// R-6d3b: the ONE durable outbox sink per node, shared (cloned `Arc`) by every lane of the mesh AND by the boot-replay
@@ -285,6 +287,21 @@ impl NodeOutbox {
         self.commit(); // submit + wait_durable_through ⇒ durable-on-return (no pause hook)
         self.durability.last_submitted()
     }
+}
+
+/// ★ F8-16c (rule B-7; the step 1 plan's §3.125): how many messages the outbox at `path` still holds. Each one is a message that
+/// its shard said and nobody acknowledged. For the launcher, which takes away the files of an ended shard. A file that is
+/// not there holds none, and a row that nobody can read counts.
+///
+/// **Example.** A freighter's computer crashes in the tick in which it sends a crate to System 7. Its outbox holds one message.
+///
+/// # Errors
+/// The file does not open, because a process holds it or because it is no store. Then nothing says how many it holds.
+pub fn messages_left(path: &Path) -> Result<usize, StoreError> {
+    if !path.exists() {
+        return Ok(0); // to open it would make it
+    }
+    scan_refused_for_reaping(path, &[OUTBOX_TAG]).map(|rows| rows.len())
 }
 
 /// R-6d4-D/A: the ONE home that frames a `ReliableFrame` for a durable outbox row — used by the process-tier
@@ -1280,6 +1297,41 @@ mod tests {
             ob2.scan_all(),
             vec![(k, b"despawn-envelope".to_vec())],
             "the retained frame survived the reopen"
+        );
+    }
+
+    /// ★ F8-16c (rule B-7): the count of the messages that an outbox still holds. A file that is not there stays away; an outbox
+    /// that a process holds open, and a file that is no store, say nothing.
+    #[test]
+    fn an_outbox_says_how_many_messages_are_left_in_it() {
+        let path = temp_path("left");
+        let _g = TempOutbox { path: path.clone() };
+        let left = |path: &Path| messages_left(path).ok();
+        let nothing = (left(&path), path.exists());
+        let open = || NodeOutbox::open(&path, StoreTuning::default(), test_stamp()).expect("open");
+        drop(open());
+        let empty = left(&path);
+        let mut ob = open();
+        let first = key(3, MsgClass::Saga, 1, 0);
+        ob.retain(&first, b"a crate");
+        ob.retain(
+            &key(4, MsgClass::GhostReliable, 1, 0),
+            b"a picture that ends",
+        );
+        ob.commit();
+        let while_open = left(&path);
+        drop(ob);
+        let two = left(&path);
+        let mut ob = open();
+        ob.release(&first);
+        ob.commit();
+        drop(ob);
+        let one = left(&path);
+        std::fs::write(&path, "no store").expect("another file");
+        assert_eq!(
+            (nothing, [empty, while_open, two, one, left(&path)]),
+            ((Some(0), false), [Some(0), None, Some(2), Some(1), None]),
+            "(no file; an empty outbox; held open; two messages; one of them acknowledged; no store)"
         );
     }
 

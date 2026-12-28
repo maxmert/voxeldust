@@ -364,6 +364,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // build with a listener or a renderer holds it.
     #[cfg(any(feature = "dev-control", feature = "render"))]
     let stamp_reads = Arc::new(AtomicU64::new(0));
+    // ★ THE LOOKS OF THE TOOLS, for the window's camera (see `vd_client_render::RenderHandles::tool_looks`).
+    #[cfg(any(feature = "dev-control", feature = "render"))]
+    let tool_looks: Arc<std::sync::Mutex<[f64; 2]>> = Arc::default();
     let (command_tx, command_rx) = sync_channel::<InputAction>(COMMAND_MAILBOX_CAP);
     // The capture seam (Capture mode): the dev-control screenshot handler → the Bevy
     // render thread. Created in any dev-control+render build; only WIRED into the
@@ -403,6 +406,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 step_seq: step_seq.clone(),
                 dropped: dropped.clone(),
                 stamp_reads: stamp_reads.clone(),
+                tool_looks: Arc::clone(&tool_looks),
                 allow_mutating: args.allow_dev_control,
                 // Wire the capture sender only in `--capture` mode; otherwise `Screenshot`/
                 // `Record` are `Unsupported` (windowed/headless have no offscreen readback).
@@ -460,6 +464,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             terrain_stamp,
             Arc::clone(&fine_eyes),
             stamp_reads.clone(),
+            tool_looks,
             started_at,
             args.step_hz,
             vd_client_render::RenderMode::Windowed,
@@ -503,6 +508,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             terrain_stamp,
             Arc::clone(&fine_eyes),
             stamp_reads.clone(),
+            tool_looks,
             started_at,
             args.step_hz,
             vd_client_render::RenderMode::Capture,
@@ -562,6 +568,7 @@ fn run_render(
     terrain_stamp: Arc<std::sync::Mutex<Option<vd_devproto::DevTerrainStamp>>>,
     fine_eyes: vd_client::artifact_book::FineEyes,
     stamp_reads: Arc<AtomicU64>,
+    tool_looks: Arc<std::sync::Mutex<[f64; 2]>>,
     started_at: Instant,
     step_hz: u32,
     mode: vd_client_render::RenderMode,
@@ -634,6 +641,7 @@ fn run_render(
         star_probe,
         terrain_stamp,
         fine_eyes,
+        tool_looks,
         stamp_reads,
         stamp_period_s: 1.0 / f64::from(step_hz.max(1)),
         core_alive,
@@ -1064,6 +1072,8 @@ mod dev_control {
         pub dropped: Arc<AtomicU64>,
         /// Every read of the state adds one: the renderer's sign that a tool reads its stamp.
         pub stamp_reads: Arc<AtomicU64>,
+        /// Each look that a tool gave, for the window's camera ([`give`]).
+        pub tool_looks: Arc<std::sync::Mutex<[f64; 2]>>,
         pub allow_mutating: bool,
         /// The capture seam (Capture mode only): the screenshot/record handlers send jobs to
         /// the Bevy render thread. `None` in windowed/headless modes (then `Screenshot`/
@@ -1267,14 +1277,9 @@ mod dev_control {
             };
         }
         match input.as_input_action() {
-            Some(action) => match handles.commands.try_send(action) {
-                Ok(()) => DevResponse::Ack,
-                Err(_) => {
-                    handles.dropped.fetch_add(1, Ordering::Relaxed);
-                    DevResponse::Error {
-                        error: DevError::Busy,
-                    }
-                }
+            Some(action) if give(handles, action) => DevResponse::Ack,
+            Some(_) => DevResponse::Error {
+                error: DevError::Busy,
             },
             // State/WaitUntil are routed in `dispatch`; any other non-input request
             // is a protocol error rather than a panic.
@@ -1282,6 +1287,21 @@ mod dev_control {
                 error: DevError::BadRequest,
             },
         }
+    }
+
+    /// Give the step mailbox one input. A full mailbox refuses it, and the refusal is counted. The window's camera hears each
+    /// look too, as if the mouse had turned it (`vd_client_render::RenderHandles::tool_looks`).
+    fn give(handles: &Handles, action: InputAction) -> bool {
+        let took = handles.commands.try_send(action).is_ok();
+        handles
+            .dropped
+            .fetch_add(u64::from(!took), Ordering::Relaxed);
+        if let (true, InputAction::Look(look)) = (took, action) {
+            let looks = handles.tool_looks.lock();
+            let mut looks = looks.unwrap_or_else(std::sync::PoisonError::into_inner);
+            *looks = [0, 1].map(|n| looks[n] + f64::from(look[n]));
+        }
+        took
     }
 
     /// Block until the predicate holds over the published state, `max_ticks`
@@ -1350,9 +1370,7 @@ mod dev_control {
     /// next tick, so a shed is harmless (Move is a held axis; a dropped Look just slows the
     /// turn), but it is always surfaced in `dev_commands_dropped`.
     fn push_action(handles: &Handles, action: InputAction) {
-        if handles.commands.try_send(action).is_err() {
-            handles.dropped.fetch_add(1, Ordering::Relaxed);
-        }
+        give(handles, action);
     }
 
     /// How many polls a crossing's release is offered to a full mailbox before the drive gives

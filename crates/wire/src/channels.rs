@@ -844,6 +844,16 @@ pub enum EventMsg {
 /// 20 Hz jitter and datagram reorder (connection_plane.md latency budget); never extrapolation.
 pub const INTERP_BUFFER_MS: f64 = 120.0;
 
+/// ★ HOW LONG BOTH REALMS SHOW A THING PAST THE TAKE-OVER'S WORD, in ticks — a CONTRACT between the shard, the gateway and the
+/// client (F8-16a; the step 1 plan's §3.124 item 3): one tick for the picture that opens, one for two computers whose clocks
+/// differ by a tick, and one for a row that the line loses. The source's copy goes on for this long, the gateway lets a
+/// player's old and new picture overlap by no more, and the client tells a copy's last rows from a new stay by it.
+///
+/// **Example.** A player floats out of the third planet. System 7 says the player's first row one tick after it took the
+/// player over, and the line loses that row. At the tick of the next row the planet's copy still stands in the old
+/// picture, so the picture changes where both rows say one place.
+pub const COPY_TICKS: u64 = 3;
+
 /// One entity's state inside a snapshot frame.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EntitySnap {
@@ -1119,8 +1129,9 @@ impl RealmDatagramHead {
 /// **Example.** 1 000 players stand on the home planet: the rows of its star system are encoded once a tick, and each
 /// player's datagram is a head of some bytes and a copy.
 ///
-/// No row and no anchor make no datagram. A picture with an anchor and no row makes one, because a pilot alone in a
-/// hull must still be told where the galaxy is.
+/// ★ A picture with no row makes one datagram all the same (F8-16b): its tick says up to which moment the client can draw it,
+/// and its anchor where the galaxy is. **Example.** A pilot is alone in a hull, far from everything. The pilot's own figure
+/// comes at each tick, and this datagram says at each tick that nothing else is there.
 #[must_use]
 pub fn realm_datagram_tails(
     sky_anchor: Option<&StampedPose>,
@@ -1135,7 +1146,7 @@ pub fn realm_datagram_tails(
     }
     let sizes: Vec<usize> = ends.windows(2).map(|w| w[1] - w[0]).collect();
     let mut chunks = chunk_boundaries(&sizes, budget_bytes, SNAPSHOT_HEADER_BUDGET);
-    if chunks.is_empty() & sky_anchor.is_some() {
+    if chunks.is_empty() {
         chunks.push((0, 0));
     }
     let head = encoded_onto(&sky_anchor, Vec::new());
@@ -2481,7 +2492,7 @@ mod tests {
                 origin_epoch: 3,
             };
             let mut chunks = partition_realms(rows, budget);
-            if rows.is_empty() & sky_anchor.is_some() {
+            if rows.is_empty() {
                 chunks.push(Vec::new());
             }
             let whole: Vec<Vec<u8>> = chunks

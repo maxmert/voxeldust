@@ -2,42 +2,42 @@
 //! same honesty rule as the `WireMonitor`: the client renders what it was actually
 //! sent, never internal hope).
 //!
-//! ## Pure renderer — ONE track per `EntityId`, latest-wins (S6)
-//! Poses are kept per-[`EntityId`] (NOT per-`(SubId, EntityId)`): the client is a PURE
-//! RENDERER that never learns which node owns an entity. It renders EVERY entity at its
-//! authoritative coordinate, and when the server re-homes authority the entity simply keeps
-//! arriving (on whichever sub the new owner rides) into the SAME per-entity track — latest
-//! delivered pose wins ([`EntityTrack::observe`], which collapses the interp window on a
-//! frame change so a cross-realm re-home is clean, never a blended garbage intermediate).
-//! `held_subs` stays a SET on the client (multi-realm AoI legitimately holds several subs —
-//! a player in a ship docked at a station on a planet holds Ship+Station+Planet+System subs
-//! at once); what was DELETED is the per-entity authority disambiguation
-//! (`authoritative_sub`/`set_authority`/`chosen_subs`) whose only purpose was to de-dup an
-//! entity the SERVER chose to emit twice. The server sends each entity once (in its
-//! authoritative realm); the client just renders it.
+//! ## Pure renderer — ONE track per `EntityId` in each realm, latest-wins (S6; F8-16a)
+//! The client is a PURE RENDERER that never learns which node owns an entity: a row names the
+//! entity and the realm in whose frame its pose is stated, and nothing else. ★ F8-16a (ruling PH83): the tracks are
+//! kept by that realm. At a crossing the player's own figure comes from two computers for some ticks, in two frames: the
+//! copy in the last realm and the figure in the new one. Each of them is a whole track of its own, and the picture that is
+//! drawn decides which one the player sees ([`crate::pictures::Pictures`]). So no row of one realm is ever drawn in
+//! another one's frame. A figure that the player left behind goes with its realm.
+//! A re-home inside one realm changes the computer and not the frame, so the figure keeps arriving into the SAME track.
+//! `held_subs` stays a SET on the client: at a crossing it holds the subscriptions of both realms.
 //!
-//! ## Track eviction — sound signals only (NEVER datagram-absence)
-//! A track is dropped ONLY on a RELIABLE signal, never on absence from a datagram:
-//! snapshots ride UNRELIABLE datagrams, so an entity merely ABSENT from one frame is
-//! indistinguishable from packet loss — evicting on absence would delete live entities.
-//! The reliable signals that bound the view to its live set:
+//! ## Track eviction — a sound signal, or FIVE SECONDS OF PICTURES (★ amended by F8-16c, ruling PH83)
+//! Absence from ONE datagram says nothing: snapshots ride UNRELIABLE datagrams, so an entity merely
+//! ABSENT from one frame is indistinguishable from packet loss — evicting on it would delete live
+//! entities. ★ But a computer names each figure in the player's reach at each tick. So a figure that the pictures of its
+//! realm leave out for five seconds is not there ([`LEFT_OUT_S`]): it left the player's reach, or the word that it left was
+//! lost with the line between two computers.
+//! The other signals that bound the view to its live set:
 //!   * per-ENTITY teardown — [`DeliveredView::remove_entity`], driven by the reliable
 //!     `EventMsg::EntityRemoved` (S6): the server-authoritative "this entity left your view"
 //!     signal. With per-ENTITY tracks this is THE eviction primitive (a de-owned copy the
-//!     send-once server no longer streams).
+//!     send-once server no longer streams). ★ F8-16a: a figure that left is drawn up to its last row, and goes some ticks later.
 //!   * per-SUB drop — [`DeliveredView::drop_sub`], driven by the reliable
 //!     `SubscriptionClosing`: forgets that sub's staleness high-water so a re-opened sub id
-//!     is not rejected as stale. It no longer evicts entity tracks (they are EntityId-keyed,
-//!     shared across subs) — `EntityRemoved` owns per-entity eviction.
+//!     is not rejected as stale. It evicts no track.
+//!   * per-REALM end — `DeliveredView::keep`: a realm that no picture shows any more, and of which nothing came for some
+//!     ticks, goes with all its figures.
 
 use std::collections::BTreeMap;
 
-use glam::DVec3;
-use vd_core::pose::{FrameRef, LatticePos};
+use glam::{DQuat, DVec3};
+use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose};
 use vd_core::{EntityId, UniverseTick};
 use vd_wire::channels::{FrameOrder, SnapshotDatagram, SnapshotVerdict, SubId, classify_snapshot};
 
 use crate::interp::{EntityTrack, RenderPose, census};
+use crate::tick_to_f64;
 
 /// The inert per-row "authoritative sub" a pure-renderer client reports for its diagnosis
 /// surface (`DevEntityRow.authoritative_sub`): a node-agnostic client no longer has a
@@ -54,12 +54,87 @@ pub const RENDERED_SUB: SubId = SubId(0);
 /// faster or slower than 20 Hz.
 const RESURRECT_GUARD_S: f64 = 1.5;
 
+/// ★ FOR HOW LONG THE PICTURES OF ITS REALM LEAVE A FIGURE OUT BEFORE IT IS NOT THERE (F8-16c, ruling PH83; the step 1 plan's
+/// §3.125, rule B-1), in SECONDS of pictures at the wire-taught tick rate: the time after which the game's network takes a
+/// silent computer for gone. It counts pictures and not time, so a computer that says nothing loses nobody.
+///
+/// It is the only way in which a figure that left the player's REACH goes: it is about one pixel large there, and no word
+/// says it. And it is the net under the word that a figure left the REALM ([`DeliveredView::remove_entity`]).
+///
+/// **Example.** A friend logs out while the cable between System 7's computer and the gateway is cut for ten minutes, so the word
+/// of it is lost. The cable comes back, and five seconds later the friend's figure is gone. Before, it stood there for as long
+/// as the player stayed in System 7.
+const LEFT_OUT_S: f64 = 5.0;
+
+/// One figure in one realm.
+#[derive(Clone, Copy, Debug)]
+struct Figure {
+    track: EntityTrack,
+    /// ★ How many pictures of its realm had come when its newest row came ([`Space::pictures`]).
+    seen: u64,
+    /// ★ A computer said that the figure left, and no newer row of it came here since ([`DeliveredView::remove_entity`]).
+    left: bool,
+}
+
+impl Figure {
+    /// Whether it is drawn at `cursor`: a figure that left is there up to its last row.
+    fn is_there(&self, cursor: f64) -> bool {
+        !self.left | (cursor <= tick_to_f64(self.track.newest_tick()))
+    }
+}
+
+/// The figures of one realm: each entity once.
+#[derive(Clone, Debug, Default)]
+struct Space {
+    figures: BTreeMap<EntityId, Figure>,
+    /// The newest tick that came of any of them.
+    newest: UniverseTick,
+    /// ★ HOW MANY PICTURES OF THIS REALM CAME (F8-16c): the ticks of which at least one datagram names somebody here. (A datagram
+    /// behind a newer tick counts for none.)
+    pictures: u64,
+}
+
+impl Space {
+    /// A row of `entity` came. `is_before` says that a newer word ended this figure ([`DeliveredView::removed_at`]).
+    ///
+    /// ★ The first row of a new tick closes the picture before it. So each figure that `life` whole pictures left out goes
+    /// now, but never `own`, the player's own one. One pass over the figures for each tick, as its rows are.
+    fn hears(
+        &mut self,
+        entity: EntityId,
+        pose: StampedPose,
+        is_before: bool,
+        moment: Option<f64>,
+        (own, life): (Option<EntityId>, u64),
+    ) {
+        if pose.universe_tick > self.newest {
+            self.newest = pose.universe_tick;
+            self.pictures += 1;
+            let pictures = self.pictures;
+            let is_named = |figure: &Figure| figure.seen + life >= pictures;
+            self.figures
+                .retain(|entity, figure| is_named(figure) | (own == Some(*entity)));
+        }
+        let seen = self.pictures;
+        let figure = self.figures.entry(entity).or_insert(Figure {
+            track: EntityTrack::new(pose),
+            seen,
+            left: false,
+        });
+        figure.track.observe_at(pose, moment);
+        figure.seen = seen;
+        figure.left &= is_before;
+    }
+}
+
+/// The way that the player's own figure faces at a moment; and in the three rows round it, with the tick of the last one.
+pub(crate) type OwnFacing = (DQuat, ([DQuat; 3], UniverseTick));
+
 /// The decoded, delivered world view.
 #[derive(Clone, Debug, Default)]
 pub struct DeliveredView {
-    /// ONE track per entity (latest-wins) — the pure-renderer shape. An entity re-homing
-    /// across shards keeps arriving into the SAME track regardless of which sub carries it.
-    tracks: BTreeMap<EntityId, EntityTrack>,
+    /// ★ THE FIGURES BY THE REALM IN WHOSE FRAME THEY ARE STATED (F8-16a), each entity once in each of them (latest-wins).
+    spaces: BTreeMap<RealmId, Space>,
     /// Per-sub staleness high-water for the §6.3 gate — `held_subs` stays a SET (multi-realm
     /// AoI), so a strictly-older frame on a given sub is still dropped per sub ([`FrameOrder`]).
     high_water: BTreeMap<SubId, FrameOrder>,
@@ -69,33 +144,13 @@ pub struct DeliveredView {
     /// to be sanitized at ingress. A corrupt/diverged sender is a real fault, so it is
     /// COUNTED (not silently fixed) — the codebase's "never silent" discipline.
     nonfinite_poses: u64,
-    /// Entity rows SKIPPED by the one-space rule (crossing-render slice): a NON-own entity whose
-    /// pose is stated in a space other than the one this client stands in — the old home's
-    /// still-draining feed during a crossing's grace window. The own avatar is exempt (its new-frame
-    /// row is the crossing signal). Non-zero at a crossing is normal; non-zero at steady state means
-    /// a shard ships entities in a space its observer does not stand in.
-    foreign_space_rows: u64,
-    /// THE ECHO SPACE (crossing-render slice, measured on the round-trip ride): the space the avatar
-    /// most recently LEFT. During the demote grace the OLD home's anti-vanish relay streams the
-    /// leaver's LIVE row — old space, the same advancing ticks as the new home's — to the leaver's
-    /// own client through the still-open old sub, and an own row is otherwise exempt from the
-    /// one-space filter (a new-frame row IS the crossing signal). So the echo is named precisely:
-    /// own rows stated in THIS space are dropped while it is set, and it CLEARS when any held sub
-    /// closes (`drop_sub` — the reliable end of the old feed, which is the echo's only source). A
-    /// faster-than-the-grace return crossing is blocked at most until that close — bounded,
-    /// self-healing. Step 5 slice E deleted the RELAYED half of the echo (the live restated copy);
-    /// the surviving source is the retained ghost's frozen own-frame row, which keeps this pin
-    /// load-bearing until slice F retires that emit at hold closure — it retires WITH slice F.
-    echo_space: Option<FrameRef>,
-    /// Own-entity rows dropped as the ECHO (the old home's relayed copy of the leaver) — see
-    /// `echo_space`. Non-zero during a crossing's grace window is normal.
-    echo_rows_dropped: u64,
     /// THE RESURRECT GUARD (the remove message, proto_minor 14): per removed entity, the universe
     /// tick its removal was stamped at. The reliable removal races the unreliable snapshot lane, so
     /// a straggler row for a removed entity whose stamp is `<= at` is refused here — without this,
     /// one reordered datagram silently re-creates the track the removal just evicted, and it
     /// freezes forever (the exact defect the remove message exists to close). A STRICTLY NEWER row
-    /// is a genuine return (the player flew back): it clears the guard and folds normally. Bounded:
+    /// is a genuine return (the player flew back): it folds normally. ★ F8-16a: the guard stays for the copy in the other
+    /// realm, and a straggler of a track that is still held goes into that track, which ends all the same. Bounded:
     /// entries older than the newest applied tick by more than [`RESURRECT_GUARD_TICKS`] are pruned
     /// (any row that stale is unusable to the interpolator regardless).
     removed_at: BTreeMap<EntityId, UniverseTick>,
@@ -108,17 +163,21 @@ pub struct DeliveredView {
     /// converts at the tuning DEFAULT rate, which is only ever wrong by the same factor the
     /// render cursor is until the same message arrives.
     tick_hz: Option<f64>,
+    /// The moment that is drawn ([`crate::pictures::Pictures::stands_at`]).
+    moment: Option<f64>,
 }
 
 impl DeliveredView {
+    /// The moment that is drawn when the next rows come.
+    pub(crate) fn stands_at(&mut self, moment: Option<f64>) {
+        self.moment = moment;
+    }
+
     /// Fold one delivered snapshot in, through the shared §6.3 gate
-    /// ([`classify_snapshot`]): apply the entities into their per-ENTITY tracks (latest-wins)
-    /// or count the drop. `held_subs` is the SET of subscriptions the client currently holds
-    /// (multi-realm AoI): a frame on ANY held sub is admitted; a frame on a sub the client
-    /// does not hold drops. Because tracks are keyed by [`EntityId`] (NOT by sub), an entity
-    /// that re-homes to a new owner keeps folding into the SAME track no matter which sub now
-    /// carries it — [`EntityTrack::observe`] collapses the window on the cross-realm frame
-    /// change, so the render is clean without any client-side node awareness.
+    /// ([`classify_snapshot`]): apply the entities into the tracks of the realm that each row is stated in (latest-wins)
+    /// or count the drop. `held_subs` is the SET of subscriptions the client currently holds: a frame on ANY held sub is
+    /// admitted; a frame on a sub the client does not hold drops. A new owner in the same realm keeps folding into the
+    /// SAME track, no matter which sub now carries it.
     /// Returns the verdict so the caller anchors the render clock only on `Apply`.
     pub fn on_snapshot(
         &mut self,
@@ -128,48 +187,21 @@ impl DeliveredView {
         let high_water = self.high_water.get(&snap.sub).copied();
         let order = snap.order();
         let verdict = classify_snapshot(held_subs, high_water, snap.sub, order);
-        // THE ONE-SPACE RULE, entity lane (crossing-render review, MAJOR finding): the space this
-        // client stands in, read BEFORE the fold so the own row cannot re-anchor the filter that
-        // judges its siblings within one datagram. During a crossing's grace window the old home
-        // keeps emitting entities in the OLD realm's frame on its still-open sub; folding those
-        // beside the new home's rows draws two spaces into one picture (the measured jitter, cured
-        // on the realm lane by the same rule). The OWN avatar is EXEMPT: its strictly-newer row in
-        // a new frame IS the crossing signal (the track's own frame-stability guard ignores
-        // non-newer foreign rows; the residual is a rare one-tick flicker when datagram loss lets
-        // the relayed old-frame copy of a tick outrun the new home's copy — bounded, self-healing).
-        let standing = self.own_location_frame();
         match verdict {
             SnapshotVerdict::Apply => {
                 self.high_water.insert(snap.sub, order);
+                let ends = (self.own_entity, self.left_out_pictures());
                 for entity in snap.entities {
                     // THE RESURRECT GUARD (see `removed_at`): a row at or before the entity's
                     // removal is the straggler the reliable removal already superseded — refused,
-                    // counted. A strictly newer row is a genuine return — but the guard CLEARS
-                    // only at the fold below, never here: a filter downstream may still discard
-                    // this row (the one-space rule during a dual-sub window), and a guard
-                    // disarmed by a row that never folded would let the NEXT straggler re-create
-                    // the track with no removal left to evict it (review-caught, the exact
-                    // permanent-phantom this guard exists against).
-                    if let Some(&at) = self.removed_at.get(&entity.entity)
-                        && entity.pose.universe_tick <= at
-                    {
+                    // counted, where the figure is gone already. A strictly newer row is a genuine return: it folds.
+                    let realm = entity.pose.frame.realm();
+                    let guard = self.removed_at.get(&entity.entity);
+                    let is_before = guard.is_some_and(|at| entity.pose.universe_tick <= *at);
+                    let space = self.spaces.get(&realm);
+                    let is_held = space.is_some_and(|s| s.figures.contains_key(&entity.entity));
+                    if is_before & !is_held {
                         self.resurrect_rows_dropped += 1;
-                        continue;
-                    }
-                    let own = self.own_entity == Some(entity.entity);
-                    if !own && standing.is_some_and(|s| entity.pose.frame != s) {
-                        self.foreign_space_rows += 1;
-                        continue;
-                    }
-                    // The ECHO drop (see `echo_space`): the old home's relayed copy of the OWN
-                    // avatar, in the space just left, must not fold — its ticks tie the new home's
-                    // and whichever row lands first would own each tick, leaving the drawn player
-                    // flickering between two spaces for the whole grace window (measured).
-                    if own
-                        && self.echo_space.is_some_and(|e| entity.pose.frame == e)
-                        && standing.is_some_and(|s| s != entity.pose.frame)
-                    {
-                        self.echo_rows_dropped += 1;
                         continue;
                     }
                     // Sanitize at the decode-ingress chokepoint: a corrupt/diverged
@@ -182,19 +214,8 @@ impl DeliveredView {
                     if pose != raw {
                         self.nonfinite_poses += 1;
                     }
-                    // The genuine return CLEARS the guard exactly where the row folds — every
-                    // filter above has passed, so the track this row creates is a live one.
-                    self.removed_at.remove(&entity.entity);
-                    self.tracks
-                        .entry(entity.entity)
-                        .and_modify(|track| track.observe(pose))
-                        .or_insert_with(|| EntityTrack::new(pose));
-                }
-                // The CUT detector: the avatar's delivered frame changed — remember the space just
-                // left as the echo space (armed until the old sub closes, see `drop_sub`).
-                let now_standing = self.own_location_frame();
-                if now_standing != standing && standing.is_some() {
-                    self.echo_space = standing;
+                    let space = self.spaces.entry(realm).or_default();
+                    space.hears(entity.entity, pose, is_before, self.moment, ends);
                 }
                 // BOUND the resurrect guard, honestly: the prune trades an unbounded map for a
                 // bounded re-open window. An entry older than the window CAN in principle still
@@ -204,11 +225,18 @@ impl DeliveredView {
                 // client (`set_tick_hz`), not a compiled-in default. A datagram held longer than
                 // that by any real transport is a fault; the frozen figure it would draw is that
                 // fault surfacing, counted at the shard as it keeps NOT emitting the entity.
+                // ★ An entry whose figure is still held stays until [`DeliveredView::keep`] forgets the figure: the picture can
+                // stand for longer than the window while the rows go on (F8-16a; FOUND by a reader).
                 let horizon = snap
                     .universe_tick
                     .0
                     .saturating_sub(self.resurrect_guard_ticks());
-                self.removed_at.retain(|_, at| at.0 >= horizon);
+                let spaces = &self.spaces;
+                let left = |figure: &Figure| figure.left;
+                self.removed_at.retain(|entity, at| {
+                    let mut figures = spaces.values().filter_map(|s| s.figures.get(entity));
+                    (at.0 >= horizon) | figures.any(left)
+                });
             }
             SnapshotVerdict::DropForeignSub | SnapshotVerdict::DropStale => {
                 self.stale_frames_dropped += 1;
@@ -230,30 +258,46 @@ impl DeliveredView {
         self.tick_hz = Some(tick_hz);
     }
 
-    /// [`RESURRECT_GUARD_S`] in ticks, at the wire-taught rate (the tuning default until taught).
-    fn resurrect_guard_ticks(&self) -> u64 {
-        let hz = self
-            .tick_hz
-            .unwrap_or(crate::tuning::ClientInterpTuning::DEFAULT.tick_hz);
-        (RESURRECT_GUARD_S * hz).ceil() as u64
+    /// The wire-taught universe-tick rate (the tuning default until taught).
+    pub(crate) fn tick_hz(&self) -> f64 {
+        self.tick_hz
+            .unwrap_or(crate::tuning::ClientInterpTuning::DEFAULT.tick_hz)
     }
 
-    /// Evict one entity's track (from the reliable `EventMsg::EntityRemoved`) — the SOUND
+    /// [`LEFT_OUT_S`] in pictures, at the wire-taught rate.
+    fn left_out_pictures(&self) -> u64 {
+        (LEFT_OUT_S * self.tick_hz()).ceil() as u64
+    }
+
+    /// [`RESURRECT_GUARD_S`] in ticks, at the wire-taught rate.
+    fn resurrect_guard_ticks(&self) -> u64 {
+        (RESURRECT_GUARD_S * self.tick_hz()).ceil() as u64
+    }
+
+    /// End one entity's tracks (from the reliable `EventMsg::EntityRemoved`) — the SOUND
     /// per-entity eviction signal (reliable + explicit, unlike datagram-absence). A remove for
     /// an entity we hold no track for still ARMS the resurrect guard (the removal may simply
     /// have outrun every row) — otherwise a harmless no-op. `at` is the removing shard's
     /// universe tick — see `removed_at` for the race it closes.
     ///
-    /// `own_entity` is DELIBERATELY NOT cleared: the marker names IDENTITY, not presence. The
-    /// one client that legitimately receives a removal of its own avatar is the LEAVER's — its
-    /// session still subscribes to the realm it just left, whose band-exit teardown removes the
-    /// avatar THERE while the new home streams it live. Its own newer rows re-fold through the
-    /// resurrect guard (a genuine return), but nothing would ever re-say `OwnEntity` — clearing
-    /// here would permanently orphan the one-space filter and the render centering. A client
-    /// whose avatar is removed because IT is leaving (logout) is on a closing session, where a
-    /// stale marker beside an evicted track draws nothing.
+    /// ★ EACH TRACK ENDS AT ITS LAST ROW (F8-16a, ruling PH83; found by a review). The word does not say which realm the entity
+    /// left, and some ticks behind a crossing the client holds the entity in two of them. So a track with no newer row than
+    /// `at` is drawn up to its last row, and the next row of that realm lets it go on. The copy gets none, so it is gone
+    /// from there on, and [`DeliveredView::keep`] forgets it.
+    ///
+    /// **Example.** Two players step out of a planet's realm together. Three ticks later the planet's computer says that the
+    /// friend left it. The star system states the friend at each tick, so the friend goes on beside the player. Before,
+    /// this word took the friend out of the star system too: he was gone for 50 ms, and then he stood 3.6 km ahead.
+    ///
+    /// `own_entity` is DELIBERATELY NOT cleared: the marker names IDENTITY, not presence, and nothing would ever say
+    /// `OwnEntity` again. (The gateway tells no player the removal of the player's own figure: the realm that the player
+    /// left removes the copy there, while the new one states the player at each tick.)
     pub fn remove_entity(&mut self, entity: EntityId, at: UniverseTick) {
-        self.tracks.remove(&entity);
+        for space in self.spaces.values_mut() {
+            if let Some(figure) = space.figures.get_mut(&entity) {
+                figure.left |= figure.track.newest_tick() <= at;
+            }
+        }
         // Last-wins on the stamp: a second removal (the entity returned and left again) must
         // never REGRESS the guard to an older tick and re-open the straggler window.
         let guard = self.removed_at.entry(entity).or_insert(at);
@@ -262,41 +306,132 @@ impl DeliveredView {
 
     /// Forget a subscription's staleness high-water when the gateway RELIABLY closes it
     /// (`SubscriptionClosing`), so a later re-opened sub id is not rejected as stale. It does
-    /// NOT evict entity tracks — those are EntityId-keyed and shared across subs, so per-entity
-    /// eviction is [`DeliveredView::remove_entity`]'s job (`EventMsg::EntityRemoved`). ⚠ KNOWN
-    /// residual (D-4, slice F/VU-6): the remove message covers the ENTITY-leaves case only — when
-    /// the OBSERVER leaves (this client crosses away), the old realm's bystanders' tracks stay
-    /// here frozen in the departed frame (their rows stop at the one-space filter); the VU-6
-    /// authoritative scene re-stream on the crossing is the owed cure. A close for a sub never
+    /// NOT evict entity tracks: another sub can bring figures of the same realm, and per-entity
+    /// eviction is [`DeliveredView::remove_entity`]'s job (`EventMsg::EntityRemoved`). ★ F8-16a (D-4's residual, VU-6): the
+    /// figures of a realm that the PLAYER left go with that realm (`DeliveredView::keep`). A close for a sub never
     /// delivered is a harmless no-op.
     pub fn drop_sub(&mut self, sub: SubId) {
         self.high_water.remove(&sub);
-        // A held sub closing is the reliable END of the old home's feed — the echo's only source —
-        // so the echo pin lifts here, re-arming the own avatar's next genuine crossing cut.
-        self.echo_space = None;
     }
 
-    /// The render poses at `cursor`: each entity rendered EXACTLY ONCE from its single
-    /// per-entity track. A pure-renderer client has one track per entity by construction, so
-    /// there is no cross-sub duplicate to suppress.
+    /// ★ THE REALMS THAT ARE STILL OF USE (F8-16a): the ones that a picture shows, and each other one of which something came
+    /// since `oldest`: the player goes there, or the last realm still speaks. Every other one goes with its figures.
+    ///
+    /// **Example.** The player steps out of the hull. The pilot's figure in the hull's frame is drawn in the hull's picture up
+    /// to its last tick, and some ticks later it goes with the hull's other figures.
+    ///
+    /// A figure that left before `oldest` goes too: nothing is drawn of it any more.
+    pub(crate) fn keep(&mut self, shown: &[RealmId], oldest: UniverseTick) {
+        self.spaces
+            .retain(|realm, space| shown.contains(realm) || space.newest >= oldest);
+        for (entity, _) in self.removed_at.iter().filter(|(_, at)| **at < oldest) {
+            for space in self.spaces.values_mut() {
+                let gone = space.figures.get(entity).is_some_and(|figure| figure.left);
+                gone.then(|| space.figures.remove(entity));
+            }
+        }
+    }
+
+    /// ★ THE PLAYER CAME BACK TO `realm` AT `since` (F8-16a): each figure that did not come in this stay left while the player
+    /// was out. A computer names every figure at every tick, and nobody told this client that the figure left.
+    ///
+    /// **Example.** The player steps out of the hull for half a second, and the friend in the hull logs out meanwhile. Before,
+    /// the friend stood in the hull for as long as the player stayed there.
+    pub(crate) fn forget_before(&mut self, realm: RealmId, since: UniverseTick) {
+        let space = self.spaces.get_mut(&realm).into_iter();
+        space.for_each(|space| {
+            let figures = &mut space.figures;
+            figures.retain(|_, figure| figure.track.newest_tick() >= since);
+        });
+    }
+
+    /// The figures that stand in `realm` at `cursor`. With no realm: each figure once, by its newest row in any of them.
+    fn tracks_in(&self, realm: Option<RealmId>, cursor: f64) -> Vec<(EntityId, &EntityTrack)> {
+        let here = |at: &RealmId| realm.is_none_or(|realm| realm == *at);
+        let spaces = self.spaces.iter().filter(|(at, _)| here(at));
+        let figures = spaces.flat_map(|(_, space)| &space.figures);
+        let mut newest: BTreeMap<EntityId, &EntityTrack> = BTreeMap::new();
+        for (entity, figure) in figures.filter(|(_, figure)| figure.is_there(cursor)) {
+            let kept = newest.entry(*entity).or_insert(&figure.track);
+            if figure.track.newest_tick() > kept.newest_tick() {
+                *kept = &figure.track;
+            }
+        }
+        newest.into_iter().collect()
+    }
+
+    /// The player's own track in `realm` ([`DeliveredView::tracks_in`]'s rule for no realm).
+    fn own_track(&self, realm: Option<RealmId>) -> Option<&EntityTrack> {
+        let own = self.own_entity?;
+        let here = |at: &RealmId| realm.is_none_or(|realm| realm == *at);
+        let spaces = self.spaces.iter().filter(|(at, _)| here(at));
+        let figures = spaces.filter_map(|(_, space)| space.figures.get(&own));
+        let tracks = figures.filter(|figure| !figure.left).map(|f| &f.track);
+        tracks.max_by_key(|track| track.newest_tick())
+    }
+
+    /// The render poses at `cursor`, each entity EXACTLY ONCE, where its newest row states it. A picture draws one realm's
+    /// figures ([`crate::pictures::Drawn::figures`]).
     #[must_use]
     pub fn render(&self, cursor: f64) -> BTreeMap<EntityId, RenderPose> {
-        self.tracks
-            .iter()
-            .map(|(entity, track)| (*entity, track.sample(cursor)))
+        let tracks = self.tracks_in(None, cursor).into_iter();
+        tracks
+            .map(|(entity, track)| (entity, track.sample(cursor)))
             .collect()
     }
 
-    /// Like [`DeliveredView::render`] but shaped for the dev-control diagnosis surface, which
+    /// The poses at `cursor` of the figures that stand in `realm`, shaped for the dev-control diagnosis surface, which
     /// carries a per-row `authoritative_sub`. A node-agnostic client has no per-entity
     /// authoritative sub, so every row reports the inert [`RENDERED_SUB`] constant (kept so
-    /// `vdctl`/process-parity decode the row unchanged).
+    /// `vdctl`/process-parity decode the row unchanged). With no realm: [`DeliveredView::render`]'s figures.
     #[must_use]
-    pub fn rendered(&self, cursor: f64) -> Vec<(EntityId, SubId, RenderPose)> {
-        self.tracks
-            .iter()
-            .map(|(entity, track)| (*entity, RENDERED_SUB, track.sample(cursor)))
+    pub fn rendered_in(
+        &self,
+        realm: Option<RealmId>,
+        cursor: f64,
+    ) -> Vec<(EntityId, SubId, RenderPose)> {
+        let tracks = self.tracks_in(realm, cursor).into_iter();
+        tracks
+            .map(|(entity, track)| (entity, RENDERED_SUB, track.sample(cursor)))
             .collect()
+    }
+
+    /// The newest tick of the player's own figure in `realm`, and whether the figure rests there ([`EntityTrack::rests`]).
+    pub(crate) fn own_newest(&self, realm: Option<RealmId>) -> Option<(UniverseTick, bool)> {
+        let track = self.own_track(realm)?;
+        Some((track.newest_tick(), track.rests()))
+    }
+
+    /// The ticks of the two rows between which the player's own figure is drawn in `realm` at `cursor`.
+    pub(crate) fn own_words(
+        &self,
+        realm: RealmId,
+        cursor: f64,
+    ) -> Option<(UniverseTick, UniverseTick)> {
+        let track = self.own_track(Some(realm))?;
+        Some(track.words_round(cursor))
+    }
+
+    /// The way that the player's own figure faces in `realm` at `cursor`; and in the three rows round it, the oldest first, with
+    /// the tick of the last one ([`EntityTrack::three_round`]).
+    pub(crate) fn own_facing(&self, realm: RealmId, cursor: f64) -> Option<OwnFacing> {
+        let track = self.own_track(Some(realm))?;
+        let rows = track.three_round(cursor);
+        let next = rows[2].universe_tick;
+        Some((
+            track.sample(cursor).orient,
+            (rows.map(|row| row.orient), next),
+        ))
+    }
+
+    /// The first tick, not before `tick`, in which the player's own figure stands in `realm`.
+    pub(crate) fn own_from(&self, realm: RealmId, tick: UniverseTick) -> Option<UniverseTick> {
+        self.own_track(Some(realm))?.first_from(tick)
+    }
+
+    /// The frame that the player's own figure stands in, in `realm`; with no realm, by its newest row.
+    pub(crate) fn own_frame(&self, realm: Option<RealmId>) -> Option<FrameRef> {
+        self.own_track(realm).map(EntityTrack::current_frame)
     }
 
     #[must_use]
@@ -310,32 +445,23 @@ impl DeliveredView {
     /// moment. `None` before the first snapshot.
     #[must_use]
     pub fn newest_tick(&self) -> Option<vd_core::UniverseTick> {
-        self.tracks.values().map(|t| t.newest_tick()).max()
+        let figures = self.spaces.values().flat_map(|space| &space.figures);
+        figures.map(|(_, figure)| figure.track.newest_tick()).max()
     }
 
     /// The subs that currently hold a delivered track for `entity` — a pure-renderer client
-    /// keeps ONE per-entity track (not per-sub), so this reports the inert [`RENDERED_SUB`]
+    /// keeps no track per sub, so this reports the inert [`RENDERED_SUB`]
     /// when a track exists and nothing otherwise. Retained as a read-only diagnosis surface
     /// (the transfer-gate anti-vacuity probe) whose semantics collapse with the send-once
     /// pure-renderer model: an entity either has a delivered track or it does not.
     #[must_use]
     pub fn subs_holding(&self, entity: EntityId) -> Vec<SubId> {
-        if self.tracks.contains_key(&entity) {
+        let figures = self.spaces.values().filter_map(|s| s.figures.get(&entity));
+        if figures.filter(|figure| !figure.left).count() > 0 {
             vec![RENDERED_SUB]
         } else {
             Vec::new()
         }
-    }
-
-    /// The frame the OWN entity is currently in — its track's leading edge — i.e. the
-    /// player's LOCATION (realm), the basis for the player-stats HUD and the `vdctl` location
-    /// readout. `None` until the own entity is known AND has a delivered track. Cursor-free
-    /// (frame does not interpolate); it is the delivered FrameRef, so it is fence-validated
-    /// and changes only on a real cross-realm move (the re-home flips it, node-agnostically).
-    #[must_use]
-    pub fn own_location_frame(&self) -> Option<FrameRef> {
-        let own = self.own_entity?;
-        self.tracks.get(&own).map(|track| track.current_frame())
     }
 
     #[must_use]
@@ -347,26 +473,15 @@ impl DeliveredView {
     /// A feed stuck on `clamped_old` is the condition that WAS the shake (the cursor falling behind
     /// the retained history, so nothing ever blends); `clamped_new` counts stalled/frozen tracks.
     #[must_use]
-    pub fn window_census(&self, cursor: f64) -> (u32, u32, u32) {
-        census(self.tracks.values().map(|t| t.window_at(cursor)))
+    pub fn window_census(&self, realm: Option<RealmId>, cursor: f64) -> (u32, u32, u32) {
+        let tracks = self.tracks_in(realm, cursor).into_iter();
+        census(tracks.map(|(_, track)| track.window_at(cursor)))
     }
 
     /// FAULT count of delivered poses that were non-finite and had to be sanitized.
     #[must_use]
     pub fn nonfinite_poses(&self) -> u64 {
         self.nonfinite_poses
-    }
-
-    /// Entity rows skipped by the one-space rule — see [`DeliveredView::on_snapshot`].
-    #[must_use]
-    pub fn foreign_space_rows(&self) -> u64 {
-        self.foreign_space_rows
-    }
-
-    /// Own-entity rows dropped as the old home's echo — see `echo_space`.
-    #[must_use]
-    pub fn echo_rows_dropped(&self) -> u64 {
-        self.echo_rows_dropped
     }
 
     /// Rows refused by the resurrect guard — see `removed_at`.
@@ -416,6 +531,8 @@ mod tests {
     use vd_core::pose::{FrameRef, StampedPose};
     use vd_core::{TickId, UniverseTick};
     use vd_wire::channels::EntitySnap;
+
+    mod left_out;
 
     /// A single-element held-sub set (the common single-subscription case).
     fn s(sub: SubId) -> BTreeSet<SubId> {
@@ -698,194 +815,239 @@ mod tests {
         assert_eq!(view.own_entity(), Some(ent(7)));
     }
 
-    /// THE ONE-SPACE RULE on the entity lane (crossing-render review, MAJOR): a NON-own entity's
-    /// row stated in a space other than the one the avatar stands in is skipped + counted; the OWN
-    /// avatar is exempt (its new-frame row is the crossing signal); with no avatar the filter is
-    /// inert (spectator, byte-identical).
-    #[test]
-    fn a_foreign_space_entity_row_is_skipped_unless_it_is_the_own_avatar() {
-        let planet = FrameRef::PlanetCentered { planet_seed: 7 };
-        let mut view = DeliveredView::default();
-        let held = s(SubId(0));
-        // No avatar yet: rows in any frame fold (the spectator arm).
-        view.on_snapshot(&held, snap(SubId(0), 1, 10, vec![(ent(2), 5.0)]));
-        assert_eq!(view.foreign_space_rows(), 0);
-        assert_eq!(view.render(10.0).len(), 1);
+    const SYSTEM: FrameRef = FrameRef::SystemSpace { system_seed: 1 };
+    const PLANET: FrameRef = FrameRef::PlanetCentered { planet_seed: 7 };
 
-        // The avatar lands in the SYSTEM space; a sibling row in the SAME space folds...
-        view.set_own_entity(ent(1));
-        view.on_snapshot(
-            &held,
-            snap(SubId(0), 2, 11, vec![(ent(1), 0.0), (ent(2), 6.0)]),
-        );
-        assert_eq!(
-            view.foreign_space_rows(),
-            0,
-            "in-space rows are never counted"
-        );
-        // ...while a NON-own row in ANOTHER space is skipped + counted.
-        view.on_snapshot(
-            &held,
-            SnapshotDatagram {
-                sub: SubId(0),
-                frame_id: 3,
-                source_tick: TickId(1),
-                universe_tick: UniverseTick(12),
-                entities: vec![EntitySnap {
-                    entity: ent(2),
-                    pose: StampedPose::at_rest(planet, DVec3::new(9.0, 0.0, 0.0), UniverseTick(12)),
-                }],
-            },
-        );
-        assert_eq!(
-            view.foreign_space_rows(),
+    /// The rows of one tick, each in the frame that it names.
+    fn snap_in(
+        sub: SubId,
+        frame_id: u64,
+        tick: u64,
+        rows: Vec<(EntityId, FrameRef, f64)>,
+    ) -> SnapshotDatagram {
+        let at = UniverseTick(tick);
+        let rows = rows.into_iter().map(|(entity, frame, x)| EntitySnap {
+            entity,
+            pose: StampedPose::at_rest(frame, DVec3::new(x, 0.0, 0.0), at),
+        });
+        SnapshotDatagram {
+            sub,
+            frame_id,
+            source_tick: TickId(1),
+            universe_tick: at,
+            entities: rows.collect(),
+        }
+    }
+
+    /// Where the figures of `realm` stand at their newest rows; with no realm, every figure once.
+    fn stand_in(view: &DeliveredView, realm: Option<FrameRef>) -> Vec<(EntityId, f64)> {
+        let rows = view.rendered_in(realm.map(|frame| frame.realm()), f64::INFINITY);
+        let places = rows
+            .into_iter()
+            .map(|(entity, _, pose)| (entity, rpw(&pose).x));
+        places.collect()
+    }
+
+    /// ★ EACH REALM HAS ITS OWN TRACK OF A FIGURE (F8-16a; ruling PH83; the step 1 plan's §3.124). It replaces the one-space
+    /// rule of this lane and the pin of the old home's echo: they refused the last realm's rows, and so nobody could draw the
+    /// last picture to its end.
+    ///
+    /// Example: the player steps out of System 1 onto Planet 7 at tick 11. System 1's shard goes on with its copy for some
+    /// ticks. The copy's row of tick 12 goes into the track in System 1. The figure on the planet does not see it, and
+    /// neither does a crate that stays in System 1.
+    #[test]
+    fn each_realm_has_its_own_track_of_a_figure() {
+        let mut view = DeliveredView::default();
+        let both = BTreeSet::from([SubId(0), SubId(1)]);
+        let (player, crate_, guard) = (ent(1), ent(2), ent(3));
+        view.set_own_entity(player);
+        let first = snap(
+            SubId(0),
             1,
-            "the foreign-space row is counted"
+            10,
+            vec![(player, 17.0), (crate_, 5.0), (guard, 1.0)],
         );
+        view.on_snapshot(&both, first);
+        let on_the_planet = vec![(player, PLANET, 0.4), (guard, PLANET, 0.7)];
+        view.on_snapshot(&both, snap_in(SubId(1), 1, 11, on_the_planet));
         assert_eq!(
-            rpw(&view.render(12.0)[&ent(2)]),
-            DVec3::new(6.0, 0.0, 0.0),
-            "the foreign-space row never folded"
+            view.own_frame(None),
+            Some(PLANET),
+            "the newest row says where"
         );
-        // The OWN avatar's new-frame row IS the crossing signal — admitted, and the location flips.
-        view.on_snapshot(
-            &held,
-            SnapshotDatagram {
-                sub: SubId(0),
-                frame_id: 4,
-                source_tick: TickId(1),
-                universe_tick: UniverseTick(13),
-                entities: vec![EntitySnap {
-                    entity: ent(1),
-                    pose: StampedPose::at_rest(planet, DVec3::new(0.1, 0.0, 0.0), UniverseTick(13)),
-                }],
-            },
-        );
-        assert_eq!(view.foreign_space_rows(), 1, "the own avatar is exempt");
+        view.on_snapshot(&both, snap(SubId(0), 2, 12, vec![(player, 17.4)]));
+
+        let in_the_system = [(player, 17.4), (crate_, 5.0), (guard, 1.0)];
+        assert_eq!(stand_in(&view, Some(SYSTEM)), in_the_system);
+        assert_eq!(stand_in(&view, Some(PLANET)), [(player, 0.4), (guard, 0.7)]);
+        let nowhere = FrameRef::StationLocal { station_seed: 9 };
+        assert_eq!(stand_in(&view, Some(nowhere)), []);
+        // With no realm named each figure comes once, by its newest row: the copy's tick 12, and the guard's tick 11.
         assert_eq!(
-            view.own_location_frame(),
-            Some(planet),
-            "the crossing flipped the location"
+            stand_in(&view, None),
+            [(player, 17.4), (crate_, 5.0), (guard, 0.7)]
         );
+
+        // What a picture asks about the player's own figure in its realm.
+        let (system, planet) = (SYSTEM.realm(), PLANET.realm());
+        let newest = [system, planet, nowhere.realm()].map(|realm| view.own_newest(Some(realm)));
+        // (One row alone does not say that the player rests.)
+        let in_both = [
+            Some((UniverseTick(12), false)),
+            Some((UniverseTick(11), false)),
+            None,
+        ];
+        assert_eq!(newest, in_both);
+        assert_eq!(view.own_frame(Some(planet)), Some(PLANET));
+        let from = |tick: u64| view.own_from(system, UniverseTick(tick));
+        assert_eq!(
+            [from(9), from(10), from(11), from(13)],
+            [
+                Some(UniverseTick(10)),
+                Some(UniverseTick(10)),
+                Some(UniverseTick(12)),
+                None
+            ],
+        );
+        assert_eq!(view.own_from(nowhere.realm(), UniverseTick(0)), None);
+        // At tick 11 the copy in System 1 lies between its two poses. The two others there have one pose each, and it is over.
+        assert_eq!(view.window_census(Some(system), 11.0), (1, 0, 2));
+        assert_eq!(view.window_census(Some(planet), 10.0), (0, 2, 0));
     }
 
-    /// THE ECHO PIN (crossing-render slice, the round-trip ride's measurement): after the avatar's
-    /// cut into a new space, the old home keeps relaying the leaver's LIVE row in the OLD space with
-    /// the SAME advancing ticks through the still-open old sub. Those rows are dropped (whichever
-    /// row landed first would otherwise own each tick — a two-space flicker for the whole grace);
-    /// the pin lifts when a held sub closes, re-arming the next genuine crossing.
+    /// ★ G-REMOVAL-ENDS (F8-16a; found by a review; the red run first): A REMOVAL ENDS EACH TRACK AT ITS LAST ROW, AND THE NEXT ROW
+    /// LETS IT GO ON. The word does not say which realm the figure left.
+    ///
+    /// Example: a friend crosses from System 1 to Planet 7. Both state him in the ticks 10 to 12. At tick 12 System 1 says that
+    /// he left it. He is drawn up to tick 12 in both. The planet's row of tick 13 comes, so he goes on there, and he is gone
+    /// from System 1. A late row of tick 11 changes nothing. Some ticks later System 1 forgets him, and a row that comes later
+    /// still is refused.
     #[test]
-    fn the_old_homes_echo_of_the_own_avatar_is_dropped_until_the_old_sub_closes() {
-        let planet = FrameRef::PlanetCentered { planet_seed: 7 };
-        let sys = FrameRef::SystemSpace { system_seed: 1 };
+    fn g_removal_ends_each_track_at_its_last_row_and_the_next_row_lets_it_go_on() {
+        let mut view = DeliveredView::default();
+        let both = BTreeSet::from([SubId(0), SubId(1)]);
+        for tick in 10..=12 {
+            let x = tick as f64;
+            view.on_snapshot(&both, snap(SubId(0), tick, tick, vec![(ent(2), x)]));
+            let there = snap_in(SubId(1), tick, tick, vec![(ent(2), PLANET, x + 100.0)]);
+            view.on_snapshot(&both, there);
+        }
+        view.remove_entity(ent(2), UniverseTick(12));
+        let at = |view: &DeliveredView, frame: FrameRef, moment: f64| {
+            let rows = view.rendered_in(Some(frame.realm()), moment);
+            rows.first().map(|(_, _, pose)| rpw(pose).x)
+        };
+        for (moment, here, there) in [
+            (11.5, Some(11.5), Some(111.5)),
+            (12.0, Some(12.0), Some(112.0)),
+            (12.1, None, None),
+        ] {
+            assert_eq!(at(&view, SYSTEM, moment), here, "System 1 at {moment}");
+            assert_eq!(at(&view, PLANET, moment), there, "the planet at {moment}");
+        }
+        assert_eq!(view.subs_holding(ent(2)), []);
+        // The planet's next row, and a late one of System 1.
+        view.on_snapshot(
+            &both,
+            snap_in(SubId(1), 13, 13, vec![(ent(2), PLANET, 113.0)]),
+        );
+        view.on_snapshot(&both, snap(SubId(0), 13, 11, vec![(ent(2), 11.0)]));
+        assert_eq!(at(&view, PLANET, 12.5), Some(112.5));
+        assert_eq!(at(&view, SYSTEM, 12.0), Some(12.0));
+        assert_eq!(at(&view, SYSTEM, 12.1), None);
+        assert_eq!(view.resurrect_rows_dropped(), 0);
+        assert_eq!(view.subs_holding(ent(2)), [RENDERED_SUB]);
+        // Twelve ticks later nothing draws tick 12 any more.
+        let shown = [SYSTEM.realm(), PLANET.realm()];
+        view.keep(&shown, UniverseTick(12));
+        assert_eq!(at(&view, SYSTEM, 12.0), Some(12.0));
+        view.keep(&shown, UniverseTick(13));
+        assert_eq!(at(&view, SYSTEM, 12.0), None);
+        assert_eq!(at(&view, PLANET, 13.0), Some(113.0));
+        view.on_snapshot(&both, snap(SubId(0), 14, 12, vec![(ent(2), 12.0)]));
+        assert_eq!(at(&view, SYSTEM, 12.0), None);
+        assert_eq!(view.resurrect_rows_dropped(), 1);
+    }
+
+    /// A removal ends the tracks that are not newer than it. Example: System 1 says at tick 12 that the player left. The copy
+    /// there goes, and the player's figure on Planet 7, which is at tick 13, stays.
+    #[test]
+    fn a_removal_ends_the_copy_and_not_the_figure_in_the_next_realm() {
         let mut view = DeliveredView::default();
         let both = BTreeSet::from([SubId(0), SubId(1)]);
         view.set_own_entity(ent(1));
-        // Standing in the system…
-        view.on_snapshot(&both, snap(SubId(0), 1, 10, vec![(ent(1), 17.0)]));
-        assert_eq!(view.own_location_frame(), Some(sys));
-        // …the crossing cuts into the planet's space (the dest sub's row).
-        view.on_snapshot(
-            &both,
-            SnapshotDatagram {
-                sub: SubId(1),
-                frame_id: 1,
-                source_tick: TickId(1),
-                universe_tick: UniverseTick(11),
-                entities: vec![EntitySnap {
-                    entity: ent(1),
-                    pose: StampedPose::at_rest(planet, DVec3::new(0.4, 0.0, 0.0), UniverseTick(11)),
-                }],
-            },
-        );
-        assert_eq!(view.own_location_frame(), Some(planet), "the cut landed");
-        // The ECHO: the old sub relays the leaver's live row in the OLD space at a NEWER tick —
-        // dropped, counted; the standing frame and the drawn pose never flip back.
-        view.on_snapshot(&both, snap(SubId(0), 2, 12, vec![(ent(1), 17.4)]));
-        assert_eq!(view.echo_rows_dropped(), 1, "the echo is dropped");
-        assert_eq!(view.own_location_frame(), Some(planet), "no backward flip");
-        assert_eq!(
-            rpw(&view.render(12.0)[&ent(1)]),
-            DVec3::new(0.4, 0.0, 0.0),
-            "the drawn pose stays in the new space"
-        );
-        // The old sub closes (the echo's end): the pin lifts, and a GENUINE return crossing back
-        // into the system space folds again.
-        view.drop_sub(SubId(0));
-        view.on_snapshot(
-            &both,
-            SnapshotDatagram {
-                sub: SubId(1),
-                frame_id: 2,
-                source_tick: TickId(1),
-                universe_tick: UniverseTick(20),
-                entities: vec![EntitySnap {
-                    entity: ent(1),
-                    pose: StampedPose::at_rest(sys, DVec3::new(18.0, 0.0, 0.0), UniverseTick(20)),
-                }],
-            },
-        );
-        assert_eq!(
-            view.own_location_frame(),
-            Some(sys),
-            "the return cut folds after the close"
-        );
-    }
-
-    /// The echo pin's THIRD condition, its other answer (HR5): the pin protects a LIVE standing
-    /// frame. When the reliable removal has evicted the own avatar's track there IS no standing
-    /// frame, so a strictly-newer own row in the echo space is the genuine return the resurrect
-    /// guard admits — eating it as an echo would leave the avatar permanently undrawn (the track
-    /// is gone and no other row is coming).
-    #[test]
-    fn an_own_row_in_the_echo_space_folds_when_no_standing_frame_remains() {
-        let planet = FrameRef::PlanetCentered { planet_seed: 7 };
-        let sys = FrameRef::SystemSpace { system_seed: 1 };
-        let mut view = DeliveredView::default();
-        let both = BTreeSet::from([SubId(0), SubId(1)]);
-        view.set_own_entity(ent(1));
-        // Standing in the system…
-        view.on_snapshot(&both, snap(SubId(0), 1, 10, vec![(ent(1), 17.0)]));
-        // …the cut into the planet arms the echo pin (echo space = the system).
-        view.on_snapshot(
-            &both,
-            SnapshotDatagram {
-                sub: SubId(1),
-                frame_id: 1,
-                source_tick: TickId(1),
-                universe_tick: UniverseTick(11),
-                entities: vec![EntitySnap {
-                    entity: ent(1),
-                    pose: StampedPose::at_rest(planet, DVec3::new(0.4, 0.0, 0.0), UniverseTick(11)),
-                }],
-            },
-        );
-        assert_eq!(view.own_location_frame(), Some(planet), "the cut landed");
-        // The reliable removal evicts the track — no standing frame remains; the pin stays armed
-        // (only a sub close clears it).
+        view.on_snapshot(&both, snap(SubId(0), 1, 12, vec![(ent(1), 17.0)]));
+        view.on_snapshot(&both, snap_in(SubId(1), 1, 13, vec![(ent(1), PLANET, 0.4)]));
         view.remove_entity(ent(1), UniverseTick(12));
-        assert_eq!(view.own_location_frame(), None, "no standing frame");
-        // A strictly-newer own row in the ECHO space is the genuine return, not an echo: it folds.
-        view.on_snapshot(&both, snap(SubId(0), 2, 13, vec![(ent(1), 18.0)]));
-        assert_eq!(
-            view.echo_rows_dropped(),
-            0,
-            "no live standing frame — nothing for the echo pin to protect"
+        assert_eq!(stand_in(&view, Some(SYSTEM)), []);
+        assert_eq!(stand_in(&view, Some(PLANET)), [(ent(1), 0.4)]);
+        // The player comes back to System 1: its row is newer than the removal, so it is taken.
+        view.on_snapshot(&both, snap(SubId(0), 2, 14, vec![(ent(1), 18.0)]));
+        assert_eq!(stand_in(&view, Some(SYSTEM)), [(ent(1), 18.0)]);
+        assert_eq!(view.resurrect_rows_dropped(), 0);
+    }
+
+    /// ★ THE FIGURES OF A REALM THAT THE PLAYER LEFT GO WITH IT (D-4's residual, VU-6). Before F8-16a they stayed for ever, at
+    /// their old numbers, and were drawn in the next realm's frame.
+    ///
+    /// Example: the pilot steps out of the hull. The hull's picture is still drawn for some ticks, so the crew stays. Then no
+    /// picture shows the hull. When nothing came of it for some ticks, the crew goes.
+    #[test]
+    fn a_realm_that_no_picture_shows_goes_with_its_figures() {
+        let mut view = DeliveredView::default();
+        let both = BTreeSet::from([SubId(0), SubId(1)]);
+        let station = FrameRef::StationLocal { station_seed: 9 };
+        view.on_snapshot(&both, snap(SubId(0), 1, 10, vec![(ent(2), 5.0)]));
+        view.on_snapshot(
+            &both,
+            snap_in(SubId(0), 2, 12, vec![(ent(3), station, 6.0)]),
         );
-        assert_eq!(
-            view.own_location_frame(),
-            Some(sys),
-            "the return row folded"
-        );
+        view.on_snapshot(&both, snap_in(SubId(1), 1, 20, vec![(ent(4), PLANET, 7.0)]));
+        let (system, planet) = (SYSTEM.realm(), PLANET.realm());
+        // Both pictures of a crossing keep their realm, and the station's row of tick 12 is not old.
+        view.keep(&[system, planet], UniverseTick(12));
+        assert_eq!(stand_in(&view, None).len(), 3);
+        view.keep(&[planet], UniverseTick(12));
+        assert_eq!(stand_in(&view, None), [(ent(3), 6.0), (ent(4), 7.0)]);
+        view.keep(&[planet], UniverseTick(13));
+        assert_eq!(stand_in(&view, None), [(ent(4), 7.0)]);
+    }
+
+    /// ★ G-LEFT-FIGURE (F8-16a; FOUND by a reader; written before its run): a friend left at tick 10, and the rows of the others go
+    /// on for two and a half seconds while the picture stands. Required: when the picture is past tick 10 the friend's figure
+    /// is forgotten, and then the guard's entry too.
+    ///
+    /// PREDICTED on the text before: FAILS: the guard forgot the removal first, so the figure stays.
+    ///
+    /// **Example.** The gateway's line to a hull's computer is cut for three seconds, and a friend logs out in the first of them.
+    /// Before, the friend's figure stayed in the client's memory for as long as the player was in the hull. It was not drawn.
+    #[test]
+    fn g_left_figure_goes_also_behind_a_long_stand_of_the_picture() {
+        let mut view = DeliveredView::default();
+        let (subs, shown) = (s(SubId(0)), [SYSTEM.realm()]);
+        let both = vec![(ent(1), 1.0), (ent(2), 2.0)];
+        view.on_snapshot(&subs, snap(SubId(0), 1, 10, both));
+        view.remove_entity(ent(1), UniverseTick(10));
+        for tick in 11..=60 {
+            view.on_snapshot(&subs, snap(SubId(0), tick, tick, vec![(ent(2), 2.0)]));
+            view.keep(&shown, UniverseTick(9));
+        }
+        let held = |view: &DeliveredView| {
+            let figures = view.spaces.values().map(|space| space.figures.len());
+            (figures.sum::<usize>(), view.removed_at.len())
+        };
+        assert_eq!(held(&view), (2, 1));
+        view.keep(&shown, UniverseTick(48));
+        view.on_snapshot(&subs, snap(SubId(0), 61, 61, vec![(ent(2), 2.0)]));
+        assert_eq!(held(&view), (1, 0));
     }
 
     #[test]
     fn a_re_homed_entity_renders_once_latest_wins_across_subs() {
         // THE pure-renderer node-agnostic property: an entity arrives on the source sub, then the
-        // SAME entity arrives on the DEST sub (a different realm frame) after the server re-homes
-        // it. With per-ENTITY tracks it folds into ONE track — the frame change collapses the interp
-        // window to the dest pose (EntityTrack::observe), so it renders EXACTLY ONCE at the dest
-        // coordinate, and the client never learned which node owns it.
+        // SAME entity arrives on the DEST sub after the server re-homes it inside its realm (another
+        // computer holds the realm now). The rows have one frame, so they fold into ONE track: the entity
+        // renders EXACTLY ONCE at the newest coordinate, and the client never learned which node owns it.
         let mut view = DeliveredView::default();
         let both = BTreeSet::from([SubId(0), SubId(1)]); // multi-realm AoI: both subs held
         view.on_snapshot(&both, snap(SubId(0), 1, 10, vec![(ent(1), 0.0)]));
@@ -910,18 +1072,14 @@ mod tests {
 
     #[test]
     fn a_cross_realm_re_home_flips_the_frame_cleanly() {
-        // The re-home from realm A (system 1) to realm B (system 8): the dest frame DIFFERS, so
-        // EntityTrack::observe collapses the window and the render reports the DEST realm frame —
+        // The re-home from realm A (system 1) to realm B (system 8): the dest frame DIFFERS, so the
+        // figure has a second track, in realm B. The newest row says where the player stands —
         // node-agnostically (the client only ever saw two poses for one EntityId).
         let mut view = DeliveredView::default();
         let both = BTreeSet::from([SubId(0), SubId(1)]);
         view.set_own_entity(ent(1));
         view.on_snapshot(&both, snap(SubId(0), 1, 10, vec![(ent(1), 0.0)]));
-        assert_eq!(
-            view.own_location_frame(),
-            Some(FrameRef::SystemSpace { system_seed: 1 }),
-            "starts in realm A"
-        );
+        assert_eq!(view.own_frame(None), Some(SYSTEM), "starts in realm A");
         // A dest frame (system 8) on the OTHER sub — the re-home. The frame flips cleanly.
         view.on_snapshot(
             &both,
@@ -941,7 +1099,7 @@ mod tests {
             },
         );
         assert_eq!(
-            view.own_location_frame(),
+            view.own_frame(None),
             Some(FrameRef::SystemSpace { system_seed: 8 }),
             "the re-home flipped the location to realm B — no node info needed"
         );
@@ -966,9 +1124,11 @@ mod tests {
         );
         assert_eq!(view.render(10.0).len(), 2);
 
-        // Remove a NON-own entity: its track goes, own_entity is untouched.
+        // Remove a NON-own entity: its track goes, own_entity is untouched. (★ RESTATED by F8-16a: it stands there up to its
+        // last row.)
         view.remove_entity(ent(2), UniverseTick(10));
-        let r = view.render(10.0);
+        assert_eq!(view.render(10.0).len(), 2, "its last row");
+        let r = view.render(10.1);
         assert_eq!(r.len(), 1, "only ent(2) evicted");
         assert!(r.contains_key(&ent(1)));
         assert_eq!(view.own_entity(), Some(ent(1)), "own unchanged");
@@ -977,7 +1137,7 @@ mod tests {
         // strictly-newer rows re-fold through the resurrect guard and the client keeps knowing
         // which entity is itself.
         view.remove_entity(ent(1), UniverseTick(10));
-        assert!(view.render(10.0).is_empty(), "the avatar track was evicted");
+        assert!(view.render(10.1).is_empty(), "the avatar track was evicted");
         assert_eq!(
             view.own_entity(),
             Some(ent(1)),
@@ -985,9 +1145,9 @@ mod tests {
         );
         view.on_snapshot(&s(SubId(0)), snap(SubId(0), 2, 11, vec![(ent(1), 3.0)]));
         assert_eq!(
-            view.own_location_frame(),
-            Some(FrameRef::SystemSpace { system_seed: 1 }),
-            "the newer own row re-folds and the one-space filter stays anchored"
+            view.own_frame(None),
+            Some(SYSTEM),
+            "the newer own row re-folds"
         );
         // Removing an entity we hold no track for still ARMS the resurrect guard (the removal may
         // have outrun every row of a just-entered entity) — otherwise a harmless no-op.
@@ -1003,7 +1163,9 @@ mod tests {
         view.remove_entity(ent(1), UniverseTick(12));
         assert!(view.render(12.0).is_empty());
         // A STRAGGLER: a reordered datagram whose rows predate the removal (tick 11 <= 12). It
-        // must NOT re-create the track — that is the frozen-phantom defect the message closes.
+        // must NOT re-create the track — that is the frozen-phantom defect the message closes. (★ RESTATED by F8-16a: a figure
+        // that left is kept for some ticks, up to its last row; then it is forgotten.)
+        view.keep(&[SYSTEM.realm()], UniverseTick(13));
         view.on_snapshot(&s(SubId(0)), snap(SubId(0), 2, 11, vec![(ent(1), 5.0)]));
         assert!(
             view.render(12.0).is_empty(),
@@ -1020,6 +1182,7 @@ mod tests {
         // A SECOND REMOVAL never regresses the guard (last-wins on the stamp)…
         view.remove_entity(ent(1), UniverseTick(20));
         view.remove_entity(ent(1), UniverseTick(15));
+        view.keep(&[SYSTEM.realm()], UniverseTick(21));
         view.on_snapshot(&s(SubId(0)), snap(SubId(0), 5, 18, vec![(ent(1), 9.0)]));
         assert!(
             view.render(18.0).is_empty(),
@@ -1041,22 +1204,19 @@ mod tests {
     }
 
     #[test]
-    fn own_location_frame_is_the_own_entitys_current_frame() {
+    fn own_frame_is_the_own_entitys_current_frame() {
         let mut view = DeliveredView::default();
         // (a) No own entity yet → None.
-        assert_eq!(view.own_location_frame(), None);
+        assert_eq!(view.own_frame(None), None);
         // (b) Own entity known but NO delivered track yet (OwnEntity arrived before any snapshot)
         // → None: there is no track to read a frame from.
         view.set_own_entity(ent(1));
-        assert_eq!(view.own_location_frame(), None);
+        assert_eq!(view.own_frame(None), None);
         // (c) A snapshot delivers the own entity → its frame IS the player's location.
         view.on_snapshot(&s(SubId(0)), snap(SubId(0), 1, 10, vec![(ent(1), 0.0)]));
-        assert_eq!(
-            view.own_location_frame(),
-            Some(FrameRef::SystemSpace { system_seed: 1 })
-        );
+        assert_eq!(view.own_frame(None), Some(SYSTEM));
         // (d) The own entity is removed → None again (no track to read).
         view.remove_entity(ent(1), UniverseTick(10));
-        assert_eq!(view.own_location_frame(), None);
+        assert_eq!(view.own_frame(None), None);
     }
 }

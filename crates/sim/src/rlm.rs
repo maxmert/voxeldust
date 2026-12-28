@@ -131,6 +131,50 @@ pub fn derive_arrival_shield_ticks(rlm: &RlmTuning, saga: &crate::saga::SagaTuni
     saga_budget.max(reclaim_floor)
 }
 
+/// ★ HOW FAR TIME GOES AHEAD OF A WORD (F8-16b, rules 1 and 2): the WINDOW, which is the longest gap that a thing goes over by
+/// its own law, and one BEAT, both in ticks. One derivation gives them to the orchestrator and to each other computer
+/// ([`derive_clock_bounds`]).
+///
+/// - The orchestrator reserves one window ahead, and renews the reserve where less than [`ClockBounds::reach_ticks`] is left.
+///   So the universe never jumps by more than a thing can go over, also at a restart.
+/// - Each other computer goes on for [`ClockBounds::reach_ticks`] past the newest word at most. The disk holds that reserve
+///   before the word leaves the orchestrator, so a restarted one resumes behind no clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ClockBounds {
+    pub window_ticks: u64,
+    pub beat_ticks: u64,
+}
+
+impl ClockBounds {
+    /// The bounds of a computer that was told for how many ticks a hand-over keeps a thing's own place books
+    /// ([`derive_arrival_shield_ticks`]): the window is one tick more, as the shards count it, and a beat is half a second.
+    /// One that nobody told (nought) goes no further than the words.
+    #[must_use]
+    pub fn of_hold(hold_ticks: u64, tick_hz: u32) -> ClockBounds {
+        ClockBounds {
+            window_ticks: hold_ticks.saturating_add(1),
+            beat_ticks: u64::from(tick_hz / 2).max(1),
+        }
+    }
+
+    /// How far past the newest word a computer goes on at most.
+    #[must_use]
+    pub fn reach_ticks(self) -> u64 {
+        self.window_ticks.saturating_sub(self.beat_ticks)
+    }
+}
+
+/// ★ THE BOUNDS OF THE UNIVERSE'S CLOCK (F8-16b) by the deadlines of a hand-over: the orchestrator's own derivation, and what
+/// each launcher hands down ([`ClockBounds::of_hold`]).
+#[must_use]
+pub fn derive_clock_bounds(
+    rlm: &RlmTuning,
+    saga: &crate::saga::SagaTuning,
+    tick_hz: u32,
+) -> ClockBounds {
+    ClockBounds::of_hold(derive_arrival_shield_ticks(rlm, saga), tick_hz)
+}
+
 impl Default for RlmTuning {
     /// Fully INERT — every field zero. `reconcile_interval_ticks == 0` ⇒ the runtime never sweeps ⇒
     /// behaviour-identical to a build with no reconciler.
@@ -213,6 +257,13 @@ impl RlmTuning {
             .saturating_add(self.launch_ttl_ticks)
     }
 
+    /// ★ F8-16c (rule B-6): how long a held demand waits for the next look at its parent: one beat of the shards' words, the
+    /// same half second as the grace of an `Empty`.
+    #[must_use]
+    pub fn look_again_ticks(&self) -> u64 {
+        self.empty_grace_ticks
+    }
+
     /// Reject a mis-tuned budget at boot (fail-loud like `DirectoryTuning::validate`). ALL checks are gated
     /// on the reconciler being ACTIVE (`reconcile_interval_ticks != 0`): when INERT the budget is never
     /// read, so a default-zero build is vacuously valid. Bitwise `&` keeps both operands covered (HR5).
@@ -292,6 +343,9 @@ pub struct LedgerCell {
     pub teardown_watermark: UniverseTick,
     /// BUG-C: the tick teardown-readiness first became continuous. `None` = not draining.
     pub draining_since: Option<UniverseTick>,
+    /// ★ F8-16c (rule B-6): THE DEMAND IS HELD, because nobody hears the computer of the realm's parent, and this is the tick
+    /// of the next look at that parent. `None`: the demand stands or ends by its age. See [`hold_of`].
+    pub held_until: Option<UniverseTick>,
     /// The parent_fence of the lexicographically-freshest `(tick, fence)` demand (audit; Step-4 auth). NOT
     /// read by any Step-3 decision — the `Kill`/revoke uses the HEAD's fence, never this.
     pub last_fence: Fence,
@@ -308,7 +362,19 @@ impl LedgerCell {
             spawn_watermark: UniverseTick(0),
             teardown_watermark: UniverseTick(0),
             draining_since: None,
+            held_until: None,
             last_fence: Fence(0),
+        }
+    }
+
+    /// The hold of the demand changes as a decision said (rule B-6).
+    fn take_hold(&mut self, hold: Hold) {
+        match hold {
+            Hold::Begins(look) | Hold::GoesOn(look) => self.held_until = Some(look),
+            Hold::Ends(now) => {
+                self.held_until = None;
+                refresh_demand(self, now);
+            }
         }
     }
 }
@@ -447,12 +513,18 @@ impl DemandLedger {
         }
     }
 
-    /// Apply the [`LedgerDelta`] `reconcile` returned (the `draining_since` mutations + retirements). Kept
+    /// Apply the [`LedgerDelta`] `reconcile` returned (the `draining_since` mutations, the holds + retirements). Kept
     /// separate from the pure decision so `reconcile` stays immutable-in / testable (run-twice determinism).
     pub fn apply_delta(&mut self, delta: &LedgerDelta) {
         for (path, v) in &delta.set_draining {
             if let Some(row) = self.rows.get_mut(path) {
                 row.cell.draining_since = *v;
+                self.pace.mark(path);
+            }
+        }
+        for (path, hold) in &delta.holds {
+            if let Some(row) = self.rows.get_mut(path) {
+                row.cell.take_hold(*hold);
                 self.pace.mark(path);
             }
         }
@@ -491,8 +563,9 @@ fn update_fence(cell: &mut LedgerCell, tick: UniverseTick, fence: Fence) {
 }
 
 /// ★ TWO ROWS OF ONE REALM AS ONE (F4; [`DemandLedger::move_realms`]): each reading is the newer one of the two rows, as if
-/// each demand had come to one row. The row drains only where both rows drain, and then from the later start. The order
-/// of the rows does not matter. It keeps the coord of the first; the caller writes the new one.
+/// each demand had come to one row. The row drains only where both rows drain, and then from the later start; its demand is
+/// held where one of them is, and the next look asks the parent of the new place. The order of the rows does not matter. It
+/// keeps the coord of the first; the caller writes the new one.
 fn one_row(a: LedgerCell, b: LedgerCell) -> LedgerCell {
     let (_, last_fence) = (last_seen(&a), a.last_fence).max((last_seen(&b), b.last_fence));
     LedgerCell {
@@ -504,6 +577,7 @@ fn one_row(a: LedgerCell, b: LedgerCell) -> LedgerCell {
             .draining_since
             .zip(b.draining_since)
             .map(|(one, other)| one.max(other)),
+        held_until: a.held_until.max(b.held_until),
         last_fence,
         coord: a.coord,
     }
@@ -539,6 +613,8 @@ pub struct LedgerDelta {
     pub set_draining: BTreeMap<RealmPath, Option<UniverseTick>>,
     /// Retired paths — a dead, undesired, un-launching cell to drop (keeps the ledger bounded).
     pub retire: BTreeSet<RealmPath>,
+    /// ★ F8-16c (rule B-6): each row whose demand begins to be held, is looked at again, or is held no more.
+    pub holds: BTreeMap<RealmPath, Hold>,
     /// REPORTED, NOT APPLIED (`apply_delta` ignores it): the realms a pending arrival is the SOLE
     /// reason to keep alive this sweep — nothing else demanded them and they are not otherwise live-
     /// and-occupied. Counting the shield BY NAME every time it is load-bearing is the answer to this
@@ -546,6 +622,19 @@ pub struct LedgerDelta {
     /// instead of as nothing at all. ZERO on every healthy sweep, including during a healthy crossing
     /// (the source's own keep-alive already covers the destination while its latch is held).
     pub arrival_shielded: BTreeSet<RealmPath>,
+}
+
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-6): WHAT A DECISION DOES WITH A DEMAND THAT NOBODY CAN SAY AGAIN,
+/// because nobody hears the computer of the realm's parent. A held demand stands, whatever its age is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// The demand would end by its age now, and it is held. The next look at the parent is at this tick.
+    Begins(UniverseTick),
+    /// A look: the parent's computer is silent still. The next look is at this tick.
+    GoesOn(UniverseTick),
+    /// A look: the parent's computer is heard again, or another one holds the parent's realm, or none does. The demand
+    /// begins anew at this tick, so whoever speaks for the parent now has a whole life of a demand to say it again.
+    Ends(UniverseTick),
 }
 
 // ===== 4. THE LEAF PREDICATES (§1.4–1.6) — monomorphic, bitwise, take RESOLVED facts ==============
@@ -610,6 +699,54 @@ pub fn demanded_recently(cell: &LedgerCell, now: UniverseTick, ttl: u64) -> bool
         & (now.0.saturating_sub(cell.last_demand_tick.0) <= ttl)
 }
 
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-6): A DEMAND DOES NOT AGE WHILE THE COMPUTER OF ITS PARENT IS
+/// SILENT. The change of the hold of `cell` at `now`, or `None` where nothing changes.
+///
+/// A parent says once in a beat that it wants its child, and a demand that it does not say again ends by its age
+/// ([`RlmTuning::demand_ttl_ticks`]). But a parent whose line is cut cannot say it. So a demand that would end is HELD where
+/// nobody hears the holder of the parent's realm since a tick at which the demand still stood
+/// ([`DirectoryCore::silent_since`]). Once a beat ([`RlmTuning::look_again_ticks`]) the parent is looked at again, and at the
+/// first look behind its silence the demand begins anew.
+///
+/// It names no kind of realm. The hold is bounded: D-3's reaper takes the realm of a silent parent back at its horizon, and
+/// where nobody holds the parent's realm, nobody is silent.
+///
+/// **Example.** The cable of System 7's computer is out for eight seconds. The empty planet beside a player's ship runs on, and
+/// System 7 says behind the heal that it wants the planet. Before, the planet's computer was stopped after four and a half
+/// seconds.
+#[must_use]
+pub fn hold_of(
+    cell: &LedgerCell,
+    dir: &DirectoryCore,
+    now: UniverseTick,
+    tuning: &RlmTuning,
+) -> Option<Hold> {
+    let stood_at = |tick| demanded_recently(cell, tick, tuning.demand_ttl_ticks);
+    let waits = cell
+        .held_until
+        .map_or_else(|| stood_at(now), |look| now < look);
+    if waits {
+        return None;
+    }
+    let parent = cell.coord.parent();
+    let silent =
+        parent.and_then(|parent| dir.silent_since(DirectoryKey::Realm(parent.lowered()), now));
+    let next = UniverseTick(now.0.saturating_add(tuning.look_again_ticks()));
+    match (cell.held_until, silent) {
+        (None, since) => since
+            .filter(|since| stood_at(*since))
+            .map(|_| Hold::Begins(next)),
+        (Some(_), Some(_)) => Some(Hold::GoesOn(next)),
+        (Some(_), None) => Some(Hold::Ends(now)),
+    }
+}
+
+/// Whether the demand of `cell` is held at the tick of a decision that gives `hold` ([`hold_of`]).
+#[must_use]
+pub fn is_held(cell: &LedgerCell, hold: Option<Hold>) -> bool {
+    cell.held_until.is_some() | hold.is_some()
+}
+
 /// The realm has AFFIRMATIVELY gone empty: a RECENT `Empty` report (`now - last_empty <= grace` — so a
 /// continuously-empty realm re-asserting `Empty` every tick STAYS confirmed, while grace tolerates a single
 /// dropped datagram) AND the realm's LATEST signal is that `Empty`, not a demand (arm C:
@@ -632,7 +769,8 @@ pub fn empty_confirmed(cell: &LedgerCell, now: UniverseTick, grace: u64) -> bool
     }
 }
 
-/// THE desired-alive predicate (§1.5). Arm A = demand-driven (AoI OR player-spawn — source-agnostic). Arm
+/// THE desired-alive predicate (§1.5). Arm A = demand-driven (AoI OR player-spawn — source-agnostic; ★ F8-16c: `held`, the
+/// demand stands because nobody can say it again, [`hold_of`]). Arm
 /// B = LIVE and not affirmatively-empty (the NO-STRAND core: a live realm only LEAVES desired by saying
 /// `Empty`; demand-absence alone never un-desires it — a partitioned parent stops `KeepAlive`-ing but arm
 /// B holds). Arm C = SOMEBODY IS ON THEIR WAY HERE (slice 9a): a hand-off the orchestrator itself is
@@ -646,16 +784,18 @@ pub fn empty_confirmed(cell: &LedgerCell, now: UniverseTick, grace: u64) -> bool
 /// correct self-heal for "your destination died while you were crossing", and it is a real action, not a
 /// passive refusal.
 ///
-/// Bitwise (no short-circuit false-arm, HR5). `running_live` and `arrival_pending` are resolved by caller.
+/// Bitwise (no short-circuit false-arm, HR5). `held`, `running_live` and `arrival_pending` are resolved by caller.
 #[must_use]
 pub fn desired_alive(
     cell: &LedgerCell,
     now: UniverseTick,
     tuning: &RlmTuning,
+    held: bool,
     running_live: bool,
     arrival_pending: bool,
 ) -> bool {
     demanded_recently(cell, now, tuning.demand_ttl_ticks)
+        | held
         | (running_live & !empty_confirmed(cell, now, tuning.empty_grace_ticks))
         | arrival_pending
 }
@@ -800,13 +940,16 @@ pub fn reconcile(
         let head = dir.head(DirectoryKey::Realm(cell.coord.lowered()));
         let live = running_live(head, liveness_dead);
         let arrival = arriving.contains(&cell.coord.lowered());
+        let hold = hold_of(cell, dir, now, tuning);
+        let held = is_held(cell, hold);
+        delta.holds.extend(hold.map(|hold| (path.clone(), hold)));
         // Report the shield ONLY when the arrival is the SOLE reason this realm is wanted, so the
         // counter's healthy baseline is zero and a non-zero reading always means something.
-        let otherwise_wanted = desired_alive(cell, now, tuning, live, false);
+        let otherwise_wanted = desired_alive(cell, now, tuning, held, live, false);
         if arrival & !otherwise_wanted {
             delta.arrival_shielded.insert(path.clone());
         }
-        if desired_alive(cell, now, tuning, live, arrival) {
+        if desired_alive(cell, now, tuning, held, live, arrival) {
             desired.insert(path.clone(), cell.coord.clone());
         }
     }
@@ -902,7 +1045,8 @@ pub fn gauge_pass(ledger: &DemandLedger, facts: &SweepFacts<'_>) -> (u64, u64) {
         let realm = cell.coord.lowered();
         let runs = running_live(facts.dir.head(DirectoryKey::Realm(realm)), facts.dead);
         let arrival = facts.arriving.contains(&realm);
-        let wanted = desired_alive(cell, facts.now, facts.tuning, runs, arrival);
+        let held = is_held(cell, hold_of(cell, facts.dir, facts.now, facts.tuning));
+        let wanted = desired_alive(cell, facts.now, facts.tuning, held, runs, arrival);
         (desired + u64::from(wanted), running + u64::from(runs))
     })
 }
@@ -1255,6 +1399,7 @@ mod tests {
             spawn_watermark: UniverseTick(demand + 1),
             teardown_watermark: UniverseTick(demand + 2),
             draining_since: drains.map(UniverseTick),
+            held_until: empty.map(UniverseTick),
             last_fence: Fence(fence),
         };
         let both = |a: &LedgerCell, b: &LedgerCell| {
@@ -1277,6 +1422,8 @@ mod tests {
                 spawn_watermark: UniverseTick(8),
                 teardown_watermark: UniverseTick(9),
                 draining_since: Some(UniverseTick(9)),
+                // ★ F8-16c (rule B-6): the demand of one of the two rows is held, so the realm's is.
+                held_until: Some(UniverseTick(8)),
                 last_fence: Fence(2),
             }
         );
@@ -1302,6 +1449,8 @@ mod tests {
             .insert(sys(7).path().clone(), Some(UniverseTick(12)));
         d.set_draining
             .insert(sys(8).path().clone(), Some(UniverseTick(12))); // absent → ignored
+        let gone = Hold::Begins(UniverseTick(60));
+        let _ = d.holds.insert(sys(9).path().clone(), gone);
         l.apply_delta(&d);
         assert_eq!(
             l.get(sys(7).path()).expect("cell present").draining_since,
@@ -1370,11 +1519,12 @@ mod tests {
         let c = l.get(sys(7).path()).expect("cell present");
         let t = cloud();
         // Within TTL ⇒ desired even when NOT running (arm A).
-        assert!(desired_alive(c, UniverseTick(100), &t, false, false));
+        assert!(desired_alive(c, UniverseTick(100), &t, false, false, false));
         assert!(desired_alive(
             c,
             UniverseTick(100 + t.demand_ttl_ticks),
             &t,
+            false,
             false,
             false
         ));
@@ -1384,6 +1534,16 @@ mod tests {
             UniverseTick(101 + t.demand_ttl_ticks),
             &t,
             false,
+            false,
+            false
+        ));
+        // ★ F8-16c (rule B-6): …but where the demand is held, because nobody can say it again.
+        assert!(desired_alive(
+            c,
+            UniverseTick(101 + t.demand_ttl_ticks),
+            &t,
+            true,
+            false,
             false
         ));
         // ...unless somebody is on their way here (arm C): a pending hand-off wants it alive on its
@@ -1392,6 +1552,7 @@ mod tests {
             c,
             UniverseTick(101 + t.demand_ttl_ticks),
             &t,
+            false,
             false,
             true
         ));
@@ -1407,9 +1568,9 @@ mod tests {
         let now = UniverseTick(10_000); // arm A long expired
         assert!(!demanded_recently(c, now, t.demand_ttl_ticks));
         // Arm B keeps it alive because it is running_live and never confirmed empty (NO-STRAND).
-        assert!(desired_alive(c, now, &t, true, false));
+        assert!(desired_alive(c, now, &t, false, true, false));
         // If it is NOT running, arm B is off ⇒ not desired.
-        assert!(!desired_alive(c, now, &t, false, false));
+        assert!(!desired_alive(c, now, &t, false, false, false));
     }
 
     #[test]
@@ -1434,7 +1595,7 @@ mod tests {
             "no demand from anyone — the upward keep-alive is deleted and arm A is stale"
         );
         assert!(
-            desired_alive(c, now, &t, true, false),
+            desired_alive(c, now, &t, false, true, false),
             "arm B alone holds the source: running and not affirmatively empty"
         );
         // The closure pulls the parent chain: every ancestor of the desired source stays alive.

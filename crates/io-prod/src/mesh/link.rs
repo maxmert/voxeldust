@@ -121,7 +121,6 @@ impl Evidence {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vd_sim::saga::LivenessTuning;
 
     /// The steps that the mesh dials with.
     const SERIES: Series = Series {
@@ -217,28 +216,5 @@ mod tests {
         assert_eq!(evidence.due(), None);
         evidence.stand(start);
         assert_eq!(evidence.due().map(|due| ms(start, due)), Some(350));
-    }
-
-    /// The orchestrator counts the notices inside a window of ticks, and it checks at its boot that the window is as
-    /// long as the notices need. That check knows the series as numbers of its own: it must say yes for exactly the
-    /// time that the notices really take, and no for one tick less.
-    #[test]
-    fn the_orchestrators_window_fits_the_notices_and_not_one_tick_less() {
-        const HZ: u32 = 20;
-        for (confirm, count) in [(1, 2), (3, 3), (3, 5), (5, 3)] {
-            let said = notices(confirm, count as usize);
-            let spread = said[count as usize - 1] - said[0];
-            let ticks = (spread * u128::from(HZ)).div_ceil(1_000) as u64;
-            let fits = |window_ticks: u64| {
-                let tuning = LivenessTuning {
-                    n_consecutive_unreachable: count,
-                    unreachable_window_ticks: window_ticks,
-                    ..LivenessTuning::default()
-                };
-                tuning.validate_against(confirm, SERIES.min, SERIES.max, HZ)
-            };
-            assert!(fits(ticks).is_ok(), "{confirm} {count}: {ticks} ticks");
-            assert!(fits(ticks - 1).is_err(), "{confirm} {count}: {ticks} ticks");
-        }
     }
 }

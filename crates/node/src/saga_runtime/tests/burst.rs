@@ -91,6 +91,12 @@ fn g_store_count_a_loose_hand_over_writes_its_saga_five_times_and_its_token_twic
         AuthorityRef::Shard(DEST),
         realm_fence,
     );
+    // ★ F8-16c (the step 1 plan's §3.125, rule B-9): the source holds the realm that the crate leaves.
+    rig.grant_key(
+        DirectoryKey::Realm(FROM_REALM),
+        AuthorityRef::Shard(SOURCE),
+        Fence(2),
+    );
     let _ = counting.take();
     let began = tick_of(&mut rig);
     rig.transient_crossing_request(transient_req(Fence(2)));

@@ -34,8 +34,7 @@ use vd_wire::version::ProtoVersion;
 use std::sync::Arc;
 
 use crate::input::InputState;
-use crate::realm_scene::RealmScene;
-use crate::realm_view::{RealmVerdict, RealmView};
+use crate::pictures::Pictures;
 use crate::render_clock::RenderClock;
 use crate::render_snapshot::RenderSnapshot;
 use crate::tuning::ClientInterpTuning;
@@ -114,10 +113,13 @@ pub struct ClientState {
     session: Option<SessionId>,
     /// The SET of subscriptions held (multi-realm AoI): grown on `SubscriptionOpened`, shrunk on
     /// `SubscriptionClosing`. A snapshot on ANY held sub is admitted; a pure-renderer client keeps
-    /// this a SET (a player in a ship docked at a station on a planet holds several realm subs at
-    /// once) but renders every entity by its `EntityId` — it never learns which node owns any sub.
+    /// this a SET (at a crossing it holds the last realm's and the next one's at
+    /// once) — it never learns which node owns any sub.
     held_subs: std::collections::BTreeSet<vd_wire::channels::SubId>,
-    view: DeliveredView,
+    /// ★ WHAT THE CLIENT HOLDS OF THE WORLD (F8-16a): the figures, the picture that is drawn, and at a crossing the one after
+    /// it: each one's scene, the motion of its realms and the place of its stars. One source — the STREAM. The scenes ride
+    /// onto the render seam via `Arc`; every drawn row's live pose is OVERLAID at the moment that is drawn.
+    pictures: Pictures,
     render_clock: RenderClock,
     input: InputState,
     tick: TickId,
@@ -138,15 +140,6 @@ pub struct ClientState {
     /// Snapshots accepted by the §6.3 gate (the liveness signal a `wait-until`
     /// predicate polls — distinguishes "live and receiving" from "welcomed but starved").
     snapshots_applied: u64,
-    /// The freshest APPLIED universe tick (run-stable + join-independent) — what
-    /// `screenshot --at-tick` aligns on; `None` before the first applied snapshot.
-    latest_universe_tick: Option<u64>,
-    /// The composed realm scene (proto_minor 18, §2.4): one source — the STREAM. Replaced whole
-    /// on every level (`RealmRegistry`, the atomic epoch swap), patched by same-epoch deltas,
-    /// shared onto the render seam via `Arc` so the per-step `render_snapshot()` clone is a
-    /// pointer bump. Every drawn row's live pose rides `realm_view` and is OVERLAID at publish
-    /// time; the level's own row poses make a row drawable the instant it lands.
-    scene: Arc<RealmScene>,
     /// THE STAR CATALOGUE, assembling (S11). Public so the harness and the renderer can ask what the
     /// client actually holds — the S11 gate counts the stars that ARRIVED, never the absence of bytes.
     pub sky: crate::star_sky::StarSky,
@@ -158,16 +151,6 @@ pub struct ClientState {
     /// calling it per step would rebuild 7.0 MB twenty times a second for a galaxy that never moves.
     /// Built at the one moment the sky changes instead, and shared by `Arc` from then on.
     sky_draw: Option<std::sync::Arc<crate::render_snapshot::SkyDraw>>,
-    /// THE SKY ANCHOR (owner ruling 2026-09-02 R1): the origin realm in the galaxy's frame, as the
-    /// gateway last stated it on the per-tick realm lane. Latest-wins; cleared on a scene swap (the
-    /// origin changed, so the old anchor names a realm the picture no longer stands in).
-    sky_anchor: Option<vd_core::pose::StampedPose>,
-    /// ★ THE ANCHOR'S TRACK (owner 2026-09-04, *"galaxy, sun and all other objects are not moving
-    /// together"*): the sky anchor used to place the star cloud the instant it arrived while every
-    /// body is drawn from its track 120 ms behind — so when the hull turned, the sky turned ahead of
-    /// the bodies. The anchor is a stamped pose like any realm's: it rides a track and is sampled at
-    /// the same render cursor as the scene, so the sky and the bodies turn together.
-    sky_anchor_track: Option<crate::interp::EntityTrack>,
     /// THE GENERATION ALREADY ON DISK (S11), so a caller may ask to save every step and pay once.
     sky_cached: Option<u64>,
     /// THE SKY BEAT'S OWN CADENCE, in ticks — the watchdog's bound is derived from it, never a
@@ -196,15 +179,6 @@ pub struct ClientState {
     left: std::collections::BTreeMap<vd_core::pose::RealmId, f64>,
     /// How many fine tiles' held levels this client stated (ruling B81 Q3).
     pub fine_held_sent: u64,
-    /// THE ORIGIN MARKER (§2.7): the realm the current scene is composed in, as the level stated
-    /// it. `None` before the first level. The diagnosis surface (`DevState.origin`) reads it —
-    /// the pixel gates' "origin marker == home realm" assert.
-    origin: Option<vd_core::pose::RealmId>,
-    /// The delivered REALM view (FA-2c) — the streamed authoritative placements for the shard's
-    /// moving realm boxes (an orbiting planet/station/ship). EMPTY until a `RealmSnapshot` arrives
-    /// (walk scale ships none, so the published scene stays the boot `scene` — byte-identical). Read
-    /// by `render_snapshot()` to OVERLAY each moving box's live pose onto the boot scene.
-    realm_view: RealmView,
     /// ★ THIS BUILD'S WORLD IDENTITY (slice 7; SL10 clause 3): the declared half (the recipe's
     /// version and the universe seed) and the measured half (the home planet's golden chunks, cells
     /// and mesh, computed by this binary on this chip). Stated to the gateway right after `Welcome`.
@@ -232,7 +206,7 @@ impl ClientState {
             phase: ClientPhase::Connecting,
             session: None,
             held_subs: std::collections::BTreeSet::new(),
-            view: DeliveredView::default(),
+            pictures: Pictures::default(),
             render_clock: RenderClock::new(tuning),
             input: InputState::default(),
             tick: TickId(0),
@@ -246,8 +220,6 @@ impl ClientState {
             ignored: 0,
             foreign_peer_drops: 0,
             snapshots_applied: 0,
-            latest_universe_tick: None,
-            scene: Arc::new(RealmScene::default()),
             sky: crate::star_sky::StarSky::default(),
             pending_sky_held: None,
             artifacts: ArtifactReceiver::default(),
@@ -257,15 +229,11 @@ impl ClientState {
             left: std::collections::BTreeMap::new(),
             fine_held_sent: 0,
             sky_draw: None,
-            sky_anchor: None,
-            sky_anchor_track: None,
             sky_cached: None,
             // Half a second at the client's own step rate, matching the gateway's keep-alive
             // derivation (`tick_hz / 2`). Never a free literal: it is the beat's cadence, and the
             // watchdog's bound is two of these plus one.
             sky_beat_cadence_ticks: ((tuning.tick_hz / 2.0) as u64).max(1),
-            origin: None,
-            realm_view: RealmView::default(),
         }
     }
 
@@ -290,8 +258,21 @@ impl ClientState {
         for msg in inbound {
             self.ingest(msg, now_s);
         }
+        self.follow(now_s);
         self.forget_left_ground(now_s);
         received
+    }
+
+    /// The moment that is drawn follows what came: the newest tick ([`Pictures::newest_tick`]), up to the newest one of which
+    /// everything came ([`Pictures::whole_tick`]). A late or foreign datagram moves nothing.
+    ///
+    /// Each feed can carry the clock alone: a client that has no figure of its own yet still sees the realms move.
+    fn follow(&mut self, now_s: f64) {
+        if let Some(tick) = self.pictures.newest_tick() {
+            let whole = self.pictures.whole_tick().unwrap_or(tick);
+            self.render_clock.observe(tick, whole, now_s);
+            self.pictures.stands_at(self.render_clock.cursor(now_s));
+        }
     }
 
     /// ★ THE GROUND OF A REALM THAT LEFT THE PICTURE GOES [`GROUND_KEPT_S`] AFTER THE LAST THING THAT CAME OF IT
@@ -352,8 +333,8 @@ impl ClientState {
             // The words of the game, and on a lane of their own the ground, the stars and the weather (F8-15a): one
             // message type.
             MsgClass::Control | MsgClass::Bulk => self.on_control(&bytes, now_s),
-            MsgClass::Snapshot => self.on_snapshot(&bytes, now_s),
-            MsgClass::RealmSnapshot => self.on_realm_snapshot(&bytes, now_s),
+            MsgClass::Snapshot => self.on_snapshot(&bytes),
+            MsgClass::RealmSnapshot => self.on_realm_snapshot(&bytes),
             // No other class flows toward a client in P1.5.
             _ => self.ignored += 1,
         }
@@ -361,8 +342,10 @@ impl ClientState {
 
     /// ★ THE LINK TO THE GATEWAY ENDED (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (e)). The link was the
     /// session: the gateway heard the same word and ended it, and nothing that one of the two said before counts any
-    /// more. A login that was still on its way starts again. A player who was in the game stops and reads the cause: a
-    /// client that comes back into its session by itself is P7's (D-11).
+    /// more. A login that was still on its way starts again, ★ with new pictures and a new clock, and it learns the tick rate
+    /// anew (F8-16a; FOUND by a reader): the next gateway can speak for another life of the universe, whose tick is lower. A
+    /// player who was in the game stops and reads the cause: a client that comes back into its session by itself is P7's
+    /// (D-11).
     fn link_ended(&mut self) {
         match self.phase {
             ClientPhase::AwaitingWelcome | ClientPhase::AwaitingSubscription => {
@@ -370,6 +353,9 @@ impl ClientState {
                 self.session = None;
                 self.world_stated = false;
                 self.held_subs.clear();
+                self.pictures = Pictures::default();
+                self.render_clock = RenderClock::new(self.render_clock.tuning());
+                self.tick_hz_learned = false;
             }
             ClientPhase::Active => self.close(CloseCause::LinkLost),
             // Nothing was said yet, or the session is over already.
@@ -397,16 +383,15 @@ impl ClientState {
             }
             ServerControlMsg::SubscriptionOpened { sub, .. } => {
                 self.held_subs.insert(sub);
+                self.pictures.on_held(&self.held_subs);
                 if self.phase == ClientPhase::AwaitingSubscription {
                     self.phase = ClientPhase::Active;
                 }
             }
-            // The reliable per-sub teardown: drop that sub's tracks so the view stays
-            // bounded to the live set (vs swallowing it as `ignored` and leaking tracks), and
-            // remove it from the held SET — any OTHER held sub (the dest sub of an overlap)
+            // The reliable per-sub teardown: remove it from the held SET — any OTHER held sub (the dest sub of an overlap)
             // keeps routing; a later SubscriptionOpened re-arms a fresh sub id.
             ServerControlMsg::SubscriptionClosing { sub } => {
-                self.view.drop_sub(sub);
+                self.pictures.drop_sub(sub);
                 self.held_subs.remove(&sub);
             }
             // THE pure-renderer own-entity signal (minor 2): name the client's own avatar by
@@ -414,53 +399,25 @@ impl ClientState {
             // authoritative coordinate; this just tells it which dot is itself. It never learns
             // which shard simulates the avatar (that is the server's business, invisible here).
             ServerControlMsg::OwnEntity { entity } => {
-                self.view.set_own_entity(entity);
+                self.pictures.set_own_entity(entity);
             }
             ServerControlMsg::Close { reason } => self.close(CloseCause::Gateway(reason)),
             ServerControlMsg::UniverseRate { tick_hz } => {
                 self.set_tick_hz_from_wire(tick_hz);
             }
             // THE COMPOSED LEVEL (proto_minor 18, §2.4/§2.7): the complete drawable scene at one
-            // tick, in the origin's frame — THE ATOMIC SWAP. The old scene rendered until this
-            // landed; adopting it swaps scene + origin + epoch in one motion, forgets the old
-            // epoch's tracks (the level's own row poses keep every box drawable meanwhile), and
-            // replays the one-beat-held early datagram of the new epoch, if one raced the level.
-            // This REPLACES the old `forget_space` inference off the entity feed. A malformed
+            // tick, in the origin's frame. ★ F8-16a (ruling PH83; the owner, 2026-09-04: "still blinks and stops for a
+            // second on transitions"): a level with a NEW origin begins the next picture, and the one that is drawn is
+            // played to its end ([`Pictures::on_level`]). A malformed
             // level (a duplicate/cyclic realm — a server bug) is counted and the previous scene
             // kept, never a partial mutation.
             ServerControlMsg::RealmRegistry {
                 origin,
                 origin_epoch,
                 rows,
-            } => match RealmScene::from_scene_rows(&rows) {
-                Ok(scene) => {
-                    // ★ THE SAME ORIGIN KEEPS ITS MOTION (owner 2026-09-04): the epoch bumps for
-                    // a chain change too — the pilot's hull handed from its star system to the
-                    // galaxy — and then every track and the sky anchor are still positions in the
-                    // origin's frame. Only a NEW origin (the pilot stepped into another realm)
-                    // forgets them; the next datagram at this epoch states the new anchor.
-                    // A track is forgotten only when a DELTA says its realm left the drawn set
-                    // (below), never at the swap level: the swap level can be composed from a
-                    // partial chain — the new hop's first level is still in flight — and a realm
-                    // missing from it is coming back next tick. The owner saw that as the star
-                    // blinking on the seventh flight (2026-09-04).
-                    let same_origin = self.origin == Some(origin);
-                    self.scene = Arc::new(scene);
-                    self.in_the_picture(&rows);
-                    self.origin = Some(origin);
-                    if !same_origin {
-                        self.sky_anchor = None;
-                        self.sky_anchor_track = None;
-                    }
-                    if let Some(held) = self.realm_view.swap_epoch(origin_epoch, same_origin) {
-                        // The held early datagram is at THIS epoch: its anchor is current too.
-                        if let Some(anchor) = held.sky_anchor {
-                            self.note_sky_anchor(anchor);
-                        }
-                        let standing_in = self.view.own_location_frame();
-                        let _ = self.realm_view.on_realm_snapshot(standing_in, held);
-                    }
-                }
+            } => match self.pictures.on_level(origin, origin_epoch, &rows) {
+                Ok(true) => self.in_the_picture(&rows),
+                Ok(false) => self.ignored += 1,
                 Err(_) => self.decode_errors += 1,
             },
             // THE incremental composed update (§2.4): rows that ENTERED the drawn set and realms
@@ -473,26 +430,18 @@ impl ClientState {
                 added,
                 removed,
                 ..
-            } => {
-                if origin_epoch != self.realm_view.epoch() {
-                    self.ignored += 1;
-                    return;
+            } => match self.pictures.on_change(origin_epoch, &added, &removed) {
+                Ok(true) => {
+                    // The realms that LEFT the drawn set take their tracks with them.
+                    // ★ Their ground follows later (F8-15a): the gateway forgot in the same moment what it sent of
+                    // it, so a realm that comes back is served from its head again.
+                    self.left
+                        .extend(removed.iter().map(|realm| (*realm, now_s)));
+                    self.in_the_picture(&added);
                 }
-                match self.scene.with_delta(&added, &removed) {
-                    Ok(scene) => {
-                        self.scene = Arc::new(scene);
-                        // The realms that LEFT the drawn set take their tracks with them (the
-                        // same-origin swap keeps every track, so this is the only place one ends).
-                        // ★ Their ground follows later (F8-15a): the gateway forgot in the same moment what it sent of
-                        // it, so a realm that comes back is served from its head again.
-                        self.realm_view.forget(&removed);
-                        self.left
-                            .extend(removed.iter().map(|realm| (*realm, now_s)));
-                        self.in_the_picture(&added);
-                    }
-                    Err(_) => self.decode_errors += 1,
-                }
-            }
+                Ok(false) => self.ignored += 1,
+                Err(_) => self.decode_errors += 1,
+            },
             // THE REMOVE MESSAGE (proto_minor 14): a reliable discrete event — today only the
             // per-entity eviction. Routed whole to `apply_event` so the client bin, the harness
             // and the unit tests all drive the ONE handler.
@@ -530,7 +479,7 @@ impl ClientState {
                 // STAMPED WITH ITS ARRIVAL (S11): the watchdog's only input beyond the clock. The
                 // universe tick is the one instant that flows through the seam — the client may not
                 // read a wall clock.
-                let at = self.latest_universe_tick.unwrap_or(0);
+                let at = self.render_clock.freshest_tick().unwrap_or(0);
                 if self.sky.beat_at(generation, at) == crate::star_sky::SkyBeat::Current {
                     self.state_sky_held(generation);
                 }
@@ -591,61 +540,34 @@ impl ClientState {
     /// resurrect guard (a straggler datagram row must not re-create the evicted track).
     pub fn apply_event(&mut self, event: EventMsg) {
         match event {
-            EventMsg::EntityRemoved { entity, at } => self.view.remove_entity(entity, at),
+            EventMsg::EntityRemoved { entity, at } => self.pictures.remove_entity(entity, at),
             // A cosmetic notice (no state) — ignored by the headless/pure-renderer core.
             EventMsg::Notice { .. } => self.ignored += 1,
         }
     }
 
-    fn on_snapshot(&mut self, bytes: &[u8], now_s: f64) {
+    fn on_snapshot(&mut self, bytes: &[u8]) {
         let Ok(snap) = postcard::from_bytes::<SnapshotDatagram>(bytes) else {
             self.decode_errors += 1;
             return;
         };
-        let tick = snap.universe_tick;
-        // Anchor the render cursor only on an APPLIED frame (a held sub, fresh). The old
-        // space-flip INFERENCE that lived here (forget the realm tracks when the avatar's
-        // delivered frame changes) is GONE (§2.7): the composed level's epoch swap is the one
-        // scene-change signal, stated by the server, never inferred from a feed.
-        if self.view.on_snapshot(&self.held_subs, snap) == SnapshotVerdict::Apply {
-            self.render_clock.observe(tick, now_s);
+        // The composed level is the one scene-change signal, stated by the server, never inferred from a feed (§2.7).
+        if self.pictures.on_figures(&self.held_subs, snap) == SnapshotVerdict::Apply {
             self.snapshots_applied += 1;
-            self.latest_universe_tick = Some(tick.0);
         }
     }
 
     /// Fold one delivered REALM frame in (FA-2c) — the render-plane twin of [`Self::on_snapshot`]. The
     /// realm observer feed is sub-agnostic (world observation), so it delegates the latest-wins gate to
-    /// [`RealmView::on_realm_snapshot`] and reacts on `Apply`. It ALSO anchors the render cursor: a client
-    /// spectating a moving realm with NO entity in view (or before its own avatar's first frame) must
-    /// still get a cursor, else the moving box would FREEZE at boot (the very failure FA-2c prevents).
-    /// Both feeds stamp the same shard `universe_tick`, so anchoring from either is consistent.
-    fn on_realm_snapshot(&mut self, bytes: &[u8], now_s: f64) {
+    /// [`Pictures::on_poses`].
+    fn on_realm_snapshot(&mut self, bytes: &[u8]) {
         let Ok(snap) = postcard::from_bytes::<RealmSnapshotDatagram>(bytes) else {
             // A malformed realm datagram is a decode fault like any other — reuse the shared
             // `decode_errors` counter (a decode fault is a decode fault, DRY + already surfaced).
             self.decode_errors += 1;
             return;
         };
-        let tick = snap.universe_tick;
-        // ★ THE SKY ANCHOR APPLIES ON THE EPOCH ALONE (owner decision 2, 2026-09-02). The rows'
-        // verdict asks whether a row folded; a datagram carrying an anchor and NO applicable row —
-        // a pilot alone in a hull, nothing else in range — would be dropped with its anchor, and
-        // the sky would never place. So the anchor is taken from every datagram at the CURRENT
-        // epoch (a stale epoch names a realm the picture no longer stands in; a newer one is held
-        // and replayed by the scene swap below). Latest-wins by presence: none leaves the last.
-        if snap.origin_epoch == self.realm_view.epoch()
-            && let Some(anchor) = snap.sky_anchor
-        {
-            self.note_sky_anchor(anchor);
-        }
-        // THE ONE-SPACE RULE (crossing-render slice): rows fold only when stated in the space the
-        // avatar stands in — the old home's still-draining feed is skipped, never mixed in.
-        let standing_in = self.view.own_location_frame();
-        if self.realm_view.on_realm_snapshot(standing_in, snap) == RealmVerdict::Apply {
-            self.render_clock.observe(tick, now_s);
-            self.latest_universe_tick = Some(tick.0);
-        }
+        self.pictures.on_poses(snap);
     }
 
     /// Queue "I hold this sky" for the next send (S11).
@@ -882,16 +804,6 @@ impl ClientState {
     /// Learn the cluster's universe-tick rate from the wire (R1) — applied to the
     /// render cursor ONCE (the first `UniverseRate`), clamped to >= 1 Hz so a bad/zero
     /// rate cannot freeze the cursor. A duplicate is idempotent (no cursor reset).
-    /// Hold the newest sky anchor and fold it into the anchor's track (one track, latest-wins per
-    /// tick — the same primitive every realm's placement rides).
-    fn note_sky_anchor(&mut self, anchor: vd_core::pose::StampedPose) {
-        self.sky_anchor = Some(anchor);
-        match &mut self.sky_anchor_track {
-            Some(track) => track.observe(anchor),
-            None => self.sky_anchor_track = Some(crate::interp::EntityTrack::new(anchor)),
-        }
-    }
-
     fn set_tick_hz_from_wire(&mut self, tick_hz: u32) {
         if self.tick_hz_learned {
             return;
@@ -901,7 +813,7 @@ impl ClientState {
         self.render_clock.set_tick_hz(hz);
         // The resurrect guard converts its wall-clock window at the same wire-taught rate the
         // render cursor advances at — one rate, learned once, used by both.
-        self.view.set_tick_hz(hz);
+        self.pictures.set_tick_hz(hz);
     }
 
     fn send_bytes(&self, transport: &mut dyn Transport, class: MsgClass, buf: Vec<u8>) -> bool {
@@ -962,11 +874,12 @@ impl ClientState {
     }
     #[must_use]
     pub fn own_entity(&self) -> Option<EntityId> {
-        self.view.own_entity()
+        self.pictures.figures().own_entity()
     }
+    /// The figures that came, in every realm.
     #[must_use]
     pub fn view(&self) -> &DeliveredView {
-        &self.view
+        self.pictures.figures()
     }
     /// The SET of subscriptions the client currently holds (empty before the first
     /// `SubscriptionOpened`; holds BOTH subs during a transfer overlap — Track R / 1d.2d).
@@ -999,36 +912,26 @@ impl ClientState {
     }
 
     /// An immutable [`RenderSnapshot`] for the windowed renderer (Slice-3 T4): the
-    /// delivered view + the render clock + the lifecycle phase. The core thread publishes
+    /// pictures + the render clock + the lifecycle phase. The core thread publishes
     /// one per step via `ArcSwap`; the Bevy app reads it wait-free and samples at its own
-    /// display cursor (sim cadence decoupled from frame rate). Cheap: the view is
+    /// display cursor (sim cadence decoupled from frame rate). Cheap: the pictures are
     /// `BTreeMap`s of `Copy` tracks.
     #[must_use]
     pub fn render_snapshot(&self) -> RenderSnapshot {
-        // SLICE 6 S4 — publish the boot scene and the live placements UNRESOLVED. This used to BAKE an
+        // SLICE 6 S4 — publish the scenes and the live placements UNRESOLVED. This used to BAKE an
         // overlaid scene here, once per 20 Hz core step, from whatever had most recently arrived — no
         // render cursor anywhere in it. The renderer then drew those baked centres alongside entities it
         // sampled at its display cursor, so the ground and the player standing on it came from two
-        // different instants. `RenderSnapshot::scene_at` now resolves both at ONE cursor, per drawn
+        // different instants. `RenderSnapshot::drawn` now resolves both at ONE cursor, per drawn
         // frame, and this per-step allocation disappears.
-        RenderSnapshot::with_realms(
-            self.view.clone(),
-            self.render_clock,
-            self.phase,
-            Arc::clone(&self.scene),
-            self.realm_view.clone(),
-        )
-        // A pointer bump, whatever the census (S11).
-        .with_sky(self.sky_draw.clone())
-        // The artifact book, by pointer (slice 8c stage C4c).
-        .with_artifacts(self.artifacts.book())
-        // The weather book, by pointer (ruling B147 WA1).
-        .with_weather(Arc::clone(&self.weather))
-        .with_origin(self.origin)
-        // Where the galaxy is, as last stated — the one thing that places the sky (2026-09-02).
-        .with_sky_anchor(self.sky_anchor)
-        .with_sky_anchor_track(self.sky_anchor_track)
-        .with_close_cause(self.close_cause.clone())
+        RenderSnapshot::new(self.pictures.clone(), self.render_clock, self.phase)
+            // A pointer bump, whatever the census (S11).
+            .with_sky(self.sky_draw.clone())
+            // The artifact book, by pointer (slice 8c stage C4c).
+            .with_artifacts(self.artifacts.book())
+            // The weather book, by pointer (ruling B147 WA1).
+            .with_weather(Arc::clone(&self.weather))
+            .with_close_cause(self.close_cause.clone())
     }
 
     /// Build the [`DevState`] diagnosis surface (HR6) from the DECODED DELIVERED view
@@ -1049,18 +952,23 @@ impl ClientState {
             terrain_stamp,
         } = counters;
         let render_cursor = self.cursor(now_s).map(sanitize_f64);
+        let figures = self.pictures.figures();
+        // ★ WHAT IS DRAWN (F8-16a): the one picture that the window shows at this moment, through the same reading.
+        let drawn = render_cursor.unwrap_or(f64::INFINITY);
+        let drawn = self.pictures.drawn_at(drawn);
+        let counts = self.pictures.counts();
         // Entities are sampled at the cursor only once it is anchored (a snapshot has
         // applied); before that there is nothing to render.
         let entities = render_cursor
-            .map(|cursor| {
-                self.view
-                    .rendered(cursor)
+            .map(|_| {
+                drawn
+                    .figures()
                     .into_iter()
                     .map(|(entity, sub, pose)| DevEntityRow {
                         entity: entity.to_string(),
                         // The RENDER pose, through the SAME chokepoint the renderer draws with, so the HR6
                         // diagnosis surface reports exactly what is on screen.
-                        pos: sanitize_vec3(self.view.world_pos(&pose)),
+                        pos: sanitize_vec3(figures.world_pos(&pose)),
                         orient: sanitize_quat(pose.orient),
                         authoritative_sub: sub.0,
                         cell: pose.cell.to_array(),
@@ -1073,8 +981,8 @@ impl ClientState {
         // renderer draws at (slice 6 S4), so the diagnosis surface and the pixels agree by construction.
         // A `Planet` row proves its `RealmSceneDelta` landed; a center that moves across ticks proves
         // the realm-pose feed is being applied (the frozen-planet gate).
-        let drawn_scene = self.render_snapshot().scene_now(now_s);
-        let realm_boxes = drawn_scene
+        let realm_boxes = drawn
+            .scene()
             .iter()
             .map(|(realm, b)| DevRealmBox {
                 realm: format!("{realm:?}"),
@@ -1113,7 +1021,7 @@ impl ClientState {
                 // SHAKE DIAGNOSIS: which moment THIS box is being drawn from. A box whose tick tracks
                 // `entity_feed_newest_tick` shares the player's moment; one that drifts is authored by a
                 // shard whose clock is running independently. `None` = never streamed (boot placement).
-                newest_tick: self.realm_view.realm_newest_tick(realm).map(|t| t.0),
+                newest_tick: drawn.realms().realm_newest_tick(realm).map(|t| t.0),
                 // ★ THE CHARTER THE REALM STATED (slice 8b stage 2): five of its twenty words, so a
                 // process gate can say the client received one and read the right numbers.
                 charter: b.charter.map(|c| vd_devproto::state::DevBodyCharter {
@@ -1128,36 +1036,32 @@ impl ClientState {
         DevState {
             phase: dev_phase(self.phase),
             session: self.session.map(|s| s.to_string()),
-            own_entity: self.view.own_entity().map(|e| e.to_string()),
+            own_entity: figures.own_entity().map(|e| e.to_string()),
             // The player's location (realm label) from the own entity's authoritative
             // frame — the player-stats HUD source, also surfaced to `vdctl state`.
-            location: self
-                .view
-                .own_location_frame()
-                .map(vd_core::pose::FrameRef::label),
+            location: drawn.own_frame().map(vd_core::pose::FrameRef::label),
             render_cursor,
-            universe_tick: self.latest_universe_tick,
+            // The freshest tick that came (run-stable + join-independent): what `screenshot --at-tick` aligns on.
+            universe_tick: self.render_clock.freshest_tick(),
             // SHAKE DIAGNOSIS — the two feeds' freshest ticks, reported side by side so their drift is
             // directly observable next to `render_cursor`. Read the field docs on `DevState` for why.
-            entity_feed_newest_tick: self.view.newest_tick().map(|t| t.0),
-            realm_feed_newest_tick: self.realm_view.newest_tick().map(|t| t.0),
+            entity_feed_newest_tick: figures.newest_tick().map(|t| t.0),
+            realm_feed_newest_tick: drawn.realms().newest_tick().map(|t| t.0),
             // SLICE 6 S5 — how each feed classified AT THE REPORTED CURSOR. Both censuses are taken at
             // the SAME cursor, so they are directly comparable; a feed sitting on `clamped_old` is the
             // condition that WAS the shake, and it now shows up as a number instead of as a wobble the
             // user has to notice.
-            entity_windows: window_census(render_cursor.map(|c| self.view.window_census(c))),
-            realm_windows: window_census(render_cursor.map(|c| self.realm_view.window_census(c))),
+            entity_windows: window_census(render_cursor.map(|_| drawn.figure_windows())),
+            realm_windows: window_census(render_cursor.map(|_| drawn.realm_windows())),
             feed_skew_ticks: feed_skew(
-                self.view.newest_tick().map(|t| t.0),
-                self.realm_view.newest_tick().map(|t| t.0),
+                figures.newest_tick().map(|t| t.0),
+                drawn.realms().newest_tick().map(|t| t.0),
             ),
             entities,
             realm_boxes,
-            // THE ORIGIN MARKER (§2.7/§2.11): (origin, epoch) as the last composed level stated
-            // them — the pixel gates' "origin == home realm" + "epoch bumps once per crossing".
-            origin: self
-                .origin
-                .map(|o| (format!("{o:?}"), self.realm_view.epoch())),
+            // THE ORIGIN MARKER (§2.7/§2.11): (origin, epoch) of the picture that is drawn
+            // — the pixel gates' "origin == home realm" + "epoch bumps once per crossing".
+            origin: drawn.origin().map(|o| (format!("{o:?}"), drawn.epoch())),
             // THE SKY (S11) — the whole catalogue this client holds, or nothing while it is partial.
             // ★ B147 WA1 — the weather the client holds: each realm's newest statement.
             weather: self
@@ -1232,7 +1136,7 @@ impl ClientState {
                 .as_ref()
                 .map(|s| (s.generation, s.rows.len() as u64)),
             // The origin realm in the galaxy's frame, in metres — where the sky is placed from.
-            sky_anchor: self.sky_anchor.map(|a| {
+            sky_anchor: drawn.sky_anchor().map(|a| {
                 sanitize_vec3(
                     a.pos
                         .delta_m(vd_core::pose::LatticePos::ORIGIN, a.frame.tier()),
@@ -1245,31 +1149,27 @@ impl ClientState {
                 "{:?}",
                 crate::star_sky::sky_watch(
                     self.sky.last_beat_tick,
-                    self.latest_universe_tick.unwrap_or(0),
+                    self.render_clock.freshest_tick().unwrap_or(0),
                     self.sky_beat_cadence_ticks,
                 )
             ),
-            stale_epoch_rows: self.realm_view.stale_epoch_rows(),
+            stale_epoch_rows: counts.stale_epoch_rows,
             snapshots_applied: self.snapshots_applied,
-            realm_frames_applied: self.realm_view.frames_applied(),
+            realm_frames_applied: counts.frames_applied,
             // SUM both feeds' faults — the realm feed computes+exposes its OWN stale/NaN counts, so a
             // corrupt realm feed must not be invisible behind the entity view's (both 0 at walk scale).
-            stale_frames_dropped: self.view.stale_frames_dropped()
-                + self.realm_view.stale_frames_dropped(),
+            stale_frames_dropped: figures.stale_frames_dropped() + counts.stale_frames_dropped,
             sent_input_count: self.sent_input_count,
             decode_errors: self.decode_errors,
             ignored: self.ignored,
             foreign_peer_drops: self.foreign_peer_drops,
-            nonfinite_poses: self.view.nonfinite_poses() + self.realm_view.nonfinite_poses(),
-            // The three row-drop honesty counters (audit :304): row refusal is a NORMAL client
+            nonfinite_poses: figures.nonfinite_poses() + counts.nonfinite_poses,
+            // The two row-drop honesty counters (audit :304): row refusal is a NORMAL client
             // behaviour since Step 5, so the diagnosis surface must distinguish "the shard stopped
             // emitting this entity" from "the client refused every row it sent" — above all for a
             // wrongly-armed resurrect guard (the permanently-undrawable-figure class).
-            resurrect_rows_dropped: self.view.resurrect_rows_dropped(),
-            // One-space skips happen on BOTH feeds; summed like the other two-feed fault counters.
-            foreign_space_rows: self.view.foreign_space_rows()
-                + self.realm_view.foreign_space_rows(),
-            echo_rows_dropped: self.view.echo_rows_dropped(),
+            resurrect_rows_dropped: figures.resurrect_rows_dropped(),
+            foreign_space_rows: counts.foreign_space_rows,
             dev_commands_applied,
             dev_commands_dropped,
             stars_drawn,
@@ -1447,6 +1347,8 @@ mod tests {
 
     use super::*;
 
+    mod two_pictures;
+
     /// The drawn ground's range of a home-moon artifact, as its head states it (ruling B55).
     fn drawn_of(artifact: &vd_terrain::artifact::Artifact) -> (i32, i32) {
         artifact.drawn_range_m(
@@ -1518,12 +1420,15 @@ mod tests {
 
     /// This test build's world identity on the home planet: what the gateway of THE world holds.
     fn world() -> vd_terrain::WorldIdentity {
-        vd_terrain::WorldIdentity::of(
-            vd_terrain::home::HOME_UNIVERSE_SEED,
-            &vd_terrain::home::home_planet(),
-            Some(&vd_terrain::home::home_golden_fields()),
-        )
-        .expect("the home planet self-checks")
+        static WORLD: std::sync::OnceLock<vd_terrain::WorldIdentity> = std::sync::OnceLock::new();
+        *WORLD.get_or_init(|| {
+            vd_terrain::WorldIdentity::of(
+                vd_terrain::home::HOME_UNIVERSE_SEED,
+                &vd_terrain::home::home_planet(),
+                Some(&vd_terrain::home::home_golden_fields()),
+            )
+            .expect("the home planet self-checks")
+        })
     }
 
     fn core() -> ClientCore<MockTransport> {
@@ -1916,7 +1821,13 @@ mod tests {
             .expect("fixture"),
         );
         c.step(0.0);
-        assert!(c.state().render_snapshot().scene().get(realm).is_none());
+        assert!(
+            c.state()
+                .render_snapshot()
+                .scene_now(0.0)
+                .get(realm)
+                .is_none()
+        );
         assert_eq!(c.state().artifacts().book().len(), 1);
         c.step(GROUND_KEPT_S);
         assert!(c.state().render_snapshot().artifact(realm).is_none());
@@ -1968,7 +1879,7 @@ mod tests {
             c.step(now_s);
             let seen = c.state().render_snapshot();
             (
-                seen.scene().get(moon).is_some(),
+                seen.scene_now(0.0).get(moon).is_some(),
                 seen.artifact(moon).is_some(),
                 c.state().weather().newest(moon).is_some(),
                 said_held(c, moon, artifact.digest()),
@@ -2537,8 +2448,10 @@ mod tests {
         .expect("fixture");
         c.transport.deliver(GATEWAY, MsgClass::Control, ev);
         c.step(10.0);
+        // (★ RESTATED by F8-16a: the figure stands there up to its last row, at tick 100.)
+        assert_eq!(c.state().view().render(100.0).len(), 1);
         assert!(
-            c.state().view().render(100.0).is_empty(),
+            c.state().view().render(100.1).is_empty(),
             "the wire-delivered removal evicted the track through on_control"
         );
     }
@@ -2570,7 +2483,7 @@ mod tests {
             at: UniverseTick(100),
         });
         assert!(
-            c.state().view().render(100.0).is_empty(),
+            c.state().view().render(100.1).is_empty(),
             "the removed entity's track is evicted"
         );
         assert_eq!(
@@ -2614,7 +2527,7 @@ mod tests {
             .expect("test fixture")
         };
         assert!(
-            c.state().render_snapshot().sky_anchor().is_none(),
+            c.state().pictures.newest().sky_anchor().is_none(),
             "nothing stated yet"
         );
         c.transport.deliver(
@@ -2623,7 +2536,7 @@ mod tests {
             with_anchor(1, 10, Some(anchor)),
         );
         c.step(0.0);
-        assert_eq!(c.state().render_snapshot().sky_anchor(), Some(anchor));
+        assert_eq!(c.state().pictures.newest().sky_anchor(), Some(anchor));
         // The diagnosis surface says where the galaxy is, in metres of the galaxy's own frame.
         assert_eq!(
             c.state().devstate(0.0, DevCounters::default()).sky_anchor,
@@ -2633,7 +2546,7 @@ mod tests {
         c.transport
             .deliver(GATEWAY, MsgClass::RealmSnapshot, with_anchor(2, 11, None));
         c.step(0.0);
-        assert_eq!(c.state().render_snapshot().sky_anchor(), Some(anchor));
+        assert_eq!(c.state().pictures.newest().sky_anchor(), Some(anchor));
         // A datagram with an anchor and NO row — a pilot alone in a hull — still delivers it: the
         // anchor applies on the epoch, never on the rows' verdict.
         let alone = StampedPose::at_rest(
@@ -2656,7 +2569,7 @@ mod tests {
             .expect("test fixture"),
         );
         c.step(0.0);
-        assert_eq!(c.state().render_snapshot().sky_anchor(), Some(alone));
+        assert_eq!(c.state().pictures.newest().sky_anchor(), Some(alone));
         // A scene swap — a new origin — drops it: the old anchor placed a realm the picture no
         // longer stands in.
         c.transport.deliver(
@@ -2670,7 +2583,7 @@ mod tests {
             .expect("encode"),
         );
         c.step(0.0);
-        assert!(c.state().render_snapshot().sky_anchor().is_none());
+        assert!(c.state().pictures.newest().sky_anchor().is_none());
         assert_eq!(
             c.state().devstate(0.0, DevCounters::default()).sky_anchor,
             None
@@ -2734,7 +2647,7 @@ mod tests {
         );
         c.step(0.0);
         assert_eq!(
-            c.state().render_snapshot().sky_anchor(),
+            c.state().pictures.newest().sky_anchor(),
             None,
             "a datagram of a scene the client does not hold yet states nothing"
         );
@@ -2753,13 +2666,15 @@ mod tests {
         );
         c.step(0.0);
         assert_eq!(
-            c.state().render_snapshot().sky_anchor(),
+            c.state().pictures.newest().sky_anchor(),
             Some(anchor),
             "the replayed datagram placed the sky on the beat the level landed"
         );
         assert_eq!(
             c.state()
-                .realm_view
+                .pictures
+                .newest()
+                .realms()
                 .realm_pose(RealmId::Planet(7), f64::INFINITY)
                 .map(|p| rpw(&p)),
             Some(DVec3::new(2.0e9, 0.0, 0.0)),
@@ -2782,7 +2697,7 @@ mod tests {
             scene_level(RealmId::System(7), 0, Vec::new()),
         );
         c.step(0.0);
-        assert!(c.state().render_snapshot().scene().is_empty());
+        assert!(c.state().render_snapshot().scene_now(0.0).is_empty());
         c.transport.deliver(
             GATEWAY,
             MsgClass::RealmSnapshot,
@@ -2791,7 +2706,9 @@ mod tests {
         c.step(0.0);
         assert!(
             c.state()
-                .realm_view
+                .pictures
+                .newest()
+                .realms()
                 .realm_pose(RealmId::Planet(7), f64::INFINITY)
                 .is_some(),
             "the track is held"
@@ -2805,13 +2722,15 @@ mod tests {
         );
         c.step(0.0);
         assert_eq!(
-            c.state().render_snapshot().scene().len(),
+            c.state().render_snapshot().scene_now(0.0).len(),
             1,
             "the scene is the restated level"
         );
         assert!(
             c.state()
-                .realm_view
+                .pictures
+                .newest()
+                .realms()
                 .realm_pose(RealmId::Planet(7), f64::INFINITY)
                 .is_some(),
             "and the track survived the restatement"
@@ -2833,20 +2752,22 @@ mod tests {
         // The realm view holds the streamed placement (the route reached on_realm_snapshot).
         assert_eq!(
             c.state()
-                .realm_view
+                .pictures
+                .newest()
+                .realms()
                 .realm_pose(RealmId::Planet(7), f64::INFINITY)
                 .map(|p| rpw(&p)),
             Some(DVec3::new(1.0e9, 0.0, 0.0)),
         );
         // The realm feed ANCHORED the render cursor (must-fix ii — a spectator's moving box never
-        // freezes): latest_universe_tick advanced even with NO entity snapshot delivered.
-        assert_eq!(c.state().latest_universe_tick, Some(10));
+        // freezes): the clock follows it even with NO entity snapshot delivered.
+        assert_eq!(c.state().render_clock.freshest_tick(), Some(10));
         // A RealmSnapshot is NOT counted in `ignored` — it routes to on_realm_snapshot, not the wildcard.
         assert_eq!(c.state().dropped_counts().1, 0);
         // render_snapshot() takes the OVERLAY branch when the realm view is non-empty (the boot scene is
         // empty by default, so the published scene is the empty overlay — the is_empty()==false arm).
         let rs = c.state().render_snapshot();
-        assert!(rs.scene().is_empty());
+        assert!(rs.scene_now(0.0).is_empty());
     }
 
     /// A `RealmSnapshotDatagram` whose row is STATED in `space` — the one-space rule's fixture (the
@@ -2918,18 +2839,6 @@ mod tests {
         .expect("test fixture")
     }
 
-    /// THE EPOCH SWAP, end to end at the net layer (§2.7 — the flag day's replacement of the old
-    /// space-flip inference): the crossing is STATED by the server as a new composed LEVEL with a
-    /// bumped epoch. Adopting it swaps the scene atomically, forgets the old epoch's tracks
-    /// (every stored placement was a position in the OLD origin's frame), drops old-epoch
-    /// stragglers counted, holds an early NEXT-epoch datagram one beat, and replays it the moment
-    /// its level lands — no gap, no double-draw. The one-space row filter stays alive through C1
-    /// (§4.5 Topic 4) and keeps old-SPACE rows out even at the current epoch.
-    /// ★ THE SAME-ORIGIN SWAP (owner 2026-09-04, *"still blinks and stops for a second on
-    /// transitions"*): the hull the pilot stands in is handed from System 7 to the galaxy. The
-    /// origin is still the hull, so the epoch bumps but every track and the sky anchor are still
-    /// positions in the hull's frame: they are KEPT, and only a realm the new level no longer draws
-    /// loses its track. A level with a NEW origin still forgets everything.
     /// ★ THE ANCHOR RIDES A TRACK (owner 2026-09-04, "galaxy, sun and all other objects are not
     /// moving together"): two anchors stated at ticks 10 and 12 give, at cursor 11, the pose halfway
     /// between them — the same interpolation every body gets, at the same cursor.
@@ -2975,13 +2884,12 @@ mod tests {
         c.step(0.0);
         let snap = c.state().render_snapshot();
         assert_eq!(
-            snap.sky_anchor(),
+            snap.pictures().newest().sky_anchor(),
             Some(anchor_at(12, 10.0)),
             "the newest, as stated"
         );
-        let mid = snap
-            .sky_anchor_at_cursor(11.0)
-            .expect("an anchor on a track");
+        let drawn = |cursor: f64| snap.pictures().drawn_at(cursor).sky_anchor();
+        let mid = drawn(11.0).expect("an anchor on a track");
         let x = mid
             .pos
             .delta_m(
@@ -2995,20 +2903,21 @@ mod tests {
         );
         assert_eq!(mid.frame, FrameRef::GalaxySpace { galaxy_seed: 1 });
         // At or past the newest: frozen at the newest, never coasted.
-        let late = snap.sky_anchor_at_cursor(20.0).expect("an anchor");
+        let late = drawn(20.0).expect("an anchor");
         assert_eq!(late.pos, anchor_at(12, 10.0).pos);
     }
 
+    /// ★ THE SAME-ORIGIN SWAP (owner 2026-09-04, *"still blinks and stops for a second on
+    /// transitions"*): the hull the pilot stands in is handed from System 7 to the galaxy. The
+    /// origin is still the hull, so the epoch bumps but every track and the sky anchor are still
+    /// positions in the hull's frame: they are KEPT, and only a realm the new level no longer draws
+    /// loses its track. A level with a NEW origin begins another picture, with no motion in it yet.
     #[test]
     fn a_same_origin_epoch_bump_keeps_the_tracks_and_the_sky_anchor() {
         use vd_core::pose::RealmId;
         use vd_wire::channels::RealmSnapshotDatagram;
-        let hull = RealmId::Ship(EntityId::pack(
-            vd_core::entity_kind::EntityKind::Ship,
-            1,
-            1,
-            0,
-        ));
+        let ship = EntityId::pack(vd_core::entity_kind::EntityKind::Ship, 1, 1, 0);
+        let hull = RealmId::Ship(ship);
         let planet = RealmId::Planet(9);
         let star = RealmId::Star(5);
         let mut c = core();
@@ -3049,7 +2958,7 @@ mod tests {
                         frame: vd_core::pose::frame_for_realm(realm, None)
                             .expect("a seeded realm resolves"),
                         pose: StampedPose::at_rest(
-                            FrameRef::SystemSpace { system_seed: 7 },
+                            FrameRef::ShipLocal { ship },
                             DVec3::new(x, 0.0, 0.0),
                             UniverseTick(12),
                         ),
@@ -3059,8 +2968,15 @@ mod tests {
             .expect("test fixture"),
         );
         c.step(0.0);
-        assert_eq!(c.state().render_snapshot().sky_anchor(), Some(anchor));
-        assert!(c.state().realm_view.realm_pose(planet, 12.0).is_some());
+        assert_eq!(c.state().pictures.newest().sky_anchor(), Some(anchor));
+        assert!(
+            c.state()
+                .pictures
+                .newest()
+                .realms()
+                .realm_pose(planet, 12.0)
+                .is_some()
+        );
 
         // THE HAND-OVER: the chain changed, the epoch bumped, the origin is STILL the hull. The
         // swap level names only the planet — the new hop's first level is still in flight — and
@@ -3071,17 +2987,24 @@ mod tests {
             scene_level(hull, 2, vec![scene_row(planet, Some(hull), 5.0)]),
         );
         c.step(0.0);
-        assert_eq!(c.state().realm_view.epoch(), 2);
+        assert_eq!(c.state().pictures.newest().epoch(), 2);
         assert_eq!(
             c.state()
-                .realm_view
+                .pictures
+                .newest()
+                .realms()
                 .realm_pose(planet, 12.0)
                 .map(|p| rpw(&p).x),
             Some(-3.0),
             "the planet's track survives a same-origin swap — no refill, no stop"
         );
         assert!(
-            c.state().realm_view.realm_pose(star, 12.0).is_some(),
+            c.state()
+                .pictures
+                .newest()
+                .realms()
+                .realm_pose(star, 12.0)
+                .is_some(),
             "a realm missing from the swap level keeps its track — it is coming back"
         );
         // A DELTA says the star left the drawn set: its track goes with it.
@@ -3098,27 +3021,40 @@ mod tests {
         );
         c.step(0.0);
         assert_eq!(
-            c.state().realm_view.realm_pose(star, 12.0),
+            c.state().pictures.newest().realms().realm_pose(star, 12.0),
             None,
             "a realm a delta removed loses its track"
         );
         assert_eq!(
-            c.state().render_snapshot().sky_anchor(),
+            c.state().pictures.newest().sky_anchor(),
             Some(anchor),
             "the sky anchor is still the hull's own place in the galaxy"
         );
 
-        // A NEW ORIGIN (the pilot stepped out onto the planet): everything is forgotten.
+        // A NEW ORIGIN (the pilot stepped out onto the planet): another picture begins, with no motion in it yet.
         c.transport.deliver(
             GATEWAY,
             MsgClass::Control,
             scene_level(planet, 3, vec![scene_row(hull, Some(planet), 1.0)]),
         );
         c.step(0.0);
-        assert_eq!(c.state().realm_view.realm_pose(planet, 12.0), None);
-        assert!(c.state().render_snapshot().sky_anchor().is_none());
+        assert_eq!(
+            c.state()
+                .pictures
+                .newest()
+                .realms()
+                .realm_pose(planet, 12.0),
+            None
+        );
+        assert!(c.state().pictures.newest().sky_anchor().is_none());
     }
 
+    /// THE EPOCH SWAP, end to end at the net layer (§2.7 — the flag day's replacement of the old
+    /// space-flip inference): the crossing is STATED by the server as a new composed LEVEL with a
+    /// bumped epoch. A level with a new origin begins another picture (its tracks are positions in the NEW origin's frame),
+    /// a row of a picture that is over is dropped and counted, an early NEXT-epoch datagram waits, and it is taken the
+    /// moment its level lands. ★ F8-16a (ruling PH83): the picture before is drawn to its end
+    /// ([`crate::pictures::Pictures`]). Here the player never stood in it, so there is nothing to draw.
     #[test]
     fn a_new_epoch_level_swaps_the_scene_and_the_old_epochs_placements_are_forgotten() {
         use vd_core::pose::RealmId;
@@ -3136,7 +3072,9 @@ mod tests {
         c.step(0.0);
         assert_eq!(
             c.state()
-                .realm_view
+                .pictures
+                .newest()
+                .realms()
                 .realm_pose(planet, f64::INFINITY)
                 .map(|p| rpw(&p).x),
             Some(17.9),
@@ -3148,12 +3086,14 @@ mod tests {
         c.transport.deliver(
             GATEWAY,
             MsgClass::RealmSnapshot,
-            realm_snapshot_at_epoch(1, 1, 12, RealmId::Planet(9), -3.0),
+            realm_snapshot_at_epoch_in(1, 1, 12, RealmId::Planet(9), planet_space, -3.0),
         );
         c.step(0.0);
         assert_eq!(
             c.state()
-                .realm_view
+                .pictures
+                .newest()
+                .realms()
                 .realm_pose(RealmId::Planet(9), f64::INFINITY),
             None,
             "the early new-epoch datagram is held, not applied"
@@ -3172,13 +3112,19 @@ mod tests {
         );
         c.step(0.0);
         assert_eq!(
-            c.state().realm_view.realm_pose(planet, f64::INFINITY),
+            c.state()
+                .pictures
+                .newest()
+                .realms()
+                .realm_pose(planet, f64::INFINITY),
             None,
             "the swap forgot the old epoch's placements — the stale pre-crossing track is gone"
         );
         assert_eq!(
             c.state()
-                .realm_view
+                .pictures
+                .newest()
+                .realms()
                 .realm_pose(RealmId::Planet(9), f64::INFINITY)
                 .map(|p| rpw(&p).x),
             Some(-3.0),
@@ -3199,15 +3145,26 @@ mod tests {
         );
         c.step(0.0);
         assert_eq!(
-            c.state().realm_view.realm_pose(planet, f64::INFINITY),
+            c.state()
+                .pictures
+                .newest()
+                .realms()
+                .realm_pose(planet, f64::INFINITY),
             None,
             "an old-epoch row never re-creates the stale track"
         );
-        assert_eq!(c.state().realm_view.stale_epoch_rows(), 1);
+        assert_eq!(c.state().pictures.counts().stale_epoch_rows, 1);
 
-        // The ONE-SPACE row filter is still alive at the current epoch (it dies in C2 with its
-        // cause): give the avatar a delivered frame in the planet's space, then a current-epoch
-        // row stated in another SPACE is skipped + counted.
+        // ★ A LEVEL OF AN OLDER EPOCH IS REFUSED AND COUNTED: the player does not go back to the realm that it left.
+        let ignored = c.state().ignored;
+        let old = scene_level(RealmId::System(7), 0, vec![]);
+        c.transport.deliver(GATEWAY, MsgClass::Control, old);
+        c.step(0.0);
+        let origin = c.state().pictures.newest().origin();
+        assert_eq!((origin, c.state().ignored), (Some(planet), ignored + 1));
+
+        // The ONE-SPACE row filter at the current epoch: a row stated in another frame than the picture's own is
+        // skipped + counted. The player stands on the planet by now, and that changes nothing here.
         let own =
             postcard::to_allocvec(&ServerControlMsg::OwnEntity { entity: ent() }).expect("fixture");
         c.transport.deliver(GATEWAY, MsgClass::Control, own);
@@ -3224,11 +3181,15 @@ mod tests {
         );
         c.step(0.0);
         assert_eq!(
-            c.state().realm_view.realm_pose(planet, f64::INFINITY),
+            c.state()
+                .pictures
+                .newest()
+                .realms()
+                .realm_pose(planet, f64::INFINITY),
             None,
             "a current-epoch row in another SPACE is still skipped by the one-space rule"
         );
-        assert!(c.state().realm_view.foreign_space_rows() >= 1);
+        assert!(c.state().pictures.counts().foreign_space_rows >= 1);
     }
 
     #[test]
@@ -3251,7 +3212,9 @@ mod tests {
         c.step(0.0);
         assert_eq!(
             c.state()
-                .realm_view
+                .pictures
+                .newest()
+                .realms()
                 .realm_pose(RealmId::Planet(7), f64::INFINITY)
                 .map(|p| rpw(&p).x),
             Some(1.0),
@@ -3383,7 +3346,7 @@ mod tests {
         let mut c = core();
         activate(&mut c);
         let rs = c.state().render_snapshot();
-        assert!(rs.scene().is_empty());
+        assert!(rs.scene_now(0.0).is_empty());
     }
 
     #[test]
@@ -3396,13 +3359,42 @@ mod tests {
         c.step(10.0);
         c.transport
             .deliver(GATEWAY, MsgClass::Snapshot, snapshot(2, 102, 10.0));
-        c.step(10.0);
-        // Anchored at (102, 10.0): cursor advances with wall-time.
-        let cursor = c.state().cursor(10.0).expect("anchored");
+        c.step(10.1);
+        // The tick 102 came two ticks behind the tick 100: the moment went on by two ticks, one buffer behind it.
+        let cursor = c.state().cursor(10.1).expect("anchored");
         assert!((cursor - (102.0 - 2.4)).abs() < 1e-9);
         // The entity renders, interpolated within its window.
         let rendered = c.state().view().render(101.0);
         assert_eq!(rpw(&rendered[&ent()]), DVec3::new(5.0, 0.0, 0.0));
+    }
+
+    /// ★ G-ONE-FILM, THE PICTURE STANDS FOR LONGER THAN A TRACK IS (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2,
+    /// rule 4's second half). A planet's poses are silent for one second, twenty ticks. The player walks on by a metre a tick,
+    /// and each step comes. The picture stands at the last tick of which both came, and so does the player: a track of twelve
+    /// poses keeps the one at which the picture stands. Behind the silence the player is where the world is.
+    #[test]
+    fn g_one_film_a_player_who_walks_on_stands_where_the_picture_stands() {
+        let mut c = core();
+        activate(&mut c);
+        let own =
+            postcard::to_allocvec(&ServerControlMsg::OwnEntity { entity: ent() }).expect("fixture");
+        c.transport.deliver(GATEWAY, MsgClass::Control, own);
+        let planet = vd_core::pose::RealmId::Planet(7);
+        let drawn_x = (0..=31_u64).map(|n| {
+            let (tick, x, now_s) = (100 + n, n as f64, 10.0 + 0.05 * n as f64);
+            let walks = snapshot(n + 1, tick, x);
+            c.transport.deliver(GATEWAY, MsgClass::Snapshot, walks);
+            if !(11..=30).contains(&n) {
+                let goes_by = realm_snapshot(n + 1, tick, planet, 1.0e6 + 100.0 * x);
+                c.transport
+                    .deliver(GATEWAY, MsgClass::RealmSnapshot, goes_by);
+            }
+            c.step(now_s);
+            rpw(&c.state().render_snapshot().rendered(now_s)[0].2).x
+        });
+        let drawn_x: Vec<f64> = drawn_x.collect();
+        assert_eq!(drawn_x[13..=30], [10.0; 18], "{drawn_x:?}");
+        assert!((drawn_x[31] - 28.6).abs() < 1.0e-9, "{drawn_x:?}");
     }
 
     #[test]
@@ -3730,6 +3722,58 @@ mod tests {
         );
     }
 
+    /// ★ G-CLIENT-LINK-END, A LOGIN THAT STARTS AGAIN KEEPS NOTHING OF ITS FIRST TRY (F8-16a, ruling PH83; the step 1 plan's §3.124
+    /// item 3b; FOUND by a reader; written before its run). The first try hears a rate of 50 ticks a second, a level of System 1
+    /// and a figure there, and then its link ends. Required: the pictures and the clock of the drawn moment are as new, and
+    /// the second try learns its own rate, 20 ticks a second.
+    ///
+    /// PREDICTED on the text before: FAILS (the level, the figure and the rate stay).
+    ///
+    /// **Example.** A player logs in while the cluster starts again. The next gateway speaks for a universe whose tick is
+    /// lower. Before, the clock of the picture waited for the older tick, and the world stood still.
+    #[test]
+    fn g_client_link_end_a_login_that_starts_again_keeps_nothing_of_its_first_try() {
+        let reads = |c: &ClientCore<MockTransport>| {
+            let state = c.state();
+            format!("{:?} {:?}", state.pictures, state.render_clock)
+        };
+        let mut login = core();
+        let hears = |c: &mut ClientCore<MockTransport>, class, word| {
+            c.transport.deliver(GATEWAY, class, word);
+            c.step(0.0);
+        };
+        login.step(0.0);
+        hears(&mut login, MsgClass::Control, welcome());
+        hears(&mut login, MsgClass::Control, universe_rate(50));
+        let level = scene_level(vd_core::pose::RealmId::System(1), 7, Vec::new());
+        hears(&mut login, MsgClass::Control, level);
+        let space = FrameRef::SystemSpace { system_seed: 1 };
+        let figure = own_snapshot_in(1, 900, space, 3.0);
+        hears(&mut login, MsgClass::Snapshot, figure);
+        assert_eq!(login.state().phase(), ClientPhase::AwaitingSubscription);
+        assert_ne!(
+            reads(&login),
+            reads(&core()),
+            "the fixture: the first try heard something"
+        );
+        login.transport.inbound.push(Inbound::PeerReset {
+            node: GATEWAY,
+            cause: vd_sim::io::PeerResetCause::ConnectionLost,
+        });
+        login.pump_inbound(0.0);
+        let rate = |c: &ClientCore<MockTransport>| c.state().render_clock.tuning().tick_hz;
+        let mut as_new = core();
+        as_new.state_mut().render_clock.set_tick_hz(rate(&login));
+        assert_eq!(reads(&login), reads(&as_new));
+        login.step(0.0);
+        hears(&mut login, MsgClass::Control, welcome());
+        hears(&mut login, MsgClass::Control, universe_rate(20));
+        assert_eq!(
+            (rate(&login), login.state().pictures.newest().tick_hz()),
+            (20.0, 20.0)
+        );
+    }
+
     /// ★ G-CLOSING-WORDS (ruling PH83; the step 1 plan's §3.118 item 3 (p)): the snapshot that the window draws carries
     /// why the session ended, from the step in which it ended. A session that goes on says nothing, and a player who
     /// left is not told that they left.
@@ -3855,19 +3899,19 @@ mod tests {
             .deliver(GATEWAY, MsgClass::Snapshot, snapshot(1, 100, 0.0));
         c.step(10.0);
         let c0 = c.state().cursor(10.0).expect("anchored");
-        let c1 = c.state().cursor(11.0).expect("anchored");
+        let c1 = c.state().cursor(10.05).expect("anchored");
         assert!(
-            (c1 - c0 - 50.0).abs() < 1e-9,
-            "1 s advances 50 ticks (learned rate)"
+            (c1 - c0 - 2.5).abs() < 1e-9,
+            "0.05 s advances 2.5 ticks (learned rate)"
         );
         // A DUPLICATE UniverseRate (even a different value) is idempotent — the rate
         // is learned once and must not reset the cursor.
         c.transport
             .deliver(GATEWAY, MsgClass::Control, universe_rate(200));
-        c.step(11.0);
-        let c2 = c.state().cursor(12.0).expect("anchored");
+        c.step(10.05);
+        let c2 = c.state().cursor(10.1).expect("anchored");
         assert!(
-            (c2 - c1 - 50.0).abs() < 1e-9,
+            (c2 - c1 - 2.5).abs() < 1e-9,
             "still 50 ticks/sec after a duplicate"
         );
     }
@@ -3884,8 +3928,8 @@ mod tests {
         c.step(10.0);
         // Clamped to 1 Hz: the cursor still ADVANCES (1 tick/sec), never frozen at 0.
         let c0 = c.state().cursor(10.0).expect("anchored");
-        let c1 = c.state().cursor(11.0).expect("anchored");
-        assert!((c1 - c0 - 1.0).abs() < 1e-9, "clamped to 1 tick/sec");
+        let c1 = c.state().cursor(10.1).expect("anchored");
+        assert!((c1 - c0 - 0.1).abs() < 1e-9, "clamped to 1 tick/sec");
     }
 
     #[test]
@@ -4230,7 +4274,7 @@ mod tests {
         let snap = c.state().render_snapshot();
         assert_eq!(snap.phase(), ClientPhase::Active);
         assert_eq!(snap.own_entity(), Some(ent()));
-        assert_eq!(snap.location(), Some("System 1".to_owned()));
+        assert_eq!(snap.location(10.0), Some("System 1".to_owned()));
         // Anchored after a snapshot → a display cursor, and the entity renders.
         assert!(snap.cursor(10.0).is_some());
         let rendered = snap.rendered(10.0);
@@ -4246,7 +4290,7 @@ mod tests {
         use vd_core::pose::RealmId;
         let mut c = core();
         assert!(
-            c.state().render_snapshot().scene().is_empty(),
+            c.state().render_snapshot().scene_now(0.0).is_empty(),
             "no boxes until a level streams"
         );
         c.transport.deliver(
@@ -4260,8 +4304,12 @@ mod tests {
         );
         c.step(0.0);
         let snap = c.state().render_snapshot();
-        assert_eq!(snap.scene().len(), 1, "the streamed box is on the seam");
-        assert!(snap.scene().get(RealmId::System(7)).is_some());
+        assert_eq!(
+            snap.scene_now(0.0).len(),
+            1,
+            "the streamed box is on the seam"
+        );
+        assert!(snap.scene_now(0.0).get(RealmId::System(7)).is_some());
     }
 
     #[test]
@@ -4412,6 +4460,8 @@ mod tests {
 
     /// One composed row (proto_minor 18): a realm at the origin frame with a self-authored
     /// `Shell{r}` look — `r` large ⇒ an ambient (skipped) shell, `r` small ⇒ a finite drawn body.
+    /// ★ F8-16a: it is stated at tick 10, before every datagram of these tests. A level's pose is the first one of its
+    /// realm's track, and a gateway sends no datagram of a picture that is older than the picture's level.
     fn scene_row(
         realm: vd_core::pose::RealmId,
         parent: Option<vd_core::pose::RealmId>,
@@ -4423,7 +4473,7 @@ mod tests {
             pose: StampedPose::at_rest(
                 FrameRef::SystemSpace { system_seed: 0 },
                 DVec3::ZERO,
-                UniverseTick(100),
+                UniverseTick(10),
             ),
             bag: vd_core::look::look_bag(&vd_core::geometry::Boundary::Shell { r }),
         }
@@ -4448,7 +4498,7 @@ mod tests {
         use vd_core::pose::RealmId;
         let mut c = core();
         assert!(
-            c.state().render_snapshot().scene().is_empty(),
+            c.state().render_snapshot().scene_now(0.0).is_empty(),
             "no boxes before any stream arrives"
         );
         // The composed level the connection plane ships: a finite renderable planet under an
@@ -4469,12 +4519,12 @@ mod tests {
         c.step(0.0);
         let snap = c.state().render_snapshot();
         assert_eq!(
-            snap.scene().len(),
+            snap.scene_now(0.0).len(),
             1,
             "only the finite leaf is framed (the ambient shell is skipped)"
         );
         assert!(
-            snap.scene().get(RealmId::Planet(7)).is_some(),
+            snap.scene_now(0.0).get(RealmId::Planet(7)).is_some(),
             "the streamed planet box is on the render seam"
         );
         assert_eq!(
@@ -4496,7 +4546,7 @@ mod tests {
             scene_level(RealmId::System(0), 1, good),
         );
         c.step(0.0);
-        assert_eq!(c.state().render_snapshot().scene().len(), 1);
+        assert_eq!(c.state().render_snapshot().scene_now(0.0).len(), 1);
         // A DUPLICATE-realm level (a server bug) is rejected LOUD by `from_scene_rows`: counted on
         // the shared decode counter, and the previous good scene is KEPT — never a crash, never an
         // empty flash (and the epoch is NOT adopted from a level the client refused).
@@ -4517,11 +4567,11 @@ mod tests {
         );
         let snap = c.state().render_snapshot();
         assert_eq!(
-            snap.scene().len(),
+            snap.scene_now(0.0).len(),
             1,
             "the previous good scene is kept when a stream is malformed"
         );
-        assert!(snap.scene().get(RealmId::Planet(7)).is_some());
+        assert!(snap.scene_now(0.0).get(RealmId::Planet(7)).is_some());
     }
 
     /// A composed-DELTA control-message fixture (§2.4) at `epoch`: rows that entered (`added`) +
@@ -4563,7 +4613,7 @@ mod tests {
         assert!(
             c.state()
                 .render_snapshot()
-                .scene()
+                .scene_now(0.0)
                 .get(RealmId::Planet(7))
                 .is_some(),
             "the entered realm streams onto the render seam"
@@ -4583,7 +4633,7 @@ mod tests {
         assert!(
             c.state()
                 .render_snapshot()
-                .scene()
+                .scene_now(0.0)
                 .get(RealmId::Planet(7))
                 .is_none(),
             "the departed realm is removed from the seam"
@@ -4617,7 +4667,7 @@ mod tests {
         assert!(
             c.state()
                 .render_snapshot()
-                .scene()
+                .scene_now(0.0)
                 .get(RealmId::Planet(7))
                 .is_some(),
             "the standing scene is untouched by the straggler"
@@ -4634,7 +4684,7 @@ mod tests {
             realm_scene_delta(vec![scene_row(RealmId::Planet(7), None, 10.0)], Vec::new()),
         );
         c.step(0.0);
-        assert_eq!(c.state().render_snapshot().scene().len(), 1);
+        assert_eq!(c.state().render_snapshot().scene_now(0.0).len(), 1);
         // A CYCLIC delta (a server bug) is rejected: counted, previous scene kept, never a partial mutation.
         c.transport.deliver(
             GATEWAY,
@@ -4654,14 +4704,14 @@ mod tests {
             "the cyclic delta is one decode error"
         );
         assert_eq!(
-            c.state().render_snapshot().scene().len(),
+            c.state().render_snapshot().scene_now(0.0).len(),
             1,
             "the previous scene is kept on a malformed delta"
         );
         assert!(
             c.state()
                 .render_snapshot()
-                .scene()
+                .scene_now(0.0)
                 .get(RealmId::Planet(7))
                 .is_some()
         );

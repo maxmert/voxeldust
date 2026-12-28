@@ -11,13 +11,13 @@ use super::*;
 use vd_wire::intershard::{GENESIS_STAY, TransientReSolicit, transient_batch_id};
 
 /// The crate that each gate hands over.
-fn the_crate() -> EntityId {
+pub(super) fn the_crate() -> EntityId {
     EntityId::pack(EntityKind::Debris, 1, 7, 5)
 }
 
 /// The hand-over B: the crate's first hand-over out of System 8 (the id that the orchestrator mints from System 8, its
 /// fence and the genesis stay).
-fn hand_over_b() -> TransferId {
+pub(super) fn hand_over_b() -> TransferId {
     transient_batch_id(
         DirectoryKey::Entity(the_crate()),
         RealmId::System(8),
@@ -28,7 +28,7 @@ fn hand_over_b() -> TransferId {
 
 /// The batch of the hand-over `batch` that brings the crate from System 8 into the rig's realm (System 7), as System 8's
 /// shard ships it (the envelope of `transient_batch_and_drop_flow_through_the_inbound_dispatch`).
-fn batch_into_the_rig(batch: TransferId) -> Inbound {
+pub(super) fn batch_into_the_rig(batch: TransferId) -> Inbound {
     batch_with(
         batch,
         vec![TransientItem {
@@ -62,7 +62,7 @@ fn batch_with(batch: TransferId, items: Vec<TransientItem>) -> Inbound {
 }
 
 /// The orchestrator's promote of the copy `adopt` of the hand-over `batch`.
-fn promote_of(batch: TransferId, adopt: u64) -> Inbound {
+pub(super) fn promote_of(batch: TransferId, adopt: u64) -> Inbound {
     wire_msg(
         ORCH,
         MsgClass::Saga,
@@ -76,7 +76,7 @@ fn promote_of(batch: TransferId, adopt: u64) -> Inbound {
 }
 
 /// The proof of a promote of the copy `adopt` of `batch`, as the destination sends it.
-fn proof(batch: TransferId, adopt: u64, outcome: CopyOutcome) -> InterShardFlow {
+pub(super) fn proof(batch: TransferId, adopt: u64, outcome: CopyOutcome) -> InterShardFlow {
     InterShardFlow::TransferAck(TransferAck::PromoteProof {
         transfer_id: batch,
         step_id: TRANSIENT_DROP_STEP,
@@ -310,28 +310,45 @@ fn exit_3_destination_on(kind: NodeKind) {
 /// ★ CORRECTED at the build of slice 2's part 2d (the step 1 plan's §3.65 items 6 and 7): a copy that the hand-over
 /// shipped now converts with no exit or entry re-check, so item 4's cause no longer refuses it (G-STRAND). Item 4 now
 /// has R1's other cause: the shard holds no head book, so the conversion cannot run. Its required readings do not change.
+///
+/// ★ CORRECTED by F8-16a (the step 1 plan's §3.124 item 9; written before its run): the batch carries the crate's record
+/// as it left, so its instant is the copy's own (5 again), nothing is converted, and a shard with no head book ships it
+/// too. Item 4 now has R1's one cause left: the shard holds no record of the crate for System 8. PREDICTED: PASSES after
+/// the build.
 #[test]
 fn g_exit_3_the_source_ships_the_batch_again_on_the_re_solicit() {
     let b = hand_over_out();
-    let again = shipped_again;
     let departing = Some((TransientStatus::Departing { batch: b }, GENESIS_STAY));
+    let left = Some(record_for(RealmId::System(8)));
     for kind in [system_kind(), planet_kind()] {
-        assert_eq!(
-            re_solicit_at_rig(kind, open_rig),
-            (vec![again()], departing, (0, 0)),
-            "{kind:?}: the source ships the batch again and keeps its copy"
-        );
-        assert_eq!(
-            re_solicit_at_rig(kind, no_head_book),
-            (vec![], departing, (0, 1)),
-            "{kind:?}: a re-ship that cannot convert ships nothing and keeps the shipped copy (R1)"
-        );
+        for prepare in [open_rig, no_head_book] {
+            assert_eq!(
+                re_solicit_at_rig(kind, prepare, left),
+                (vec![shipped_again()], departing, (0, 0)),
+                "{kind:?}: the source ships the batch again and keeps its copy"
+            );
+        }
+        for record in [None, Some(record_for(RealmId::System(9)))] {
+            assert_eq!(
+                re_solicit_at_rig(kind, open_rig, record),
+                (vec![], departing, (0, 1)),
+                "{kind:?}: a shipped copy with no record for that realm ships nothing and stays (R1)"
+            );
+        }
     }
 }
 
-/// The batch of the hand-over out of System 7 (B) shipped again to System 8 at fence 9, with the crate at its copy's place
-/// at the tick's instant (the rig's clock) — G-EXIT-3's source part. ★ CORRECTED: the tick's instant, the place unchanged
-/// (§3.63). A function since 2d (it was a closure in G-EXIT-3, unchanged), so G-STRAND reads the same batch.
+/// The crate's record as it left for the realm `to` (F8-16a).
+fn record_for(to: RealmId) -> Handed {
+    Handed {
+        pose: transient_pose(),
+        spin: DVec3::ZERO,
+        to,
+    }
+}
+
+/// The batch of the hand-over out of System 7 (B) shipped again to System 8 at fence 9, with the crate's record as it left
+/// (F8-16a) — G-EXIT-3's source part, and G-STRAND's.
 fn shipped_again() -> InterShardFlow {
     InterShardFlow::Transfer(TransferEnvelope {
         transfer_id: hand_over_out(),
@@ -348,10 +365,7 @@ fn shipped_again() -> InterShardFlow {
             source_tick: vd_core::TickId(1),
             items: vec![TransientItem {
                 entity: the_crate(),
-                pose: StampedPose {
-                    universe_tick: UniverseTick(100),
-                    ..transient_pose()
-                },
+                pose: transient_pose(),
                 state: vec![],
             }],
         },
@@ -368,6 +382,8 @@ fn shipped_again() -> InterShardFlow {
 /// empty. The destination's own scan then decides where the crate goes next.
 ///
 /// Predicted on today's code: FAILS (rule R1: nothing ships, one refused re-solicit).
+///
+/// ★ CORRECTED by F8-16a (§3.124 item 9): the batch carries the crate's record as it left, and nothing is converted.
 #[test]
 fn g_strand_a_shipped_copy_ships_again_where_its_re_checks_refuse() {
     let departing = Some((
@@ -378,7 +394,11 @@ fn g_strand_a_shipped_copy_ships_again_where_its_re_checks_refuse() {
     ));
     for kind in [system_kind(), planet_kind()] {
         assert_eq!(
-            re_solicit_at_rig(kind, own_region_planted),
+            re_solicit_at_rig(
+                kind,
+                own_region_planted,
+                Some(record_for(RealmId::System(8)))
+            ),
             (vec![shipped_again()], departing, (0, 0)),
             "{kind:?}: a copy that the hand-over shipped ships again with no exit or entry re-check"
         );
@@ -495,9 +515,9 @@ fn no_head_book(source: &mut Rig) {
 }
 
 /// G-EXIT-3's source part on the shard kind `kind`: System 7's shard holds the crate as `Departing { B }` (B the
-/// hand-over out of System 7) in the state that `prepare` makes ([`open_rig`], [`own_region_planted`] or
-/// [`no_head_book`]), and the re-solicit for B comes. Returns its [`SourceReading`].
-fn re_solicit_at_rig(kind: NodeKind, prepare: fn(&mut Rig)) -> SourceReading {
+/// hand-over out of System 7) with the record `left`, in the state that `prepare` makes ([`open_rig`],
+/// [`own_region_planted`] or [`no_head_book`]), and the re-solicit for B comes. Returns its [`SourceReading`].
+fn re_solicit_at_rig(kind: NodeKind, prepare: fn(&mut Rig), left: Option<Handed>) -> SourceReading {
     let mut source = Rig::with_config_and_kind(config(), kind);
     source.grant_realm();
     prepare(&mut source);
@@ -508,10 +528,14 @@ fn re_solicit_at_rig(kind: NodeKind, prepare: fn(&mut Rig)) -> SourceReading {
             pose: transient_pose(),
             anchor_fence: Fence(1),
             status: TransientStatus::Departing { batch: b },
+            prev_at: UniverseTick(0),
             prev_offset: LatticePos::ORIGIN,
             stay: GENESIS_STAY,
         },
     );
+    let mut owned = source.world.resource_mut::<OwnedTransients>();
+    left.into_iter()
+        .for_each(|left| owned.0.keep_record(the_crate(), left));
     let re_solicit = TransientReSolicit {
         transfer: b,
         step_id: RE_SOLICIT_STEP,
@@ -612,33 +636,20 @@ fn discard_of_one_copy_on(kind: NodeKind) {
 }
 
 /// What one re-solicit case reads: the flows, the crate's tier and stay, and the counts (re-shipped, empty, no lease,
-/// refused).
+/// refused, and waited for this tick's emit).
 type ReSolicitReading = (
     Vec<(NodeId, InterShardFlow)>,
     Option<(TransientStatus, TransferId)>,
-    (u64, u64, u64, u64),
+    [u64; 5],
 );
 
-/// One re-solicit case at System 7's shard: the crate in `status` (none with `None`), the re-solicit's `subject`, the
-/// realm lease `lease` and the realm roster `regions`, with the roster's head book at the tick's instant. Returns its
-/// [`ReSolicitReading`].
+/// One re-solicit case at System 7's shard: the crate in `status` (none with `None`) with the record `left`, the
+/// re-solicit's `subject` and the realm lease `lease`. Returns its [`ReSolicitReading`].
 fn re_solicit_case(
     status: Option<TransientStatus>,
+    left: Option<Handed>,
     subject: DirectoryKey,
     lease: Option<Fence>,
-    regions: &RealmRegions,
-) -> ReSolicitReading {
-    let book = ledger_at(regions, 1.0 / config().tick_dt_s, UniverseTick(5));
-    re_solicit_case_at(status, subject, lease, regions, &book)
-}
-
-/// As [`re_solicit_case`], with the placement ledger `placements` (an empty one: no conversion can run).
-fn re_solicit_case_at(
-    status: Option<TransientStatus>,
-    subject: DirectoryKey,
-    lease: Option<Fence>,
-    regions: &RealmRegions,
-    placements: &PlacementLedger,
 ) -> ReSolicitReading {
     let cfg = config();
     let clock = ClockSample {
@@ -646,6 +657,7 @@ fn re_solicit_case_at(
         universe_tick: UniverseTick(5),
         epoch: vd_core::EpochId(1),
         synced: true,
+        ..ClockSample::default()
     };
     let mut owned = OwnedTransients::default();
     status.into_iter().for_each(|status| {
@@ -655,11 +667,14 @@ fn re_solicit_case_at(
                 pose: transient_pose(),
                 anchor_fence: Fence(1),
                 status,
+                prev_at: UniverseTick(0),
                 prev_offset: LatticePos::ORIGIN,
                 stay: GENESIS_STAY,
             },
         );
     });
+    left.into_iter()
+        .for_each(|left| owned.0.keep_record(the_crate(), left));
     let mut stats = StubStats::default();
     let mut outbox = OutboundBox::default();
     on_transient_re_solicit(
@@ -674,8 +689,6 @@ fn re_solicit_case_at(
         lease,
         &cfg,
         &clock,
-        regions,
-        placements,
         &mut owned,
         &mut stats,
         &mut outbox,
@@ -683,12 +696,13 @@ fn re_solicit_case_at(
     (
         decode_flows(&mut outbox),
         owned.0.get(&the_crate()).map(|t| (t.status, t.stay)),
-        (
+        [
             stats.transient_re_solicits_reshipped,
             stats.transient_re_solicits_empty,
             stats.transient_re_solicits_no_lease,
             stats.transient_re_solicits_refused,
-        ),
+            stats.hand_overs_waited,
+        ],
     )
 }
 
@@ -726,50 +740,33 @@ fn batch_out(items: Vec<TransientItem>) -> (NodeId, InterShardFlow) {
     )
 }
 
-/// ★ D5's TIER TABLE AT THE SOURCE (ruling PH47; wire minor 53; the step 1 plan's §3.62 item 7; ★ ADDED with 2c's
-/// rules, written before its run). System 7's shard holds the crate in one tier, and the orchestrator's re-solicit for
-/// the crate's hand-over B toward System 8 comes. Required, all exact, case by case:
-/// 1. `Crossing { B }`, `Held { Some(B) }` and `Departing { B }`: the batch ships again with the crate at its pose (one
-///    re-ship counted); a `Crossing` copy becomes `Held { Some(B) }` (the emit does not ship it again), and the other
-///    two keep their tier.
-/// 2. `Departing { C }` (another hand-over), `Held { None }`, `Arriving { B, a }`, no copy, and a re-solicit whose
-///    subject is a realm's key: the batch ships with no item (one empty re-solicit counted), and no copy changes.
+/// ★ D5's TIER TABLE AT THE SOURCE (ruling PH47; wire minor 53; the step 1 plan's §3.62 item 7). System 7's shard holds
+/// the crate in one tier, and the orchestrator's re-solicit for the crate's hand-over B toward System 8 comes. The handler
+/// reads no shard kind, so this table calls it directly; its dispatch on both kinds is G-EXIT-3's source part.
+///
+/// ★ REWRITTEN by F8-16a (the step 1 plan's §3.124 item 9; written before its run): a batch that is asked for again carries
+/// the crate's record as it left, so nothing is converted and nothing can refuse. (Before: §3.62 item 7, §3.64 and §3.65
+/// item 6, with a second conversion.) Required, all exact, case by case:
+/// 1. `Held { Some(B) }` and `Departing { B }` (B shipped the crate): the batch ships again with the crate's record (one
+///    re-ship counted), and the tier stays.
+/// 2. `Departing { C }` (another hand-over), `Held { None }`, `Arriving { B, a }`, no copy, and a re-solicit whose subject
+///    is a realm's key: the batch ships with no item (one empty re-solicit counted). The free crate (`Held { None }`),
+///    whose own stay gives B, takes the stay B, because B left with no item and its id is spent (rule R2, §3.73 item 3);
+///    no other copy changes.
 /// 3. No realm lease: nothing ships (one counted), and the copy does not change.
-/// 4. A refused conversion (System 7's own region still holds the crate's pose): rule E-1 — the crate stays here as
-///    `Held { None }` with the stay B, and the batch ships with no item.
+/// 4. `Crossing { B }` (B did not ship the crate yet): nothing ships and the copy stays (one that waited), because this
+///    tick's emit ships it.
+/// 5. B shipped the crate, and its record is not here, or was made for another realm: nothing ships and the copy stays
+///    (rule R1, one refused).
 ///
-/// Predicted: PASS (the arm is new; it has no older form to run red).
-///
-/// ★ CORRECTED after a review of 2c (rule R1; the track's decision under PH30; the step 1 plan's §3.64; written
-/// before its run): case 4 took back a thing that the hand-over shipped before, and a copy of it can wait at the
-/// destination (an earlier re-ship, or a late copy of the first batch), whose promote then makes two holders. Case 4
-/// now reads, all exact:
-/// - `Departing { B }` and `Held { Some(B) }` (shipped in B before): nothing ships, the copy stays as it is (its tier
-///   and its stay), and one refused re-solicit is counted;
-/// - `Crossing { B }` (not shipped yet, so no copy of it in B exists elsewhere): rule E-1 as before.
-///
-/// The handler reads no shard kind, so this table calls it directly; its dispatch on both kinds is G-EXIT-3's source
-/// part. Predicted on today's rules: FAILS at case 4 (`Departing { B }` becomes `Held { None }` with the stay B, and the
-/// batch ships with no item).
-///
-/// ★ CORRECTED at the build of slice 2's part 2d (the step 1 plan's §3.65 item 6): a copy that the hand-over shipped
-/// converts with no exit or entry re-check, so case 4 is now two cases, all exact:
-/// - 4a, System 7's own region still holds the crate's pose: `Departing { B }` and `Held { Some(B) }` ship the batch
-///   again and keep their tier (one re-ship counted); `Crossing { B }` keeps both re-checks, so it takes rule E-1 as
-///   before;
-/// - 4b, no head book, so no conversion can run: `Departing { B }` and `Held { Some(B) }` ship nothing and stay (R1, one
-///   refused re-solicit); `Crossing { B }` takes rule E-1.
-///
-/// ★ CORRECTED at the build of slice 2's part 2f (rule R2; the step 1 plan's §3.73 item 3; written before its run): in
-/// case 2 the free crate (`Held { None }`), whose own stay gives B, takes the stay B, because B left with no item and its
-/// id is spent. The other copies of case 2 do not change. Predicted on today's rules: FAILS at case 2, the free crate
-/// (its stay stays the genesis stay).
+/// PREDICTED: PASSES after the build; on the older text it FAILS at case 4 (the batch ships in the drain) and at case 5
+/// (the batch ships with a second conversion).
 #[test]
 fn the_re_solicit_ships_the_batch_again_only_where_the_source_holds_the_thing_in_it() {
     let b = hand_over_out();
     let crate_key = DirectoryKey::Entity(the_crate());
     let lease = Some(Fence(1));
-    let open = RealmRegions::default();
+    let left = Some(record_for(RealmId::System(8)));
     let item = vec![TransientItem {
         entity: the_crate(),
         pose: transient_pose(),
@@ -791,80 +788,61 @@ fn the_re_solicit_ships_the_batch_again_only_where_the_source_holds_the_thing_in
     let arriving = TransientStatus::Arriving { batch: b, adopt: 7 };
     let kept = |status| Some((status, GENESIS_STAY));
     assert_eq!(
-        [crossing, held_out, departing].map(|status| re_solicit_case(
-            Some(status),
-            crate_key,
-            lease,
-            &open
+        [held_out, departing].map(|status| re_solicit_case(Some(status), left, crate_key, lease)),
+        [held_out, departing].map(|status| (
+            vec![batch_out(item.clone())],
+            kept(status),
+            [1, 0, 0, 0, 0]
         )),
-        [
-            (vec![batch_out(item.clone())], kept(held_out), (1, 0, 0, 0)),
-            (vec![batch_out(item.clone())], kept(held_out), (1, 0, 0, 0)),
-            (vec![batch_out(item.clone())], kept(departing), (1, 0, 0, 0)),
-        ],
-        "case 1: the thing in this hand-over ships again"
+        "case 1: the thing that this hand-over shipped ships again with its record"
     );
+    let empty = [0, 1, 0, 0, 0];
     assert_eq!(
         [
-            re_solicit_case(Some(other), crate_key, lease, &open),
-            re_solicit_case(Some(held), crate_key, lease, &open),
-            re_solicit_case(Some(arriving), crate_key, lease, &open),
-            re_solicit_case(None, crate_key, lease, &open),
+            re_solicit_case(Some(other), left, crate_key, lease),
+            re_solicit_case(Some(held), None, crate_key, lease),
+            re_solicit_case(Some(arriving), left, crate_key, lease),
+            re_solicit_case(None, None, crate_key, lease),
             re_solicit_case(
                 Some(departing),
+                left,
                 DirectoryKey::Realm(RealmId::System(8)),
-                lease,
-                &open
+                lease
             ),
         ],
         [
-            (vec![batch_out(vec![])], kept(other), (0, 1, 0, 0)),
-            (vec![batch_out(vec![])], Some((held, b)), (0, 1, 0, 0)),
-            (vec![batch_out(vec![])], kept(arriving), (0, 1, 0, 0)),
-            (vec![batch_out(vec![])], None, (0, 1, 0, 0)),
-            (vec![batch_out(vec![])], kept(departing), (0, 1, 0, 0)),
+            (vec![batch_out(vec![])], kept(other), empty),
+            (vec![batch_out(vec![])], Some((held, b)), empty),
+            (vec![batch_out(vec![])], kept(arriving), empty),
+            (vec![batch_out(vec![])], None, empty),
+            (vec![batch_out(vec![])], kept(departing), empty),
         ],
         "case 2: no thing of this hand-over here, so the batch ships with no item, and a free crate whose own stay \
          gives B takes the stay B (R2)"
     );
     assert_eq!(
-        re_solicit_case(Some(departing), crate_key, None, &open),
-        (vec![], kept(departing), (0, 0, 1, 0)),
+        re_solicit_case(Some(departing), left, crate_key, None),
+        (vec![], kept(departing), [0, 0, 1, 0, 0]),
         "case 3: no lease, nothing ships"
     );
-    let own = RealmRegions::new(vec![root_region(), own_region()]);
     assert_eq!(
-        [departing, held_out, crossing].map(|status| re_solicit_case(
-            Some(status),
-            crate_key,
-            lease,
-            &own
-        )),
-        [
-            (vec![batch_out(item.clone())], kept(departing), (1, 0, 0, 0)),
-            (vec![batch_out(item)], kept(held_out), (1, 0, 0, 0)),
-            (vec![batch_out(vec![])], Some((held, b)), (0, 1, 0, 0)),
-        ],
-        "case 4a: the exit re-check refuses only a copy that no batch carried yet (rule E-1); a copy that the \
-         hand-over shipped ships again"
+        re_solicit_case(Some(crossing), None, crate_key, lease),
+        (vec![], kept(crossing), [0, 0, 0, 0, 1]),
+        "case 4: a thing that waits to leave ships at this tick's emit"
     );
-    let no_book = PlacementLedger::new(64);
-    assert_eq!(
-        [departing, held_out, crossing].map(|status| re_solicit_case_at(
-            Some(status),
-            crate_key,
-            lease,
-            &open,
-            &no_book
-        )),
-        [
-            (vec![], kept(departing), (0, 0, 0, 1)),
-            (vec![], kept(held_out), (0, 0, 0, 1)),
-            (vec![batch_out(vec![])], Some((held, b)), (0, 1, 0, 0)),
-        ],
-        "case 4b: no conversion can run: a copy that the hand-over shipped stays and nothing ships (R1); a copy not \
-         shipped yet takes rule E-1"
-    );
+    let elsewhere = Some(record_for(RealmId::System(9)));
+    for record in [None, elsewhere] {
+        assert_eq!(
+            [held_out, departing].map(|status| re_solicit_case(
+                Some(status),
+                record,
+                crate_key,
+                lease
+            )),
+            [held_out, departing].map(|status| (vec![], kept(status), [0, 0, 0, 1, 0])),
+            "case 5: a shipped thing with no record for that realm stays, and nothing ships (R1)"
+        );
+    }
 }
 
 /// What G-SPENT-ID reads after one tick: the batches toward System 8's shard (each batch's id and the things in it), the
@@ -918,6 +896,7 @@ fn spent_id_run(kind: NodeKind, resting: bool) -> Vec<SpentIdSeen> {
         pose,
         anchor_fence: Fence(1),
         status: TransientStatus::Held { outbound: None },
+        prev_at: pose.universe_tick,
         prev_offset: pose.pos,
         stay: GENESIS_STAY,
     };
@@ -1061,7 +1040,8 @@ fn one_id_run(
 /// 1. The batch: two acknowledgements of the first id (the adopt's, then the tick's re-drive).
 /// 2. B with no item: two acknowledgements of the first id (the copy of B that waits here gives the id), and no keep.
 /// 3. The promote of the first id: its proof "promoted", and nothing more (the crate is held).
-/// 4. B with no item once more: nothing (a copy of B is held here, so the hand-over ended here; no keep).
+/// 4. B with no item once more: no keep (a copy of B is held here, so the hand-over ended here). ★ RESTATED (F8-16c;
+///    ruling PH83; the step 1 plan's §3.125, rule B-9): the shard says so with the promote's proof (it said nothing).
 /// 5. An empty tick: nothing.
 /// 6. No keep counted; one promote; the crate `Held { None }`.
 ///
@@ -1082,7 +1062,7 @@ fn g_one_id_a_batch_with_no_item_takes_the_id_of_its_waiting_copy_on_both_shard_
                 vec![copy_adopted(b, a1), copy_adopted(b, a1)],
                 vec![copy_adopted(b, a1), copy_adopted(b, a1)],
                 vec![proof(b, a1, CopyOutcome::Promoted)],
-                vec![],
+                vec![proof(b, 0, CopyOutcome::Promoted)],
                 vec![],
             ],
             (0, 1, Some(TransientStatus::Held { outbound: None }))
@@ -1124,6 +1104,7 @@ fn hold_the_crate(rig: &mut Rig, stay: TransferId) {
             pose: transient_pose(),
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: UniverseTick(0),
             prev_offset: LatticePos::ORIGIN,
             stay,
         },
@@ -1201,7 +1182,8 @@ fn two_ids_case(
 /// - (d) the shard keeps B as a1, and B comes with its item: as (a), and the item does not land;
 /// - (e) the crate is held here in the stay B, which this shard gave it (it is B's source too, rule E-1), and B comes
 ///   with no item for the first time: B is kept and acknowledged (E-3), so the hand-over ends;
-/// - (f) the crate is held here in the stay B, and B comes with its item: nothing is sent and nothing changes;
+/// - (f) the crate is held here in the stay B, and B comes with its item: nothing changes, and ★ RESTATED (F8-16c; ruling
+///   PH83; the step 1 plan's §3.125, rule B-9) the shard proves the promote (it sent nothing);
 /// - (g) the crate is held here in another stay, and B comes with its item: the item is refused and counted, and B is
 ///   kept and acknowledged (E-3: a counted refusal ends its hand-over).
 ///
@@ -1243,7 +1225,15 @@ fn g_two_ids_a_batch_whose_row_left_keeps_its_one_id() {
                 ("c", (again.clone(), None, Some(a1), (0, 0))),
                 ("d", (again.clone(), None, Some(a1), (0, 0))),
                 ("e", (again.clone(), held_in(b), Some(a1), (0, 1))),
-                ("f", (vec![], held_in(b), None, (0, 0))),
+                (
+                    "f",
+                    (
+                        vec![proof(b, 0, CopyOutcome::Promoted)],
+                        held_in(b),
+                        None,
+                        (0, 0)
+                    )
+                ),
                 (
                     "g",
                     (again.clone(), held_in(GENESIS_STAY), Some(a1), (0, 1))

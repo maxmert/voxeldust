@@ -730,7 +730,7 @@ fn the_dest_sweep_streams_no_poses_and_skips_unowned_registrations() {
                 session: SessionId(0xABCD),
                 fence: Fence(2),
                 edge_m: None,
-                late_m: None,
+                seam: None,
             },
         );
     let skipped_before = rig.world.resource::<StubStats>().ghost_feed_skipped;
@@ -777,7 +777,7 @@ fn the_dest_feed_pass_skips_a_ghost_dot_registration() {
                 session: SESSION,
                 fence: Fence(2),
                 edge_m: None,
-                late_m: None,
+                seam: None,
             },
         );
     let sent = rig.tick(vec![]);
@@ -790,10 +790,10 @@ fn the_dest_feed_pass_skips_a_ghost_dot_registration() {
 
 /// Slice F, THE CORE: the pose feed is dead and the take-over proof is pose-free. A tombstoned
 /// `Spawn`/`Delta` frame is a counted no-op whose pose NEVER lands (the §4u poison is
-/// structurally impossible — its writer is deleted); `SpawnV2` closes the source hold at the
-/// exact fence, stops the retained ghost's emit, and evicts the bystanders' figures (the remove
-/// message, retimed to hold closure); a stale-fence proof closes nothing; Despawn still tears
-/// the dot out; a malformed body is counted, never mis-applied.
+/// structurally impossible — its writer is deleted); `SpawnV2` ends the source hold at the
+/// exact fence, ★ `COPY_TICKS` later (F8-16a): until then the retained ghost still emits, and then it
+/// stops and the bystanders' figures are evicted (the remove message, at the hold's end); a stale-fence
+/// proof ends nothing; Despawn still tears the dot out; a malformed body is counted, never mis-applied.
 #[test]
 fn the_take_over_proof_closes_the_hold_stops_the_emit_and_evicts() {
     const BYSTANDER: SessionId = SessionId(0xBB);
@@ -872,36 +872,45 @@ fn the_take_over_proof_closes_the_hold_stops_the_emit_and_evicts() {
         "a stale-fence proof closes no hold"
     );
 
-    // THE PROOF at the exact fence: the hold closes, the removal fans to the bystander's
-    // gateway at the shard's exact tick, and the ghost STOPS emitting — the leaver vanishes at
-    // hold closure, never freezing at the boundary.
-    let sent = rig.tick(vec![ghost_lifecycle(GhostFlow::SpawnV2 {
-        entity,
-        source_fence: Fence(2),
-    })]);
+    // THE PROOF at the exact fence: ★ the ghost emits for `COPY_TICKS` more (F8-16a), and a repeated proof
+    // does not start them again. Then the hold ends, the removal fans to the bystander's gateway at the
+    // shard's exact tick, and the ghost STOPS emitting — the leaver vanishes at the hold's end, never
+    // freezing at the boundary.
+    let taken = rig.world.resource::<ClockSample>().local_tick.0;
+    for k in 0..COPY_TICKS {
+        rig.set_local_tick(taken + k);
+        let sent = rig.tick(vec![ghost_lifecycle(GhostFlow::SpawnV2 {
+            entity,
+            source_fence: Fence(2),
+        })]);
+        assert!(entity_rows_to_gateway(&sent).contains(&entity), "tick {k}");
+        assert!(entity_removals(&sent).is_empty(), "tick {k}");
+    }
+    rig.set_local_tick(taken + COPY_TICKS);
+    let sent = rig.tick(vec![]);
     assert!(
         !rig.world
             .resource::<HandoffHolds>()
             .0
             .contains_key(&(entity, HoldRole::Source)),
-        "the exact-fence proof closes the hold"
+        "the exact-fence proof ends the hold"
     );
     assert_eq!(
         entity_removals(&sent),
         vec![(GATEWAY, entity, UniverseTick(100))],
-        "the bystanders' eviction fans at hold closure"
+        "the bystanders' eviction fans at the hold's end"
     );
     let emitted: Vec<EntityId> = entity_rows_to_gateway(&sent);
     assert!(
         !emitted.contains(&entity),
-        "the retained ghost stopped emitting at hold closure: {emitted:?}"
+        "the retained ghost stopped emitting at the hold's end: {emitted:?}"
     );
     assert!(
         rig.world.resource::<Dots>().0.contains_key(&SESSION),
         "the retained DOT stays (the return-crossing target) until band-exit"
     );
 
-    // A REPLAYED proof after the close is a clean no-op (no hold to close, no second eviction).
+    // A REPLAYED proof after the hold's end is a clean no-op (no hold to end, no second eviction).
     let sent = rig.tick(vec![ghost_lifecycle(GhostFlow::SpawnV2 {
         entity,
         source_fence: Fence(2),
@@ -1418,20 +1427,22 @@ fn open_input_slot_bumps_the_session_fence_then_is_inert_on_a_granted_dot() {
         );
         assert_eq!(rig.world.resource::<StubStats>().input_slots_stale, 1);
     }
-    // Once the dot is GRANTED (the 1d promotion), a stray OpenInputSlot is inert —
-    // the granted entity owns its own input watermark (the `!granted` guard false arm).
-    rig.world
-        .resource_mut::<Dots>()
-        .0
-        .get_mut(&SESSION)
-        .expect("the provisional dot was minted above")
-        .granted = true;
+    // Once the player LIVES here (the 1d promotion), a stray OpenInputSlot is inert — the owner has its own input
+    // watermark. ★ RESTATED (F8-16a, rule 18): before, the grant alone made it inert, so a player who came back to a
+    // copy of an earlier stay had no open slot. The fixture says now that this shard owns the player.
+    {
+        let mut dots = rig.world.resource_mut::<Dots>();
+        let dot = dots.0.get_mut(&SESSION).expect("minted above");
+        dot.granted = true;
+        dot.authority = Authority::Owned { fence: Fence(2) };
+        dot.entity_fence = Fence(2);
+    }
     let _ = rig.tick(vec![open_input_slot_f(SESSION, GATEWAY, 999, Fence(9))]);
     let dot = rig.world.resource::<Dots>().0[&SESSION];
-    assert_eq!(dot.session_fence, Fence(4), "granted dot's fence untouched");
+    assert_eq!(dot.session_fence, Fence(4), "the owner's fence untouched");
     assert_eq!(
         dot.last_applied_seq,
         Some(7),
-        "granted dot's watermark untouched"
+        "the owner's watermark untouched"
     );
 }

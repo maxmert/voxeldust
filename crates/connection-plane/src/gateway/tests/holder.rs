@@ -151,6 +151,40 @@ fn g_head_of_the_commit_a_head_leaves_the_commits_own_news_to_the_commit() {
     assert_eq!(open_pictures(&rig, session), [(DYN_DEST, SubId(1))]);
 }
 
+/// ★ G-PREPARE-AGAIN (F8-16a, rule 8; written after a control showed that no gate held it): the orchestrator says a prepare
+/// again, because its destination was not heard yet and no answer went. The hand-over stands as it was: a head that waits for
+/// its commit waits on, and nobody reads it again. PREDICTED: PASSES; where the prepare opens the hand-over anew, it FAILS
+/// (the head is read once more).
+#[test]
+fn g_prepare_again_a_hand_over_stands_when_its_prepare_is_said_again() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = rig.tick(vec![prepare_named(session, XFER, DYN_DEST)]);
+    let _ = rig.tick(vec![held_by(DYN_DEST, 2)]);
+    let read = heads_and_words(&rig);
+    let again = rig.tick(vec![prepare_named(session, XFER, DYN_DEST)]);
+    assert_eq!(acks_to_orch(&again), []);
+    assert_eq!(stick(&rig, session), (SHARD, None));
+    assert_eq!(heads_and_words(&rig), read);
+}
+
+/// ★ G-HEAD-OPENS (F8-16a, rule 11; written after a control showed that no gate held it): SHARD died, and the directory gave
+/// the player to D1 with no hand-over. The gateway asks D1 what is round the player in the tick in which the stick goes
+/// there, and not when D1 says that the player is there. PREDICTED: PASSES; where only a hand-over's destination is asked, it
+/// FAILS (no window on D1).
+#[test]
+fn g_head_opens_the_window_on_the_computer_that_the_stick_goes_to() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = rig.tick(vec![held_by(DYN_DEST, 3)]);
+    assert_eq!(stick(&rig, session), (DYN_DEST, None));
+    let sessions = rig.world.resource::<GatewaySessions>();
+    let on = sessions.windows.all();
+    let on = on.filter(|(_, held)| held.shard() == DYN_DEST);
+    let scopes: Vec<WindowScope> = on.map(|(_, held)| held.scope()).collect();
+    assert_eq!(scopes, [WindowScope::Occupants]);
+}
+
 /// ★ G-COMMIT-LOST: the commit never came here, and the hand-over ends. The head that waited for it moves the stick, and
 /// the cut leaves with the hand-over. An older copy of a head never takes the place of the newer one that waits.
 /// PREDICTED on the text before: FAILS (the stick stayed at SHARD, behind a cut that nobody took away: the player's
@@ -219,6 +253,48 @@ fn g_head_displaced_a_head_moves_the_stick_when_the_next_hand_over_takes_the_pla
     assert_eq!(roster(&rig), both);
     let _ = commit_after_prepare(&mut rig, session, XFER2, DYN_DEST2, Fence(4));
     assert_eq!(stick(&rig, session), (DYN_DEST2, None));
+}
+
+/// ★ G-BACK-AT-ONCE (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 12; FOUND by a review; written before the
+/// cure): a player steps out of System 7 and back in the same second, so System 7's picture is open still, and its computer
+/// says the copy of the first visit for some ticks more. Those rows are not the player who comes back: the player's rows
+/// count from the word of that computer on that the player is there. ★ ADDED after a control showed that no gate held it: the
+/// same word of the computer that the player left a moment ago comes late, and it says nothing about System 7's rows.
+///
+/// PREDICTED on the text before: FAILS at the copy's row (the picture turned with the figure where the player had left).
+#[test]
+fn g_back_at_once_a_row_of_the_older_copy_is_not_the_player_who_comes_back() {
+    let mut rig = Rig::new();
+    let (session, _) = rig.login();
+    let _ = cross_to(&mut rig, session, XFER, DYN_DEST);
+    let _ = rig.tick(vec![subscription_ready(DYN_DEST, session)]);
+    let _ = rig.tick(vec![prepare_named(session, XFER2, SHARD)]);
+    let _ = cuts(&mut rig, session, XFER2, SHARD);
+    let _ = rig.tick(vec![saga_cmd(TransferControl::CommitAuthority {
+        transfer: XFER2,
+        session,
+        new_fence: Fence(3),
+        subject: DirectoryKey::Entity(EntityId(77)),
+    })]);
+    assert_eq!(stick(&rig, session), (SHARD, None));
+    let mut hears = |word: Inbound| {
+        let _ = rig.tick(vec![word]);
+        let player = &rig.world.resource::<GatewaySessions>().by_session[&session];
+        (player.arrived, player.eye.wanted)
+    };
+    let row = |at| says_the_player(SHARD, SYS7, Fence(1), at);
+    assert_eq!(hears(subscription_ready(DYN_DEST, session)), (None, true));
+    assert_eq!(hears(row(60)), (None, true), "the first visit's copy");
+    let there = ShardToGateway::SubscriptionReady {
+        session,
+        entity: EntityId(77),
+        frame: SYS7,
+        realm_fence: Fence(1),
+    };
+    let there = wire(SHARD, MsgClass::Control, &there);
+    assert_eq!(hears(there), (None, true));
+    let first = Some((RealmId::System(7), UniverseTick(62)));
+    assert_eq!(hears(row(62)), (first, false), "the player who came back");
 }
 
 /// ★ G-CUT-ENDS: a new hand-over takes the place of one that stands at its cut (its abort is late). The cut leaves with the

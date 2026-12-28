@@ -237,22 +237,34 @@ pub fn shard_boot_world_built(
     lineage: &std::collections::BTreeSet<RealmId>,
     berths: &[(RealmId, vd_core::built::Berth)],
     own_row: Option<(
-        RealmId,
+        &[RealmId],
         vd_core::geometry::Boundary,
         vd_core::geometry::Boundary,
     )>,
 ) -> LitBootWorld {
     let mut subtree = super::realm_subtree(seed_universe, config, held, lineage);
+    // The rooms that the ships of the file stand in: this realm's, off its generated row, or off its own body where it is built.
+    let parents: std::collections::BTreeSet<RealmId> = berths.iter().map(|(p, _)| *p).collect();
+    let its_own = own_row.map(|(_, bound, _)| (hosted, bound));
+    let generated = subtree.iter().map(|b| (b.realm, b.shape));
+    let rooms: std::collections::BTreeMap<RealmId, vd_core::geometry::Boundary> = its_own
+        .into_iter()
+        .chain(generated)
+        .filter(|(realm, _)| parents.contains(realm))
+        .collect();
     for (parent, berth) in berths {
         // A STATIC OFFSET, and only a starting one: from its first tick the parent authors this
         // child's placement from the pushes it states. The berth is where the hull sits before
-        // anybody touches the controls.
+        // anybody touches the controls. ★ INSIDE THIS REALM (F8-16c, rule C-2; [`stands_inside`]).
+        let offset_m = rooms
+            .get(parent)
+            .map_or(berth.offset_m, |room| stands_inside(room, berth));
         subtree.push(built_row(
             berth.child,
             *parent,
             berth.bound,
             berth.look,
-            berth.offset_m,
+            offset_m,
         ));
     }
     // ★ THE SHARD'S OWN ROW, WHEN THE SEED DID NOT MAKE IT (owner ruling 2026-09-01). The realm
@@ -275,8 +287,15 @@ pub fn shard_boot_world_built(
     //
     // Guarded on ABSENCE, not on kind (SL4/HR3): a realm the seed already placed keeps the seed's row,
     // so this adds nothing for a planet and the same code serves a station, an area and a ship.
-    if let Some((parent, bound, look)) = own_row
-        && !subtree.iter().any(|b| b.realm == hosted)
+    //
+    // ★ THE ROW STANDS IN THE NEAREST REALM ROUND IT THAT HAS A ROW (F8-16c, rule B-14). `round_it` names the realms round
+    // this one, the root first. A small ship in the hangar of a carrier knows the carrier's name alone: the seed made no
+    // carrier, and the carrier's file is not the small ship's to read. So its row stands in the star system round both. Who a
+    // thing that leaves the small ship goes to is read from the ship's lineage, never from this row.
+    let row_of = |realm: &&RealmId| subtree.iter().any(|b| b.realm == **realm);
+    if let Some((round_it, bound, look)) = own_row
+        && !row_of(&&hosted)
+        && let Some(parent) = round_it.iter().rev().find(row_of).copied()
     {
         subtree.push(built_row(hosted, parent, bound, look, DVec3::ZERO));
     }
@@ -287,6 +306,20 @@ pub fn shard_boot_world_built(
         .filter_map(|b| b.photometrics.map(|p| (b.realm, p)))
         .collect();
     (regions, movers, lit)
+}
+
+/// ★ WHERE A REALM OF THE SHAPE `room` STANDS A SHIP OF ITS FILE (F8-16c, rule C-2; rulings PH55 and PH83; the step 1 plan's
+/// §3.126; D-PHYS-1 (uuuuuuuuuuuuu)): at its berth, or at the nearest place where all of the ship is inside. A ship hands over
+/// 2.85 s before it is at the edge, so the row of a fast one names a place outside of the realm that took it. There nobody could
+/// step aboard: whoever flies to it leaves this realm at the edge, and the realm outside does not hold the ship. The row on the
+/// disk stays as it is. A ship that is too big for the realm stands as far inside as the realm's shortest side lets it.
+///
+/// **Example.** A freighter came into System 7 at 10 km/s, and its row names a place 25 km outside. System 7's computer starts
+/// again: the freighter stands at the star system's edge, all of it inside.
+fn stands_inside(room: &vd_core::geometry::Boundary, berth: &vd_core::built::Berth) -> DVec3 {
+    let own_m = berth.bound.circumscribed_extent();
+    let gap_m = own_m.min(room.inscribed_extent());
+    room.held_inside(berth.offset_m, DVec3::ZERO, gap_m).0
 }
 
 /// ONE row for one built thing (HR3) — a berth its parent authored, or a shard's own hull. A built
@@ -853,7 +886,7 @@ mod built_boot_tests {
             ship,
             &lineage,
             &[],
-            Some((parent, bound, bound)),
+            Some((&[parent], bound, bound)),
         );
         let own = with
             .iter()
@@ -866,6 +899,110 @@ mod built_boot_tests {
         );
         assert_eq!(own.shape, bound, "its walls are its own body's walls");
         assert_eq!(own.look, Some(bound), "and it draws its own body's outline");
+    }
+
+    /// ★ F8-16c, rule B-14: a ship in a carrier that stands in a star system gets its row in the star system, the nearest realm
+    /// round it that has a row; and with no such realm it gets none.
+    #[test]
+    fn a_ship_in_a_carrier_gets_its_row_in_the_star_system_round_both() {
+        let cfg = world();
+        let ship = a_ship();
+        let carrier = RealmId::Ship(vd_core::ids::EntityId::pack(
+            vd_core::entity_kind::EntityKind::Ship,
+            1,
+            9,
+            0,
+        ));
+        let system = RealmId::System(7);
+        let round_it = [RealmId::Universe, GALAXY, system, carrier];
+        let lineage =
+            std::collections::BTreeSet::from([RealmId::Universe, GALAXY, system, carrier, ship]);
+        let walls = Boundary::Shell { r: 20.0 };
+        let parent_of_own = |round_it: &[RealmId]| {
+            let own_row = Some((round_it, walls, walls));
+            let held = held(ship);
+            let (rows, _, _) =
+                shard_boot_world_built(HOME_SEED, &cfg, &held, ship, &lineage, &[], own_row);
+            let own = rows.iter().find(|r| r.realm == ship);
+            own.map(|row| row.parent)
+        };
+        assert_eq!(
+            [parent_of_own(&round_it), parent_of_own(&[carrier])],
+            [Some(Some(system)), None]
+        );
+    }
+
+    /// ★ G-BERTH-INSIDE (F8-16c, rule C-2; the step 1 plan's §3.126; D-PHYS-1 (uuuuuuuuuuuuu)): where a realm stands a ship of its
+    /// file: in a star system (a ball) and in a carrier (a box). A ship hands over 2.85 s before the edge, so the row of a fast one
+    /// names a place outside of the realm that took it.
+    ///
+    /// **Example.** A freighter came into System 7 at 10 km/s, and its row names a place 25 km outside. Its pilot logged out, and
+    /// System 7's computer starts again: the freighter stands at the star system's edge, all of it inside, and the pilot can step
+    /// aboard.
+    #[test]
+    fn g_berth_inside_a_realm_stands_each_ship_of_its_file_inside_itself() {
+        type Row<'a> = Option<(&'a [RealmId], Boundary, Boundary)>;
+        let cfg = world();
+        let system = RealmId::System(7);
+        let carrier = RealmId::Ship(EntityId::pack(EntityKind::Ship, 1, 9, 0));
+        let walls = Boundary::Aabb {
+            half: DVec3::new(60.0, 40.0, 120.0),
+        };
+        let round_it = [RealmId::Universe, GALAXY, system, carrier];
+        let of_the_carrier: Row = Some((&round_it, walls, walls));
+        let lineage = std::collections::BTreeSet::from(round_it);
+        let stands = |room: RealmId, own_row: Row, bound: Boundary, offset_m: DVec3| {
+            let berth = Berth {
+                child: a_ship(),
+                offset_m,
+                facing: vd_core::glam::DQuat::IDENTITY,
+                bound,
+                look: bound,
+                fence: Fence::GENESIS,
+            };
+            let (held, berths) = (held(room), [(room, berth)]);
+            let (rows, _, _) =
+                shard_boot_world_built(HOME_SEED, &cfg, &held, room, &lineage, &berths, own_row);
+            let ship = rows.iter().find(|row| row.realm == a_ship());
+            let centre = ship.expect("the ship has a row").center.in_parents_frame();
+            centre.delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine)
+        };
+        // A ship of 12 × 6 × 40 m: its farthest point is 21.1 m from its centre, however it is turned.
+        let hull = Boundary::Aabb {
+            half: DVec3::new(6.0, 3.0, 20.0),
+        };
+        let own_m = 445.0_f64.sqrt();
+
+        // The star system, along one line: far out, 25 km out, just out, a part out, inside, and at the star.
+        let at = held(system);
+        let (plain, _, _) = shard_boot_world_lit(HOME_SEED, &cfg, &at, system, &at);
+        let edge = plain.iter().find(|row| row.realm == system);
+        let r = edge.expect("the star system").shape.circumscribed_extent();
+        let line = DVec3::new(0.6, -0.48, 0.64);
+        let rounding_m = 1.0e-3 + 8.0 * f64::EPSILON * r;
+        for out_m in [3.0 * r, r + 25_000.0, r + 1.0, r - 5.0, 0.5 * r, 0.0] {
+            let there = stands(system, None, hull, line * out_m);
+            let away_m = (there - line * out_m.min(r - own_m)).length();
+            assert!(away_m <= rounding_m, "{out_m} m out: {away_m} m off");
+        }
+
+        // The carrier: each pair of walls holds the shuttle for itself. A ship that is too big for it stands as far inside as the
+        // carrier's shortest side lets it.
+        let (x, y, z) = (60.0 - own_m, 40.0 - own_m, 120.0 - own_m);
+        let too_big = Boundary::Shell { r: 200.0 };
+        let cases = [
+            (hull, [500.0, -300.0, 40.0], [x, -y, 40.0]),
+            (hull, [61.0, 0.0, 0.0], [x, 0.0, 0.0]),
+            (hull, [50.0, 10.0, -110.0], [x, 10.0, -z]),
+            (hull, [-20.0, 5.0, 60.0], [-20.0, 5.0, 60.0]),
+            (hull, [0.0; 3], [0.0; 3]),
+            (too_big, [500.0, -300.0, 40.0], [20.0, 0.0, 40.0]),
+        ];
+        for (bound, row, place) in cases {
+            let there = stands(carrier, of_the_carrier, bound, DVec3::from_array(row));
+            let away_m = (there - DVec3::from_array(place)).length();
+            assert!(away_m <= 1.0e-3, "the row {row:?}: at {there}");
+        }
     }
 
     #[test]
@@ -885,7 +1022,7 @@ mod built_boot_tests {
             ship,
             &lineage,
             &[],
-            Some((parent, bound, bound)),
+            Some((&[parent], bound, bound)),
         );
         let own = with
             .iter()
@@ -915,7 +1052,7 @@ mod built_boot_tests {
             system,
             &h,
             &[],
-            Some((GALAXY, bound, bound)),
+            Some((&[GALAXY], bound, bound)),
         );
         assert_eq!(plain, offered, "the seed's own row wins, byte for byte");
     }

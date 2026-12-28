@@ -27,22 +27,33 @@
 //! fold runs through `vd_core::frame::transfer_frame` with per-hop [`PlacementBook`]s built at
 //! exactly the common tick, so a mixed-tick fold is refused by `FrameError::InstantMismatch` —
 //! never silently blended. The G-SHEAR unit half below includes the DELIBERATE mixed-tick compose
-//! that MUST fail (anti-vacuity).
+//! that MUST fail (anti-vacuity). ★ A computer that is late has no word for that tick: then its last word goes on to it, by
+//! the speeds and the turns that it states itself ([`WindowIngest::level_for`]; the physics track's F8-16a, ruling PH83; the
+//! step 1 plan's §3.124 item 3b, rule 16).
 
+use std::borrow::Cow;
+use std::cmp::Reverse;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use vd_core::Fence;
 use vd_core::frame::{FrameError, FramePlacement, transfer_frame};
+use vd_core::glam::{DQuat, DVec3};
 use vd_core::ids::UniverseTick;
+use vd_core::kinematics;
 use vd_core::placement::PlacementBook;
-use vd_core::pose::{FrameRef, RealmId, StampedPose};
-use vd_wire::channels::RealmSnap;
+use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose};
+use vd_wire::channels::{INTERP_BUFFER_MS, RealmSnap};
 use vd_wire::session_flow::{BodyStmt, HopRow, WindowId, WindowScope};
 
 use crate::in_range::InRange;
 use crate::look::{Look, LookTable, composed_bag};
 use crate::still::StillChildren;
+pub use crate::words::WindowLevel;
+use crate::words::{
+    Beside, Beyond, History, Leaver, Spoken, Stay, Went, Words, gone_on, row_in, secs_between,
+};
 
 /// The ONE config home for every derived bound the composer uses (§2.6.7: "One `WindowTuning`
 /// struct holds every derived bound — no magic numbers"). Every bound is the owner-law 3(a)
@@ -53,8 +64,8 @@ use crate::still::StillChildren;
 /// ★ AN AGE COUNTS WHAT CAME, NEVER A SILENCE (the physics track's F8-15e part (i), a second review's finding; ruling
 /// PH83; the step 1 plan's §3.123). While every computer speaks, one level comes and one picture is made in each tick, and
 /// the bounds are ticks. A computer that says nothing takes nothing back. So the age of a word counts the LEVELS of its
-/// window that came since ([`WindowIngest::levels_ago`]), and the age of an old part of a picture counts the PICTURES that
-/// were made since ([`HeldStratum::held_for`], [`PictureClock`]).
+/// window that came since ([`WindowIngest::levels_ago`]), and the age of a look that no window says any more counts the PICTURES that
+/// were made since ([`PictureClock`]).
 ///
 /// **Example.** The computer of the home planet hangs for two seconds under a player. Its next level comes at once, and
 /// its looks some ticks later. Before, that level made the old looks two seconds old, so the planet went dark for those
@@ -65,8 +76,10 @@ pub struct WindowTuning {
     /// beats + one): wide enough that one whole lost keep-alive of cross-shard arrival skew
     /// still leaves a common tick to fold at.
     pub ring_span_ticks: u64,
-    /// How long a held stratum may hold before the dead-hop exit removes it (§2.6.4): the same
-    /// 2-beats-+-1 confirmation window after which the shard side would have TTL-expired the fan. (In pictures.)
+    /// ONE HOLD: the same 2-beats-+-1 confirmation window after which the shard side would have TTL-expired the fan. For so
+    /// many pictures a look is kept that no window says any more ([`crate::scene::LookShelf`]), for so many levels a turn
+    /// waits for a missing part ([`ShadowScene::turns_now`]), and over a silence of everybody that is longer nothing goes on
+    /// ([`Spoken`]).
     pub hold_ttl_ticks: u64,
     /// THE ROSTER-LOSS CONFIRMATION WINDOW (§2.8's departure mirror): how long a SELF-LOOK — or a
     /// relayed interior level — may sit un-re-asserted before it is pruned and the realm is drawn
@@ -82,8 +95,24 @@ pub struct WindowTuning {
     ///
     /// Markers and charters are no part of it: each is the PARENT's word about a child, and the parent speaks.
     pub look_ttl_ticks: u64,
-    /// The universe tick rate — seconds per tick for the closed-form advance of a HELD row
-    /// (2026-09-05): time is seconds, the rate is a knob passed in, never a global constant.
+    /// ★ FOR HOW MANY TICKS A NEW PICTURE THAT IS READY WAITS FOR THE OLD ONE (the physics track's F8-16a, ruling PH83; the
+    /// step 1 plan's §3.124 item 3b): the client changes from one to the other at a tick that both show. It is as long as
+    /// the realm that the player left goes on to say the player's copy behind the take-over ([`vd_sim::stub::COPY_TICKS`]).
+    pub overlap_ticks: u64,
+    /// ★ BY HOW MANY TICKS A PICTURE MAY STAND BEHIND THE PLAYER'S OWN REALM (F8-16a, ruling PH83; the step 1 plan's §3.124
+    /// item 3b, rule 16). The client draws the world [`INTERP_BUFFER_MS`] behind its newest word, and the next word comes one
+    /// tick later. So a word that is late by no more than this is on the screen in time, and for one that is later no picture
+    /// waits ([`meeting_tick`]).
+    ///
+    /// **Example.** At 20 ticks a second the client draws 2.4 ticks behind, so one tick may be missing. At 50 ticks a second
+    /// it draws 6 ticks behind, and five may be missing.
+    pub late_ticks: u64,
+    /// ★ FOR HOW MANY LEVELS OF THE PLAYER'S OWN REALM THE PART OF A SILENT COMPUTER GOES ON (F8-16a, rule 16): the span of a
+    /// ring and one hold, as long as such a part stayed before. Then it leaves the picture: a realm that does not run is not
+    /// drawn (SL3). For so many ticks a window knows who left its author's words ([`Words::forget`]).
+    pub silent_ttl_ticks: u64,
+    /// The universe tick rate — seconds per tick for the closed-form advance of a row whose computer is late: time is
+    /// seconds, the rate is a knob passed in, never a global constant.
     pub tick_hz: u32,
 }
 
@@ -94,28 +123,17 @@ impl WindowTuning {
     #[must_use]
     pub fn derive(beat_ticks: u64, tick_hz: u32) -> WindowTuning {
         let two_beats_one = 2 * beat_ticks + 1;
+        let drawn_behind = INTERP_BUFFER_MS * f64::from(tick_hz) / 1000.0;
         WindowTuning {
             ring_span_ticks: two_beats_one,
             hold_ttl_ticks: two_beats_one,
             look_ttl_ticks: two_beats_one + beat_ticks,
+            overlap_ticks: vd_sim::stub::COPY_TICKS,
+            late_ticks: (drawn_behind as u64).saturating_sub(1),
+            silent_ttl_ticks: 2 * two_beats_one,
             tick_hz,
         }
     }
-}
-
-/// ONE per-tick unit of one window level, decoded once (§2.6.2 `WindowLevel`): the stamp, the
-/// pre-inverted hop (Child-scope windows only) and the author's typed child rows.
-#[derive(Clone, Debug, PartialEq)]
-pub struct WindowLevel {
-    /// The one universe-tick stamp for everything inside (intra-level same-tickness is by
-    /// construction — one message, one `at`).
-    pub at: UniverseTick,
-    /// "The author's own frame expressed in the hop child's frame at `at`" — pre-inverted BY the
-    /// author (SL1's conversion-in-the-parent, hop by hop). `None` on an own-level window.
-    pub hop: Option<HopRow>,
-    /// The author's direct children that move, at `at`, in the author's own frame. In a window's ring each one stands
-    /// once, in the order of the realms; with the children that do not move they are the whole roster ([`Roster`]).
-    pub rows: Vec<RealmSnap>,
 }
 
 /// ★ THE WHOLE ROSTER OF ONE LEVEL (S10; ★ KEPT APART by F8-15c, ruling PH83, the step 1 plan's §3.120 item 3 (e)): the
@@ -173,12 +191,6 @@ impl<'a> Roster<'a> {
     }
 }
 
-/// The row of `realm` in a list that stands in the order of the realms.
-fn row_in(rows: &[RealmSnap], realm: RealmId) -> Option<&RealmSnap> {
-    let found = rows.binary_search_by_key(&realm, |r| r.realm).ok();
-    found.map(|i| &rows[i])
-}
-
 /// Why an ingested statement was refused (returned to the caller so every refusal is COUNTED,
 /// never silent — the failure-mode table of §2.6.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,32 +228,17 @@ struct Assembly {
     rows: BTreeMap<RealmId, RealmSnap>,
 }
 
-/// Merge a later statement of one stamp into the level held for it: a row already held is replaced
-/// by its newer statement (latest-wins per realm — the re-delivery rule, per row), a row not yet
-/// held is added at its place in the order of the realms, and the hop is taken from whichever statement carries it.
-fn merge_into(held: &mut WindowLevel, level: WindowLevel) {
-    if level.hop.is_some() {
-        held.hop = level.hop;
-    }
-    for row in level.rows {
-        match held.rows.binary_search_by_key(&row.realm, |r| r.realm) {
-            Ok(i) => held.rows[i] = row,
-            Err(i) => held.rows.insert(i, row),
-        }
-    }
-}
-
 /// Per-window ingest state (§2.6.2 `WindowState`'s data half): the level ring, the latest bodies
 /// per subject, and the parent's shipped membership verdict. Held INSIDE the gateway's per-window
 /// record, so closing the window drops it — zero windows, zero composer state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WindowIngest {
-    /// The level ring, ascending by stamp; retention = [`WindowTuning::ring_span_ticks`] behind
-    /// the newest (K = 2 beats + 1, derived). ONLY WHOLE TICKS: a tick sent in parts enters it
-    /// when its last part lands (minor 35).
-    levels: VecDeque<WindowLevel>,
+    /// The level ring ([`Words`]), ascending by stamp; retention = [`WindowTuning::ring_span_ticks`] behind
+    /// the newest (K = 2 beats + 1, derived), and the last two levels before them, so a silence has a word on each side
+    /// ([`Words::trim`]). ONLY WHOLE TICKS: a tick sent in parts enters it when its last part lands (minor 35).
+    words: Words,
     /// ★ The ticks of the newest whole levels, ascending: what an age is counted in here ([`WindowIngest::levels_ago`]).
-    /// One more than the longest age that is asked for ([`WindowTuning::look_ttl_ticks`]).
+    /// One more than the longest age that is asked for ([`WindowTuning::silent_ttl_ticks`]).
     heard: VecDeque<UniverseTick>,
     /// The ticks whose parts are still arriving (minor 35), by stamp — held apart from the ring,
     /// so nothing composes a tick that is missing a part. Retained on the ring's own span; a tick
@@ -259,6 +256,11 @@ pub struct WindowIngest {
     /// The realms in range as the author says them (SL7), ids only: it gates the looks and the relayed interiors, and
     /// the rows of the children that stand still. The rows of the movers are deliberately NOT filtered by it.
     range: InRange,
+    /// ★ The realms that the list let go of a moment ago, each with the newest level that was here then, where one was; and of those that left
+    /// then, each one whose inside is held ([`WindowIngest::shows_who_is_in`]). And the tick of the level that came some levels ago
+    /// ([`WindowTuning::overlap_ticks`]).
+    let_go: BTreeMap<RealmId, Option<UniverseTick>>,
+    lately: Option<UniverseTick>,
     /// The Q2 relay's per-child holdings on the PARENT's window (mesh minor 17; owner-approved
     /// 2026-08-16 — owner_decisions_2026-08-15.md addendum + window_lane.md §5 RULINGS): a
     /// per-child RING of relayed interior LEVELS (look_horizon.md §3.5 C4 — the child's own
@@ -268,8 +270,10 @@ pub struct WindowIngest {
     /// resolve a relay AT THE TICK THE CHAIN COMPOSED AT instead of demanding exact tick equality
     /// between two follower clocks (the D-WINDOW-6(2) root cause). The relayed BODY statements
     /// land in `look_of`/`marker_of` like every other admitted body (the §2.8 marker⇒look
-    /// handover needs nothing new downstream).
-    relay_levels: BTreeMap<RealmId, VecDeque<(UniverseTick, Vec<RealmSnap>)>>,
+    /// handover needs nothing new downstream). No ring is empty.
+    ///
+    /// ★ Also of the child that the chain goes through: it is the other half of that author's words ([`History`], F8-16a).
+    insides: BTreeMap<RealmId, Words>,
     /// The newest CHILD fence seen per relayed child — the zombie guard (a deposed incarnation's
     /// relay is refused; carried, never authorizing). Since look horizon slice 3 it also orders
     /// GRANDCHILD incarnations (the interior forward's fences land in the same per-realm map —
@@ -331,10 +335,9 @@ impl WindowIngest {
         if part >= parts {
             return Ingested::MalformedPart;
         }
-        if let Ok(i) = self.levels.binary_search_by_key(&level.at, |l| l.at) {
-            merge_into(&mut self.levels[i], level);
+        let Some(level) = self.words.merge(level) else {
             return Ingested::Applied;
-        }
+        };
         if self
             .head()
             .is_some_and(|head| level.at.0 + tuning.ring_span_ticks < head.0)
@@ -380,21 +383,181 @@ impl WindowIngest {
     fn store_whole(&mut self, level: WindowLevel, tuning: &WindowTuning) {
         let i = self.heard.partition_point(|heard| *heard < level.at);
         self.heard.insert(i, level.at);
-        if self.heard.len() as u64 > tuning.look_ttl_ticks + 1 {
+        if self.heard.len() as u64 > tuning.silent_ttl_ticks + 1 {
             self.heard.pop_front();
         }
-        let i = self.levels.partition_point(|l| l.at < level.at);
-        self.levels.insert(i, level);
-        let new_head = self.levels.back().expect("a level was just stored").at.0;
-        while self
-            .levels
-            .front()
-            .is_some_and(|l| l.at.0 + tuning.ring_span_ticks < new_head)
-        {
-            self.levels.pop_front();
+        // (What the list let go of before the first level counts from that level on: [`WindowIngest::shows_who_is_in`].)
+        let first = UniverseTick(level.at.0.saturating_sub(1));
+        for since in self.let_go.values_mut() {
+            since.get_or_insert(first);
         }
-        let oldest = new_head.saturating_sub(tuning.ring_span_ticks);
-        self.still.trim(UniverseTick(oldest));
+        self.lately = self.levels_ago(tuning.overlap_ticks);
+        self.words.hear(level);
+        self.forgets_the_range();
+        let newest = self.newest().map_or(0, |newest| newest.0);
+        let from = newest.saturating_sub(tuning.ring_span_ticks);
+        self.words.trim(UniverseTick(from));
+        let forgotten = self.forgotten(tuning);
+        self.words.forget(forgotten);
+        self.still.trim(forgotten);
+    }
+
+    /// ★ WHOM THE LIST LET GO OF COUNTS FOR SOME LEVELS MORE, and one that left then counts for as long as its inside is held
+    /// ([`WindowIngest::shows_who_is_in`]). So it is asked where a level comes, and where an inside ends ([`WindowIngest::prune_stale`]; F8-16c,
+    /// ruling PH83; the step 1 plan's §3.126, rule C-6, F43; FOUND by the stories).
+    ///
+    /// **Example.** A carrier flew out of a player's range, and its hangar leaves the player's picture a second and a half later. A shuttle that
+    /// docked into it meanwhile leaves the picture with it.
+    fn forgets_the_range(&mut self) {
+        let mut let_go = std::mem::take(&mut self.let_go);
+        let_go.retain(|realm, since| {
+            let is_lately = *since >= self.lately;
+            is_lately || !self.rosters(*realm) && self.insides.contains_key(realm)
+        });
+        self.let_go = let_go;
+    }
+
+    /// ★ The tick up to which no picture asks for a last word here (F8-16c, F38): one silence before the level that came as many levels ago
+    /// ([`WindowTuning::silent_ttl_ticks`]). A picture can be so far behind the newest level, where the player's own computer hangs, or where
+    /// this one is the first that speaks again behind a silence of everybody; and it asks for last words of so many ticks.
+    fn forgotten(&self, tuning: &WindowTuning) -> UniverseTick {
+        let first = self.heard.front().map_or(0, |first| first.0);
+        UniverseTick(first.saturating_sub(tuning.silent_ttl_ticks))
+    }
+
+    /// The tick of the level that speaks for the tick `at` ([`Words::nearest`], within one hold).
+    #[must_use]
+    pub fn word_for(&self, at: UniverseTick, tuning: &WindowTuning) -> Option<UniverseTick> {
+        let level = self.words.nearest(at, tuning.hold_ttl_ticks);
+        level.map(|level| level.at)
+    }
+
+    /// ★ WHAT THE WINDOW SAYS FOR THE TICK `at` (F8-16a, rule 16): its level of that tick; where it has none, the one before
+    /// it, gone on, or the one after it, gone back ([`Words::nearest`], [`WindowLevel::gone_on`]). `relayed` is what the
+    /// window above relays of the same author ([`History`]). None while the window holds no level.
+    ///
+    /// **Example.** The galaxy's first word round a hull is of tick 368, and the newest word of the hull's own computer is of
+    /// tick 366, because its line is two ticks slower. The pilot's picture of tick 366 is whole.
+    #[must_use]
+    pub fn level_for(
+        &self,
+        at: UniverseTick,
+        relayed: Option<&Words>,
+        tuning: &WindowTuning,
+    ) -> Option<Cow<'_, WindowLevel>> {
+        let level = self.words.nearest(at, tuning.hold_ttl_ticks)?;
+        if level.at == at {
+            return Some(Cow::Borrowed(level));
+        }
+        let beside = self.history(relayed).beside(level.at);
+        let hold = tuning.hold_ttl_ticks;
+        Some(Cow::Owned(level.gone_on(beside, at, hold, tuning.tick_hz)))
+    }
+
+    /// The author's words here, and in `relayed`, what the window above relays of them.
+    fn history<'a>(&'a self, relayed: Option<&'a Words>) -> History<'a> {
+        History {
+            own: &self.words,
+            relayed,
+        }
+    }
+
+    /// ★ WHO LEFT THE AUTHOR'S WORDS up to its word for the tick `at`, or up to that tick where the word is older (F8-16a,
+    /// rule 17): by the notes of both rings, and the children that stood still until a later statement named them no more.
+    fn who_left<'a>(
+        &'a self,
+        at: UniverseTick,
+        relayed: Option<&'a Words>,
+        tuning: &WindowTuning,
+    ) -> impl Iterator<Item = Leaver> + 'a {
+        let until = self.said_for(at, tuning);
+        let left = self.history(relayed).leavers(until);
+        left.chain(self.still.left_until(until))
+    }
+
+    /// ★ BY WHICH WORDS THE WINDOW HAS its author's child `realm` at the tick `at`: the tick of its word for that one, and the word itself with
+    /// those beside it, which tell the turn ([`Beside::spin_of`]). A child that stands still is in no level.
+    fn says_of<'a>(
+        &'a self,
+        realm: RealmId,
+        at: UniverseTick,
+        relayed: Option<&'a Words>,
+        tuning: &WindowTuning,
+    ) -> (UniverseTick, Option<ItsWord<'a>>) {
+        let words = self.history(relayed);
+        let said = self.word_for(at, tuning).unwrap_or(at);
+        let level = words.own.level_at(said);
+        let word = level.and_then(|level| row_in(&level.rows, realm));
+        (said, word.map(|word| (word, words.beside(said))))
+    }
+
+    /// The tick `at`, or the one of the window's word for it where that is a later one.
+    fn said_for(&self, at: UniverseTick, tuning: &WindowTuning) -> UniverseTick {
+        self.word_for(at, tuning).max(Some(at)).unwrap_or(at)
+    }
+
+    /// ★ HOW MANY TICKS THE WINDOW'S WORD STANDS OFF the newest one of `own`, the window of the player's own realm, where the
+    /// window is a part of a picture beside it (F8-16a, rule 16): since that word `own` heard no more than
+    /// [`WindowTuning::silent_ttl_ticks`] levels. (Levels, and never a silence: F8-15e part (i).) None where it is no part.
+    ///
+    /// ★ A NEW WINDOW MAKES NO WORD YOUNGER: each tick before the first level of `own` counts as a level. **Example.** The
+    /// galaxy's computer hangs since ten seconds, and a pilot's picture let go of it. The pilot steps into a hull, whose window
+    /// opened three ticks ago. The galaxy does not come back with the hull's picture, ten seconds of its old way ahead.
+    ///
+    /// ★ NO WORD GOES ON OVER A SILENCE OF EVERYBODY that is longer than one hold ([`Spoken`]). So such a part is out until it
+    /// speaks again, and the old picture stays meanwhile ([`ShadowScene::go_on`]).
+    ///
+    /// **Example.** The orchestrator is out for five seconds, and each realm pauses. A pilot's hull goes on first. The ships
+    /// of System 7 stand where they stood before, until System 7's computer says where they are; they do not fly on for five
+    /// seconds of their old speed and come back.
+    ///
+    /// ★ A WINDOW THAT IS AHEAD OF `own` goes back by its first word, for one hold at most. **Example.** A hull's own
+    /// computer hangs, and System 7's goes on. The ring of System 7's window moves on with it and lets go of the hull's last
+    /// tick, and System 7 stays in the pilot's picture.
+    #[must_use]
+    pub fn stands_off(
+        &self,
+        own: &WindowIngest,
+        spoken: &Spoken,
+        tuning: &WindowTuning,
+    ) -> Option<u64> {
+        let hold = tuning.hold_ttl_ticks;
+        let newest = own.newest()?;
+        let word = self.word_for(newest, tuning)?;
+        let ahead = word.0.saturating_sub(newest.0);
+        let silent = own.silent_ticks(word, newest);
+        let since = newest.0.saturating_sub(word.0 + silent);
+        let stands = spoken.nobody_spoke(word, newest, hold);
+        let is_part = (since <= tuning.silent_ttl_ticks) & (ahead <= hold) & !stands;
+        is_part.then_some(newest.0.abs_diff(word.0))
+    }
+
+    /// ★ FOR HOW MANY OF THE TICKS behind `word` and up to `at` THIS WINDOW SAID NOTHING (F8-16a, rule 16). The ticks before
+    /// the first level that it remembers count as said: nobody knows of them.
+    fn silent_ticks(&self, word: UniverseTick, at: UniverseTick) -> u64 {
+        let first = self
+            .heard
+            .front()
+            .map_or(0, |first| first.0.saturating_sub(1));
+        let from = word.0.max(first);
+        let said = self.levels_between(Some(UniverseTick(from)), Some(UniverseTick(at.0 + 1)));
+        at.0.saturating_sub(from).saturating_sub(said)
+    }
+
+    /// How many of the newest levels were said after the tick `at`.
+    fn levels_after(&self, at: UniverseTick) -> u64 {
+        (self.heard.len() - self.heard.partition_point(|heard| *heard <= at)) as u64
+    }
+
+    /// ★ WHETHER THE WINDOW SPEAKS FOR ITSELF NOW (F8-16a, rule 15): it said all of its opening, and more levels than a new
+    /// picture waits for an old one ([`WindowTuning::overlap_ticks`]). With `since`, only the levels behind that tick count.
+    ///
+    /// **Example.** A hull flies out of System 7 and turns back two ticks later. The window on System 7 round the hull is
+    /// still open, with 23 levels of the time before. The galaxy's window shows the hull until System 7 names it again.
+    #[must_use]
+    pub fn is_settled(&self, since: Option<UniverseTick>, tuning: &WindowTuning) -> bool {
+        let said = since.map_or(self.heard.len() as u64, |since| self.levels_after(since));
+        self.confirmed(tuning) & (said > tuning.overlap_ticks)
     }
 
     /// ★ THE TICK OF THE LEVEL THAT CAME `levels` LEVELS BEFORE THE NEWEST ONE (F8-15e part (i)): what was said before it
@@ -423,7 +586,7 @@ impl WindowIngest {
     /// The newest stamp this window heard, whole or in parts — the head both the ring and the
     /// ticks still assembling are retained against.
     fn head(&self) -> Option<UniverseTick> {
-        let whole = self.levels.back().map(|l| l.at);
+        let whole = self.newest();
         let parted = self.assembling.keys().next_back().copied();
         whole.max(parted)
     }
@@ -558,10 +721,11 @@ impl WindowIngest {
         // picture.
         let admitted = prune_older_than(&mut self.interior_admitted, cutoff);
         self.looks_rev += looks + admitted;
-        let before = self.relay_levels.len();
-        self.relay_levels
-            .retain(|_, ring| ring.back().is_some_and(|(at, _)| at.0 >= cutoff));
-        let relays = (before - self.relay_levels.len()) as u64;
+        let before = self.insides.len();
+        let is_fresh = |words: &Words| words.newest().is_some_and(|level| level.at.0 >= cutoff);
+        self.insides.retain(|_, words| is_fresh(words));
+        self.forgets_the_range();
+        let relays = (before - self.insides.len()) as u64;
         self.oldest = self.oldest_held();
         (looks, relays)
     }
@@ -570,8 +734,8 @@ impl WindowIngest {
     fn oldest_held(&self) -> UniverseTick {
         let stated = self.look_of.values().map(|(at, _)| *at);
         let admitted = self.interior_admitted.values().map(|(at, ())| *at);
-        let relayed = self.relay_levels.values().flat_map(|ring| ring.back());
-        let relayed = relayed.map(|(at, _)| *at);
+        let relayed = self.insides.values().filter_map(Words::newest);
+        let relayed = relayed.map(|level| level.at);
         let all = stated.chain(admitted).chain(relayed);
         all.min().unwrap_or(UniverseTick(u64::MAX))
     }
@@ -579,6 +743,9 @@ impl WindowIngest {
     /// Hear one attested `WindowMembership`: who came into the range and who left it. The same list again, as each
     /// keep-alive brings it, changes nothing here, so no picture is made again for it.
     pub fn ingest_membership(&mut self, added: &[RealmId], removed: &[RealmId]) {
+        let since = self.newest();
+        let goes = removed.iter().filter(|realm| self.range.names(**realm));
+        self.let_go.extend(goes.map(|realm| (*realm, since)));
         if self.range.hear(added, removed) {
             self.still.judge(&self.range);
             self.looks_rev += 1;
@@ -588,16 +755,13 @@ impl WindowIngest {
     /// The level stamped exactly `at`, if the ring retains it.
     #[must_use]
     pub fn level_at(&self, at: UniverseTick) -> Option<&WindowLevel> {
-        self.levels
-            .binary_search_by_key(&at, |l| l.at)
-            .ok()
-            .and_then(|i| self.levels.get(i))
+        self.words.level_at(at)
     }
 
     /// The newest retained stamp (`None` before the first frame).
     #[must_use]
     pub fn newest(&self) -> Option<UniverseTick> {
-        self.levels.back().map(|l| l.at)
+        self.words.newest().map(|level| level.at)
     }
 
     /// Is the newest tick this window heard still missing a part (minor 35)? Then the composer
@@ -631,8 +795,73 @@ impl WindowIngest {
     /// author's own attested full-roster rows, nothing else.
     #[must_use]
     pub fn rosters(&self, realm: RealmId) -> bool {
-        let newest = self.levels.back().and_then(|l| row_in(&l.rows, realm));
+        let newest = self.words.newest().and_then(|l| row_in(&l.rows, realm));
         newest.is_some() || self.still.names(realm)
+    }
+
+    /// ★ Whether the author named `realm` as a direct child now or a moment ago (F8-16c, ruling PH83; the step 1 plan's §3.126, rule
+    /// C-6): its newest roster does, or its words know still that the realm left them. The levels go on one lane and what the
+    /// children say on another one, so the last word that a ship said of what stands in it can come behind the level that names the
+    /// ship no more. The author's own words vouch for it.
+    ///
+    /// **Example.** A walker steps out of a ship onto the third planet, and in the next tick a carrier flies out of System 7. What
+    /// the carrier said of its hangar comes three ticks behind that, and the shuttle goes with the carrier.
+    #[must_use]
+    pub fn named_lately(&self, realm: RealmId) -> bool {
+        self.rosters(realm) || self.words.know_who_left(realm)
+    }
+
+    /// ★ WHETHER THE WINDOW OPENED BEHIND THE TICK `said` (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6; FOUND by a wide run of
+    /// the stories): then nobody can know here whom the author named at that tick. The author's own computer forwards what a child
+    /// said of that tick, and it forwards nobody else's words. So such a word needs no name.
+    ///
+    /// **Example.** A pilot flies into System 7 with tick 101, and in that tick a carrier flies out of it. The first level of the
+    /// pilot's new window does not name the carrier. What the carrier said of its hangar at tick 100 comes with it, and the shuttle in
+    /// the hangar is in the pilot's first picture. Before, that word waited for a name, and nobody ever read it.
+    #[must_use]
+    pub fn opened_behind(&self, said: Option<UniverseTick>) -> bool {
+        self.words.began_behind(said)
+    }
+
+    /// ★ WHETHER THE WINDOW SHOWS WHO IS IN its child `realm` (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6): the realm is in
+    /// range, or it was when it left. The list of who is in range is of now, and a picture can be of a tick before (FOUND by a wide run of the
+    /// stories).
+    ///
+    /// **Example.** A carrier flies out of System 7 with tick 317, and System 7's list names it no more. The galaxy's computer is one
+    /// tick late, so a player's picture is of tick 316. The carrier is in System 7 there, with two shuttles in its hangar. Before, the
+    /// hangar was empty in that picture.
+    ///
+    /// ★ One that left out of range stays so (FOUND by the stories, when they asked of each ship whether an old word brought it back).
+    /// **Example.** A carrier is so far away that a player sees no more than its light. It flies into the next star system. Before, its
+    /// shuttles were in the picture for a moment then. (Of one that left before the window's first level nobody knows it: it counts.)
+    ///
+    /// ★ THE LIST AND THE LEVELS COME ON TWO LANES. So a realm that the list let go of counts for some levels more
+    /// ([`WindowTuning::overlap_ticks`]): the level that comes says whether the realm left, or whether it is out of range. **Example.**
+    /// System 7's list of tick 317 is here, and its level of that tick is not. The newest level still names the carrier. (In a window that is
+    /// new the list can come before the first level; FOUND by a wide run of the stories.)
+    ///
+    /// ★ AND SO DOES ONE THAT THE LEVELS NAME SINCE A MOMENT AGO (FOUND by the stories, when they asked of each ship whether an old word
+    /// brought it back): the list that comes says whether it is in range. **Example.** A carrier cuts through System 9 and is back in the
+    /// galaxy some ticks later. The galaxy's level names it, and the galaxy's list comes two ticks behind that. Before, the shuttle in the
+    /// carrier's hangar was out for these two ticks. (In a window that is new nobody came a moment ago: its list comes with the opening.)
+    #[must_use]
+    pub fn shows_who_is_in(&self, realm: RealmId) -> bool {
+        let is_in_range = self.range.names(realm) || self.let_go.contains_key(&realm);
+        is_in_range || self.came_lately(realm) || self.left_before(realm)
+    }
+
+    /// Whether the author names `realm`, and its level of some levels ago does not ([`WindowTuning::overlap_ticks`]). Where that level is let go
+    /// of, the oldest one that is held says it. False in a window that did not hear so many levels.
+    fn came_lately(&self, realm: RealmId) -> bool {
+        let before = self.lately.and_then(|at| self.words.at_or_before(at));
+        let before = before.map(|before| self.roster_of(before));
+        before.is_some_and(|before| before.row_of(realm).is_none()) && self.rosters(realm)
+    }
+
+    /// Whether each word that is relayed here of the inside of `realm` is from before the window's first level.
+    fn left_before(&self, realm: RealmId) -> bool {
+        let inside = self.inside_of(realm).and_then(Words::newest);
+        inside.is_some_and(|newest| self.opened_behind(Some(newest.at)))
     }
 
     /// Each direct child that the author's newest roster names — THE stream-only child list every admission of a
@@ -645,7 +874,7 @@ impl WindowIngest {
     /// out of each later level (the physics track's F8-15a: the admission read the level alone, the park gate read
     /// both).
     pub fn rostered(&self) -> impl Iterator<Item = RealmId> + '_ {
-        let newest = self.levels.back().into_iter().flat_map(|l| &l.rows);
+        let newest = self.words.newest().into_iter().flat_map(|l| &l.rows);
         newest.map(|r| r.realm).chain(self.still.realms())
     }
 
@@ -676,61 +905,61 @@ impl WindowIngest {
     /// stamp older than a look may be is refused (`false`, counted by the caller).
     ///
     /// ★ THE RING HOLDS WHAT A FOLD CAN ASK FOR (the physics track's F8-13, CORRECTED after the second review of its
-    /// code; the step 1 plan's §3.114 item 9 (g)): the newest level at or before the oldest tick that this window still
-    /// holds, and each level after it, none more than [`WindowTuning::look_ttl_ticks`] behind the newest. A realm at rest
-    /// sends its picture once in each beat, so the last picture before a stop can be older than the ring's span and
-    /// still be the picture of each tick up to the next one. Before, each level more than the span behind the newest
-    /// went, so the first new picture after a stop took the old one away.
+    /// code; the step 1 plan's §3.114 item 9 (g)): the newest level at or before the first level that this window's own
+    /// ring holds, and each level after it. A realm at rest sends its picture once in each beat, so the last picture before
+    /// a stop can be older than the ring's span and still be the picture of each tick up to the next one. Before, each
+    /// level more than the span behind the newest went, so the first new picture after a stop took the old one away.
     ///
     /// **Example.** The pictures of a parked ship come at ticks 100 and 125. The galaxy's own frame of tick 125 is still
     /// on its way, so the gateway composes tick 124 and draws the ship from its picture of tick 100.
+    ///
+    /// ★ AND A SILENCE TAKES NOTHING FROM IT (F8-16a, rule 16; [`Words::trim`] keeps one level more, for the turn of a thing):
+    /// the number of its levels is what has a bound, one for each
+    /// tick of a look's life ([`WindowTuning::look_ttl_ticks`]), and not their age. **Example.** The galaxy's computer hangs
+    /// between the ticks 373 and 400, and its word of the inside of System 8 comes before its own frame of tick 400. The
+    /// pilot's hull is late, so the picture is of tick 381, and it shows System 8's ships by their word of tick 373. Before,
+    /// that word was too old for the ring, and a ship that turned stood askew by 19 ticks of its turn.
     pub fn ingest_relay_level(
         &mut self,
         child: RealmId,
         at: UniverseTick,
-        rows: Vec<RealmSnap>,
+        mut rows: Vec<RealmSnap>,
         tuning: &WindowTuning,
     ) -> bool {
-        let window_head = self.levels.back().map(|level| level.at.0);
+        rows.sort_by_key(|row| row.realm);
+        let first_held = self.words.first().map(|level| level.at);
+        let forgotten = self.forgotten(tuning);
         self.oldest = self.oldest.min(at);
-        let ring = self.relay_levels.entry(child).or_default();
-        let Some((head, _)) = ring.back() else {
-            ring.push_back((at, rows));
-            return true;
-        };
+        let words = self.insides.entry(child).or_default();
+        let head = words.newest().map_or(at, |newest| newest.at);
         if at.0 + tuning.look_ttl_ticks < head.0 {
             return false;
         }
-        match ring.binary_search_by_key(&at, |(t, _)| *t) {
-            Ok(i) => ring[i] = (at, rows),
-            Err(i) => ring.insert(i, (at, rows)),
-        }
-        let new_head = ring.back().expect("a level was just stored").0.0;
+        let head = head.max(at);
+        words.hear(WindowLevel {
+            at,
+            hop: None,
+            rows,
+        });
         // The oldest tick that a fold of this window can ask for: the start of the window's own ring.
-        let oldest_fold = window_head
-            .map_or(new_head, |head| head.min(new_head))
-            .saturating_sub(tuning.ring_span_ticks);
-        while ring
-            .front()
-            .is_some_and(|(t, _)| t.0 + tuning.look_ttl_ticks < new_head)
-            | ring.get(1).is_some_and(|(t, _)| t.0 <= oldest_fold)
-        {
-            ring.pop_front();
-        }
+        let from = UniverseTick(head.0.saturating_sub(tuning.ring_span_ticks));
+        words.trim(first_held.unwrap_or(from));
+        words.keep(tuning.look_ttl_ticks + 1);
+        words.forget(forgotten);
         true
     }
 
     /// Every relayed live child this window currently holds a ring for (§2.6.5 step 4's raw
     /// material; the compose gates each by the membership verdict, never here).
     pub fn relayed_children(&self) -> impl Iterator<Item = RealmId> + '_ {
-        self.relay_levels.keys().copied()
+        self.insides.keys().copied()
     }
 
     /// C4's RESOLUTION: the relayed level for `child` stamped exactly `t`, else the NEWEST one
     /// stamped at-or-before `t`, else the OLDEST one that is held (`None` for a child with no relay).
-    /// The at-or-before fallback costs ZERO positional error structurally (§3.7): the relay's
-    /// ship trigger fingerprints the row VALUES, so an older stamp resolves only when the rows
-    /// are byte-identical to the newest — different rows would have shipped.
+    /// An older stamp answers in two cases: nothing of the inside changed since, so its computer did not say it again
+    /// (§3.7: the relay goes out on a change), or that computer is late or silent. ★ In the second one the fold takes each
+    /// row on to the picture's tick by its own speed and turn (F8-16a, rule 16).
     ///
     /// ★ A TICK BEFORE EACH LEVEL (F8-15e, a review's finding): the window heard of the child's inside only after that
     /// tick, and the inside stood there all the same. The fold moves each of its rows back by its own velocity, over a
@@ -745,21 +974,39 @@ impl WindowIngest {
         child: RealmId,
         t: UniverseTick,
     ) -> Option<(UniverseTick, &[RealmSnap])> {
-        let ring = self.relay_levels.get(&child)?;
-        let known = ring.partition_point(|(at, _)| *at <= t);
-        let level = ring.get(known.saturating_sub(1));
-        level.map(|(at, rows)| (*at, rows.as_slice()))
+        let level = self.inside_of(child)?.at_or_before(t);
+        level.map(|level| (level.at, level.rows.as_slice()))
     }
 
-    /// Each relayed child with the level that speaks for the tick `t` ([`WindowIngest::relay_level_at`]).
+    /// What the window relays of the inside of `child`, if anything.
+    #[must_use]
+    pub fn inside_of(&self, child: RealmId) -> Option<&Words> {
+        self.insides.get(&child)
+    }
+
+    /// ★ EACH RELAYED CHILD WITH THE LEVEL OF ITS INSIDE FOR THE TICK `t` ([`WindowIngest::relay_level_at`]): as the window's
+    /// own word for that tick says it, where that word is of a later tick (F8-16a, rule 16). So a planet and the ships round
+    /// it are read of one word of their star system, also behind a silence.
     pub fn relayed_at(
         &self,
         t: UniverseTick,
-    ) -> impl Iterator<Item = (RealmId, UniverseTick, &[RealmSnap])> + '_ {
-        self.relayed_children().filter_map(move |child| {
-            let level = self.relay_level_at(child, t);
-            level.map(|(at, rows)| (child, at, rows))
-        })
+        tuning: &WindowTuning,
+    ) -> impl Iterator<Item = Inside<'_>> + '_ {
+        let said = self.said_for(t, tuning);
+        let insides = self.insides.iter();
+        insides.filter_map(move |(child, words)| Inside::of(*child, words, said))
+    }
+
+    /// The same of one child, if the window holds something of its inside.
+    fn relayed_of(
+        &self,
+        child: RealmId,
+        t: UniverseTick,
+        tuning: &WindowTuning,
+    ) -> Option<Inside<'_>> {
+        let said = self.said_for(t, tuning);
+        self.inside_of(child)
+            .and_then(|words| Inside::of(child, words, said))
     }
 
     /// The relayed child's own attested roster (from its newest relayed level) — what its
@@ -767,11 +1014,9 @@ impl WindowIngest {
     /// exactly like [`WindowIngest::rostered`]).
     #[must_use]
     pub fn relay_child_roster(&self, child: RealmId) -> BTreeSet<RealmId> {
-        self.relay_levels
-            .get(&child)
-            .and_then(|ring| ring.back())
-            .map(|(_, rows)| rows.iter().map(|r| r.realm).collect())
-            .unwrap_or_default()
+        let newest = self.inside_of(child).and_then(Words::newest);
+        let rows = newest.into_iter().flat_map(|level| &level.rows);
+        rows.map(|row| row.realm).collect()
     }
 
     /// Record one subject admitted through the sealed interior forward (look horizon slice 3,
@@ -815,8 +1060,151 @@ impl WindowIngest {
 
     /// Every tick the ring currently retains, ascending (the common-tick fold's raw material).
     pub fn ticks(&self) -> impl Iterator<Item = UniverseTick> + '_ {
-        self.levels.iter().map(|l| l.at)
+        self.words.ticks()
     }
+}
+
+/// What a window relays of the inside of one of its children, for one tick ([`WindowIngest::relayed_at`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Inside<'a> {
+    pub child: RealmId,
+    /// The tick that the inside is read as of.
+    pub said: UniverseTick,
+    /// The level of the inside that speaks for it, and the ring that the level stands in.
+    pub level: &'a WindowLevel,
+    pub words: &'a Words,
+}
+
+impl<'a> Inside<'a> {
+    fn of(child: RealmId, words: &'a Words, said: UniverseTick) -> Option<Inside<'a>> {
+        let level = words.at_or_before(said);
+        level.map(|level| Inside {
+            child,
+            said,
+            level,
+            words,
+        })
+    }
+}
+
+/// ★ WHAT A PICTURE READS OF THE INSIDE OF ONE REALM (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6): the inside as the
+/// window `by` of the chain relays it, and the words of the same inside that another window relays, where there are some. All of
+/// them are the words of ONE author, the realm's own computer, whichever way they came ([`History`]).
+#[derive(Clone, Copy, Debug)]
+struct Ring<'a> {
+    by: usize,
+    inside: Inside<'a>,
+    other: Option<&'a Words>,
+    /// ★ How many ticks from the picture's one the level stands off by which a computer that relays the inside names the realm. None: no
+    /// such computer does. Where one does, the next words of the inside come this way.
+    named_off: Option<u64>,
+}
+
+impl<'a> Ring<'a> {
+    /// The inside as the window `by` relays it, and the realm's row in that window's level `named`, which is `off` ticks from the picture's.
+    fn read(
+        by: usize,
+        inside: Inside<'a>,
+        named: &Roster<'_>,
+        off: u64,
+    ) -> (Option<RealmSnap>, Ring<'a>) {
+        let row = named.row_of(inside.child);
+        let ring = Ring {
+            by,
+            inside,
+            other: None,
+            named_off: row.as_ref().map(|_| off),
+        };
+        (row, ring)
+    }
+
+    /// ★ ONE INSIDE, ONE RING THAT SPEAKS: of this ring and `next` the one whose level is nearer to the tick `t`. Of two that are as near
+    /// the one of the computer that has the realm by the nearer word speaks. Where that says nothing, the earlier one speaks: a picture shows
+    /// nothing that comes later (F47). The other one stays beside it: it tells how a thing turns that the first new word alone names, and who
+    /// left between the two.
+    ///
+    /// **Example.** A carrier flies out of System 7 and comes back half a second later. Until System 7's computer speaks of the
+    /// hangar again, the galaxy's last word of it speaks, and not the one that System 7's computer said before the carrier left.
+    fn and(self, next: Ring<'a>, t: UniverseTick) -> Ring<'a> {
+        let off = |ring: &Ring<'_>| {
+            let at = ring.inside.level.at;
+            let named_off = ring.named_off.unwrap_or(u64::MAX);
+            (at.0.abs_diff(t.0), named_off, at)
+        };
+        let (speaks, other) = if off(&next) < off(&self) {
+            (next, self)
+        } else {
+            (self, next)
+        };
+        Ring {
+            other: Some(other.inside.words),
+            named_off: self.named_off.into_iter().chain(next.named_off).min(),
+            ..speaks
+        }
+    }
+
+    /// All words of the inside that the picture reads.
+    fn words(&self) -> History<'a> {
+        History {
+            own: self.inside.words,
+            relayed: self.other,
+        }
+    }
+
+    /// By which of these words the picture has `realm`: as [`WindowIngest::says_of`] says it of a window's own words.
+    fn says_of(&self, realm: RealmId) -> (UniverseTick, Option<ItsWord<'a>>) {
+        let level = self.inside.level;
+        let word = row_in(&level.rows, realm);
+        let beside = |word| (word, self.words().beside(level.at));
+        (level.at, word.map(beside))
+    }
+
+    /// Who left the inside, up to the tick that the picture reads it as of.
+    fn leavers(&self) -> impl Iterator<Item = Leaver> + 'a {
+        self.words().leavers(self.inside.said)
+    }
+
+    /// Each realm that these words name, or named last.
+    fn names(&self) -> impl Iterator<Item = RealmId> + 'a {
+        let rows = self.inside.level.rows.iter().map(|row| row.realm);
+        rows.chain(self.leavers().map(|leaver| leaver.last.realm))
+    }
+
+    /// Whether no realm stands in the inside, and none left it a moment ago. It is so in nearly each ship.
+    fn is_empty(&self) -> bool {
+        self.names().next().is_none()
+    }
+
+    /// The tick of these words where something moves in the inside. (One in which nothing moves is said again at its beat only,
+    /// F8-13. Its word is quiet, and not late.)
+    fn late(&self) -> Option<UniverseTick> {
+        let level = self.inside.level;
+        let moves = level.rows.iter().any(|row| row.pose.vel != DVec3::ZERO);
+        moves.then_some(level.at)
+    }
+}
+
+/// ★ OF AN INSIDE THAT ONE WINDOW SHOWS THE WORDS OF ALL WINDOWS ARE READ (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6, F46; FOUND by
+/// two random stories): what the windows of `fresh` hold of the inside of `realm` that do not show who is in it, each with its window's
+/// place, where another one shows it. They are the words of ONE author, the realm's own computer, so the nearest of them speaks ([`Ring::and`]).
+///
+/// Only a realm that changed its computer a moment ago has words in more than one window, so the caller asks of those alone.
+///
+/// **Example.** A carrier flies out of the galaxy into System 7, whose computer tells that a shuttle ended in the hangar. A moment later the
+/// carrier is out of the player's range there. The galaxy's window shows the hangar still, for as long as a look lives. The shuttle is not in
+/// it. Before, it was there again, by the galaxy's word from before the crossing.
+fn hidden_words<'a>(
+    fresh: &'a [&'a WindowIngest],
+    realm: RealmId,
+    t: UniverseTick,
+    tuning: &'a WindowTuning,
+) -> impl Iterator<Item = (usize, Inside<'a>)> + 'a {
+    let is_shown = fresh
+        .iter()
+        .any(|own| own.shows_who_is_in(realm) && own.inside_of(realm).is_some());
+    let hidden = fresh.iter().enumerate();
+    let hidden = hidden.filter(move |(_, own)| is_shown && !own.shows_who_is_in(realm));
+    hidden.filter_map(move |(k, own)| Some((k, own.relayed_of(realm, t, tuning)?)))
 }
 
 /// One row of the window catalog the chain derivation reads: a held window as (id, scope,
@@ -836,14 +1224,15 @@ pub struct CatalogRow {
 /// item 3 (a)). It is made once at each pass, and each chain asks it one question for each hop. Before, each hop of
 /// each session's chain searched all the windows.
 ///
-/// Where two windows would answer, the one that opened first does, as the search answered: an `Occupants` window by its
-/// author; the first CONFIRMED `Child` window by its child.
+/// Where two `Occupants` windows would answer for one author, the one that opened first does. ★ Two realms can answer for
+/// one child: a hull that crossed has a window on the realm that it left beside the one on its new realm (F8-16a, rule 15).
+/// Each CONFIRMED one is a way up, and [`derive_chain`] takes one of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Catalog {
     /// An author's own window.
     own: BTreeMap<RealmId, WindowId>,
-    /// The hop above a child.
-    hops: BTreeMap<RealmId, ChainHop>,
+    /// The hops above a child, in the order that their windows opened.
+    hops: BTreeMap<RealmId, Vec<ChainHop>>,
     /// The children whose hop is asked for and not confirmed yet.
     waiting: BTreeSet<RealmId>,
 }
@@ -864,7 +1253,7 @@ impl Catalog {
                     catalog.own.entry(row.author).or_insert(row.window);
                 }
                 WindowScope::Child(child) if row.confirmed => {
-                    catalog.hops.entry(child).or_insert(hop);
+                    catalog.hops.entry(child).or_default().push(hop);
                 }
                 WindowScope::Child(child) => {
                     catalog.waiting.insert(child);
@@ -872,6 +1261,12 @@ impl Catalog {
             }
         }
         catalog
+    }
+
+    /// The window that shows `realm` to those who stand in it.
+    #[must_use]
+    pub fn own_of(&self, realm: RealmId) -> Option<WindowId> {
+        self.own.get(&realm).copied()
     }
 }
 
@@ -906,7 +1301,7 @@ pub fn hop_pending(lineage: &[RealmId], chain_hops: usize, catalog: &Catalog) ->
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Chain {
     pub hops: Vec<ChainHop>,
-    /// A cycle was met and the chain truncated there, fail-closed (`window_chain_cycle`).
+    /// Whether a way up came to one realm twice. It ended there, and that is counted (`window_chain_cycle`).
     pub cycled: bool,
 }
 
@@ -915,60 +1310,130 @@ pub struct Chain {
 /// authored by that realm, and each upward hop is a CONFIRMED `Child(current)` window — whose
 /// received levels are the author's attested claim `author = parent(current)`. No seed table, no
 /// world model. Cycle-safe: a repeated author truncates the chain and flags it.
+///
+/// ★ WHERE TWO REALMS ANSWER FOR ONE CHILD, `rank` SAYS WHICH WAY UP THE PICTURE TAKES (F8-16a, ruling PH83; the step 1
+/// plan's §3.124 item 3b, rule 15): it judges each whole way from the child up, and the highest one is taken. Only a child
+/// that crosses has two for some ticks. ★ Each way that is judged has a realm in it: one that comes back at once to a realm below shows
+/// nothing, so it is no way (a remark of the last review: with such a way the gateway's own judge would have ended the program).
 #[must_use]
-pub fn derive_chain(leaf: RealmId, catalog: &Catalog) -> Chain {
+pub fn derive_chain<R: Ord>(
+    leaf: RealmId,
+    catalog: &Catalog,
+    rank: &dyn Fn(RealmId, &[ChainHop]) -> R,
+) -> Chain {
     crate::tally::made("a chain");
-    let mut chain = Chain::default();
-    let Some(own) = catalog.own.get(&leaf) else {
-        return chain;
+    let Some(window) = catalog.own_of(leaf) else {
+        return Chain::default();
     };
-    chain.hops.push(ChainHop {
-        window: *own,
+    let own = ChainHop {
+        window,
         author: leaf,
-    });
-    let mut visited: BTreeSet<RealmId> = BTreeSet::new();
-    visited.insert(leaf);
-    let mut current = leaf;
-    while let Some(hop) = catalog.hops.get(&current) {
-        if !visited.insert(hop.author) {
-            chain.cycled = true;
-            return chain;
-        }
-        chain.hops.push(*hop);
-        current = hop.author;
-    }
-    chain
+    };
+    let mut above = way_up(leaf, catalog, rank, &mut vec![leaf]);
+    above.hops.insert(0, own);
+    above
 }
 
-/// The fresh prefix of a chain and the tick it can fold at (§2.6.3/§2.6.4): the LONGEST leaf-first
-/// prefix whose windows share a retained stamp, at the NEWEST such stamp. A window that cannot
-/// serve any common tick starts the held strata (everything from its level upward holds).
+/// The way up from `child` that `rank` puts highest. `below` are the realms that the way came through, `child` the last.
+fn way_up<R: Ord>(
+    child: RealmId,
+    catalog: &Catalog,
+    rank: &dyn Fn(RealmId, &[ChainHop]) -> R,
+    below: &mut Vec<RealmId>,
+) -> Chain {
+    let hops = catalog.hops.get(&child).into_iter().flatten();
+    let ways = hops.map(|hop| {
+        if below.contains(&hop.author) {
+            return Chain {
+                hops: Vec::new(),
+                cycled: true,
+            };
+        }
+        below.push(hop.author);
+        let mut way = way_up(hop.author, catalog, rank, below);
+        below.pop();
+        way.hops.insert(0, *hop);
+        way
+    });
+    let ways: Vec<Chain> = ways.collect();
+    let cycled = ways.iter().any(|way| way.cycled);
+    let shown = ways.into_iter().filter(|way| !way.hops.is_empty());
+    let mut ways: Vec<Chain> = shown.collect();
+    // (One way is the only one: nothing is judged in the steady state.)
+    if ways.len() > 1 {
+        ways.sort_by_key(|way| rank(child, &way.hops));
+    }
+    let hops = ways.pop().unwrap_or_default().hops;
+    Chain { hops, cycled }
+}
+
+/// ★ HOW MANY WINDOWS OF A CHAIN, leaf first, MAKE THE PICTURE, AND ITS TICK (§2.6.3/§2.6.4; ★ rule 16 since F8-16a): each
+/// window that is a part of a picture beside the player's own realm ([`WindowIngest::stands_off`]), up to the first one that
+/// is none, and the tick of [`meeting_tick`]. A window that is late is a part of it, and its last word goes on.
 #[must_use]
-pub fn fresh_prefix(levels: &[&WindowIngest]) -> (usize, Option<UniverseTick>) {
-    let Some(first) = levels.first() else {
+pub fn fresh_prefix(
+    levels: &[&WindowIngest],
+    spoken: &Spoken,
+    tuning: &WindowTuning,
+) -> (usize, Option<UniverseTick>) {
+    let Some(own) = levels.first() else {
         return (0, None);
     };
-    let mut common: Vec<UniverseTick> = first.ticks().collect();
-    if common.is_empty() {
-        return (0, None);
-    }
-    let mut best = *common.last().expect("non-empty checked above");
-    let mut prefix = 1;
-    for ingest in &levels[1..] {
-        let theirs: BTreeSet<UniverseTick> = ingest.ticks().collect();
-        let next: Vec<UniverseTick> = common
-            .iter()
-            .copied()
-            .filter(|t| theirs.contains(t))
-            .collect();
-        let Some(newest) = next.last().copied() else {
-            return (prefix, Some(best));
-        };
-        best = newest;
-        common = next;
-        prefix += 1;
-    }
-    (prefix, Some(best))
+    let parts = levels.iter();
+    let parts = parts.take_while(|window| window.stands_off(own, spoken, tuning).is_some());
+    let prefix = parts.count();
+    (prefix, meeting_tick(&levels[..prefix], None, tuning))
+}
+
+/// ★ THE TICK OF A PICTURE that the windows of `levels`, the player's own realm first, make together (F8-16a, ruling PH83;
+/// the step 1 plan's §3.124 item 3b, rules 12 and 16): of the ticks that the player's own realm said, up to
+/// [`WindowTuning::late_ticks`] behind its newest one, the one that the words of the others stand nearest to, and of two the
+/// newer one. So it is the newest tick that each of them heard. The last word of one that is later than that goes on to it
+/// ([`WindowIngest::level_for`]).
+///
+/// With a `limit`, the tick at which a new picture MEETS the old one: the same, as if the player's own realm had said
+/// nothing after the limit; where that realm's window opened after it, the first tick behind it that the others' words stand
+/// nearest to. None where a window holds no level.
+///
+/// So one computer that is late never holds the picture, and no word of the picture comes to the client too late. Before,
+/// the picture stood at the newest tick that all of them had heard, for up to a second, and then it jumped.
+///
+/// ★ A COMPUTER THAT IS SILENT HAS NO VOICE HERE: its last word is older than each of these ticks, so it stands equally far
+/// from all of them. (Before, it pulled the picture to the oldest one for as long as it was silent.)
+///
+/// **Example.** A pilot's hull says tick 1 009 and System 7 tick 1 008, and the galaxy's computer hangs since tick 1 000. The
+/// picture is of tick 1 008, with the galaxy's word of tick 1 000 gone on by eight ticks.
+///
+/// **Example.** A player's first row in the hull is of tick 1 007, and the windows of the hull and of the star system round
+/// it share the ticks 1 004 to 1 009. The hull's picture begins at 1 007, which the star system's own picture shows too.
+#[must_use]
+pub fn meeting_tick(
+    levels: &[&WindowIngest],
+    limit: Option<UniverseTick>,
+    tuning: &WindowTuning,
+) -> Option<UniverseTick> {
+    let (own, others) = levels.split_first()?;
+    let newest = own.newest()?;
+    let until = limit.map_or(newest, |limit| limit.min(newest));
+    let soon = UniverseTick(until.0.saturating_sub(tuning.late_ticks));
+    // How far the words of the others stand from the tick, all together, then how far the tick stands from the limit. (A word
+    // from before these ticks counts from the last one of them, whatever the tick is.)
+    let stands = |at: UniverseTick| {
+        let words = others.iter().map(|other| other.word_for(at, tuning));
+        let off = words.map(|word| {
+            word.map(|word| {
+                let from = if word < soon { until } else { at };
+                word.0.abs_diff(from.0)
+            })
+        });
+        let off = off.sum::<Option<u64>>();
+        off.map(|off| (off, until.0.abs_diff(at.0), at))
+    };
+    let in_time = own.ticks().filter(|at| (soon..=until).contains(at));
+    let nearest = in_time.filter_map(stands).min();
+    let later = own.ticks().filter(|at| *at > until);
+    let nearest = nearest.or_else(|| later.filter_map(stands).min());
+    nearest.map(|(.., at)| at)
 }
 
 /// One composed row: a realm's pose re-expressed in the ORIGIN frame at the fold's tick.
@@ -979,7 +1444,7 @@ pub struct ComposedRow {
     pub frame: FrameRef,
     /// The TAIL — the origin frame; stamp explicit per row (§2.4 `SceneRow.pose`).
     pub pose: StampedPose,
-    /// Which chain level authored this row (leaf = 0) — the per-stratum hold's partition key.
+    /// Which chain level authored this row (leaf = 0): the eye goes up to it ([`Composed::eye_in`]).
     pub stratum: usize,
     /// The HIERARCHY PARENT, carried explicitly from the fold that knows it (look_horizon.md
     /// §3.5 C1 — G-PARENT-TRUE): a child row's parent is its stratum's author; a chain BODY
@@ -987,6 +1452,9 @@ pub struct ComposedRow {
     /// child that authored it — which the retired chain-index derivation (`scene_parent`) got
     /// wrong, shipping the GRANDparent on every relayed row.
     pub parent: Option<RealmId>,
+    /// ★ The tick of the word that the row stands by (F8-16a): an older one than the picture's where the computer that said
+    /// it is silent since, or names the realm no more. The realm's look ages by it ([`crate::scene::LookShelf`]).
+    pub said: UniverseTick,
 }
 
 /// One fold's outcome: the composed rows plus every counted refusal the failure-mode table
@@ -1038,12 +1506,8 @@ pub struct Composed {
     /// fold — each mapped through `X_k ∘ placement(c)` at the fold's own tick (C4).
     pub relay_rows: u64,
     /// C5's split of the old `relay_unplaceable` aggregate (one bucket hid a structurally dead
-    /// arm, which is why the D-WINDOW-6(2) question was unanswerable): the chain DESCENT below a
-    /// relaying stratum could not be rebuilt at the fold's tick (a ring without the stamp / an
-    /// invalid hop there) — dropped, counted, healed by the next fold.
-    pub relay_descent_refused: u64,
-    /// C5: a relayed child whose ring holds NO level at-or-before the fold's tick (only future
-    /// stamps) — the oldest one stood in, moved back ([`WindowIngest::relay_level_at`]; before F8-15e the child's inside
+    /// arm, which is why the D-WINDOW-6(2) question was unanswerable): a relayed child whose ring holds NO level
+    /// at-or-before the fold's tick (only future stamps) — the oldest one stood in, moved back ([`WindowIngest::relay_level_at`]; before F8-15e the child's inside
     /// was not drawn at that tick). Since slice 4's
     /// churn measured it (2026-08-17): this is a FIRST-SERVICE transient — a ring that served a
     /// stamp keeps the newest level at or before each tick that its window holds
@@ -1054,9 +1518,9 @@ pub struct Composed {
     /// outrun one lost level datagram at a fresh window — §3.6's bounded, counted transient),
     /// never by a bare zero.
     pub relay_stamp_missing: u64,
-    /// C5: a member child whose relay resolved but whose PLACEMENT row is missing from the
-    /// stratum author's own level at the fold's tick (a roster race) — dropped, counted, healed
-    /// by the author's next level.
+    /// C5: a member child whose relay resolved but whom NO level of the picture places at the fold's tick, by no row and by no
+    /// last word (a roster race) — dropped, counted, healed by the author's next level. (★ F8-16c, rule C-6: before, one that the
+    /// relaying window's own level did not name was dropped, also where another level had it.)
     pub relay_unrostered: u64,
     /// C5 GAUGE (max): how many ticks away from the fold's tick a resolved relay's stamp sat (the
     /// fallback's declared skew — 0 when every relay resolves at T exactly).
@@ -1070,15 +1534,76 @@ pub struct Composed {
     /// author (2 = a relayed child's own interior — the carrier's whole arity; anything greater
     /// is an implementation climb bug, §3.3.4's world-independent tripwire).
     pub relay_depth_max: u64,
+    /// ★ How many windows had no level of this tick, so that their last one went on (F8-16a, rule 16), and the most ticks
+    /// that one of them went on.
+    pub levels_gone_on: u64,
+    pub gone_on_ticks: u64,
+    /// ★ The rows of children that left one computer's words and are in no other one's yet (F8-16a, rule 17).
+    pub rows_kept: u64,
     /// The fresh chain's frames, `[0]` the origin's, one per folded hop (owner ruling 2026-09-02
     /// R1): what [`place_sky_anchor`] lifts the origin's zero through.
     pub chain_frames: Vec<FrameRef>,
     /// The fresh chain's per-hop books, `[k]` anchored at `chain_frames[k + 1]` and stating where
     /// `chain_frames[k]` sits in it — the authored placements, as the hops carried them.
     pub chain_books: Vec<PlacementBook>,
+    /// ★ The origin's own centre in each of these frames, with its motion there ([`Composed::eye_in`], F8-16a).
+    pub chain_eyes: Vec<StampedPose>,
+    /// ★ The tick of the word that each level of the chain is made of (F8-16a, rule 16), `[0]` the origin's.
+    pub chain_said: Vec<UniverseTick>,
     /// ★ THE SKY ANCHOR: the origin's own zero lifted into the sky's frame (the galaxy's), or
     /// `None` while the fresh chain does not reach that frame. Set by [`place_sky_anchor`].
     pub sky_anchor: Option<StampedPose>,
+}
+
+/// `pose` one level of a chain up, from the frame `below` into the frame that `book` is of. A pose in another frame stays as
+/// it is: a far row stands in the sky's.
+fn lifted(
+    pose: &StampedPose,
+    below: FrameRef,
+    (book, frame): (&PlacementBook, FrameRef),
+) -> StampedPose {
+    if pose.frame != below {
+        return *pose;
+    }
+    vd_core::frame::transfer_frame_for_picture(pose, frame, book)
+        .expect("a lift through the fold's own books, at the fold's own tick, only coarsens")
+}
+
+impl Composed {
+    /// ★ THE EYE IN A DRAWN REALM'S OWN FRAME (the physics track's F8-16a, ruling PH83; the step 1 plan's §3.124 item 3c):
+    /// where the centre of the player's realm stands there, in metres from that realm's centre, and how it moves, in metres a
+    /// second. For a realm that is round the player, the chain's own books say both. For another one, its row goes back up
+    /// the chain to the realm that places it, and there the two are compared. None for a realm that this fold does not hold.
+    ///
+    /// ★ A TURN IS NO WAY. A row in the frame of a hull that turns also moves by the turn, by as much as it is far away.
+    /// Before, the ground's views read the eye's speed off that row.
+    ///
+    /// **Example.** A pilot hovers 2 km over the home planet and turns the hull by 50° a second. The planet's centre, 6 400 km
+    /// off, goes round the hull at 5 600 km/s in the hull's axes, and the eye stands still over the ground. Before, the
+    /// gateway asked the planet's computer for the ground some thousand kilometres ahead, each half second in another
+    /// direction, and the ground under the hull came late or never.
+    #[must_use]
+    pub fn eye_in(&self, realm: RealmId) -> Option<(DVec3, DVec3)> {
+        let round = self
+            .chain_frames
+            .iter()
+            .position(|frame| frame.realm() == realm);
+        if let Some(k) = round {
+            let eye = self.chain_eyes[k];
+            let at = eye.pos.delta_m(LatticePos::ORIGIN, eye.frame.tier());
+            return Some((at, eye.vel));
+        }
+        let row = composed_in(&self.rows, realm)?;
+        let up = self.chain_frames.windows(2).zip(&self.chain_books);
+        let up = up.take(row.stratum);
+        let placed = up.fold(row.pose, |pose, (frames, book)| {
+            lifted(&pose, frames[0], (book, frames[1]))
+        });
+        let eye = self.chain_eyes.get(row.stratum)?;
+        let apart = eye.pos.delta_m(placed.pos, placed.frame.tier());
+        let own = placed.orient.inverse();
+        Some((own * apart, own * (eye.vel - placed.vel)))
+    }
 }
 
 /// The position gap between two composed poses, in integer CELLS (per-axis Chebyshev max),
@@ -1097,9 +1622,10 @@ fn pos_dev_cells(a: &StampedPose, b: &StampedPose) -> u64 {
 /// THE FOLD (§2.6.5): compose the fresh prefix of one chain at exactly `t`, walking leaf→root
 /// and mapping every level's rows (and every ancestor's own body) into the ORIGIN frame through
 /// per-hop [`PlacementBook`]s built from the levels' own hop rows at `t`. Every step is
-/// `transfer_frame` — the gateway inverts nothing, subtracts nothing, evaluates no motion; every
-/// minus already happened in the lawful parent. Mixed-tick input is REFUSED row-by-row by
-/// `InstantMismatch` (counted, dropped, never blended).
+/// `transfer_frame`: the gateway inverts nothing and subtracts nothing. ★ It knows no law of motion either (F8-16a, rule
+/// 16): where the newest word of a computer is of another tick than `t`, each of its things goes on by the speed and the
+/// turn that this computer said. A row that then still speaks at another tick is REFUSED by `InstantMismatch` (counted,
+/// dropped, never blended).
 ///
 /// `levels[k]` must be the level stamped `t` of chain hop `k`; `prefix` bounds how far up the
 /// walk goes (the caller's fresh prefix — everything above holds, §2.6.4).
@@ -1123,8 +1649,738 @@ pub fn compose(
         prefix,
         ingests,
         None,
-        tests::TEST_TICK_HZ,
+        tests::nothing_beyond(&Spoken::default()),
+        &tests::tuning(),
     )
+}
+
+/// ★ A FOLD WHILE IT IS MADE ([`compose_in`]): the picture so far, and the way down to the player's own frame.
+struct Folding<'a> {
+    out: Composed,
+    /// Each composed realm once, by its name. Where more than one word is about a realm, the row of the first one, until the realm settles
+    /// ([`Folding::settles`]).
+    rows: BTreeMap<RealmId, ComposedRow>,
+    t: UniverseTick,
+    origin: RealmId,
+    /// The frame of each level of the chain, the origin's first, and the book of each hop from one of them to the next.
+    frames: Vec<FrameRef>,
+    books: Vec<PlacementBook>,
+    sky_frame: Option<FrameRef>,
+    /// The chain's authors, the origin first, and the window on each of them. (No window in the pure-fold units.)
+    authors: &'a [RealmId],
+    windows: &'a [&'a WindowIngest],
+    beyond: Beyond<'a>,
+    tuning: &'a WindowTuning,
+    /// The tick of the word that each level of the chain is made of, the origin's first.
+    said: Vec<UniverseTick>,
+    /// ★ The rows that other computers' words make of a realm that has a row already (rule 16), and the last words of each realm that left a
+    /// computer's words (rule 17). Both are empty but for some ticks where a realm crosses.
+    others: BTreeMap<RealmId, Vec<ComposedRow>>,
+    gone: BTreeMap<RealmId, Vec<LastWord>>,
+    /// ★ What the picture reads of each inside that somebody stands in, or left a moment ago (rule C-6).
+    insides: BTreeMap<RealmId, Ring<'a>>,
+    /// ★ How each realm that settled turns in the one round it, in the origin's axes: the level that names it does not tell that where one word
+    /// alone names it, or where it goes on by its last word (rules 16 and 17).
+    turned: BTreeMap<RealmId, DVec3>,
+}
+
+/// The word of a thing by which a picture has it, with those beside it ([`Beside::spin_of`]).
+type ItsWord<'a> = (&'a RealmSnap, Beside<'a>);
+
+/// ★ HOW A THING TURNS BY THE WORDS OF ONE COMPUTER (F8-16a, rule 16): its turn, and how it faces in the picture's tick by these
+/// words, both in the axes of that computer's realm.
+#[derive(Clone, Copy, Debug)]
+struct Turning {
+    facing: DQuat,
+    spin: DVec3,
+}
+
+impl Turning {
+    /// Of a thing that stands still.
+    const NONE: Turning = Turning {
+        facing: DQuat::IDENTITY,
+        spin: DVec3::ZERO,
+    };
+
+    /// The turn in the axes of the origin's frame, where the same thing stands at `stood` by these words: the way down into that
+    /// frame turned their axes with the facing.
+    fn under(self, stood: &StampedPose) -> DVec3 {
+        stood.orient * self.facing.inverse() * self.spin
+    }
+}
+
+/// What the computer that says a row of the picture knows of its realm.
+#[derive(Clone, Copy, Debug)]
+struct Known {
+    /// The tick of its word.
+    said: UniverseTick,
+    /// How the realm turns by its words. None where that word ALONE names the realm: a row states no turn.
+    turning: Option<Turning>,
+}
+
+/// The last word of a thing that left a computer's words, in the tick of the picture.
+struct LastWord {
+    by: Known,
+    /// The tick of the first level that names it no more ([`Leaver::out`]).
+    out: UniverseTick,
+    /// For how many ticks the computer's words name it no more: those of them in which the player's own realm spoke, or in which that computer
+    /// did, whichever are more.
+    lacked: u64,
+    /// The thing's own frame, and where it is in the frame of the level `stratum` of the chain.
+    frame: FrameRef,
+    pose: StampedPose,
+    stratum: usize,
+    /// The realm whose computer said it.
+    parent: RealmId,
+}
+
+impl<'a> Folding<'a> {
+    /// ★ ONE ROW OF THE LEVEL `k` IN THE ORIGIN'S FRAME, by the way down that the fold made. A row that cannot come down is
+    /// counted by its class, and is no part of the picture.
+    ///
+    /// ★ THE FAR ROW: too far to turn exactly, and stated in the sky's own frame — it rides as stated, and the client places
+    /// it from the sky anchor like a star. Example: a neighbouring star system two light-years out, seen from a hull turned
+    /// thirty degrees off; its dot is exact in the galaxy's step, and the turn happens where the star field's already does.
+    ///
+    /// ★ THE FAR ROW IN ANY OTHER FRAME (the star system's physics, ruling B136): turned through f64 for the picture alone
+    /// (`transfer_frame_for_picture`, about a millimetre at 30 AU) — a turning planet's picture keeps its star system's outer
+    /// planets, which the exact crossing refuses past 29.4 AU.
+    fn comes_down(&mut self, pose: &StampedPose, k: usize) -> Option<StampedPose> {
+        let (frames, books) = (self.frames.as_slice(), self.books.as_slice());
+        let exact = map_down(pose, frames, books, k);
+        let is_far = matches!(exact, Err(FrameError::RotationBeyondExactReach));
+        let placed = match exact {
+            Err(_) if is_far & (Some(frames[k]) == self.sky_frame) => Ok(*pose),
+            Err(_) if is_far => map_down_for_picture(pose, frames, books, k),
+            exact => exact,
+        };
+        self.out.far_rows += u64::from(is_far & placed.is_ok());
+        placed.map_err(|e| count_refusal(&mut self.out, e)).ok()
+    }
+
+    /// `pose` in the frame of the level `k`: up through `hop` where it stands in the frame of a relayed child, exact at the
+    /// author's step. A refusal is counted by its class.
+    fn lifted(
+        &mut self,
+        pose: StampedPose,
+        k: usize,
+        hop: Option<&PlacementBook>,
+    ) -> Option<StampedPose> {
+        let lifted = hop.map_or(Ok(pose), |hop| transfer_frame(&pose, self.frames[k], hop));
+        lifted.map_err(|e| count_refusal(&mut self.out, e)).ok()
+    }
+
+    /// In how many of the ticks behind the tick `since`, up to the picture's one, the computer of the level `k` of the chain spoke. The level
+    /// 0 is the player's own realm.
+    fn passed_since(&self, since: UniverseTick, k: usize) -> u64 {
+        let window = self.windows.get(k);
+        let silent = window.map_or(0, |window| window.silent_ticks(since, self.t));
+        self.t.0.saturating_sub(since.0).saturating_sub(silent)
+    }
+
+    /// What the computer that says `row` knows of its realm in the picture's tick: by the words that the picture reads of the inside in which
+    /// the realm stands ([`Folding::insides`], rule C-6), or by its level of the chain ([`WindowIngest::says_of`]).
+    fn known(&self, row: &ComposedRow) -> Known {
+        crate::tally::made("a look for what a computer knows of a realm");
+        let inside = row.parent.and_then(|parent| self.insides.get(&parent));
+        let by_level = || {
+            let above = self.windows.get(row.stratum + 1);
+            let relayed = above.and_then(|above| above.inside_of(self.authors[row.stratum]));
+            let window = self.windows.get(row.stratum);
+            window.map_or((self.t, None), |window| {
+                window.says_of(row.realm, self.t, relayed, self.tuning)
+            })
+        };
+        let (said, word) = inside.map_or_else(by_level, |ring| ring.says_of(row.realm));
+        // (One that stands still is in no level, and it does not turn.)
+        let turning = word.map_or(Some(Turning::NONE), |word| self.turning(word));
+        Known { said, turning }
+    }
+
+    /// How a thing turns by its word and those beside it, where they tell it.
+    fn turning(&self, (word, beside): ItsWord<'_>) -> Option<Turning> {
+        let spin = self.spin_of(word, beside);
+        spin.map(|spin| Turning {
+            facing: self
+                .carried(word, Some(spin), word.pose.universe_tick)
+                .orient,
+            spin,
+        })
+    }
+
+    /// How a thing turns by its word `word` and those `beside` it ([`Beside::spin_of`]).
+    fn spin_of(&self, word: &RealmSnap, beside: Beside<'_>) -> Option<DVec3> {
+        beside.spin_of(word, self.tuning.hold_ttl_ticks, self.tuning.tick_hz)
+    }
+
+    /// ★ HOW THE REALM OF `row` TURNS IN THE ONE ROUND IT where the word that speaks for it STANDS ALONE (F8-16a, rule 16; FOUND by M30): a row
+    /// states no turn, so the other words about it tell it: `told`, those that name it, and `left`, its last words. Of the ones that tell a turn
+    /// the nearest to the picture's tick does (F8-16c). In the origin's axes. None where nobody's words tell it.
+    ///
+    /// ★ The lone word says how the thing FACES, and the other ones say its turn alone (FOUND by a wide run of the stories).
+    /// **Example.** The orchestrator is out for a moment, and a ship that rolls flies out of System 8 behind it. System 8's last
+    /// word is from before the outage. System 7's first word says how the ship stands, and it rolls on from there. Before, it took
+    /// the facing that System 8's word would have now, and stood askew by the time that System 8 paused.
+    ///
+    /// ★ A LAST WORD CAN STAND ALONE TOO (F8-16c, ruling PH83; the step 1 plan's §3.126; FOUND by a wide run of the stories). **Example.** A
+    /// ship that rolls cuts the corner of a star system, whose computer names it once. The galaxy's older words tell how it rolls, until the
+    /// galaxy's computer names it again. Before, it stopped its roll for that time.
+    ///
+    /// ★ A LIMIT: a last word that is older than a silence can be is no word ([`Folding::hears_the_last`]), and then nobody tells the turn. So
+    /// behind two seconds in which a computer said nothing, a ship that its first word alone names stands as that word says until the next one.
+    /// So does one that is named once before a longer silence and once behind it ([`Beside::spin_of`]). (A row that states its own turn would
+    /// end that: registered, (ssssssssssss).)
+    ///
+    /// ★ A TURN GOES OVER AN EDGE IN AXES THAT DO NOT TURN (F8-16c, ruling PH83; the step 1 plan's §3.126; FOUND by a story with a
+    /// shuttle that docks). Each computer says how a thing turns in its own realm, and that realm can turn itself. So the turn of the
+    /// old realm comes in, and the turn of the new one goes out. **Example.** A carrier rolls slowly, and a shuttle that rolls with
+    /// it lands in its hangar, where it lies still. Before, it rolled on in the hangar as it had rolled under the sky, for each tick
+    /// that the carrier's computer was late.
+    fn told_turn(
+        &self,
+        row: &ComposedRow,
+        told: &[(Known, ComposedRow)],
+        left: &[LastWord],
+    ) -> Option<DVec3> {
+        let told = told.iter().map(|(by, row)| (by, row.parent, &row.pose, 0));
+        let left = left.iter();
+        let left = left.map(|word| (&word.by, Some(word.parent), &word.pose, word.stratum));
+        let tells = told.chain(left).filter(|(by, ..)| by.turning.is_some());
+        let nearest = tells.min_by_key(|(by, ..)| by.said.0.abs_diff(self.t.0));
+        nearest.and_then(|(by, from, pose, k)| {
+            // (A row that rides in the sky's own frame is past 29 AU, and nobody sees there how a thing is turned.)
+            let stood = map_down(pose, &self.frames, &self.books, k).ok();
+            let stood = stood.filter(|stood| stood.frame == row.pose.frame);
+            let turning = by.turning.zip(stood);
+            let turning = turning.map(|(turning, stood)| turning.under(&stood));
+            turning.map(|turning| turning + self.turns(from) - self.turns(row.parent))
+        })
+    }
+
+    /// ★ HOW `realm` TURNS BESIDE THE HIGHEST REALM OF THE PICTURE, in the origin's axes: its own turn, and the turn of each realm
+    /// round it up to there. So the difference of two of these is the turn of one realm as the other one sees it.
+    fn turns(&self, realm: Option<RealmId>) -> DVec3 {
+        let own = |realm: &RealmId| self.authors.contains(realm);
+        let (mut turns, mut round) = (DVec3::ZERO, realm);
+        // (A way up has no more realms than the picture.)
+        for _ in 0..self.rows.len() {
+            let row = round.filter(|realm| !own(realm));
+            let Some(row) = row.and_then(|realm| self.rows.get(&realm)) else {
+                break;
+            };
+            turns += self.turn_in_its_realm(row);
+            round = row.parent;
+        }
+        turns + self.chain_turns(round)
+    }
+
+    /// How the realm of `row`, which is none of the chain, turns in the one round it, in the origin's axes. None is nought.
+    fn turn_in_its_realm(&self, row: &ComposedRow) -> DVec3 {
+        let settled = self.turned.get(&row.realm).copied();
+        settled.unwrap_or_else(|| {
+            let turning = self.known(row).turning.unwrap_or(Turning::NONE);
+            turning.under(&row.pose)
+        })
+    }
+
+    /// How the realm `own` of the chain turns beside the chain's highest one: the turn that each parent states with the way up, from
+    /// there on. Nought for a realm that is none of the chain.
+    fn chain_turns(&self, own: Option<RealmId>) -> DVec3 {
+        let at = self.authors.iter().position(|author| Some(*author) == own);
+        let at = at.unwrap_or(self.books.len());
+        let (mut turns, mut down) = (DVec3::ZERO, DQuat::IDENTITY);
+        for (k, (book, below)) in self.books.iter().zip(&self.frames).enumerate() {
+            let hop = book.of(*below).unwrap_or(FramePlacement::identity());
+            // The axes of the level above this hop, in the origin's ones.
+            down *= hop.orientation.inverse();
+            turns += down * hop.angular_velocity * f64::from(u8::from(k >= at));
+        }
+        turns
+    }
+
+    /// ★ The tick up to which a word of the tick `said` goes on: the picture's own one. But over a silence of everybody that is longer than
+    /// one hold nothing goes on ([`Folding::carried`]): it goes on to the last tick before that.
+    fn goes_to(&self, said: UniverseTick) -> UniverseTick {
+        let (spoken, hold) = (self.beyond.spoken, self.tuning.hold_ttl_ticks);
+        spoken.stands_since(said, self.t, hold).unwrap_or(self.t)
+    }
+
+    /// `row`, by a word of the tick `said`, turned on to the picture's tick.
+    fn turned_on(&self, row: &mut ComposedRow, said: UniverseTick, turns: Option<DVec3>) {
+        let on_s = secs_between(said, self.goes_to(said), self.tuning.tick_hz);
+        let turns = turns.unwrap_or(DVec3::ZERO);
+        row.pose.orient = kinematics::turned(row.pose.orient, turns, on_s);
+    }
+
+    /// Whether a picture before had `realm`, by no newer word than `word`, its last one (F8-16c, rule 17; [`Beyond::before`]).
+    fn was_there(&self, realm: RealmId, word: &LastWord) -> bool {
+        let stay = Stay {
+            parent: word.parent,
+            said: word.by.said,
+            out: word.out,
+        };
+        (self.beyond.before)(realm, stay)
+    }
+
+    /// ★ WHETHER A THING IS ON ITS WAY to a computer that the picture hears, by the orchestrator's note (rule 17). `word` is its last word. The
+    /// newest note has it in another realm, or in the same one since a later crossing.
+    ///
+    /// **Example.** A shuttle docks into a carrier and takes off again, and the carrier's computer is late, so nobody names it in that time.
+    /// System 7's computer said it last, and the note says that it is in System 7 again. It flies on until System 7's computer names it.
+    fn is_on_its_way(&self, realm: RealmId, word: &LastWord) -> bool {
+        let went = (self.beyond.went)(realm, self.t);
+        let went = went.filter(|went| (went.into != word.parent) | (went.since > word.out));
+        went.is_some_and(|went| self.hears_who_is_in(went.into))
+    }
+
+    /// ★ WHETHER THE PICTURE HEARS WHO IS IN `realm` NOW (rule 17): it is a realm of the way up; or it stands in one of them, and a window of the
+    /// way shows who is in it ([`WindowIngest::shows_who_is_in`]). Nobody tells who is in a ship in another realm.
+    ///
+    /// Where the realm stands says the newer one of its row and the orchestrator's note. The note of a crossing comes some ticks before
+    /// the first level that names the realm on the other side, and until then the row is the last word of the computer that it left.
+    /// **Example.** A shuttle docks into a carrier beside the player, and in the next tick the carrier flies into System 9. The shuttle is out
+    /// from the fourth tick on, until a computer that the picture hears names it. Before, it flew on alone for one second and a half (FOUND by an
+    /// outside reader).
+    ///
+    /// ★ It does not ask whether a window relays the inside of that realm yet (F8-16c; FOUND by a story on a calm line). **Example.** A carrier
+    /// flies out of System 9 beside a player, and a shuttle docks into it a moment later. The carrier's computer tells the galaxy who is in the
+    /// hangar some ticks behind the crossing. The shuttle flies on until then. Before, it was out for these ticks.
+    fn hears_who_is_in(&self, realm: RealmId) -> bool {
+        let round = self.rows.get(&realm).and_then(|row| {
+            let went = (self.beyond.went)(realm, self.t);
+            let newer = went.filter(|went| went.since > row.said);
+            newer.map(|went| went.into).or(row.parent)
+        });
+        let mut own = self.windows.iter().take(self.out.fresh_levels);
+        let is_shown = own.any(|window| window.shows_who_is_in(realm));
+        let is_round_it = round.is_some_and(|round| self.is_of_the_way_up(round));
+        self.is_of_the_way_up(realm) | (is_shown & is_round_it)
+    }
+
+    /// Whether `realm` is one of the way up that the picture has: the player's own one, or one round it.
+    fn is_of_the_way_up(&self, realm: RealmId) -> bool {
+        let mut own = self.authors.iter().take(self.out.fresh_levels);
+        own.any(|own| *own == realm)
+    }
+
+    /// ★ `new` IS A WORD THAT NAMES ITS REALM, AND EACH REALM HAS ONE ROW. Where the picture has one already:
+    /// - The same parent says both: an author of the chain, as its own hop and as its parent's child. That is one statement, made
+    ///   twice, and the realm stands as the hop has it. It is so in each picture for each author but the last one, and its own window tells
+    ///   no turn of it, so nothing is looked up here. (The inside of a realm is read once, whoever relays it: [`Ring`].) ★ The two are the same
+    ///   but where that parent's computer is late (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 16, F35; FOUND by the stories): a hop says
+    ///   how its child turns, and one row alone does not. **Example.** A carrier that rolls flies into the next realm. Whoever sits in a
+    ///   shuttle in its hangar stays level with it. Before, the hangar jumped by one degree and a half.
+    /// - Another computer says it: then both words wait until each word about the realm is here ([`Folding::settles`]).
+    fn takes(&mut self, new: ComposedRow) {
+        match self.rows.entry(new.realm) {
+            Entry::Vacant(place) => {
+                place.insert(new);
+            }
+            Entry::Occupied(mut held) if held.get().parent == new.parent => {
+                let by_the_hop = held.get().pose;
+                measure_agreement(&mut self.out, &by_the_hop, &new.pose);
+                held.insert(ComposedRow {
+                    pose: by_the_hop,
+                    ..new
+                });
+            }
+            Entry::Occupied(_) => self.others.entry(new.realm).or_default().push(new),
+        }
+    }
+
+    /// ★ `row`, a word of the tick `said`, in the picture's tick: gone on or back to it ([`gone_on`]).
+    ///
+    /// A moon in orbit that is relayed one tick behind the picture would draw its speed times that tick behind its true place
+    /// if it were only stamped anew (2026-09-05, item 3). A row at rest is the same row. ★ It turns on too (F8-16a, rule 16):
+    /// a ship that turns inside System 7 is seen from the galaxy one tick behind.
+    ///
+    /// ★ NOTHING GOES ON OVER A SILENCE OF EVERYBODY that is longer than one hold ([`Spoken`]). Nothing that paused
+    /// catches up the time (F8-3), so the thing stands where it was in the last tick before the silence, until its own computer speaks
+    /// again. **Example.** The orchestrator is out for five seconds. A pilot's hull and System 7 go on first, and the third planet's
+    /// computer half a second later. For that time a ship over the planet stands where it stood before, and then it flies on
+    /// from there.
+    ///
+    /// ★ The word goes on to that tick first (F8-16c, ruling PH83; the step 1 plan's §3.126; FOUND by a wide run of the stories): the ticks
+    /// before the silence did pass. **Example.** The third planet's computer was four ticks late when the orchestrator went out. Before,
+    /// a ship that flies over the planet at 1 km/s jumped back by 80 m (at 50 ticks a second) when the others spoke again.
+    ///
+    /// A row stamped OFF its own level keeps its stamp, and the shear law refuses it.
+    fn carried(&self, row: &RealmSnap, spin: Option<DVec3>, said: UniverseTick) -> StampedPose {
+        if row.pose.universe_tick != said {
+            return row.pose;
+        }
+        let until = self.goes_to(said);
+        let gone = gone_on(row, spin, until, self.tuning.tick_hz).pose;
+        let vel = if until == self.t {
+            gone.vel
+        } else {
+            DVec3::ZERO
+        };
+        StampedPose {
+            universe_tick: self.t,
+            vel,
+            ..gone
+        }
+    }
+
+    /// ★ WHERE THE PICTURE HAS `realm` (F8-16c, rule C-6): the level by which it stands there, and its row in that level's own frame.
+    /// It is the picture's own row, so it also has the turn that another computer's words tell, and of a realm that nobody names
+    /// yet the place by its last word (rules 16 and 17).
+    fn place_of(&self, realm: RealmId) -> Option<(usize, RealmSnap)> {
+        self.rows.get(&realm).map(|row| {
+            let up = self.frames.windows(2).zip(&self.books);
+            let up = up.take(row.stratum);
+            let pose = up.fold(row.pose, |pose, (frames, book)| {
+                lifted(&pose, frames[0], (book, frames[1]))
+            });
+            let frame = row.frame;
+            (row.stratum, RealmSnap { realm, frame, pose })
+        })
+    }
+
+    /// ★ A REALM FINDS ITS PLACE FIRST, AND THEN WHAT STANDS IN IT IS PLACED (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6;
+    /// FOUND by the stories of a shuttle that docks and takes off). The levels alone do not say where some realms are: a realm that left
+    /// a computer's words, and one of which a late level tells. `waits` are the insides of such realms. They come one by one, each realm
+    /// behind those whose words name it, or named it last. So all words about a realm are read when its turn comes, and its inside stands
+    /// where the picture has the realm in the end. Each other realm that more than one word is about settles behind them.
+    ///
+    /// **Example.** A shuttle docks into a carrier, and a moment later the carrier flies out of System 7. For some ticks nobody names
+    /// the carrier, and it goes on by its last word. Then its hangar has its place, and the shuttle stands in it by the hangar's word.
+    /// Before, the shuttle's own last word from before the docking was read first, and it hung in the sky beside the carrier.
+    fn finds_the_places(&mut self, mut waits: BTreeMap<RealmId, Ring<'a>>) {
+        let named = waits
+            .iter()
+            .flat_map(|(holder, ring)| ring.names().map(move |named| (*holder, named)));
+        let named = named.filter(|(_, named)| waits.contains_key(named));
+        let named: Vec<(RealmId, RealmId)> = named.collect();
+        let order = in_their_order(waits.keys().copied().collect(), &named);
+        let rings = order.iter().filter_map(|realm| waits.remove_entry(realm));
+        for (realm, ring) in rings {
+            self.settles(realm);
+            match self.place_of(realm) {
+                Some((k, row)) => self.takes_inside(k, &row, ring),
+                None => {
+                    let is_in_range = self.windows[ring.by].range().names(realm);
+                    self.out.relay_unrostered += u64::from(is_in_range);
+                }
+            }
+        }
+        while let Some(realm) = self.others.keys().chain(self.gone.keys()).next().copied() {
+            self.settles(realm);
+        }
+    }
+
+    /// ★ THE INSIDE OF A CHILD OF THE LEVEL `k`: the child's own words, as a computer of the chain relays them, and who left
+    /// them. `placement` is the child's row in the level, exact for the picture's tick whatever the inside's tick is (§3.7).
+    ///
+    /// ★ THE INSIDE OF A REALM STANDS IN THAT REALM WHERE THE PICTURE HAS IT, BY THE NEAREST WORDS OF IT THAT ANYBODY RELAYS (F8-16c,
+    /// ruling PH83; the step 1 plan's §3.126, rule C-6; FOUND by a condition of the fold that no gate held). A ship that crosses
+    /// has another computer round it from one tick to the next. That one relays what is in the ship some ticks later, when the ship's
+    /// own computer heard where it is now. Until then the words that the old one relayed speak, and the ship's place is the new one.
+    /// They live as long as a look does ([`WindowIngest::prune_stale`]).
+    ///
+    /// **Example.** A carrier with a shuttle in its open hangar flies out of System 7. A player beside the edge sees the shuttle go
+    /// with it. Before, the shuttle vanished for a fifth of a second and came back. And where the galaxy's computer hung while the
+    /// carrier came in, its old word went on: the shuttle stood where the carrier would have been by now.
+    ///
+    /// ★ An inside that nobody relays any more is no word of a late computer, so the gauges of a late relay do not read it
+    /// ([`Ring::named_off`]). ★ AND ITS WORD IS A LAST WORD ABOUT EACH THING THAT THE ORCHESTRATOR'S NOTE HAS ELSEWHERE SINCE (F8-16c, ruling
+    /// PH83; the step 1 plan's §3.126, rule C-6; FOUND by an outside reader): no next word of it will say who left. It lives for so many LEVELS of
+    /// its window, and what the other words know of who left lives for so many TICKS ([`Words::forget`]). So it can outlive them. **Example.**
+    /// A carrier with a shuttle in its hangar is in a far star system. The shuttle takes off there and lands on a planet, and the galaxy's
+    /// computer hangs for a second. Before, the shuttle was in the hangar again behind that second.
+    fn takes_inside(&mut self, k: usize, placement: &RealmSnap, ring: Ring<'a>) {
+        let Inside { child, level, .. } = ring.inside;
+        let is_named = u64::from(ring.named_off.is_some());
+        self.out.relay_stamp_missing += is_named * u64::from(level.at > self.t);
+        let skew = is_named * self.t.0.abs_diff(level.at.0);
+        self.out.relay_stamp_skew_ticks = self.out.relay_stamp_skew_ticks.max(skew);
+        if ring.is_empty() {
+            return;
+        }
+        crate::tally::made("an inside with somebody in it");
+        self.insides.insert(child, ring);
+        // (A quiet word is as new as the one of the realm itself. Where nobody relays the inside any more, nobody says it again.)
+        let quiet = ring.named_off.map_or(level.at, |_| self.said[k]);
+        let said = ring.late().unwrap_or(quiet);
+        let c_frame = placement.frame;
+        // The parent-authored placement of the relayed child, as the one hop book entry —
+        // orientation/velocity carried from the authored row; angular velocity is not on the
+        // level wire (`StampedPose` has no field for it), so a turning child's interior rows
+        // lose `ω×r` in their velocity — registered (D-SPIN-1), positions and attitude exact.
+        let hop = FramePlacement {
+            origin_cell: placement.pose.pos.cell(),
+            origin: placement.pose.pos.offset(),
+            velocity: placement.pose.vel,
+            orientation: placement.pose.orient,
+            angular_velocity: DVec3::ZERO,
+        };
+        let hop = PlacementBook::new(self.frames[k], self.t, vec![(c_frame, hop)]);
+        let history = ring.words();
+        let beside = history.beside(level.at);
+        for row in &level.rows {
+            if row.realm == self.origin {
+                // The origin never ships a row (§2.4) — a relayed statement naming it is
+                // dropped like the chain's own origin roster row (uncounted, lawful).
+                continue;
+            }
+            if row.pose.frame != c_frame {
+                self.out.alien_rows += 1;
+                continue;
+            }
+            let went = ring.named_off.is_none();
+            let went = went
+                .then(|| (self.beyond.went)(row.realm, self.t))
+                .flatten();
+            let went = went.filter(|went| (went.into != child) & (went.since > level.at));
+            if let Some(Went { since, .. }) = went {
+                let left = Leaver {
+                    last: *row,
+                    at: level.at,
+                    out: since,
+                    before: [None; 2],
+                };
+                self.hears_the_last(k, child, &left, history, Some(&hop));
+                continue;
+            }
+            // The widest skew that any mover was advanced over.
+            if row.pose.vel != DVec3::ZERO {
+                let widest = self.out.relay_moving_skew_ticks.max(skew);
+                self.out.relay_moving_skew_ticks = widest;
+            }
+            // ONE fallible pipeline, ONE refusal arm (HR5): the lift into the relaying author's frame feeds the way down.
+            let pose = self.carried(row, self.spin_of(row, beside), level.at);
+            let lifted = self.lifted(pose, k, Some(&hop));
+            let Some(pose) = lifted.and_then(|lifted| self.comes_down(&lifted, k)) else {
+                continue;
+            };
+            self.takes(ComposedRow {
+                realm: row.realm,
+                frame: row.frame,
+                pose,
+                stratum: k,
+                // C1 (G-PARENT-TRUE): a relayed interior row's parent is the relayed CHILD
+                // that authored it — never the stratum's chain author.
+                parent: Some(child),
+                said,
+            });
+        }
+        for leaver in ring
+            .leavers()
+            .filter(|leaver| leaver.last.pose.frame == c_frame)
+        {
+            self.hears_the_last(k, child, &leaver, history, Some(&hop));
+        }
+    }
+
+    /// Hear of a thing that left the words of `parent`'s computer, which stand in the frame of the level `k`, or in the
+    /// frame of a relayed child whose hop is `hop`.
+    ///
+    /// ★ A LAST WORD THAT IS OLDER THAN A SILENCE CAN BE IS NO WORD ([`WindowTuning::silent_ttl_ticks`]; FOUND by a wide run
+    /// of the stories). **Example.** The galaxy's computer hangs for three seconds, and in that time a ship leaves System 8. The
+    /// galaxy's first word behind the silence names it no more. Before, the ship came back into the picture for some ticks,
+    /// three seconds ahead on its old way. ★ That age is in ticks in which the world went on ([`Spoken::world_ticks`]), so it is one measure
+    /// for the words of all windows (F8-16c, F38; it was in ticks in which the player's own computer spoke). **Example.** A shuttle takes off
+    /// from a carrier and ends, and in that moment the computer of the player's ship hangs for three seconds. The shuttle stays out.
+    fn hears_the_last(
+        &mut self,
+        k: usize,
+        parent: RealmId,
+        leaver: &Leaver,
+        words: History<'_>,
+        hop: Option<&PlacementBook>,
+    ) {
+        let realm = leaver.last.realm;
+        // (Of a new window everybody comes here whom the relayed word before it names, and most of them are there.)
+        let told = self.rows.get(&realm);
+        let is_here = told.is_some_and(|told| told.parent == Some(parent));
+        let (spoken, hold) = (self.beyond.spoken, self.tuning.hold_ttl_ticks);
+        let age = spoken.world_ticks(leaver.at, self.t, hold);
+        let is_young = age <= self.tuning.silent_ttl_ticks;
+        if (is_here & (leaver.before == [None; 2])) | !is_young {
+            return;
+        }
+        crate::tally::made("a last word");
+        let turning = self.turning((&leaver.last, words.beside(leaver.at)));
+        // (The last tick in which it can have been there still.)
+        let there = UniverseTick(leaver.out.0.saturating_sub(1));
+        let lacked = self.passed_since(there, 0).max(self.passed_since(there, k));
+        let spin = turning.map(|turning| turning.spin);
+        let here = self.carried(&leaver.last, spin, leaver.at);
+        let word = self.lifted(here, k, hop).map(|pose| LastWord {
+            by: Known {
+                said: leaver.at,
+                turning,
+            },
+            out: leaver.out,
+            lacked,
+            frame: leaver.last.frame,
+            pose,
+            stratum: k,
+            parent,
+        });
+        self.gone.entry(realm).or_default().extend(word);
+    }
+
+    /// ★ NOBODY LEAVES THE PICTURE BY THE WORD OF ONE COMPUTER WHILE ANOTHER ONE'S WORD IS OLDER (F8-16a, ruling PH83; the
+    /// step 1 plan's §3.124 item 3b, rule 17). A ship that goes from one realm into another is in the old author's level up
+    /// to one tick and in the new one's some ticks later, and these two words come over two lines. So a thing that
+    /// left an author's words, and that nobody names in a newer one, goes on by its last word there:
+    /// - for as many ticks as a new picture waits for an old one ([`WindowTuning::overlap_ticks`]): the inside of a planet
+    ///   comes one hop later than its star system's own level. ★ These ticks begin with the word that names the thing no more
+    ///   ([`Leaver::out`]; FOUND by a wide run of the stories): behind a silence it can have left in the last tick of it. ★ A tick counts where
+    ///   the player's own realm spoke in it; and where that one hangs and the computer that names the thing no more speaks on, its ticks count
+    ///   (F8-16c; FOUND by a wide run of the stories): the newer word had its time to come;
+    /// - ★ AND WHERE THE ORCHESTRATOR'S NOTE SAYS THAT THE THING WENT INTO A REALM WHOSE INSIDE THE PICTURE SHOWS, until the computer of
+    ///   that realm names it ([`Beyond::went`], [`Folding::is_on_its_way`]; FOUND by a review). A thing that ended has no such note.
+    ///
+    /// It ends when somebody names the thing in a newer word, and after [`WindowTuning::silent_ttl_ticks`] ticks at the latest.
+    ///
+    /// ★ A LAST WORD KEEPS WHOM THE PICTURE HAS, AND IT BRINGS NOBODY IN (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17, F39 and F40;
+    /// FOUND by the stories): a thing goes on only where the picture before had it ([`Beyond::before`], [`Folding::was_there`]). So one that is
+    /// out stays out until somebody names it, and nothing that comes later brings it back: no note, no list, no first word of a realm's inside.
+    /// Before, the rule read off the words of now what the picture knew at each tick since the thing left. Each of its conditions was found by one
+    /// more story, and each one erred where a word came late or where a window was new. **Example.** A shuttle docks into a carrier in System 7,
+    /// and nobody tells a player in the galaxy who is in a ship there. So it leaves the player's picture. Half a second later the carrier is
+    /// in the galaxy, and the shuttle takes off beside the player. The note says so in that tick, and the galaxy's computer three ticks later.
+    /// The shuttle is back with the galaxy's word. Before, it flew meanwhile where System 7 had it last, half a second further on that way.
+    ///
+    /// ★ A COMPUTER THAT IS LATE KEEPS NOBODY (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; FOUND by an outside reader). The rule had
+    /// one line more: a thing went on for as long as a computer of the picture was late with a word that is not newer, because the thing could
+    /// be with that one. That was a guess, and the note says it exactly. It leaves the orchestrator in one flush with the word that takes the
+    /// thing out of its old realm. **Example.** A carrier with a drone in its hangar was in a star system for half a second. When it was out
+    /// again, the hangar's old word was the one of a late computer. Before, everybody who had landed there or ended meanwhile was in the
+    /// picture again, until the hangar's next word.
+    ///
+    /// **Example.** A ship flies out of System 7 at tick 365. A player in System 7 has System 7's level of that tick, which
+    /// names the ship no more, and the galaxy's word is three ticks late. The ship flies on in that player's picture until
+    /// the galaxy's word of tick 366 names it. Before, it was out for three ticks.
+    ///
+    /// **Example.** The galaxy's computer took a ship up in tick 101 and hangs behind that tick for a second. Its level of tick
+    /// 101 was made before the ship came in and does not name it. The note says that the ship is in the galaxy, so it flies on.
+    /// Before, it was out for that second, because the galaxy's word was newer than the ship's last one.
+    fn goes_on(&mut self, realm: RealmId, word: &LastWord) -> Option<(Known, ComposedRow)> {
+        let waits = word.lacked <= self.tuning.overlap_ticks || self.is_on_its_way(realm, word);
+        let goes_on = waits && self.was_there(realm, word);
+        let pose = goes_on.then_some(word.pose);
+        let pose = pose.and_then(|pose| self.comes_down(&pose, word.stratum));
+        pose.map(|pose| {
+            self.out.rows_kept += 1;
+            let kept = ComposedRow {
+                realm,
+                frame: word.frame,
+                pose,
+                stratum: word.stratum,
+                parent: Some(word.parent),
+                said: word.by.said,
+            };
+            (word.by, kept)
+        })
+    }
+
+    /// ★ EACH REALM HAS ITS ROW WHERE ALL WORDS ABOUT IT ARE READ (F8-16a, rules 16 and 17; in this one place since F8-16c, ruling PH83; the
+    /// step 1 plan's §3.126): the words that name it, each one of another computer, and its last words in those that name it no more.
+    ///
+    /// ★ OF TWO COMPUTERS THE ONE WHOSE WORD IS NEARER TO THE PICTURE'S TICK SPEAKS (rule 16; FOUND by a wide run of the stories); of two that
+    /// are equally near the first one. A thing is in one realm at each tick, so one of two words is a guess. **Example.** A ship lands beside a
+    /// player on the third planet, and in that moment System 7's computer hangs for two seconds. Its last word has the ship in the sky, on its
+    /// way down. The planet's computer says at each tick where the ship stands, and there it is. Before, System 7's old word went on in the
+    /// picture, up to 40 m off.
+    ///
+    /// ★ A WORD THAT IS OLDER THAN THE REALM'S LAST ONE IS OF AN OLDER STAY, so it says nothing, also where the realm does not go on (F8-16c;
+    /// FOUND by a wide run of the stories). (The word of the picture's own tick is no guess, whatever came later.) **Example.** A carrier flies
+    /// into System 9, and its hangar stands in the picture by its last word. The shuttle in it takes off there and docks again. Before, it stood
+    /// at its old berth for some ticks, by the word from before it took off.
+    ///
+    /// ★ WHERE NOBODY NAMES IT, IT GOES ON BY ITS LAST WORD, for as long as rule 17 says ([`Folding::goes_on`]), and of all computers that it
+    /// left the one that named it last speaks. **Example.** A ship flew out of System 7 at tick 64 and out of System 8 at tick 79. Both of them
+    /// name it no more, and the picture of tick 80 has it where System 8 said it.
+    ///
+    /// ★ AND IT TURNS ON AS IT DID ([`Folding::told_turn`]). **Example.** A hull that rolls flies into System 7, and a player in the galaxy
+    /// looks on. What is inside System 7 comes one hop later than the galaxy's own word, so the first word of System 7 goes on by one tick. The
+    /// hull rolls on evenly. Before, it stood askew for that tick.
+    ///
+    /// ★ A REALM ROUND THE PLAYER STANDS AS THE WAY UP HAS IT, whatever another computer says of it (F8-16c, ruling PH83; the step 1 plan's
+    /// §3.126, rule 16, F36; FOUND by the stories): the player's own place is stated in that realm, and it is exact there. **Example.** A
+    /// shuttle is parked in the hangar of a carrier that brakes. The carrier flies into System 7, whose word is two ticks ahead of the picture,
+    /// and the galaxy's computer names it for one tick more. Whoever sits in the shuttle has the hangar round them where it is. Before, it
+    /// moved about them by some centimetres in that tick.
+    ///
+    /// ★ THE REALMS THAT ITS ROW IS JUDGED BY SETTLE FIRST (F8-16c): those in which the words have it, because its turn goes over their edges; and
+    /// the one into which the orchestrator's note has it, because one that is on its way asks where that one stands ([`Folding::is_on_its_way`]; F33,
+    /// FOUND by a second reading of the rule). **Example.** A shuttle docks right before its carrier flies out of System 7, and for two ticks nobody
+    /// names the carrier. Before, the shuttle was out in these ticks where its number was the lower one of the two.
+    fn settles(&mut self, realm: RealmId) {
+        let left = self.gone.remove(&realm).unwrap_or_default();
+        let others = self.others.remove(&realm).unwrap_or_default();
+        let is_told_once = left.is_empty() & others.is_empty();
+        if is_told_once | self.is_of_the_way_up(realm) {
+            return;
+        }
+        let told = self.rows.remove(&realm).into_iter().chain(others);
+        let told: Vec<ComposedRow> = told.collect();
+        let round = told.iter().filter_map(|row| row.parent);
+        let round = round.chain(left.iter().map(|word| word.parent));
+        let into = (self.beyond.went)(realm, self.t).map(|went| went.into);
+        let round: Vec<RealmId> = round.chain(into).collect();
+        round.into_iter().for_each(|round| self.settles(round));
+        let told = told.into_iter().map(|row| (self.known(&row), row));
+        let told: Vec<(Known, ComposedRow)> = told.collect();
+        let t = self.t;
+        // (Two computers that both say the picture's own tick are no guess: that must never be.)
+        let mut now = told.iter().filter(|(by, _)| by.said == t);
+        let first = now.next();
+        for ((_, first), (_, other)) in first.into_iter().cycle().zip(now) {
+            measure_agreement(&mut self.out, &first.pose, &other.pose);
+        }
+        let last = last_of(&left);
+        let since = last.map(|last| last.by.said.min(t));
+        let named = told.iter().filter(|(by, _)| Some(by.said) >= since);
+        let speaks = named.min_by_key(|(by, _)| by.said.0.abs_diff(t.0)).cloned();
+        let speaks = speaks.or_else(|| last.and_then(|last| self.goes_on(realm, last)));
+        let Some((by, mut row)) = speaks else {
+            return;
+        };
+        let is_alone = by.turning.is_none();
+        let turns = is_alone.then(|| self.told_turn(&row, &told, &left));
+        let turns = turns.flatten();
+        self.turned_on(&mut row, by.said, turns);
+        let turns = turns.or(by.turning.map(|turning| turning.under(&row.pose)));
+        self.turned.extend(turns.map(|turns| (realm, turns)));
+        self.rows.insert(realm, row);
+    }
+}
+
+/// Of the last words of a thing the one of the computer that named it last.
+fn last_of(words: &[LastWord]) -> Option<&LastWord> {
+    words.iter().min_by_key(|word| Reverse(word.by.said))
+}
+
+/// ★ EACH REALM OF `open` ONCE, IN AN ORDER IN WHICH IT COMES BEHIND THOSE THAT IT WAITS FOR (F8-16c, ruling PH83; the step 1 plan's
+/// §3.126, rule C-6): each of `pairs` says who comes first, and who comes behind that one; both are open. Where the pairs close a
+/// ring, the least realm that is left goes first.
+fn in_their_order(mut open: BTreeSet<RealmId>, pairs: &[(RealmId, RealmId)]) -> Vec<RealmId> {
+    let mut behind: BTreeMap<RealmId, Vec<RealmId>> = BTreeMap::new();
+    let mut waits: BTreeMap<RealmId, usize> = BTreeMap::new();
+    for (first, next) in pairs {
+        behind.entry(*first).or_default().push(*next);
+        *waits.entry(*next).or_default() += 1;
+    }
+    let free = open.iter().rev().filter(|realm| !waits.contains_key(realm));
+    let mut free: Vec<RealmId> = free.copied().collect();
+    let mut order = Vec::with_capacity(open.len());
+    while let Some(realm) = free.pop().or_else(|| open.first().copied()) {
+        // (One of a ring can be free behind its turn.)
+        if open.remove(&realm) {
+            order.push(realm);
+            for next in behind.remove(&realm).into_iter().flatten() {
+                let left = waits.entry(next).or_default();
+                *left -= 1;
+                free.extend((*left == 0).then_some(next));
+            }
+        }
+    }
+    order
 }
 
 /// [`compose`] with the SKY's frame named: a row the descent cannot turn exactly, authored in that
@@ -1140,27 +2396,43 @@ pub fn compose_in(
     prefix: usize,
     ingests: &[&WindowIngest],
     sky_frame: Option<FrameRef>,
-    tick_hz: u32,
+    beyond: Beyond<'_>,
+    tuning: &WindowTuning,
 ) -> Composed {
-    let mut out = Composed {
-        at: t,
-        ..Composed::default()
+    let mut fold = Folding {
+        out: Composed {
+            at: t,
+            ..Composed::default()
+        },
+        rows: BTreeMap::new(),
+        t,
+        origin,
+        // The per-hop step books, index k mapping frame F_k -> F_{k-1}; frames[k] = level k's own
+        // frame (F_0 = the origin's).
+        frames: vec![origin_frame],
+        books: Vec::new(),
+        sky_frame,
+        authors,
+        windows: ingests,
+        beyond,
+        tuning,
+        said: Vec::new(),
+        others: BTreeMap::new(),
+        gone: BTreeMap::new(),
+        insides: BTreeMap::new(),
+        turned: BTreeMap::new(),
     };
-    let mut rows: BTreeMap<RealmId, ComposedRow> = BTreeMap::new();
-    // The per-hop step books, index k mapping frame F_k -> F_{k-1}; frames[k] = level k's own
-    // frame (F_0 = the origin's).
-    let mut frames: Vec<FrameRef> = vec![origin_frame];
-    let mut books: Vec<PlacementBook> = Vec::new();
+    let mut eyes: Vec<StampedPose> = vec![StampedPose::at_rest(origin_frame, DVec3::ZERO, t)];
     for (k, roster) in rosters.iter().enumerate().take(prefix) {
         if k > 0 {
             // The hop must exist, name the chain child below, and the level must state its own
             // frame (≥1 row — a Child-window author always rosters at least the hop child).
             let (Some(hop), Some(frame)) = (roster.hop(), roster.frame()) else {
-                out.hop_invalid += 1;
+                fold.out.hop_invalid += 1;
                 break;
             };
             if hop.child != authors[k - 1] {
-                out.hop_invalid += 1;
+                fold.out.hop_invalid += 1;
                 break;
             }
             // THE BOOK IS ANCHORED AT THE AUTHOR (owner ruling 2026-09-02 R1): it states where the
@@ -1169,66 +2441,41 @@ pub fn compose_in(
             // happens in `transfer_frame` at the author's step, where a galaxy-scale distance still
             // has a lattice count. The pre-inverted book this replaced was anchored at the CHILD,
             // and a galaxy's origin in a star system's millimetre step has none.
-            books.push(PlacementBook::new(
-                frame,
-                t,
-                vec![(frames[k - 1], hop.placement)],
-            ));
-            frames.push(frame);
+            let below = fold.frames[k - 1];
+            let book = PlacementBook::new(frame, t, vec![(below, hop.placement)]);
+            eyes.push(lifted(&eyes[k - 1], below, (&book, frame)));
+            fold.books.push(book);
+            fold.frames.push(frame);
         }
+        let frame = fold.frames[k];
+        // ★ The word that the level is made of: another one than the picture's where a computer is late (rule 16).
+        let word = ingests.get(k).and_then(|own| own.word_for(t, tuning));
+        let said = word.unwrap_or(t);
+        fold.said.push(said);
         // The ancestor's own body rides the SAME mapping path as the child rows (one code path,
         // one set of refusal arms — HR5): a synthetic first row at the author's frame origin
         // (INV-BODY-AT-ORIGIN). Level 0 has no body row — the origin never ships one (§2.4).
         let body_row = (k > 0).then(|| RealmSnap {
             realm: authors[k],
-            frame: frames[k],
-            pose: StampedPose::at_rest(frames[k], vd_core::glam::DVec3::ZERO, t),
+            frame,
+            pose: StampedPose::at_rest(frame, vd_core::glam::DVec3::ZERO, t),
         });
         for row in body_row.into_iter().chain(roster.rows()) {
-            if row.pose.frame != frames[k] {
-                out.alien_rows += 1;
+            if row.pose.frame != frame {
+                fold.out.alien_rows += 1;
                 continue;
             }
-            let pose = match map_down(&row.pose, &frames, &books, k) {
-                Ok(pose) => pose,
-                // ★ THE FAR ROW: too far to turn exactly, and stated in the sky's own frame — it
-                // rides as stated, and the client places it from the sky anchor like a star.
-                // Example: a neighbouring star system two light-years out, seen from a hull
-                // turned thirty degrees off; its dot is exact in the galaxy's step, and the turn
-                // happens where the star field's already does.
-                Err(FrameError::RotationBeyondExactReach) if Some(frames[k]) == sky_frame => {
-                    out.far_rows += 1;
-                    row.pose
-                }
-                // ★ THE FAR ROW IN ANY OTHER FRAME (the star system's physics, ruling B136): turned through f64 for the
-                // picture alone (`transfer_frame_for_picture`, about a millimetre at 30 AU) — a turning planet's
-                // picture keeps its star system's outer planets, which the exact crossing refuses past 29.4 AU.
-                Err(FrameError::RotationBeyondExactReach) => {
-                    match map_down_for_picture(&row.pose, &frames, &books, k) {
-                        Ok(pose) => {
-                            out.far_rows += 1;
-                            pose
-                        }
-                        Err(e) => {
-                            count_refusal(&mut out, e);
-                            continue;
-                        }
-                    }
-                }
-                Err(e) => {
-                    count_refusal(&mut out, e);
-                    continue;
-                }
+            let Some(pose) = fold.comes_down(&row.pose, k) else {
+                continue;
             };
             if row.realm == origin {
                 // The origin never ships a row (§2.4) — but the row IS the agreement
-                // measurement: the parent's placement for the origin, folded through the
-                // pre-inverted hop, must land at the origin's own zero.
+                // measurement: the parent's placement for the origin, folded down through the
+                // hop that the parent stated beside it, must land at the origin's own zero.
                 let zero = StampedPose::at_rest(origin_frame, vd_core::glam::DVec3::ZERO, t);
-                measure_agreement(&mut out, &pose, &zero);
+                measure_agreement(&mut fold.out, &pose, &zero);
                 continue;
             }
-            let stratum = k;
             // C1: the parent is carried EXPLICITLY from the fold that knows it — a child row
             // parents on its stratum's author; the author's own body row parents one level up
             // (a roster row can never name its own author: a realm is never its own child).
@@ -1241,177 +2488,104 @@ pub fn compose_in(
                 realm: row.realm,
                 frame: row.frame,
                 pose,
-                stratum,
+                stratum: k,
                 parent,
+                said,
             };
-            if let Some(existing) = rows.get(&row.realm) {
-                // A chain author stated by BOTH its own hop-derived body and its parent's child
-                // row: measure the §2.12 agreement, keep the parent's authored placement row.
-                measure_agreement(&mut out, &existing.pose, &composed.pose);
-            }
-            rows.insert(row.realm, composed);
+            fold.takes(composed);
         }
-        out.fresh_levels = k + 1;
+        fold.out.fresh_levels = k + 1;
     }
-    out.chain_frames = frames;
-    out.chain_books = books;
+    // (The pure-fold units drive `compose` with bare levels and no
+    // ingest state: relays and leavers then simply don't exist; the live caller always aligns the two.)
+    let fresh = &ingests[..fold.out.fresh_levels.min(ingests.len())];
+    for word in &fold.said {
+        let off = word.0.abs_diff(t.0);
+        fold.out.levels_gone_on += u64::from(off > 0);
+        fold.out.gone_on_ticks = fold.out.gone_on_ticks.max(off);
+    }
     // §2.6.5 STEP 4 (Q1 = YES-generic, Q2 = PARENT RELAY — §5 RULINGS, owner 2026-08-16): each
     // fresh stratum's RELAYED live-child interiors join the fold. A relayed row is the child's
     // OWN authored statement in its OWN frame (verbatim, sealed — the parent never re-stated
     // it). THE RESOLUTION IS AT THE FOLD'S OWN TICK (look_horizon.md §3.5 C4 / §3.7 — the
-    // D-WINDOW-6(2) cure): the relay resolves at `t` with an at-or-before fallback (zero
-    // positional error structurally — the ship trigger fingerprints row VALUES, so a stale
-    // stamp implies byte-identical rows; the residual in-flight loss is bounded by the redrive
-    // and DECLARED by the skew gauge), the stratum author's own level AT `t` supplies
-    // `placement(c)` — exact, the level being composed — and the descent below runs at `t`,
-    // where every fresh ring retains a stamp by construction. Rows carrying their level's own
-    // stamp are re-stamped to `t` (that zero-error identity); an intra-level OFF-stamp row is
-    // left as authored and refused by `InstantMismatch` (the shear law still has teeth). STEP 5
-    // gates the interior by membership: a child beyond the stratum's shipped SL7 verdict draws
+    // D-WINDOW-6(2) cure): the relay resolves at `t` with an at-or-before fallback, and the stratum author's own level AT `t`
+    // supplies `placement(c)` — exact, the level being composed — and the descent is the fold's own
+    // way down at `t`. STEP 5 gates the interior by membership: a child beyond the stratum's shipped SL7 verdict draws
     // nothing (the flag day closed the beyond-visibility interiors fan for good).
-    for k in 0..out.fresh_levels {
-        // `.get`, not an index: the pure-fold units drive `compose` with bare levels and no
-        // ingest state (relays then simply don't exist); the live caller always aligns the two.
-        let Some(ingest) = ingests.get(k) else {
-            continue;
-        };
-        // The way down from this stratum, made once for all its relayed children (F8-15c).
-        let mut descent = None;
-        for (child, r_at, crows) in ingest.relayed_at(t) {
-            if authors.contains(&child) {
-                continue; // a chain member's interior rides its own window, never a relay
-            }
-            if !ingest.range().names(child) {
-                continue; // step 5: beyond visibility ⇒ tracked nowhere (lawful, uncounted)
-            }
-            out.relay_stamp_missing += u64::from(r_at > t);
-            let descent =
-                descent.get_or_insert_with(|| descent_at(origin_frame, authors, ingests, k, t));
-            let Some((rframes, rbooks)) = descent.as_ref() else {
-                out.relay_descent_refused += 1;
+    // ★ Who left the words of the chain's own computers: each one's window, and what the window above it relays of the same
+    // computer (F8-16a, rule 17).
+    for (k, ingest) in fresh.iter().enumerate() {
+        let above = fresh.get(k + 1);
+        let relayed = above.and_then(|above| above.inside_of(authors[k]));
+        for leaver in ingest.who_left(t, relayed, tuning) {
+            if leaver.last.pose.frame != fold.frames[k] {
                 continue;
-            };
-            // §3.7: the middle realm's placement comes from the stratum author's own level at
-            // `t` — the very level this fold is composing. Exact, unaffected by the fallback.
-            let Some(placement) = rosters[k].row_of(child) else {
-                out.relay_unrostered += 1;
-                continue;
-            };
-            let skew = t.0.abs_diff(r_at.0);
-            out.relay_stamp_skew_ticks = out.relay_stamp_skew_ticks.max(skew);
-            let c_frame = placement.frame;
-            // The parent-authored placement of the relayed child, as the one hop book entry —
-            // orientation/velocity carried from the authored row; angular velocity is not on the
-            // level wire (`StampedPose` has no field for it), so a turning child's interior rows
-            // lose `ω×r` in their velocity — registered (D-SPIN-1), positions and attitude exact.
-            let hop_book = PlacementBook::new(
-                rframes[k],
-                t,
-                vec![(
-                    c_frame,
-                    FramePlacement {
-                        origin_cell: placement.pose.pos.cell(),
-                        origin: placement.pose.pos.offset(),
-                        velocity: placement.pose.vel,
-                        orientation: placement.pose.orient,
-                        angular_velocity: vd_core::glam::DVec3::ZERO,
-                    },
-                )],
-            );
-            for row in crows {
-                if row.realm == origin {
-                    // The origin never ships a row (§2.4) — a relayed statement naming it is
-                    // dropped like the chain's own origin roster row (uncounted, lawful).
-                    continue;
-                }
-                if row.pose.frame != c_frame {
-                    out.alien_rows += 1;
-                    continue;
-                }
-                // The at-or-before identity: a row stamped AT its level's own stamp is the same
-                // row the child would state at `t` (fingerprint law, §3.7) and folds at `t`; a
-                // row stamped OFF its level keeps its stamp and refuses below (anti-vacuity).
-                // ★ A MOVING ROW IS ADVANCED OVER THE SKEW (2026-09-05, item 3): the fingerprint
-                // identity holds for a row at rest, but a moon in orbit relayed one tick behind
-                // the fold would draw velocity × skew behind its true place if it were only
-                // re-stamped. The closed-form ballistic advance (Category A — the one lawful
-                // cross-host re-advance) moves it by its own stated velocity over the skew; for a
-                // row at rest, or a zero skew, it is the re-stamp exactly. The widest skew any
-                // mover was advanced over is measured on `relay_moving_skew_ticks`. (A level newer than the fold moves
-                // its rows back the same way, F8-15e.)
-                if row.pose.vel != vd_core::glam::DVec3::ZERO {
-                    out.relay_moving_skew_ticks = out.relay_moving_skew_ticks.max(skew);
-                }
-                let pose_in = if row.pose.universe_tick == r_at {
-                    let dt_s = (t.0 as f64 - r_at.0 as f64) / f64::from(tick_hz);
-                    row.pose
-                        .advanced_ballistic(vd_core::glam::DVec3::ZERO, dt_s, t)
-                } else {
-                    row.pose
-                };
-                // ONE fallible pipeline, ONE refusal arm (HR5): the hop transfer feeds the chain
-                // descent through `and_then`, so a refusal at either stage lands on the same
-                // counted arm (a descent through a turned frame past the exact rotation reach is
-                // refused there and rides as a far row, below).
-                // The hop transfer lifts the relayed row into the relaying author's frame (exact
-                // at the author's step); the chain descent then turns it down to the origin. A
-                // descent refused for rotation from the SKY's frame rides as a far row in that
-                // frame, like a direct row (2026-09-04).
-                let lifted = match transfer_frame(&pose_in, rframes[k], &hop_book) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        count_refusal(&mut out, e);
-                        continue;
-                    }
-                };
-                let pose = match map_down(&lifted, rframes, rbooks, k) {
-                    Ok(pose) => pose,
-                    Err(FrameError::RotationBeyondExactReach) if Some(rframes[k]) == sky_frame => {
-                        out.far_rows += 1;
-                        lifted
-                    }
-                    Err(FrameError::RotationBeyondExactReach) => {
-                        match map_down_for_picture(&lifted, rframes, rbooks, k) {
-                            Ok(pose) => {
-                                out.far_rows += 1;
-                                pose
-                            }
-                            Err(e) => {
-                                count_refusal(&mut out, e);
-                                continue;
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        count_refusal(&mut out, e);
-                        continue;
-                    }
-                };
-                let composed = ComposedRow {
-                    realm: row.realm,
-                    frame: row.frame,
-                    pose,
-                    stratum: k,
-                    // C1 (G-PARENT-TRUE): a relayed interior row's parent is the relayed CHILD
-                    // that authored it — never the stratum's chain author.
-                    parent: Some(child),
-                };
-                if let Some(existing) = rows.get(&row.realm) {
-                    // A realm the chain already states (its parent's own child row) keeps the
-                    // chain's placement; the relayed copy is the §2.12 agreement measurement.
-                    measure_agreement(&mut out, &existing.pose, &composed.pose);
-                    continue;
-                }
-                out.relay_rows += 1;
-                // Depth below the forwarding author: a relayed child's interior sits at 2 — the
-                // carrier's whole arity, by the type (`InteriorRelay`-shaped data has no deeper
-                // field); the gauge is the world-independent climb tripwire (§3.3.4).
-                out.relay_depth_max = out.relay_depth_max.max(2);
-                rows.insert(row.realm, composed);
+            }
+            fold.hears_the_last(k, authors[k], &leaver, ingest.history(relayed), None);
+        }
+    }
+    let mut rings: Vec<(Option<RealmSnap>, Ring<'_>)> = Vec::new();
+    let off = |k: usize| fold.said[k].0.abs_diff(t.0);
+    for (k, ingest) in fresh.iter().enumerate() {
+        // A chain member's interior rides its own window, never a relay. (Beyond visibility means tracked nowhere: lawful,
+        // uncounted.)
+        let shown = ingest.relayed_at(t, tuning).filter(|inside| {
+            !authors.contains(&inside.child) && ingest.shows_who_is_in(inside.child)
+        });
+        rings.extend(shown.map(|inside| Ring::read(k, inside, &rosters[k], off(k))));
+    }
+    // (And of a realm that changed its computer a moment ago, what the windows say of it that do not show who is in it.)
+    let apart = rings.iter().filter(|(row, _)| row.is_none());
+    let apart = apart.map(|(_, ring)| ring.inside.child);
+    let left = fresh.iter().flat_map(|own| own.words.left_lately());
+    let crossed: BTreeSet<RealmId> = left.chain(apart).collect();
+    let crossed = crossed.into_iter().filter(|realm| !authors.contains(realm));
+    let hidden = crossed.flat_map(|realm| hidden_words(fresh, realm, t, tuning));
+    rings.extend(hidden.map(|(k, inside)| Ring::read(k, inside, &rosters[k], off(k))));
+    // ★ An inside whose place is sure is placed at once: the level that relays it says the picture's own tick and names the realm. (One in
+    // which nobody stands has nothing to place.) The others wait until their realm has its place (F8-16c, rule C-6).
+    let (mut sure, mut waits) = (Vec::new(), BTreeMap::new());
+    for (row, ring) in rings {
+        let is_sure = (fold.said[ring.by] == t) | ring.is_empty();
+        match row.filter(|_| is_sure) {
+            Some(row) => sure.push((row, ring)),
+            None => {
+                let held = waits.entry(ring.inside.child);
+                held.and_modify(|held: &mut Ring<'_>| *held = held.and(ring, t))
+                    .or_insert(ring);
             }
         }
     }
+    // (An inside that two computers relay is one.)
+    for (row, ring) in &sure {
+        let held = waits.get_mut(&row.realm);
+        held.into_iter().for_each(|held| *held = ring.and(*held, t));
+    }
+    sure.retain(|(row, _)| !waits.contains_key(&row.realm));
+    for (row, ring) in sure {
+        fold.takes_inside(ring.by, &row, ring);
+    }
+    fold.finds_the_places(waits);
+    let Folding {
+        mut out,
+        rows,
+        frames,
+        books,
+        said,
+        ..
+    } = fold;
+    out.chain_frames = frames;
+    out.chain_books = books;
+    out.chain_eyes = eyes;
+    out.chain_said = said;
     out.rows = rows.into_values().collect();
+    let relayed = out.rows.iter().filter_map(|row| row.parent);
+    let relayed = relayed.filter(|parent| !authors.contains(parent));
+    out.relay_rows = relayed.count() as u64;
+    // Depth below the forwarding author: a relayed child's interior sits at 2 — the
+    // carrier's whole arity, by the type (`InteriorRelay`-shaped data has no deeper
+    // field); the gauge is the world-independent climb tripwire (§3.3.4).
+    out.relay_depth_max = 2 * u64::from(out.relay_rows > 0);
     out
 }
 
@@ -1441,38 +2615,8 @@ pub fn place_sky_anchor(out: &mut Composed, origin_frame: FrameRef, sky_frame: F
     }
 }
 
-/// The descent frames+books for strata `0..=k`, rebuilt AT `at` (a relayed interior's own
-/// stamp): the identical walk [`compose`]'s main loop runs at T, refusing (`None`) when any
-/// ring no longer retains `at` or a hop is invalid there — the caller counts one
-/// `relay_descent_refused` and the child's next relay self-heals.
-fn descent_at(
-    origin_frame: FrameRef,
-    authors: &[RealmId],
-    ingests: &[&WindowIngest],
-    k: usize,
-    at: UniverseTick,
-) -> Option<(Vec<FrameRef>, Vec<PlacementBook>)> {
-    let mut frames = vec![origin_frame];
-    let mut books = Vec::new();
-    for j in 1..=k {
-        let roster = ingests.get(j)?.roster_at(at)?;
-        let hop = roster.hop()?;
-        if hop.child != authors[j - 1] {
-            return None;
-        }
-        let frame = roster.frame()?;
-        books.push(PlacementBook::new(
-            frame,
-            at,
-            vec![(frames[j - 1], hop.placement)],
-        ));
-        frames.push(frame);
-    }
-    Some((frames, books))
-}
-
-/// Map one pose from level `k`'s frame down to the origin frame, one `transfer_frame` per hop —
-/// the pure composition of parent-authored, parent-inverted transforms via the frame core.
+/// Map one pose from level `k`'s frame down to the origin frame, one `transfer_frame` per hop:
+/// the placements that the parents authored, each one inverted here, at its author's own step.
 fn map_down(
     pose: &StampedPose,
     frames: &[FrameRef],
@@ -1546,6 +2690,14 @@ fn is_drawn(realm: RealmId, authors: &[RealmId], ingests: &[&WindowIngest]) -> b
         || ingests.iter().any(|i| i.interior_admitted(realm))
 }
 
+/// What the parent of `realm` says that it is, from the first window of the chain that holds it: also where the realm
+/// says nothing of itself.
+#[must_use]
+pub fn stated_charter(realm: RealmId, ingests: &[&WindowIngest]) -> Option<Arc<Look>> {
+    let charter = ingests.iter().find_map(|i| i.charter_of.get(&realm));
+    charter.map(|(_, charter)| Arc::clone(charter))
+}
+
 /// The bags of the look that the picture shows of `realm`, from any window of the chain. `None` for a realm that the
 /// picture does not draw: it is no member, or no window holds its look.
 #[must_use]
@@ -1558,10 +2710,9 @@ pub fn look_sources(
         return None;
     }
     let own = ingests.iter().find_map(|i| i.look_of.get(&realm));
-    let charter = ingests.iter().find_map(|i| i.charter_of.get(&realm));
     own.map(|(_, own)| LookSources {
         own: Arc::clone(own),
-        charter: charter.map(|(_, charter)| Arc::clone(charter)),
+        charter: stated_charter(realm, ingests),
     })
 }
 
@@ -1624,36 +2775,65 @@ impl PictureClock {
     }
 }
 
-/// One stratum held at its last composed poses (§2.6.4): sky above the fault holds; each row
-/// keeps its OLD stamp explicitly; a stratum dead past the derived TTL exits cleanly.
-#[derive(Clone, Debug, PartialEq)]
-pub struct HeldStratum {
-    pub author: RealmId,
-    pub rows: Vec<ComposedRow>,
-    /// The dead-hop clock: how many pictures were made since the stratum was put here. A time in which none was made is no
-    /// part of its age (F8-15e part (i)).
-    pub held_for: u64,
+/// ★ HOW FAR THE NEXT REALM'S PICTURE IS (F8-16a): what [`ShadowScene::turns_now`] judges by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Coming {
+    /// The newest tick that the next realm's own window heard. None before its first level.
+    pub newest: Option<UniverseTick>,
+    /// The first tick from which the client can be shown the next realm: its picture is whole then, and the player's own
+    /// row stands in it. None while a part of the picture or that row is missing.
+    pub from: Option<UniverseTick>,
 }
 
-/// What one [`ShadowScene::advance`] did — every count returned to the caller's stats surface.
+/// ★ WHAT A NEW PICTURE LACKS of the realms round the player (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule
+/// 12), as the gateway knows it: what it can wait for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lacks {
+    /// The realms whose computer says nothing that the picture can show: each one from the first such window on, and those
+    /// round a realm whose next window is asked for. (Those that nobody asks for are not here: nobody waits for them.)
+    pub parts: Vec<RealmId>,
+    /// Whether something stands round the outermost realm of the picture, and the word that names it is on its way.
+    pub is_open: bool,
+}
+
+/// Whether a session's picture turns to the next realm in this pass ([`ShadowScene::turns_now`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// The old picture stays and goes on.
+    Waits,
+    /// The new picture takes the place of the old one.
+    Comes,
+    /// It does so, and what it waited for did not come.
+    IsForced,
+}
+
+/// What one step of a [`ShadowScene`] did — every count returned to the caller's stats surface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AdvanceReport {
     pub epoch_bumped: bool,
-    /// Strata that HELD this tick (counted per stratum per advance — `compose_hold_ticks`).
+    /// Parts of the chain that the picture of this tick does not hold (counted per part per advance —
+    /// `compose_hold_ticks`).
     pub holds: u64,
-    /// Held strata removed by the dead-hop exit (`window_hop_dead`).
+    /// The parts that left the picture for good: an author's whose computer said nothing for
+    /// [`WindowTuning::silent_ttl_ticks`] levels (`window_hop_dead`).
     pub dead_hops: u64,
     /// A would-be T rewind froze emission (`window_t_monotone_stalled`).
     pub stalled: bool,
-    /// An origin swap DEFERRED this tick because the new chain does not cover the lineage yet
-    /// (`window_origin_swap_deferred`) — the old picture stays. So waits a picture that stood still.
+    /// A picture that stood still did not go on this tick, because a part of the new one is missing yet
+    /// (`window_origin_swap_deferred`, where the wait of a turn to another realm is counted too).
     pub swap_deferred: bool,
-    /// An origin swap FORCED after a whole hold of deferral (`window_origin_swap_forced`).
+    /// It went on without that part, because the wait for it is spent (`window_origin_swap_forced`, likewise).
     pub swap_forced: bool,
 }
 
 /// Per-session shadow scene: the chain identity, the origin marker (§2.7's epoch mechanics —
-/// the crossing swap itself is Slice C1's client work), the held strata and the newest fresh fold.
+/// the crossing swap itself is Slice C1's client work) and the newest fresh fold.
+///
+/// ★ THE PICTURE IS THAT FOLD AND NOTHING BESIDE IT (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b). Before, the part
+/// of an author that left the chain was held at its last poses until the new chain was whole. Now the old way up stays open
+/// until the new one shows the realm (rule 15, [`crate::gateway`]'s book of parents), a late computer's last word goes on
+/// (rule 16), and who left a computer's words does too (rule 17). So nothing is left to hold, and a held part did not turn
+/// with a hull that turns.
 /// Dropped with its session — zero sessions, zero scenes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShadowScene {
@@ -1663,10 +2843,10 @@ pub struct ShadowScene {
     /// chain/origin change — §2.7).
     pub origin: Option<RealmId>,
     pub origin_epoch: u64,
+    /// ★ The frame of that realm (F8-16a): the picture is made in it also after the player's subscription moved on.
+    pub frame: Option<FrameRef>,
     /// The monotone-T guard (§2.6.3): a would-be rewind freezes, counted, never re-emitted.
     pub last_t: Option<UniverseTick>,
-    /// Strata above the fresh boundary, held at their last composed poses (old stamps explicit).
-    pub held: Vec<HeldStratum>,
     /// ★ THE NEWEST FRESH FOLD, shared by every session that stands in the same realm (F8-15c, ruling PH83; the step 1
     /// plan's §3.120 item 3 (d)). A session kept each fold of one ring span, its own copy of each: 21 pictures, of
     /// which only the newest had a reader since the parity comparator went. **Example.** 1 000 players stand on the
@@ -1675,205 +2855,211 @@ pub struct ShadowScene {
     /// Did the chain cover the session's whole lineage when last derived? (Diagnostic: a chain
     /// that does not yet reach the root is composing a partial sky, and the composer says so.)
     pub chain_covers_lineage: bool,
-    /// ★ THE WALK-ABOARD BLANK (2026-09-04, the eighteenth flight): the realm in which the next picture is to stand while
-    /// the old one waits for it, and how many pictures of that realm were not taken because the new chain does not cover
-    /// the lineage yet. Bounded, then the swap is forced ([`ShadowScene::advance_covering`]). (A tick with no new level of
-    /// that realm does not count, F8-15e.) ★ The count belongs to that realm (F8-15e part (i), a second review's finding):
-    /// the wait for another one is a new one.
+    /// ★ THE WAIT FOR THE NEXT REALM'S PICTURE ([`ShadowScene::turns_now`]): that realm, and how many levels of it passed
+    /// since the wait began. ★ The count belongs to that realm (F8-15e part (i), a second review's finding): the wait for
+    /// another one is a new one.
     pub swap_waits: Option<(RealmId, PictureClock)>,
+    /// ★ THE WAIT OF A PICTURE THAT STOOD STILL (F8-15e part (i); a field of its own since F8-16a, because the old picture
+    /// can wait for its parts while the next realm's one is on its way): how many pictures were not taken, because a part of
+    /// each was missing ([`ShadowScene::go_on`]).
+    pub still_waits: Option<PictureClock>,
     /// ★ How many levels the player's own realm said between the last picture and the one that the pass brings, as the
     /// pass reads it off that realm's window ([`WindowIngest::levels_between`]): whether the realm was silent
-    /// ([`ShadowScene::advance_covering`], F8-15e part (i)).
+    /// ([`ShadowScene::go_on`], F8-15e part (i)).
     pub own_levels: u64,
-}
-
-/// ★ A DEPARTED AUTHOR'S WHOLE SUBTREE (2026-09-04, the nineteenth flight: 12 → 9 → 12 boxes
-/// inside one second at a hand-over). The rows an author drew at its stratum are its own body,
-/// its direct children (their parent is the author), and — through a relayed interior — the
-/// grandchildren whose parent is one of those children. The hold used to keep the first two and
-/// drop the third, so a moon relayed through its planet blinked while the planets stayed. This
-/// admits rows whose parent chain, inside the stratum, leads to the author (or that state no
-/// parent — the root's own body), to a fixpoint bounded by the relay depth. Example: the hull
-/// leaves System 7 for the galaxy; the system's stratum holds the star, the planets AND the moons.
-#[must_use]
-pub fn author_subtree(rows: &[ComposedRow], stratum: usize, author: RealmId) -> Vec<ComposedRow> {
-    let mut admitted: BTreeSet<RealmId> = BTreeSet::from([author]);
-    loop {
-        let mut grew = false;
-        for r in rows.iter().filter(|r| r.stratum == stratum) {
-            let parent_admitted = r.parent.is_none_or(|p| admitted.contains(&p));
-            if parent_admitted && admitted.insert(r.realm) {
-                grew = true;
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
-    rows.iter()
-        .filter(|r| (r.stratum == stratum) & admitted.contains(&r.realm))
-        .cloned()
-        .collect()
+    /// ★ Whether that realm is silent now ([`Spoken::is_ahead_of`], F8-16c), as the pass reads it.
+    pub own_is_silent: bool,
+    /// ★ THE PLAYER LEFT THE REALM OF THIS PICTURE FOR GOOD (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, the
+    /// end of rule 10): the copy that went on there after the hand-over ended. The client's eye stands from then on, so
+    /// the picture stands too, until it turns to the next realm or the player comes back. And that realm's computer judges
+    /// from then on what the others there can see, which is not this player's picture any more.
+    ///
+    /// **Example.** Two friends are in the galaxy, one at the edge of System 7 and one 60 km out. The near one flies in, and
+    /// the line from System 7's computer stops for half a second. The galaxy's copy of the near one ends, and the galaxy
+    /// says that System 7 is in nobody's range. The near one keeps the picture of the copy's last moment, with System 7 and
+    /// its ships in it, until System 7 is heard.
+    pub is_left: bool,
 }
 
 impl ShadowScene {
-    /// Advance the scene by one gateway tick: bump the epoch on a chain/origin change, apply the
-    /// monotone-T guard, roll holds/dead-hops, and take the fresh fold (if any).
-    pub fn advance(
-        &mut self,
-        origin: RealmId,
-        authors: &[RealmId],
-        fold: Option<Composed>,
-        tuning: &WindowTuning,
-    ) -> AdvanceReport {
-        self.advance_covering(origin, authors, fold.map(Arc::new), tuning, true, false)
-    }
-
-    /// [`advance`](Self::advance) told whether the chain COVERS the session's lineage. ★ THE
-    /// HAND-OVER'S GAP (2026-09-04, pinned by the gateway's
-    /// `a_hand_over_holds_the_departed_strata_until_the_new_hops_first_level_lands`): at a splice
-    /// the new hop's window is unconfirmed, so the chain shrinks to the hops below it and every
-    /// stratum the departed author drew was DROPPED — the planets vanished for the new window's
-    /// round trip. While the chain does not cover the lineage, a departed author's stratum stays
-    /// HELD at its last composed poses (the hold TTL still bounds it); the tick the chain is whole
-    /// again it leaves. Example: the hull is handed from System 7 to the galaxy; System 7's planets
-    /// keep drawing where they were until the galaxy's first level lands, then the galaxy's relay
-    /// of System 7's interior takes over.
+    /// ★ THE PICTURE GOES ON IN THE REALM THAT IT SHOWS (the physics track's F8-16a, ruling PH83; the step 1 plan's §3.124
+    /// item 3b, rule 10): one pass, in which `fold` is what the windows of its chain show together. The epoch goes up where
+    /// the chain is another one, the parts that say nothing are held, and no picture is older than the one before it.
     ///
-    /// ★ THE CHAIN IS WHOLE WHEN ITS PICTURE IS (F8-15e part (h), a review's finding): each window of it shares a tick with
-    /// the others. Before, the part of a departed author went as soon as the new hop spoke. Example: the galaxy's words
-    /// come three ticks before the hull's; for three ticks no picture can be made of the two, and System 7's planets went
-    /// out for so long.
+    /// A hand-over moves the player's stick some ticks before the new computer has the player. The picture does not follow
+    /// the stick: it goes on in its own realm until [`ShadowScene::turns_now`] takes the next one. **Example.** A player
+    /// walks from System 7 into a hull, and the hull's computer has the player five ticks later. In each of these ticks the
+    /// planets, the star and the player's own figure move on. Before, all of the sky stood still, and then it jumped.
+    ///
+    /// ★ THE HAND-OVER'S GAP (2026-09-04, pinned by the gateway's
+    /// `a_hand_over_keeps_the_old_way_up_until_the_new_hops_first_level_lands`): where the player's hull crosses, the chain above
+    /// it changes, and the new hop's window says nothing for a round trip. The chain that comes here is the old way until the
+    /// new one shows the hull (F8-16a, rule 15), so the planets never leave the picture for that time.
     ///
     /// ★ A PICTURE THAT STOOD STILL GOES ON WHOLE (F8-15e part (i), a second review's finding; ruling PH83). The player's
     /// own realm was silent for longer than one hold, or the session paused, and so no picture was made. The computers
     /// speak again one after the other, so the first new picture can hold the player's own realm alone. The old one stays
     /// as it was until the new one is whole, for as long as a look lives at most ([`WindowTuning::look_ttl_ticks`]: a
     /// computer that paused waits for its own head and then for the heads of its children, one beat for each). Then the
-    /// new one is taken as it is, as at a swap. (Where ANOTHER computer of the chain hangs, the player's own realm goes on,
-    /// and the part of the other one is held.)
+    /// new one is taken as it is, as at a turn. ★ The clock can have stood in that time ([`Spoken`], F8-16a), so the ticks
+    /// alone do not tell it. (Where ANOTHER computer of the chain hangs, the player's own realm goes on,
+    /// and the last word of the other one goes on with it. ★ And what the old picture lacked already is not waited for:
+    /// [`ShadowScene::shows_more_than`], F8-16a.)
     ///
     /// **Example.** The orchestrator is out for five seconds, and everything pauses. A pilot is in a hull over the home
     /// planet, and the planet's computer goes on half a second after the hull's. For that half second the pilot sees the
     /// planet, the star and the galaxy where they stood, and then all of them where they are. Before, they went and came
     /// back.
-    pub fn advance_covering(
+    ///
+    /// ★ NOTHING LEAVES A PICTURE WHILE ITS OWN REALM IS SILENT (F8-16c, rule C-6; FOUND by a random story). The picture stands
+    /// then, and the next one can only be of another of the realm's last ticks. Where that one lacks a part that the drawn one
+    /// shows, the drawn one stays. The wait counts pictures too, so a realm that is late for good keeps nobody waiting.
+    ///
+    /// **Example.** A pilot flies out of System 8, and the program of the pilot's ship hangs right behind the crossing. System 7
+    /// names the ship one second later, so the gateway lets go of the old way up, and no picture of the ship's last word can be
+    /// made of the new one. The stars and the planets stay where they are until the ship speaks again. Before, they went out.
+    pub fn go_on(
         &mut self,
-        origin: RealmId,
         authors: &[RealmId],
         fold: Option<Arc<Composed>>,
         tuning: &WindowTuning,
-        covers_lineage: bool,
-        hop_pending: bool,
+        lacks: &Lacks,
+        spoken: &Spoken,
     ) -> AdvanceReport {
         let mut report = AdvanceReport::default();
-        // The picture waits for this realm or for none: the wait for another one is over.
-        self.swap_waits = self.swap_waits.filter(|(to, _)| *to == origin);
-        let is_another = self.origin != Some(origin);
-        let was_silent = |fold: &Arc<Composed>| {
+        let hold = tuning.hold_ttl_ticks;
+        let was_silent = |fold: &&Arc<Composed>| {
             let still = |last: UniverseTick| fold.at.0.saturating_sub(last.0);
             let silent = |last| still(last).saturating_sub(self.own_levels);
-            self.last_t
-                .is_some_and(|last| silent(last) > tuning.hold_ttl_ticks)
+            self.last_t.is_some_and(|last| {
+                (silent(last) > hold) | spoken.nobody_spoke(last, fold.at, hold)
+            })
         };
-        if is_another | fold.as_ref().is_some_and(was_silent) {
-            // ★ THE WALK-ABOARD BLANK (2026-09-04, the eighteenth flight, measured at the client:
-            // 12 boxes → 1 → 12 across one 0.17 s sample the second the pilot stepped aboard the
-            // hull). A player's crossing changes the ORIGIN, and the new chain's windows open only
-            // now; the origin's own window lands first and the parent hop a few ticks later. A
-            // swap onto that partial chain ships a level with the hull alone, the client forgets
-            // every track of the old origin (they are positions in another frame), and the star,
-            // the planets and the galaxy blank until the hop lands. So while an OLD picture exists
-            // and the new chain does not cover the lineage, the swap is DEFERRED: the old scene
-            // stays on the screen at its last composed poses, exactly as a held stratum does, for
-            // at most one hold (the same 2-beats-+-1 window); then the swap is forced, counted.
-            // The login has no old picture and swaps at once. Example: the pilot stands in
-            // System 7 and walks through the hull's door; the star stays drawn while the hull's
-            // window on System 7 confirms; the tick the chain is whole the picture swaps to the
-            // hull's frame at the same universe tick (§2.7's same-T swap), and nothing blinks.
-            // Only while the missing hop's window is OPEN AND UNCONFIRMED (`hop_pending`): a
-            // lineage the windows can never cover (no head resolved, a refused window) swaps at
-            // once, as before — nothing is coming that would be worth a wait.
-            //
-            // ★ THE PARTIAL SWAP LEVEL (2026-09-14, the boarding measurement). The chain may
-            // COVER the lineage and the swap still ship a picture of ONE row. At a boarding the
-            // origin's own window and the new hop's window are both newborn; their rings share
-            // no stamp with the levels above them for a beat or two, so the fold's fresh prefix
-            // stops at the leaf. The swap CLEARS the last fold and the hold, and the hold-filling
-            // loop below reads `self.fold` — empty — so nothing stands in for the strata
-            // the fold did not reach. The level then carries the hull alone, the client forgets
-            // every other realm's ladder, and a pilot who walks aboard rebuilds a whole band of
-            // ground from nothing. So a swap onto a fold that does not cover the chain is
-            // deferred by the SAME rule and the SAME hold: the old picture stays until the fold
-            // is whole, then the swap lands with every row in it. A fold that never becomes
-            // whole is forced after one hold, exactly as a chain that never covers is.
-            //
-            // ★ ONLY A PICTURE TAKES THE PLACE OF A PICTURE (the physics track's F8-15e part (g), ruling PH83): with no
-            // fold there is nothing to show but the realm's own name, at no tick. So a player who steps into a realm
-            // whose computer says no level keeps the picture that they have, for as long as that takes. A login has no
-            // picture, and is told its realm at once. Example: a hull's computer stops in the tick in which a pilot walks
-            // aboard. The pilot sees the star system where it stood; before, after one hold, the hull alone in the dark.
-            // THE HOLD COUNTS THE PICTURES (a review's finding): what a silent computer takes is no part of it, and its last
-            // level is one picture, however often it is read ([`PictureClock`]). Example: that hull speaks again after ten
-            // seconds, and the galaxy's window confirms three ticks later. The pilot's picture waits for the galaxy, and
-            // does not show the hull alone for those ticks.
-            let is_whole = |f: &Arc<Composed>| f.fresh_levels >= authors.len();
-            let waits = (!covers_lineage & hop_pending) | !fold.as_ref().is_some_and(is_whole);
-            let is_login = self.origin.is_none();
-            let most = if is_another {
-                tuning.hold_ttl_ticks
-            } else {
-                tuning.look_ttl_ticks
-            };
-            let none_yet = (origin, PictureClock::default());
-            let (_, mut waited) = self.swap_waits.unwrap_or(none_yet);
-            fold.iter().for_each(|fold| waited.passes(fold.at));
-            if !is_login & waits & (waited.passed() <= most) {
-                self.swap_waits = Some((origin, waited));
+        let waits = self.shows_more_than(lacks);
+        let stood = |fold: &&Arc<Composed>| (waits & self.own_is_silent) | was_silent(fold);
+        if let Some(first) = fold.as_ref().filter(stood) {
+            let mut waited = self.still_waits.unwrap_or_default();
+            waited.passes(first.at);
+            if waits & (waited.passed() <= tuning.look_ttl_ticks) {
+                self.still_waits = Some(waited);
                 report.swap_deferred = true;
                 return report;
             }
-            report.swap_forced = !is_login & waits;
-            // A CROSSING: the picture's frame changed, so nothing previously composed is
-            // expressible any more — reset whole (§2.7: the epoch bump is the client's
-            // atomic-swap signal). A picture that stood still starts anew in the same frame.
-            self.origin = Some(origin);
-            self.chain_authors = authors.to_vec();
-            self.origin_epoch += 1;
-            self.fold = None;
-            self.held.clear();
-            self.last_t = None;
+            report.swap_forced = waits;
+            self.begins(authors);
             report.epoch_bumped = true;
         } else if (self.chain_authors != authors) & (fold.is_some() | self.fold.is_none()) {
             // The chain changed under the SAME origin (a hop confirmed, or a dead level left):
             // the epoch still bumps (§2.7 — the composed level's shape changed), but every
             // already-composed row is still expressed in the SAME origin frame, so the last fold
-            // stays.
-            // ★ EACH AUTHOR OF THE OLD CHAIN KEEPS ITS PART until the new picture has it afresh, or is whole (see above).
-            // The part is read by the author's place in the OLD chain: an author that stays can stand at another place in
-            // the new one. Example: the galaxy was the third in the chain of a hull in System 7, and is the second one now.
-            // (While there is a picture and no new one, the change waits: the client has nothing to learn from it.)
-            if let Some(prev) = &self.fold {
-                let old = self.chain_authors.iter().enumerate();
-                let new_parts = old.filter(|(_, old)| !self.held.iter().any(|h| h.author == **old));
-                let new_parts = new_parts.map(|(i, old)| HeldStratum {
-                    author: *old,
-                    rows: author_subtree(&prev.rows, i, *old),
-                    held_for: 0,
-                });
-                let new_parts: Vec<HeldStratum> = new_parts.collect();
-                self.held.extend(new_parts);
-            }
+            // stays. (While there is a picture and no new one, the change waits: the client has nothing to learn from it.)
             self.chain_authors = authors.to_vec();
             self.origin_epoch += 1;
             report.epoch_bumped = true;
         }
+        self.takes(authors.len(), fold, report)
+    }
+
+    /// ★ WHETHER THE PICTURE THAT IS DRAWN SHOWS A PART THAT A NEW ONE LACKS (F8-16a, rule 12; FOUND by a review): then
+    /// the new one waits. What both of them lack leaves nobody's screen, so nobody waits for it.
+    ///
+    /// **Example.** The galaxy's computer is out for a minute. Two seconds into it the galaxy left each picture, and a player
+    /// steps from one hull into another. The new hull's picture comes in the tick in which it comes on any other day. Before,
+    /// it waited for the galaxy for one second, and the player's view stood still, at each door.
+    #[must_use]
+    pub fn shows_more_than(&self, lacks: &Lacks) -> bool {
+        let parts = self.fold.as_ref().map_or(0, |fold| fold.fresh_levels);
+        let mut shown = self.chain_authors.iter().take(parts);
+        (lacks.is_open & (parts > 0)) | shown.any(|author| lacks.parts.contains(author))
+    }
+
+    /// ★ WHETHER THE PICTURE TURNS TO THE REALM `to` NOW (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 12).
+    /// The client changes from the old picture to the new one at one instant that both of them show, so the new one waits:
+    /// - FOR EACH PART THAT THE OLD ONE SHOWS ([`ShadowScene::shows_more_than`]). ★ THE WALK-ABOARD BLANK (2026-09-04, the
+    ///   eighteenth flight, measured at the client: 12 boxes
+    ///   → 1 → 12 across one 0.17 s sample, in the second in which the pilot stepped aboard the hull). The hull's own window
+    ///   speaks first and the star system's hop above it some ticks later. A level of the hull alone makes the client forget
+    ///   each track of the old picture, so the star, the planets and the galaxy went out until the hop spoke. ★ THE PARTIAL
+    ///   SWAP LEVEL (2026-09-14, the boarding measurement): the same picture of one row comes from two windows that both
+    ///   speak and share no tick yet. (A part that nobody asks for is not waited for.)
+    /// - FOR THE PLAYER: the first row of the player's own figure in that realm, because the client's eye stands in it.
+    /// - FOR THE OLD PICTURE, until it shows that tick too. (Not where it stands, [`ShadowScene::is_left`]: it never will.)
+    ///
+    /// Each wait has an end, and it counts the levels of the new realm, never a silence (F8-15e part (i)):
+    /// - where a part or the player's row does not come, one hold of levels ([`WindowTuning::hold_ttl_ticks`]);
+    /// - where the old picture does not come so far, because its computer stopped, [`WindowTuning::overlap_ticks`] levels.
+    ///
+    /// ★ ONLY A PICTURE TAKES THE PLACE OF A PICTURE (F8-15e part (g), ruling PH83): while the new realm's computer says no
+    /// level, the player keeps the picture that they have, for as long as that takes. A login has no picture, and is told its
+    /// realm at once. **Example.** A hull's computer stops in the tick in which a pilot walks aboard. The pilot sees the star
+    /// system, and not the hull alone in the dark. The hull speaks again after ten seconds, and the galaxy's window three
+    /// ticks later: the pilot's picture waits for the galaxy too.
+    pub fn turns_now(&mut self, to: RealmId, coming: Coming, tuning: &WindowTuning) -> Turn {
+        if self.origin.is_none() {
+            return Turn::Comes;
+        }
+        let held = self.swap_waits.filter(|(realm, _)| *realm == to);
+        let (_, mut waited) = held.unwrap_or((to, PictureClock::default()));
+        coming.newest.iter().for_each(|at| waited.passes(*at));
+        let is_there = |from| self.is_left | self.last_t.is_none_or(|last| last >= from);
+        let is_ready = coming.from.is_some_and(is_there);
+        let is_late = coming.newest.is_some_and(|newest| match coming.from {
+            Some(from) => newest.0 > from.0 + tuning.overlap_ticks,
+            None => waited.passed() > tuning.hold_ttl_ticks,
+        });
+        if !(is_ready | is_late) {
+            self.swap_waits = Some((to, waited));
+            return Turn::Waits;
+        }
+        self.swap_waits = None;
+        if is_ready {
+            Turn::Comes
+        } else {
+            Turn::IsForced
+        }
+    }
+
+    /// ★ THE PICTURE TURNS TO ANOTHER REALM (F8-16a): from now on it stands in the frame `frame`, and `fold` is its first
+    /// one. (With none, a login is told the realm alone, at no tick.)
+    pub fn turn(
+        &mut self,
+        frame: FrameRef,
+        authors: &[RealmId],
+        fold: Option<Arc<Composed>>,
+    ) -> AdvanceReport {
+        self.begins(authors);
+        self.origin = Some(frame.realm());
+        self.frame = Some(frame);
+        self.is_left = false;
+        let report = AdvanceReport {
+            epoch_bumped: true,
+            ..AdvanceReport::default()
+        };
+        self.takes(authors.len(), fold, report)
+    }
+
+    /// Nothing that was composed before is a part of what comes now, so the picture starts anew (§2.7: the epoch is the
+    /// client's signal to change the whole picture in one step).
+    fn begins(&mut self, authors: &[RealmId]) {
+        self.chain_authors = authors.to_vec();
+        self.origin_epoch += 1;
+        self.fold = None;
+        self.last_t = None;
+    }
+
+    /// Take `fold` as the newest picture of a chain of `hops` windows, and never an older one than the last.
+    fn takes(
+        &mut self,
+        hops: usize,
+        fold: Option<Arc<Composed>>,
+        mut report: AdvanceReport,
+    ) -> AdvanceReport {
         let Some(fold) = fold else {
             // No common tick anywhere: the whole scene holds at its last composed picture —
             // counted per chain level, but ONLY once something was ever composed (a pre-first-
             // fold boot tick has nothing to hold; counting it would be noise, not a stall).
             if self.fold.is_some() {
-                report.holds += authors.len() as u64;
+                report.holds += hops as u64;
             }
             return report;
         };
@@ -1887,112 +3073,36 @@ impl ShadowScene {
             return report;
         }
         self.last_t = Some(fold.at);
-        self.swap_waits = None;
-        // Roll the held strata: freshly composed levels leave the hold; levels beyond the fresh
-        // prefix (that were fresh before) enter it at their LAST composed rows.
-        for h in &mut self.held {
-            h.held_for += 1;
-        }
+        self.still_waits = None;
         let fresh = fold.fresh_levels;
-        let is_whole = covers_lineage & (fresh >= authors.len());
-        self.held.retain(|h| {
-            let place = authors.iter().position(|a| *a == h.author);
-            place.map_or(!is_whole, |i| i >= fresh)
-        });
-        if let Some(prev) = &self.fold {
-            for (i, author) in authors.iter().enumerate().skip(fresh) {
-                if self.held.iter().any(|h| h.author == *author) {
-                    continue;
-                }
-                // The author's OWN rows from the last fold: its body, its children and, through
-                // a relay, their children (`author_subtree`). Never another author's rows that
-                // happened to sit at this stratum before a splice re-numbered the chain.
-                let rows: Vec<ComposedRow> = author_subtree(&prev.rows, i, *author);
-                self.held.push(HeldStratum {
-                    author: *author,
-                    rows,
-                    held_for: 0,
-                });
-            }
-        }
-        report.holds += (authors.len().saturating_sub(fresh)) as u64;
-        // The dead-hop exit (§2.6.4): a stratum held past the derived TTL is removed cleanly.
-        let ttl = tuning.hold_ttl_ticks;
-        let before = self.held.len();
-        self.held.retain(|h| h.held_for <= ttl);
-        report.dead_hops += (before - self.held.len()) as u64;
-        // ★ TWO OLD PARTS CAN NAME ONE REALM (F8-15e part (i), a second review's finding), and the first one's row is drawn
-        // ([`ShadowScene::drawn_rows`]): so the parts of the chain's own authors come first, then the youngest. Example: a
-        // hull flies out of System 7 with a shuttle behind it. The galaxy tells the shuttle, and its next level is late:
-        // the shuttle stays where the galaxy told it, and not where System 7 did.
-        self.held
-            .sort_by_key(|h| (!authors.contains(&h.author), h.held_for));
-        // ★ A HELD ROW KEEPS MOVING (2026-09-05, the twenty-first flight: *"when I approached the
-        // Star, and then flew away a bit from it, it jumped to another position for a sec and
-        // then turned back"*). A held row is a pose RELATIVE TO THE ORIGIN, and the origin — the
-        // pilot's hull — keeps flying through the hold; a row frozen at its old relative pose rides
-        // WITH the hull, and the client freezes a track at its newest sample (never coasts), so the
-        // star moved with the ship for the hop's round trip and snapped back when the fresh row
-        // landed. The composed row carries its relative velocity (the hop composed it), so the
-        // hold advances every held row by that velocity to the fold's tick — the closed-form
-        // ballistic advance, zero acceleration: Category A, the one lawful re-advance. A row at
-        // rest relative to the origin is unchanged but for its stamp. The error is bounded by the
-        // relative acceleration over the hold (a turn, a thrust change), never by the speed.
-        for h in &mut self.held {
-            for r in &mut h.rows {
-                let dt_s = fold.at.0.saturating_sub(r.pose.universe_tick.0) as f64
-                    / f64::from(tuning.tick_hz);
-                r.pose = r
-                    .pose
-                    .advanced_ballistic(vd_core::glam::DVec3::ZERO, dt_s, fold.at);
-            }
-        }
+        report.holds += hops.saturating_sub(fresh) as u64;
+        // ★ A PART THAT THE FOLD MADE AND MAKES NO MORE, UNDER THE SAME CHAIN, IS GONE (F8-16a, rule 16): its computer said
+        // nothing for so long ([`WindowIngest::stands_off`]).
+        let before = self.fold.as_ref().filter(|_| !report.epoch_bumped);
+        let before = before.map_or(0, |prev| prev.fresh_levels);
+        report.dead_hops += before.saturating_sub(fresh) as u64;
         self.fold = Some(fold);
         report
     }
 
-    /// THE DRAWN SET (LIVE since Slice C1): the newest fresh fold's rows plus every held
-    /// stratum's rows — exactly what the composed level and the per-tick datagram carry (held
-    /// rows keep their OLD stamps explicitly, §2.6.4: stale-by-declaration, never silently mixed).
-    ///
-    /// ★ EACH REALM ONCE (2026-09-04, the sixteenth flight: the owner's picture froze at warp). A
-    /// departed author's held stratum carries that author's OWN body row, and the new hop's level
-    /// rosters the same realm as a child row; a level naming one realm twice is malformed, the
-    /// client refuses it and keeps its old epoch, and every later datagram is held — the picture
-    /// stops. So the fresh fold's rows come first and a held row of a realm already listed is
-    /// skipped: fresh beats held, a chain author's hold beats a departed author's.
-    ///
-    /// ★ A picture with no held stratum costs its rows alone (F8-15c): the fold names each realm once, in the order of
-    /// the realms, so a held row looks itself up there, and only the held rows are counted in a set.
+    /// THE DRAWN SET (LIVE since Slice C1): the newest fold's rows — exactly what the composed level and the per-tick datagram
+    /// carry. Each realm stands there once, in the order of the realms: a level naming one realm twice is malformed, the
+    /// client refuses it, and the picture stops (2026-09-04, the sixteenth flight).
     pub fn drawn_rows(&self) -> impl Iterator<Item = &ComposedRow> + '_ {
-        let fresh = self.fresh_rows();
-        let mut seen: BTreeSet<RealmId> = BTreeSet::new();
-        let held = self
-            .held
-            .iter()
-            .flat_map(|h| h.rows.iter())
-            .filter(move |r| composed_in(fresh, r.realm).is_none() && seen.insert(r.realm));
-        fresh.iter().chain(held)
+        self.fold.iter().flat_map(|fold| &fold.rows)
     }
 
-    /// The drawn row of `realm`, as [`ShadowScene::drawn_rows`] holds it.
+    /// The drawn row of `realm`.
     #[must_use]
     pub fn drawn_row(&self, realm: RealmId) -> Option<&ComposedRow> {
-        let mut held = self.held.iter().flat_map(|h| h.rows.iter());
-        composed_in(self.fresh_rows(), realm).or_else(|| held.find(|r| r.realm == realm))
+        let fold = self.fold.as_ref();
+        fold.and_then(|fold| composed_in(&fold.rows, realm))
     }
 
-    /// The rows of the newest fold.
-    fn fresh_rows(&self) -> &[ComposedRow] {
-        self.fold.as_deref().map_or(&[], |fold| &fold.rows)
-    }
-
-    /// Whether the picture is `fold` and nothing beside it: then every session that holds the same fold is told the
-    /// same rows ([`vd_wire::channels::realm_datagram_tails`]).
+    /// ★ The eye in a drawn realm's own frame ([`Composed::eye_in`], F8-16a).
     #[must_use]
-    pub fn draws_only(&self, fold: &Arc<Composed>) -> bool {
-        let same = self.fold.as_ref().is_some_and(|own| Arc::ptr_eq(own, fold));
-        same & self.held.is_empty()
+    pub fn eye_in(&self, realm: RealmId) -> Option<(DVec3, DVec3)> {
+        self.fold.as_ref().and_then(|fold| fold.eye_in(realm))
     }
 
     /// The newest fold's sky anchor (the origin in the sky's frame at that fold's tick), if the
@@ -2009,6 +3119,90 @@ impl ShadowScene {
     }
 }
 
+/// ★ ONE STEP OF A SCENE FOR THE UNIT TESTS, as the gateway's pass takes it for a player whose own row is there: the
+/// picture goes on where it stands in `origin` already, else it turns to it when it may.
+#[cfg(test)]
+impl ShadowScene {
+    pub fn advance(
+        &mut self,
+        origin: RealmId,
+        authors: &[RealmId],
+        fold: Option<Composed>,
+        tuning: &WindowTuning,
+    ) -> AdvanceReport {
+        self.advance_with(origin, authors, fold.map(Arc::new), tuning, &[])
+    }
+
+    /// Likewise, where the realms of `round` stand round the outermost one of `authors` and the gateway asks for them.
+    pub fn advance_with(
+        &mut self,
+        origin: RealmId,
+        authors: &[RealmId],
+        fold: Option<Arc<Composed>>,
+        tuning: &WindowTuning,
+        round: &[RealmId],
+    ) -> AdvanceReport {
+        let parts = fold.as_ref().map_or(0, |fold| fold.fresh_levels);
+        let lacks = Lacks {
+            parts: authors.iter().skip(parts).chain(round).copied().collect(),
+            is_open: false,
+        };
+        if self.origin == Some(origin) {
+            self.swap_waits = None;
+            return self.go_on(authors, fold, tuning, &lacks, &Spoken::default());
+        }
+        let whole = fold.as_ref().filter(|_| !self.shows_more_than(&lacks));
+        let coming = Coming {
+            newest: fold.as_ref().map(|fold| fold.at),
+            from: whole.map(|fold| self.last_t.map_or(fold.at, |last| last.min(fold.at))),
+        };
+        let turn = self.turns_now(origin, coming, tuning);
+        if turn == Turn::Waits {
+            return AdvanceReport {
+                swap_deferred: true,
+                ..AdvanceReport::default()
+            };
+        }
+        let frame = vd_core::pose::frame_for_realm(origin, None).expect("a realm with a frame");
+        let mut report = self.turn(frame, authors, fold);
+        report.swap_forced = turn == Turn::IsForced;
+        report
+    }
+}
+
+impl Composed {
+    /// ★ WHETHER THIS PICTURE HAS `realm`, BY NO NEWER WORD than the last one of `stay` (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17). Of
+    /// the same computer each other word of that stay is older, because that one is its last. (What nobody says again counts as new all the time,
+    /// so the ticks alone do not tell it.)
+    ///
+    /// **Example.** A shuttle lands in a carrier, whose computer names it in the hangar and then hangs for good. After a second and a half the
+    /// hangar's word is let go of. The shuttle is out with the hangar, and it does not fly beside the carrier by the word from before it landed.
+    ///
+    /// ★ FOR A NEXT PICTURE OF TICK `at`, A WORD OF A LATER TICK IS NO NEWER ONE (F45; FOUND by a story of the second cast): the next picture is of an
+    /// earlier tick than this one where a player comes to a computer that is later. The realm was there in that later tick, so in this one it
+    /// was on its way. **Example.** A freighter flies out of System 7, and a player in the galaxy has it in the picture of tick 107, by the galaxy's
+    /// word. The player flies into System 7, whose computer says tick 106 yet. The freighter is in that picture, where System 7 said it last.
+    /// Before, it was out for one picture.
+    ///
+    /// ★ A WORD OF THE SAME COMPUTER FROM BEHIND THE STAY IS OF A LATER ONE (F48; FOUND by a wide run of the stories): the thing came back since, and
+    /// where it was at the end of that stay says nothing of where it is now. It is out until the window hears where it is. (A client keeps what one
+    /// picture lacks, and draws it on between the pictures round that one.) **Example.** A shuttle docks into a carrier and takes off again. In that
+    /// moment a player lands on a planet, whose window lost the first word about the shuttle. Before, the shuttle stood for one picture where it would
+    /// have been without the carrier.
+    #[must_use]
+    pub fn had(&self, realm: RealmId, stay: Stay, at: UniverseTick) -> bool {
+        let Stay { parent, said, out } = stay;
+        let row = composed_in(&self.rows, realm);
+        row.is_some_and(|row| {
+            if row.parent == Some(parent) {
+                row.said < out
+            } else {
+                (said > row.said) | (row.said > at)
+            }
+        })
+    }
+}
+
 /// The row of `realm` in the rows of a fold, which stand in the order of the realms.
 fn composed_in(rows: &[ComposedRow], realm: RealmId) -> Option<&ComposedRow> {
     let found = rows.binary_search_by_key(&realm, |r| r.realm).ok();
@@ -2017,6 +3211,7 @@ fn composed_in(rows: &[ComposedRow], realm: RealmId) -> Option<&ComposedRow> {
 
 #[cfg(test)]
 mod tests {
+
     /// Flatten a composed pose to world metres (normalized lattice since the cell activation:
     /// `.offset()` raw is a sub-cell residual, never a position).
     fn pm(p: &StampedPose) -> DVec3 {
@@ -2025,7 +3220,6 @@ mod tests {
     }
 
     use super::*;
-    use vd_core::glam::{DQuat, DVec3};
 
     const T: UniverseTick = UniverseTick(100);
 
@@ -2041,8 +3235,32 @@ mod tests {
     fn galaxy() -> FrameRef {
         FrameRef::SystemSpace { system_seed: 0 }
     }
-    fn tuning() -> WindowTuning {
-        WindowTuning::derive(2, TEST_TICK_HZ) // beats of 2 ticks ⇒ span/ttl 5, cap 5×64
+    pub(super) fn tuning() -> WindowTuning {
+        WindowTuning::derive(2, TEST_TICK_HZ) // beats of 2 ticks ⇒ span/ttl 5, one tick late, ten levels silent
+    }
+
+    /// No note says where a realm went.
+    fn nowhere(_: RealmId, _: UniverseTick) -> Option<Went> {
+        None
+    }
+
+    /// The picture before had each realm, by no newer word than each one that the test says.
+    fn everybody(_: RealmId, _: Stay) -> bool {
+        true
+    }
+
+    /// What a gateway knows beside the words where the orchestrator said nothing.
+    pub(super) fn nothing_beyond(spoken: &Spoken) -> Beyond<'_> {
+        Beyond {
+            spoken,
+            went: &nowhere,
+            before: &everybody,
+        }
+    }
+
+    /// Of two ways up, the one whose window opened first.
+    fn by_opening(_: RealmId, way: &[ChainHop]) -> std::cmp::Reverse<WindowId> {
+        std::cmp::Reverse(way[0].window)
     }
 
     fn row(
@@ -2608,6 +3826,10 @@ mod tests {
         assert_eq!(t.hold_ttl_ticks, 21);
         // ★ CORRECTED (F8-13; the step 1 plan's §3.114 item 9 (d)): 21 before.
         assert_eq!(t.look_ttl_ticks, 31);
+        // F8-16a, rule 16: the client draws 2.4 ticks behind at 20 Hz and 6 at 50 Hz, and the next word comes one tick later.
+        assert_eq!((t.late_ticks, t.silent_ttl_ticks), (1, 42));
+        assert_eq!(WindowTuning::derive(25, 50).late_ticks, 5);
+        assert_eq!(WindowTuning::derive(5, 5).late_ticks, 0);
     }
 
     /// ★ G-RELAY-HITCH (the physics track's F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9
@@ -2661,7 +3883,8 @@ mod tests {
     /// `gap` ticks later, for each gap up to a look's life (31 ticks at 20 Hz, 76 at 50 Hz). Then each tick that the
     /// window still holds has a relayed level at or before it, so a fold at any of them draws the child. A child that
     /// sends a level at each tick still costs one level for each tick of the window, and no more. Predicted before the
-    /// cure: FAILS from a gap of 22 ticks at 20 Hz (21 ticks with no level) and of 52 ticks at 50 Hz (51 ticks).
+    /// cure: FAILS from a gap of 22 ticks at 20 Hz (21 ticks with no level) and of 52 ticks at 50 Hz (51 ticks). (★ RESTATED
+    /// by F8-16a: a ring holds two levels before its span, and the inside one more before the window's first one.)
     ///
     /// **Example.** A player floats in the galaxy and looks at a cargo ship that is parked in System 7. System 7's
     /// computer stops for 1.2 s. The first new picture comes one tick ahead of the galaxy's own frame, and the ship stays
@@ -2676,14 +3899,11 @@ mod tests {
             }
         };
         let bare = |ingest: &WindowIngest| {
-            ingest
-                .levels
-                .iter()
-                .filter(|l| {
-                    let relayed = ingest.relay_level_at(child, l.at);
-                    relayed.is_none_or(|(at, _)| at > l.at)
-                })
-                .count()
+            let is_bare = |tick: &UniverseTick| {
+                let relayed = ingest.relay_level_at(child, *tick);
+                relayed.is_none_or(|(at, _)| at > *tick)
+            };
+            ingest.ticks().filter(is_bare).count()
         };
         let read = |beat: u64, tick_hz: u32| {
             let t = WindowTuning::derive(beat, tick_hz);
@@ -2710,12 +3930,12 @@ mod tests {
             (
                 gaps.first().copied(),
                 gaps.last().copied(),
-                moving.relay_levels[&child].len(),
+                moving.insides[&child].ticks().count(),
             )
         };
         assert_eq!(
             [read(10, 20), read(25, 50)],
-            [(None, None, 22), (None, None, 52)],
+            [(None, None, 24), (None, None, 54)],
             "(the first gap with a tick that has no picture and how many ticks, the last such gap, the levels held for a \
              child that sends one at each tick) at 20 Hz and at 50 Hz"
         );
@@ -2848,6 +4068,28 @@ mod tests {
         assert!(counts(back + hold - 1));
     }
 
+    /// ★ G-AGE, WHO LEFT LONG AGO IS FORGOTTEN (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17, F38; written after a control showed that no
+    /// gate held the second half; a guard, PREDICTED to pass). In each tick another ship is in System 7, and the one of the tick before left.
+    /// System 7's own window, and the ring of what the galaxy relays of its inside, know who left with the last twenty ticks, and nobody
+    /// of before that.
+    ///
+    /// **Example.** Ten thousand ships fly through System 7 in one hour. The gateway holds the last words of those that left in the last four
+    /// seconds.
+    #[test]
+    fn g_age_who_left_long_ago_is_forgotten() {
+        let mut skies = Skies::default();
+        for at in 100..=160 {
+            skies.near_says(at, &[at]);
+            skies.galaxy_says(at, &[]);
+            skies.galaxy_relays(Skies::NEAR, at, &[at]);
+        }
+        let relayed = skies.round.inside_of(Skies::NEAR);
+        let relayed = relayed.expect("the galaxy relays System 7's inside");
+        let left = |words: &Words| words.left_until(UniverseTick(u64::MAX)).count() as u64;
+        let known = [left(&skies.near.words), left(relayed)];
+        assert_eq!(known, [2 * tuning().silent_ttl_ticks; 2]);
+    }
+
     /// ★ WHAT COMES AFTER A PASS GROWS OLD TOO (F8-15c, the step 1 plan's §3.120 item 3 (a)). The window keeps the age
     /// of the oldest thing that its last pass left, and no pass runs before the cutoff is past that age. So each door
     /// that lets a new thing in lowers the age: here the first pass leaves nothing, then one thing comes through each
@@ -2918,6 +4160,27 @@ mod tests {
         assert!(says(&mut silent, 101 + 5 * hold));
     }
 
+    /// ★ G-SETTLED (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 15; written after a control showed that no gate
+    /// held it): a new way up speaks for itself once its window said who stands still, and four levels (an old picture is
+    /// waited for three ticks here). Of the levels only those behind the old way's last word count.
+    ///
+    /// **Example.** A hull flies out of System 7 with its pilot. The galaxy's window round the hull says four levels, and its
+    /// list of the star systems is still on its way. System 7's window stays the pilot's way up until the list came.
+    #[test]
+    fn g_settled_a_window_speaks_for_itself_after_its_opening_and_some_levels() {
+        let tuning = tuning();
+        let mut window = WindowIngest::default();
+        for at in 100..=103 {
+            let says = level(UniverseTick(at), None, vec![]);
+            assert_eq!(window.ingest_frame(says, &tuning), Ingested::Applied);
+        }
+        assert!(!window.is_settled(None, &tuning), "who stands still?");
+        window.ingest_static_rows(Vec::new(), UniverseTick(100));
+        assert!(window.is_settled(None, &tuning));
+        let since = [99, 100].map(|at| window.is_settled(Some(UniverseTick(at)), &tuning));
+        assert_eq!(since, [true, false]);
+    }
+
     #[test]
     fn the_ring_applies_replaces_reorders_and_refuses_behind_the_span() {
         let mut ingest = WindowIngest::default();
@@ -2964,17 +4227,97 @@ mod tests {
             ingest.ingest_frame(level(UniverseTick(6), None, vec![]), &t),
             Ingested::BehindRing
         );
-        // Advancing the head trims the tail out of the span (head 18, span 5 ⇒ floor 13).
+        // Advancing the head trims the tail out of the span (head 18, span 5 ⇒ floor 13), ★ but for the last two levels
+        // before it (CORRECTED by F8-16a, rule 16: a silence has a word on each side, and a thing that is gone behind it a
+        // turn; before, the ticks 11 and 12 went too).
         assert_eq!(
             ingest.ingest_frame(level(UniverseTick(18), None, vec![]), &t),
             Ingested::Applied
         );
-        assert_eq!(ingest.level_at(UniverseTick(10)), None);
-        assert_eq!(ingest.level_at(UniverseTick(12)), None);
-        assert_eq!(
-            ingest.level_at(UniverseTick(18)).map(|l| l.at),
-            Some(UniverseTick(18))
-        );
+        let held = |ingest: &WindowIngest| ingest.ticks().map(|at| at.0).collect::<Vec<u64>>();
+        assert_eq!(held(&ingest), [11, 12, 18]);
+        for at in 19..=23 {
+            let _ = ingest.ingest_frame(level(UniverseTick(at), None, vec![]), &t);
+        }
+        assert_eq!(held(&ingest), [12, 18, 19, 20, 21, 22, 23]);
+    }
+
+    /// ★ G-SILENCE, A SILENCE HAS A WORD ON EACH SIDE (the physics track's F8-16a, ruling PH83; the step 1 plan's §3.124
+    /// item 3b, rule 16; FOUND by the story whose hulls turn; written before its run). A star system says the ticks 96 to
+    /// 100 and then 112. In it a ship flies at 2 m/s and turns by 30° a second, and a planet stood still up to tick 101,
+    /// as a statement of tick 102 says. (★ RESTATED: it was tick 104. The notes of who left live ten ticks here, so the tick
+    /// 102 is the last one that they forget at tick 112: the word of tick 100 still knows the planet, because it is held.) A
+    /// hull stands in it too, and the word of the hull's inside of tick 112 comes before
+    /// the star system's own. For each tick the gate reads which word speaks for the star system and which for the inside,
+    /// whether the planet is there, and where the ship stands and how it faces:
+    /// - the word of tick 100 up to tick 106: the next one is more than one hold off (five ticks here);
+    /// - the word of tick 112 from tick 107 on: it is nearer;
+    /// - before tick 96 the first one.
+    ///
+    /// The ship stands and faces as in the world, to the last bits. PREDICTED on the text before: FAILS at the first read
+    /// behind the silence (tick 112 spoke for the inside at once, and for the star system from its own word on).
+    ///
+    /// **Example.** The galaxy's computer hangs for half a second, and the line of a pilot's own hull is late. A ship that
+    /// turns in System 8 faces the same way before and behind that half second as if nothing had hung.
+    #[test]
+    fn g_silence_a_silence_has_a_word_on_each_side() {
+        let t = tuning();
+        let (ship, planet_7, inside_of) =
+            (RealmId::Area(3), RealmId::Planet(7), RealmId::Station(4));
+        let area = FrameRef::AreaLocal {
+            planet_seed: 7,
+            area_seed: 3,
+        };
+        let (goes, turns) = (DVec3::X * 2.0, DVec3::Y * 30.0_f64.to_radians());
+        let stands = |at: u64| {
+            let secs = (at as f64 - 100.0) / f64::from(TEST_TICK_HZ);
+            let place = DVec3::Z * 40.0 + goes * secs;
+            (place, kinematics::turned(DQuat::IDENTITY, turns, secs))
+        };
+        let says = |at: u64| {
+            let (place, orient) = stands(at);
+            let mut row = row(ship, area, sys(), place, UniverseTick(at));
+            row.pose.vel = goes;
+            row.pose.orient = orient;
+            level(UniverseTick(at), None, vec![row])
+        };
+        let mut window = WindowIngest::default();
+        let still = row(planet_7, planet(), sys(), DVec3::X * 5.0, UniverseTick(90));
+        window.ingest_static_rows(vec![still], UniverseTick(90));
+        for at in 96..=100 {
+            let _ = window.ingest_frame(says(at), &t);
+            assert!(window.ingest_relay_level(inside_of, UniverseTick(at), Vec::new(), &t));
+        }
+        window.ingest_static_rows(Vec::new(), UniverseTick(102));
+        // (The tick, the star system's word for it, the inside's, whether the planet is there.)
+        let reads = |window: &WindowIngest, ticks: std::ops::RangeInclusive<u64>| {
+            let read = ticks.map(|at| {
+                let tick = UniverseTick(at);
+                let level = window.level_for(tick, None, &t);
+                let level = level.expect("the window holds levels");
+                let roster = window.roster_of(&level);
+                let (place, facing) = stands(at);
+                let pose = roster.row_of(ship).expect("the ship is there").pose;
+                let askew = (facing.inverse() * pose.orient).xyz().length() * 2.0;
+                assert!(pm(&pose).distance(place) < 1.0e-12, "tick {at}: {pose:?}");
+                assert!(askew < 1.0e-12, "tick {at}: askew by {askew}");
+                let word = window.word_for(tick, &t).expect("the window holds levels");
+                let mut insides = window.relayed_at(tick, &t);
+                let inside = insides.next().expect("the inside is there").level.at;
+                (at, word.0, inside.0, roster.row_of(planet_7).is_some())
+            });
+            read.collect::<Vec<(u64, u64, u64, bool)>>()
+        };
+        let first = [93, 94, 95, 96].map(|at| (at, 96, 96, true));
+        assert_eq!(reads(&window, 93..=96), first);
+        let gone_on = |to: u64| (100..=to).map(|at| (at, 100, 100, at < 102));
+        // The inside's word behind the silence is there, and the star system's own is not.
+        assert!(window.ingest_relay_level(inside_of, UniverseTick(112), Vec::new(), &t));
+        assert_eq!(reads(&window, 100..=111), gone_on(111).collect::<Vec<_>>());
+        let _ = window.ingest_frame(says(112), &t);
+        let behind = (107..=113).map(|at| (at, 112, 112, false));
+        let both: Vec<_> = gone_on(106).chain(behind).collect();
+        assert_eq!(reads(&window, 100..=113), both);
     }
 
     #[test]
@@ -3032,7 +4375,7 @@ mod tests {
 
     #[test]
     fn the_chain_derives_leaf_first_from_confirmed_hops_only() {
-        let chain = derive_chain(RealmId::System(7), &Catalog::of(&catalog()));
+        let chain = derive_chain(RealmId::System(7), &Catalog::of(&catalog()), &by_opening);
         assert_eq!(
             chain,
             Chain {
@@ -3053,14 +4396,14 @@ mod tests {
         let mut rows = catalog();
         rows[1].confirmed = false;
         assert_eq!(
-            derive_chain(RealmId::System(7), &Catalog::of(&rows))
+            derive_chain(RealmId::System(7), &Catalog::of(&rows), &by_opening)
                 .hops
                 .len(),
             1
         );
         // No own-level window ⇒ empty chain (the login race withholds the composed feed).
         assert_eq!(
-            derive_chain(RealmId::Planet(9), &Catalog::of(&rows)),
+            derive_chain(RealmId::Planet(9), &Catalog::of(&rows), &by_opening),
             Chain::default()
         );
     }
@@ -3071,7 +4414,7 @@ mod tests {
     #[test]
     fn where_two_windows_answer_the_one_that_opened_first_does() {
         let chain_of = |rows: &[CatalogRow]| -> Vec<WindowId> {
-            let chain = derive_chain(RealmId::System(7), &Catalog::of(rows));
+            let chain = derive_chain(RealmId::System(7), &Catalog::of(rows), &by_opening);
             chain.hops.iter().map(|hop| hop.window).collect()
         };
         let mut rows = catalog();
@@ -3106,36 +4449,87 @@ mod tests {
                 confirmed: true,
             },
         ];
-        let chain = derive_chain(RealmId::System(1), &Catalog::of(&rows));
+        let chain = derive_chain(RealmId::System(1), &Catalog::of(&rows), &by_opening);
         assert!(chain.cycled);
         assert_eq!(chain.hops.len(), 2, "truncated AT the repeated author");
     }
 
+    /// ★ G-RING-IS-NO-WAY (F8-16a, rule 15; a remark of the last review; the red run first): two realms each say that they hold the other
+    /// one, and a third realm holds one of them too. The ring is no way up: the chain goes on through the third realm, whichever of the
+    /// two windows opened first. Where each way is a ring, the chain ends there. Both are counted. RUN before the cure: the judge got a
+    /// way with no realm in it and read its first one, so the test ended with "index out of bounds". In the game that ends the gateway's
+    /// program, with all of its players.
+    ///
+    /// **Example.** Two ships each say that the other one stands in their hangar, and System 7 has one of them. Nobody knows an order of
+    /// words that brings this, because a ship goes only into a realm that it fits in. The pilot of the other ship still sees System 7.
     #[test]
-    fn the_fresh_prefix_is_the_longest_leaf_first_common_tick_run() {
+    fn g_ring_is_no_way_up_and_no_judge_hears_of_it() {
+        let [here, there, space] = [1, 2, 7].map(RealmId::System);
+        let chain_of = |ways: &[(u64, RealmId)]| {
+            let above = ways
+                .iter()
+                .map(|(window, author)| (*window, WindowScope::Child(there), *author));
+            let below = [
+                (1, WindowScope::Occupants, here),
+                (2, WindowScope::Child(here), there),
+            ];
+            let rows = below.into_iter().chain(above);
+            let rows = rows.map(|(window, scope, author)| CatalogRow {
+                window: WindowId(window),
+                scope,
+                author,
+                confirmed: true,
+            });
+            let catalog = Catalog::of(&rows.collect::<Vec<_>>());
+            let chain = derive_chain(here, &catalog, &by_opening);
+            let hops = chain.hops.iter().map(|hop| hop.window.0);
+            (hops.collect::<Vec<_>>(), chain.cycled)
+        };
+        assert_eq!(chain_of(&[(3, space)]), (vec![1, 2, 3], false));
+        assert_eq!(chain_of(&[(3, here), (4, space)]), (vec![1, 2, 4], true));
+        assert_eq!(chain_of(&[(3, space), (4, here)]), (vec![1, 2, 3], true));
+        assert_eq!(chain_of(&[(3, here), (4, here)]), (vec![1, 2], true));
+    }
+
+    /// ★ REWRITTEN by F8-16a (rule 16): a window that is late is a part of the picture, by its last word. The run stops at
+    /// the first window that says nothing yet, or that was silent for too long.
+    #[test]
+    fn the_fresh_prefix_is_the_longest_leaf_first_run_of_windows_that_speak() {
         let t = tuning();
-        let mut leaf = WindowIngest::default();
-        let mut parent = WindowIngest::default();
-        let mut grand = WindowIngest::default();
-        for tick in [10, 11, 12] {
-            let _ = leaf.ingest_frame(level(UniverseTick(tick), None, vec![]), &t);
-        }
-        for tick in [10, 11] {
-            let _ = parent.ingest_frame(level(UniverseTick(tick), None, vec![]), &t);
-        }
-        let _ = grand.ingest_frame(level(UniverseTick(9), None, vec![]), &t);
-        // All three: the grandparent shares no tick ⇒ prefix 2 at the newest leaf∩parent stamp.
+        let says = |ticks: &[u64]| {
+            let mut ingest = WindowIngest::default();
+            for tick in ticks {
+                let _ = ingest.ingest_frame(level(UniverseTick(*tick), None, vec![]), &t);
+            }
+            ingest
+        };
+        let (leaf, parent, grand) = (says(&[10, 11, 12]), says(&[10, 11]), says(&[9]));
+        // All three: the grandparent's last word is of tick 9, and it goes on to the newest leaf∩parent stamp.
         assert_eq!(
-            fresh_prefix(&[&leaf, &parent, &grand]),
-            (2, Some(UniverseTick(11)))
+            fresh_prefix(&[&leaf, &parent, &grand], &Spoken::default(), &t),
+            (3, Some(UniverseTick(11)))
         );
+        // One whose first level is some ticks ahead goes back to the leaf's newest one.
+        let ahead = says(&[12 + t.hold_ttl_ticks]);
+        assert_eq!(
+            fresh_prefix(&[&leaf, &ahead], &Spoken::default(), &t),
+            (2, Some(UniverseTick(12)))
+        );
+        // One that is farther ahead, or that says no level, ends the run.
+        for other in [says(&[13 + t.hold_ttl_ticks]), says(&[])] {
+            assert_eq!(
+                fresh_prefix(&[&leaf, &other, &grand], &Spoken::default(), &t),
+                (1, Some(UniverseTick(12)))
+            );
+        }
         // Leaf alone: its own newest.
-        assert_eq!(fresh_prefix(&[&leaf]), (1, Some(UniverseTick(12))));
+        let prefix = |levels: &[&WindowIngest]| fresh_prefix(levels, &Spoken::default(), &t);
+        assert_eq!(prefix(&[&leaf]), (1, Some(UniverseTick(12))));
         // Full agreement: the shared newest.
-        assert_eq!(fresh_prefix(&[&leaf, &parent]), (2, Some(UniverseTick(11))));
+        assert_eq!(prefix(&[&leaf, &parent]), (2, Some(UniverseTick(11))));
         // An empty leaf (or an empty slice): nothing to fold.
-        assert_eq!(fresh_prefix(&[]), (0, None));
-        assert_eq!(fresh_prefix(&[&WindowIngest::default()]), (0, None));
+        assert_eq!(prefix(&[]), (0, None));
+        assert_eq!(prefix(&[&WindowIngest::default()]), (0, None));
     }
 
     /// THE two-level fixture: an observer in System(7) under Galaxy(0). The system sits at
@@ -3289,7 +4683,6 @@ mod tests {
         assert_eq!(out.alien_rows, 1);
         assert_eq!(out.relay_stamp_skew_ticks, 0);
         assert_eq!(out.relay_depth_max, 2);
-        assert_eq!(out.relay_descent_refused, 0);
         assert_eq!(out.relay_stamp_missing, 0);
         assert_eq!(out.relay_unrostered, 0);
     }
@@ -3394,64 +4787,6 @@ mod tests {
         );
         // No row for the origin, ever (§2.4).
         assert!(!out.rows.iter().any(|r| r.realm == RealmId::System(7)));
-    }
-
-    /// [`descent_at`]'s refusal arms, each driven directly (HR5): a chain window missing at the
-    /// stamp, an own-level window where a hop is required, a hop naming the wrong child, and an
-    /// empty roster leaving the frame unstatable.
-    #[test]
-    fn the_relayed_descent_refuses_missing_levels_hops_and_frames() {
-        let (authors, _leaf_level, parent_level) = two_level_fixture();
-        let t = WindowTuning::derive(2, TEST_TICK_HZ);
-        let sysf = sys();
-        // (a) ingests shorter than the walk: refused.
-        assert!(descent_at(sysf, &authors, &[], 1, T).is_none());
-        // (b) a window with NO level at the stamp: refused.
-        let empty = WindowIngest::default();
-        let leaf = WindowIngest::default();
-        assert!(descent_at(sysf, &authors, &[&leaf, &empty], 1, T).is_none());
-        // (c) an own-level window (no hop) where the walk needs one: refused.
-        let mut hopless = WindowIngest::default();
-        assert_eq!(
-            hopless.ingest_frame(level(T, None, parent_level.rows.clone()), &t),
-            Ingested::Applied
-        );
-        assert!(descent_at(sysf, &authors, &[&leaf, &hopless], 1, T).is_none());
-        // (d) a hop naming the WRONG child: refused.
-        let mut wrong_child = WindowIngest::default();
-        assert_eq!(
-            wrong_child.ingest_frame(
-                level(
-                    T,
-                    Some(hop(RealmId::System(9), DVec3::ZERO, DVec3::ZERO)),
-                    parent_level.rows.clone(),
-                ),
-                &t
-            ),
-            Ingested::Applied
-        );
-        assert!(descent_at(sysf, &authors, &[&leaf, &wrong_child], 1, T).is_none());
-        // (e) a valid hop over an EMPTY roster (frame unstatable): refused.
-        let mut bare = WindowIngest::default();
-        assert_eq!(
-            bare.ingest_frame(
-                level(
-                    T,
-                    Some(hop(RealmId::System(7), DVec3::ZERO, DVec3::ZERO)),
-                    vec![],
-                ),
-                &t
-            ),
-            Ingested::Applied
-        );
-        assert!(descent_at(sysf, &authors, &[&leaf, &bare], 1, T).is_none());
-        // (f) the happy walk — the same fixture the compose tests fold — succeeds.
-        let mut parent = WindowIngest::default();
-        assert_eq!(parent.ingest_frame(parent_level, &t), Ingested::Applied);
-        let (frames, books) =
-            descent_at(sysf, &authors, &[&leaf, &parent], 1, T).expect("the happy walk succeeds");
-        assert_eq!(frames.len(), 2);
-        assert_eq!(books.len(), 1);
     }
 
     /// The relay fold's refusal arms after the C5 split, each driven separately: a NON-MEMBER
@@ -3630,58 +4965,6 @@ mod tests {
         assert_eq!(out4.relay_rows, 0);
         assert_eq!(out4.relay_unrostered, 1);
         assert_eq!(out4.relay_stamp_missing, 0);
-        assert_eq!(out4.relay_descent_refused, 0);
-    }
-
-    /// G-RELAY-STAMP's named unit for the OTHER split arm, at chain index ≥ 1 (look_horizon.md
-    /// slice 0 — "so neither arm is dead"): the fold composes level 1 from a level the caller
-    /// hands it, but the stratum's INGEST ring does not retain the fold's tick, so the descent
-    /// below the relay cannot be rebuilt there — `relay_descent_refused`, apart from every
-    /// other class.
-    #[test]
-    fn g_relay_stamp_the_descent_refusal_arm_counts_apart_at_chain_index_one() {
-        let (authors, leaf_level, parent_level) = two_level_fixture();
-        let t = WindowTuning::derive(2, TEST_TICK_HZ);
-        let mut leaf = WindowIngest::default();
-        assert_eq!(leaf.ingest_frame(leaf_level.clone(), &t), Ingested::Applied);
-        let sibling = RealmId::System(9);
-        let sibling_frame = FrameRef::SystemSpace { system_seed: 9 };
-        // The stratum-1 ingest holds its level at T+1 ONLY — the fold at T (driven with the
-        // caller's own T-stamped level) finds no T in the ring when rebuilding the descent.
-        let mut parent = WindowIngest::default();
-        let shifted = level(
-            UniverseTick(T.0 + 1),
-            parent_level.hop,
-            parent_level.rows.clone(),
-        );
-        assert_eq!(parent.ingest_frame(shifted, &t), Ingested::Applied);
-        parent.ingest_membership(&[sibling], &[]);
-        assert!(parent.ingest_relay_level(
-            sibling,
-            T,
-            vec![row(
-                RealmId::Planet(9),
-                FrameRef::PlanetCentered { planet_seed: 9 },
-                sibling_frame,
-                DVec3::new(40.0, 0.0, 0.0),
-                T,
-            )],
-            &t
-        ));
-        let ingests: Vec<&WindowIngest> = vec![&leaf, &parent];
-        let out = compose(
-            RealmId::System(7),
-            sys(),
-            T,
-            &authors,
-            &[&leaf_level, &parent_level],
-            2,
-            &ingests,
-        );
-        assert_eq!(out.relay_descent_refused, 1, "the descent arm, apart");
-        assert_eq!(out.relay_stamp_missing, 0);
-        assert_eq!(out.relay_unrostered, 0);
-        assert_eq!(out.relay_rows, 0);
     }
 
     #[test]
@@ -3807,7 +5090,8 @@ mod tests {
             2,
             &[],
             Some(galaxy_frame),
-            TEST_TICK_HZ,
+            nothing_beyond(&Spoken::default()),
+            &tuning(),
         );
         assert_eq!((with_sky.rotated_refused, with_sky.far_rows), (0, 1));
         let far = with_sky
@@ -3827,7 +5111,8 @@ mod tests {
             2,
             &[],
             Some(FrameRef::GalaxySpace { galaxy_seed: 2 }),
-            TEST_TICK_HZ,
+            nothing_beyond(&Spoken::default()),
+            &tuning(),
         );
         assert_eq!(
             (
@@ -3915,7 +5200,8 @@ mod tests {
                 2,
                 &ingests,
                 sky,
-                TEST_TICK_HZ,
+                nothing_beyond(&Spoken::default()),
+                &t,
             )
         };
 
@@ -4025,7 +5311,8 @@ mod tests {
             2,
             &[&leaf, &parent],
             None,
-            TEST_TICK_HZ,
+            nothing_beyond(&Spoken::default()),
+            &tuning(),
         );
         assert_eq!(
             (out.rotated_refused, out.far_rows, out.relay_rows),
@@ -4731,6 +6018,7 @@ mod tests {
             frame: sys(),
             pose: StampedPose::at_rest(sys(), DVec3::X, t),
             stratum,
+            said: t,
         }
     }
 
@@ -4776,8 +6064,8 @@ mod tests {
         // No common tick at all: the whole scene holds, one count per chain level.
         let r = scene.advance(RealmId::System(7), &authors, None, &t);
         assert_eq!(r.holds, 2);
-        // A chain EXTENSION under the same origin: the epoch bumps but the ring (same origin
-        // frame — still comparable) is KEPT and only departed authors leave the hold.
+        // A chain EXTENSION under the same origin: the epoch bumps, and the tick goes on (the same origin
+        // frame — still comparable).
         let wider = vec![RealmId::System(7), GALAXY, RealmId::System(3)];
         let r = scene.advance(
             RealmId::System(7),
@@ -4787,7 +6075,7 @@ mod tests {
         );
         assert!(r.epoch_bumped);
         assert_eq!(scene.origin_epoch, 2);
-        assert_eq!(scene.newest(), Some(UniverseTick(102)), "the ring survived");
+        assert_eq!(scene.newest(), Some(UniverseTick(102)));
         // A crossing (new origin) with NO fold at all: there is no picture to swap TO, so the
         // swap WAITS (2026-09-14, the boarding measurement — a swap onto a fold that does not
         // cover the chain ships a level of one row), for as long as that takes (the physics
@@ -4807,116 +6095,45 @@ mod tests {
         assert_eq!(scene.newest(), Some(UniverseTick(90)));
     }
 
+    /// ★ A PICTURE IS ITS NEWEST FOLD AND NOTHING BESIDE IT (F8-15c: the sessions of one realm share one fold; REWRITTEN by
+    /// F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b). The chain loses the galaxy, and with it the part that the
+    /// galaxy says leaves the picture in the same step, under another epoch: no part is held. (It never comes to that while
+    /// the galaxy is needed: rules 15 to 17.) Under one chain, a computer that is silent for too long takes its part along,
+    /// and that is counted. A picture that comes back whole points at its new fold.
     #[test]
-    fn a_stale_stratum_holds_at_its_last_composed_poses_then_exits_by_the_derived_ttl() {
-        let t = tuning(); // hold ttl 5
-        let mut scene = ShadowScene::default();
-        let authors = vec![RealmId::System(7), GALAXY];
-        // Tick 100: both strata fresh; the galaxy stratum's rows are in the ring.
-        let full = folded(
-            T,
-            2,
-            vec![
-                one_row(RealmId::Planet(7), 0, T),
-                one_row(RealmId::System(9), 1, T),
-            ],
-        );
-        let _ = scene.advance(RealmId::System(7), &authors, Some(full), &t);
-        assert!(scene.held.is_empty());
-        // Tick 101: the galaxy hop lags — stratum 1 HOLDS at its last composed rows, advanced to
-        // the fold's tick by their relative velocity (at rest here: the pose stands, the stamp
-        // moves — 2026-09-05).
-        let partial = folded(
-            UniverseTick(101),
-            1,
-            vec![one_row(RealmId::Planet(7), 0, UniverseTick(101))],
-        );
-        let r = scene.advance(RealmId::System(7), &authors, Some(partial), &t);
-        assert_eq!(r.holds, 1);
-        assert_eq!(scene.held.len(), 1);
-        assert_eq!(scene.held[0].author, GALAXY);
-        assert_eq!(
-            scene.held[0].rows,
-            vec![one_row(RealmId::System(9), 1, UniverseTick(101))]
-        );
-        assert_eq!(scene.held[0].held_for, 0);
-        // ★ CORRECTED by F8-15e part (i): its age is the number of the pictures that were made since. The test read it off
-        // the ticks before, and jumped over four of them. (No picture is made at tick 102.) Inside the TTL it stays.
-        let late = |at: u64| {
-            let at = UniverseTick(at);
-            Some(folded(at, 1, vec![one_row(RealmId::Planet(7), 0, at)]))
-        };
-        for age in 1..=t.hold_ttl_ticks {
-            let r = scene.advance(RealmId::System(7), &authors, late(102 + age), &t);
-            assert_eq!((r.holds, r.dead_hops), (1, 0));
-            assert_eq!(scene.held[0].held_for, age);
-        }
-        // One picture past the derived TTL: the DEAD-HOP EXIT removes the stratum cleanly.
-        let past = 103 + t.hold_ttl_ticks;
-        let r = scene.advance(RealmId::System(7), &authors, late(past), &t);
-        assert_eq!(r.dead_hops, 1);
-        assert!(scene.held.is_empty());
-        // HEAL: the hop resumes fresh — no stratum held any more.
-        let healed = UniverseTick(past + 1);
-        let full = folded(
-            healed,
-            2,
-            vec![
-                one_row(RealmId::Planet(7), 0, healed),
-                one_row(RealmId::System(9), 1, healed),
-            ],
-        );
-        let r = scene.advance(RealmId::System(7), &authors, Some(full), &t);
-        assert_eq!(r.holds, 0);
-        assert!(scene.held.is_empty());
-    }
-
-    /// ★ A PICTURE KEEPS ITS NEWEST FOLD ALONE, AND POINTS AT IT (F8-15c): the sessions of one realm share one fold. A
-    /// session that holds a stratum beside it draws more than the fold, so nobody may take the fold's rows for its
-    /// picture.
-    #[test]
-    fn a_picture_points_at_the_newest_fold_and_says_when_it_draws_more() {
+    fn a_picture_is_its_newest_fold_and_nothing_beside_it() {
         let t = tuning();
         let mut scene = ShadowScene::default();
         let authors = vec![RealmId::System(7), GALAXY];
         let planet_at = |t| one_row(RealmId::Planet(7), 0, t);
         let far_at = |t| one_row(RealmId::System(9), 1, t);
-        let mut show = |fold: &Arc<Composed>| {
-            let fold = Some(Arc::clone(fold));
-            let _ = scene.advance_covering(RealmId::System(7), &authors, fold, &t, true, false);
-            scene.clone()
+        let mut show = |chain: &[RealmId], at: u64, whole: bool| {
+            let at = UniverseTick(at);
+            let far = whole.then(|| far_at(at));
+            let rows = std::iter::once(planet_at(at)).chain(far).collect();
+            let fold = Arc::new(folded(at, 1 + usize::from(whole), rows));
+            let shown = Some(Arc::clone(&fold));
+            let report = scene.advance_with(RealmId::System(7), chain, shown, &t, &[]);
+            assert!(
+                scene
+                    .fold
+                    .as_ref()
+                    .is_some_and(|own| Arc::ptr_eq(own, &fold))
+            );
+            let drawn: Vec<ComposedRow> = scene.drawn_rows().cloned().collect();
+            assert_eq!(drawn, fold.rows);
+            let far = scene.drawn_row(RealmId::System(9)).cloned();
+            assert_eq!(far, whole.then(|| far_at(at)));
+            assert_eq!(scene.drawn_row(RealmId::System(3)), None);
+            (report.epoch_bumped, report.holds, report.dead_hops)
         };
-        let first = Arc::new(folded(T, 2, vec![planet_at(T), far_at(T)]));
-        let shown = show(&first);
-        assert!(shown.draws_only(&first));
-        assert_eq!(shown.drawn_row(RealmId::System(9)), Some(&far_at(T)));
-        assert_eq!(shown.drawn_row(RealmId::System(3)), None);
-        // The galaxy's level is late: its stratum is held beside the newer fold, which is another fold than the first.
-        let t1 = UniverseTick(T.0 + 1);
-        let late = Arc::new(folded(t1, 1, vec![planet_at(t1)]));
-        let shown = show(&late);
-        assert_eq!(shown.newest(), Some(t1));
-        assert!(!shown.draws_only(&first), "the older fold left");
-        assert!(
-            !shown.draws_only(&late),
-            "a held row stands beside the fold"
-        );
-        let drawn: Vec<ComposedRow> = shown.drawn_rows().cloned().collect();
-        assert_eq!(drawn, [planet_at(t1), far_at(t1)]);
-        assert_eq!(shown.drawn_row(RealmId::System(9)), Some(&far_at(t1)));
-        // Two strata that are held can name one realm: the first one's row stands, and it stands once.
-        let mut twice = shown;
-        twice.held.push(HeldStratum {
-            author: RealmId::System(5),
-            rows: vec![one_row(RealmId::System(9), 3, t1)],
-            held_for: 0,
-        });
-        let drawn: Vec<ComposedRow> = twice.drawn_rows().cloned().collect();
-        assert_eq!(drawn, [planet_at(t1), far_at(t1)]);
-        // It is whole again: the picture is the fold and nothing else.
-        let t2 = UniverseTick(T.0 + 2);
-        let whole = Arc::new(folded(t2, 2, vec![planet_at(t2), far_at(t2)]));
-        assert!(show(&whole).draws_only(&whole));
+        assert_eq!(show(&authors, 100, true), (true, 0, 0));
+        assert_eq!(show(&authors[..1], 101, false), (true, 0, 0));
+        assert_eq!(show(&authors, 102, true), (true, 0, 0));
+        assert_eq!(show(&authors, 103, false), (false, 1, 1));
+        assert_eq!(show(&authors, 104, false), (false, 1, 0));
+        assert_eq!(show(&authors, 105, true), (false, 0, 0));
+        assert_eq!(ShadowScene::default().drawn_row(RealmId::System(9)), None);
     }
 
     #[test]
@@ -4958,7 +6175,7 @@ mod tests {
         let scene = ShadowScene::default();
         assert_eq!(scene.origin, None);
         assert_eq!(scene.origin_epoch, 0);
-        assert!(scene.fold.is_none() & scene.held.is_empty());
+        assert!(scene.fold.is_none());
     }
 
     // ===== Slice C1 — the LIVE emissions' helpers (§2.4/§2.6.5 steps 5–8) ====================
@@ -5145,7 +6362,7 @@ mod tests {
                 ..Composed::default()
             };
             let fold = Some(Arc::new(alone));
-            let report = scene.advance_covering(to, &[to], fold, &tuning, false, true);
+            let report = scene.advance_with(to, &[to], fold, &tuning, &[home]);
             (report.swap_deferred, report.swap_forced)
         };
         assert_eq!(step(home), (false, false), "a login waits for nothing");
@@ -5183,14 +6400,14 @@ mod tests {
             epoch_bumped: true,
             ..AdvanceReport::default()
         };
-        let report = scene.advance_covering(home, &[home], None, &tuning, true, false);
+        let report = scene.advance_with(home, &[home, round], None, &tuning, &[]);
         assert_eq!(report, login);
         assert_eq!((scene.origin, scene.last_t), (Some(home), None));
-        let report = scene.advance_covering(home, &[home], fold(100, 1), &tuning, true, false);
+        let report = scene.advance_with(home, &[home, round], fold(100, 2), &tuning, &[]);
         assert_eq!(report, AdvanceReport::default());
         assert_eq!((scene.origin, scene.last_t), (Some(home), Some(T)));
         for tick in 1..=10 * tuning.hold_ttl_ticks {
-            let report = scene.advance_covering(hull, &[hull], None, &tuning, true, false);
+            let report = scene.advance_with(hull, &[hull], None, &tuning, &[]);
             assert!(report.swap_deferred & !report.swap_forced & !report.epoch_bumped);
             assert_eq!(
                 (scene.origin, scene.last_t),
@@ -5201,7 +6418,7 @@ mod tests {
         let round = [hull, round];
         let mut hears = |at: u64, fresh_levels: usize| {
             let fold = fold(at, fresh_levels);
-            let report = scene.advance_covering(hull, &round, fold, &tuning, false, true);
+            let report = scene.advance_with(hull, &round, fold, &tuning, &[]);
             (
                 report.swap_deferred,
                 report.epoch_bumped,
@@ -5235,7 +6452,7 @@ mod tests {
         let mut scene = ShadowScene::default();
         let mut sees = |to: RealmId, at: u64, fresh: usize| {
             let fold = Some(Arc::new(folded(UniverseTick(at), fresh, vec![])));
-            let report = scene.advance_covering(to, &[to, near], fold, &tuning, true, false);
+            let report = scene.advance_with(to, &[to, near], fold, &tuning, &[]);
             (scene.origin, report.swap_deferred, report.swap_forced)
         };
         assert_eq!(sees(ship, 100, 2), (Some(ship), false, false));
@@ -5245,6 +6462,4118 @@ mod tests {
         }
         let back = 101 + 10 * hold;
         assert_eq!(sees(planet, back, 2), (Some(planet), false, false));
+    }
+
+    /// ★ G-MEETING-TICK (the physics track's F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 12): two computers
+    /// say the levels of a new picture, and share the ticks 5, 6, 7 and 9. The picture begins at the newest of them that is
+    /// not after the player's first row; where the player is there before all of them, at the oldest.
+    #[test]
+    fn g_meeting_tick_is_the_newest_shared_one_up_to_the_limit_else_the_oldest_after_it() {
+        let says = |ticks: &[u64]| {
+            let mut window = WindowIngest::default();
+            for at in ticks {
+                let level = level(UniverseTick(*at), None, Vec::new());
+                assert_eq!(window.ingest_frame(level, &tuning()), Ingested::Applied);
+            }
+            window
+        };
+        let (hull, near) = (says(&[4, 5, 6, 7, 9]), says(&[5, 6, 7, 8, 9]));
+        let meets = |limit: Option<u64>| {
+            let met = meeting_tick(&[&hull, &near], limit.map(UniverseTick), &tuning());
+            met.expect("the two share a tick").0
+        };
+        let limits = [None, Some(3), Some(5), Some(8), Some(20)];
+        assert_eq!(limits.map(meets), [9, 5, 5, 7, 9]);
+        // A window that was heard last at tick 2 goes on. One whose first level is ahead goes back, to the hull's newest tick.
+        // One with no level says no tick.
+        let met = |other: &[u64]| {
+            let met = meeting_tick(&[&hull, &says(other)], None, &tuning());
+            met.map(|at| at.0)
+        };
+        assert_eq!(
+            [met(&[1, 2]), met(&[11]), met(&[])],
+            [Some(9), Some(9), None]
+        );
+        // ★ One that was heard last at tick 2 is silent and not late, so it has no voice: the picture is of the hull's newest
+        // tick, and not of the oldest one that a client can still take (tick 8).
+        let longer = says(&[7, 8, 9]);
+        let late = |last: u64| meeting_tick(&[&longer, &says(&[last])], None, &tuning());
+        assert_eq!(
+            [2, 7, 8, 9].map(late),
+            [9, 9, 8, 9].map(|at| Some(UniverseTick(at)))
+        );
+        let none = meeting_tick(&[], None, &tuning());
+        assert_eq!(none, None, "a realm with no window");
+    }
+
+    /// What a gateway hears of two star systems, for the gates of rules 16 and 17: System 7's own window, where the player
+    /// stands in the middle; the galaxy's window round it; and the inside of System 9, 50 m beside it, as the galaxy relays
+    /// it. The ship `k` flies at 2 m/s along its star system's first axis and stood `10 k` metres out at tick 100. Each ship
+    /// turns by half a radian a second. `went` is what the orchestrator's notes said: the stays of each realm, the oldest one first. `before` is
+    /// the player's last picture. Before the first one of a test each realm was in it.
+    #[derive(Default)]
+    struct Skies {
+        near: WindowIngest,
+        round: WindowIngest,
+        spoken: Spoken,
+        went: BTreeMap<RealmId, Vec<(UniverseTick, RealmId)>>,
+        before: std::cell::RefCell<Option<Composed>>,
+    }
+
+    impl Skies {
+        const NEAR: RealmId = RealmId::System(7);
+        const FAR: RealmId = RealmId::System(9);
+        const TURN_RPS: f64 = 0.5;
+
+        fn frame_of(realm: RealmId) -> FrameRef {
+            vd_core::pose::frame_for_realm(realm, None).expect("a realm with a frame")
+        }
+
+        fn ship(k: u64) -> RealmId {
+            RealmId::Planet(k)
+        }
+
+        /// The rows of `ships` at tick `at`, stated in the frame `tail`.
+        fn ships(at: u64, tail: FrameRef, ships: &[u64]) -> Vec<RealmSnap> {
+            let secs = (at as f64 - 100.0) / f64::from(TEST_TICK_HZ);
+            let row = |k: &u64| {
+                let frame = FrameRef::PlanetCentered { planet_seed: *k };
+                let place = DVec3::X * (10.0 * *k as f64 + 2.0 * secs);
+                let mut row = row(Skies::ship(*k), frame, tail, place, UniverseTick(at));
+                row.pose.vel = DVec3::X * 2.0;
+                row.pose.orient = DQuat::from_rotation_y(Skies::TURN_RPS * secs);
+                row
+            };
+            ships.iter().map(row).collect()
+        }
+
+        /// How far the ship `k` turned since tick 100 in the picture of tick `at`, in ticks of its turn.
+        fn turned(&self, at: u64, k: u64) -> f64 {
+            let picture = self.picture(at);
+            let row = picture.rows.iter().find(|row| row.realm == Skies::ship(k));
+            let faces = row.expect("the ship is in the picture").pose.orient;
+            let ticks = faces.to_scaled_axis().y / Skies::TURN_RPS * f64::from(TEST_TICK_HZ);
+            (ticks * 1.0e6).round() / 1.0e6
+        }
+
+        /// ★ Each running ship says its inside, also where nobody stands in it, and the computer of the realm round it relays that. (F8-16c:
+        /// this world had the insides that a story speaks of alone, so no gate saw that such a ship waits for its place too, F33.) The
+        /// carrier's one, and any that a story relays itself, that story says.
+        fn each_says_its_inside(to: &mut WindowIngest, at: u64, ships: &[u64]) {
+            let at = UniverseTick(at);
+            for k in ships.iter().filter(|k| **k != Skies::CARRIER) {
+                let ship = Skies::ship(*k);
+                let held = to.inside_of(ship).and_then(|words| words.level_at(at));
+                let is_told = held.is_some() || to.ingest_relay_level(ship, at, vec![], &tuning());
+                assert!(is_told);
+            }
+        }
+
+        /// System 7's computer says tick `at` and names `ships`.
+        fn near_says(&mut self, at: u64, ships: &[u64]) {
+            let rows = Skies::ships(at, sys(), ships);
+            let says = level(UniverseTick(at), None, rows);
+            assert_eq!(self.near.ingest_frame(says, &tuning()), Ingested::Applied);
+            Skies::each_says_its_inside(&mut self.near, at, ships);
+            self.spoken.hear(UniverseTick(at), tuning().hold_ttl_ticks);
+        }
+
+        /// The galaxy's computer says tick `at`, with the two star systems and `ships`.
+        fn galaxy_says(&mut self, at: u64, ships: &[u64]) {
+            let stands = |realm, z: f64| {
+                let place = DVec3::Z * z;
+                row(
+                    realm,
+                    Skies::frame_of(realm),
+                    galaxy(),
+                    place,
+                    UniverseTick(at),
+                )
+            };
+            let systems = [stands(Skies::NEAR, 0.0), stands(Skies::FAR, 50.0)];
+            let rows = systems.into_iter();
+            let rows = rows.chain(Skies::ships(at, galaxy(), ships)).collect();
+            let hop = Some(hop(Skies::NEAR, DVec3::ZERO, DVec3::ZERO));
+            let says = level(UniverseTick(at), hop, rows);
+            assert_eq!(self.round.ingest_frame(says, &tuning()), Ingested::Applied);
+            Skies::each_says_its_inside(&mut self.round, at, ships);
+            self.round.ingest_membership(&[Skies::FAR], &[]);
+            self.spoken.hear(UniverseTick(at), tuning().hold_ttl_ticks);
+        }
+
+        /// The galaxy's computer relays the inside of `of` of tick `at`, which names `ships`.
+        fn galaxy_relays(&mut self, of: RealmId, at: u64, ships: &[u64]) {
+            let rows = Skies::ships(at, Skies::frame_of(of), ships);
+            let relay = |to: &mut WindowIngest| {
+                to.ingest_relay_level(of, UniverseTick(at), rows, &tuning())
+            };
+            assert!(relay(&mut self.round));
+        }
+
+        /// The orchestrator's note: `realm` is in `into` since tick `since`.
+        fn goes(&mut self, realm: RealmId, into: RealmId, since: u64) {
+            let stays = self.went.entry(realm).or_default();
+            stays.push((UniverseTick(since), into));
+        }
+
+        /// Where `realm` was at the tick `at` by these notes, as the gateway's book of parents says it.
+        fn noted(&self, realm: RealmId, at: UniverseTick) -> Option<Went> {
+            let stays = self.went.get(&realm)?;
+            let stay = stays.iter().rfind(|(since, _)| *since <= at);
+            stay.map(|(since, into)| Went {
+                into: *into,
+                since: *since,
+            })
+        }
+
+        /// The player comes in with a picture that had nobody of this world.
+        fn comes_in_from_elsewhere(&mut self) {
+            self.before = Some(Composed::default()).into();
+        }
+
+        /// Who is in the picture of tick `at`, and in which realm: the number of each ship, and the realm.
+        fn stand(&self, at: u64) -> Vec<(u64, Option<RealmId>)> {
+            let ships = self.holds(at, &[]).into_iter();
+            ships.map(|(k, round, _)| (k, round)).collect()
+        }
+
+        /// The picture of tick `at` as the gateway makes it, behind the one that was made last.
+        fn picture(&self, at: u64) -> Composed {
+            let (t, tuning) = (UniverseTick(at), tuning());
+            let relayed = self.round.inside_of(Skies::NEAR);
+            let near = self.near.level_for(t, relayed, &tuning);
+            let round = self.round.level_for(t, None, &tuning);
+            let (near, round) = near.zip(round).expect("both of them spoke");
+            let went = |realm: RealmId, at: UniverseTick| self.noted(realm, at);
+            let last = self.before.take();
+            let before = |realm: RealmId, stay: Stay| {
+                let last = last.as_ref();
+                last.map_or_else(|| everybody(realm, stay), |last| last.had(realm, stay, t))
+            };
+            let beyond = Beyond {
+                spoken: &self.spoken,
+                went: &went,
+                before: &before,
+            };
+            let picture = compose_in(
+                Skies::NEAR,
+                sys(),
+                t,
+                &[Skies::NEAR, GALAXY],
+                &[self.near.roster_of(&near), self.round.roster_of(&round)],
+                2,
+                &[&self.near, &self.round],
+                None,
+                beyond,
+                &tuning,
+            );
+            self.before.replace(Some(picture.clone()));
+            picture
+        }
+
+        /// The computer of `realm` says tick `at` (System 9's by the galaxy's relay): the ship 2 stands where it was in the tick
+        /// `since`.
+        fn stands_since(&mut self, realm: RealmId, at: u64, since: u64) {
+            let mut rows = Skies::ships(since, Skies::frame_of(realm), &[2]);
+            rows[0].pose.vel = DVec3::ZERO;
+            rows[0].pose.universe_tick = UniverseTick(at);
+            let at = UniverseTick(at);
+            if realm == Skies::FAR {
+                assert!(self.round.ingest_relay_level(realm, at, rows, &tuning()));
+            } else {
+                let says = level(at, None, rows);
+                assert_eq!(self.near.ingest_frame(says, &tuning()), Ingested::Applied);
+                self.spoken.hear(at, tuning().hold_ttl_ticks);
+            }
+        }
+
+        /// The carrier of the gates of rule C-6, and the ship that is parked in its hangar.
+        const CARRIER: u64 = 5;
+        const PARKED: u64 = 3;
+
+        /// What the carrier's computer says of its hangar for tick `at`, with `ships` in it: the ship 3 is parked 30 m from the
+        /// carrier's centre, and each other one flies and turns there as ever.
+        fn hangar(at: u64, ships: &[u64]) -> Vec<RealmSnap> {
+            let carrier = Skies::frame_of(Skies::ship(Skies::CARRIER));
+            let mut rows = Skies::ships(at, carrier, ships);
+            let parked = Skies::ship(Skies::PARKED);
+            for row in rows.iter_mut().filter(|row| row.realm == parked) {
+                row.pose = StampedPose::at_rest(carrier, DVec3::X * 30.0, UniverseTick(at));
+            }
+            rows
+        }
+
+        /// The computer that `to` is a window on relays `rows`, what the carrier's computer says of tick `at`.
+        fn relays_the_hangar(to: &mut WindowIngest, at: u64, rows: Vec<RealmSnap>) {
+            let carrier = Skies::ship(Skies::CARRIER);
+            assert!(to.ingest_relay_level(carrier, UniverseTick(at), rows, &tuning()));
+        }
+
+        /// Whether the carrier is in the range of the window `of` from now on.
+        fn has_the_carrier(of: &mut WindowIngest, is_there: bool) {
+            Skies::has(of, Skies::CARRIER, is_there);
+        }
+
+        /// Whether the ship `k` is in the range of the window `of` from now on.
+        fn has(of: &mut WindowIngest, k: u64, is_there: bool) {
+            let ship = [Skies::ship(k)];
+            let (comes, goes) = if is_there {
+                (&ship[..], &[][..])
+            } else {
+                (&[][..], &ship[..])
+            };
+            of.ingest_membership(comes, goes);
+        }
+
+        /// Who is in the picture of tick `at`: the number of each ship, the realm that it stands in, and whether it stands and faces
+        /// there as it does in truth, to a millimetre and a millionth of a radian. One in a ship does so as `inside` says.
+        fn holds(&self, at: u64, inside: &[RealmSnap]) -> Vec<(u64, Option<RealmId>, bool)> {
+            let picture = self.picture(at);
+            let ships = picture.rows.iter().filter_map(|row| match row.realm {
+                RealmId::Planet(k) => Some((k, row)),
+                _ => None,
+            });
+            let holds = ships.map(|(k, row)| {
+                let (place, faces) = Skies::truth(at, &picture, inside, row.realm);
+                let off_m = pm(&row.pose).distance(place);
+                let askew = row.pose.orient.angle_between(faces);
+                (k, row.parent, (off_m < 1.0e-3) & (askew < 1.0e-6))
+            });
+            holds.collect()
+        }
+
+        /// Where the ship `realm` is at tick `at` in truth, and how it faces, if it is in the realm in which `picture` tells it: as
+        /// `inside` says it there, where the ship round it is in truth; and each other one in its steady flight.
+        fn truth(
+            at: u64,
+            picture: &Composed,
+            inside: &[RealmSnap],
+            realm: RealmId,
+        ) -> (DVec3, DQuat) {
+            let told = composed_in(&picture.rows, realm).and_then(|row| row.parent);
+            let said = inside.iter().filter(|said| said.realm == realm);
+            let mut said = said.map(|said| (said.pose.frame.realm(), said.pose));
+            if let Some((round, pose)) = said.find(|(round, _)| Some(*round) == told) {
+                let (round_m, faces) = Skies::truth(at, picture, inside, round);
+                return (round_m + faces * pm(&pose), faces * pose.orient);
+            }
+            let k = (1..=5).find(|k| Skies::ship(*k) == realm);
+            let own = Skies::ships(at, sys(), &[k.expect("a ship of the rig")])[0].pose;
+            (pm(&own), own.orient)
+        }
+
+        /// The row of the ship `k` at tick `at` in the realm of `tail`, where it turns `times` as fast as the ships of the rig do.
+        fn turner(at: u64, tail: FrameRef, (k, times): (u64, f64)) -> RealmSnap {
+            let mut row = Skies::ships(at, tail, &[k])[0];
+            let secs = (at as f64 - 100.0) / f64::from(TEST_TICK_HZ);
+            row.pose.orient = DQuat::from_rotation_y(times * Skies::TURN_RPS * secs);
+            row
+        }
+
+        /// The tick of the word that the row of `realm` stands by in the picture of tick `at`.
+        fn said(&self, at: u64, realm: RealmId) -> Option<u64> {
+            let picture = self.picture(at);
+            let row = picture.rows.iter().find(|row| row.realm == realm);
+            row.map(|row| row.said.0)
+        }
+
+        /// The ships in the picture of tick `at`: the number of each one, the realm that it stands in, how far it went since
+        /// tick 100 in millimetres, and whether it moves.
+        fn sees(&self, at: u64) -> Vec<(u64, Option<RealmId>, i64, bool)> {
+            let picture = self.picture(at);
+            let ships = picture.rows.iter().filter_map(|row| match row.realm {
+                RealmId::Planet(k) => Some((k, row)),
+                _ => None,
+            });
+            let sees = ships.map(|(k, row)| {
+                let far = row.parent == Some(Skies::FAR);
+                let from = DVec3::new(10.0 * k as f64, 0.0, 50.0 * f64::from(u8::from(far)));
+                let went = pm(&row.pose) - from;
+                assert_eq!((went.y, went.z), (0.0, 0.0), "{row:?}");
+                let went_mm = (went.x * 1_000.0).round() as i64;
+                (k, row.parent, went_mm, row.pose.vel != DVec3::ZERO)
+            });
+            sees.collect()
+        }
+    }
+
+    /// ★ G-LAST-WORD-STAYS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 17; FOUND by a wide run of the stories
+    /// with ships that speed up; written before its run). The ship 2 speeds up in System 7, from 0 m/s at tick 99 to 2 m/s at
+    /// tick 100, and leaves it with tick 101. The galaxy's computer hangs since tick 99. Its word of System 7's inside is of that
+    /// tick too, or the gateway let go of it. The orchestrator's note says that the ship is in the galaxy (ADDED by F8-16c).
+    /// - The ship flies on by its LAST word, the one of tick 100, for as long as the galaxy's part goes on (ten ticks here),
+    ///   although System 7's ring lets go of that level after seven. PREDICTED on the text before: FAILS from tick 108 on (the
+    ///   galaxy's word of tick 99 speaks for the ship, and it stands still).
+    /// - And it turns on as it did (ADDED when the stories showed a ship askew). PREDICTED on the first text of the cure:
+    ///   FAILS from tick 108 on, where nobody relays System 7's inside (the note was looked for at the next level that the ring
+    ///   holds).
+    /// - Then it is gone, and the galaxy's old word does not bring it back.
+    #[test]
+    fn g_last_word_stays_no_older_word_takes_its_place() {
+        let speeds_up = |at: u64| {
+            let secs = (at as f64 - 100.0) / f64::from(TEST_TICK_HZ);
+            let mut rows = Skies::ships(at, sys(), &[2]);
+            let place = DVec3::X * (20.0 + 2.0 * secs + 20.0 * secs * secs);
+            rows[0].pose = StampedPose {
+                vel: DVec3::X * (2.0 + 40.0 * secs),
+                orient: rows[0].pose.orient,
+                ..StampedPose::at_rest(sys(), place, UniverseTick(at))
+            };
+            rows
+        };
+        let runs = |relayed: &[u64]| {
+            let mut skies = Skies::default();
+            skies.goes(Skies::ship(2), GALAXY, 101);
+            for at in 95..=99 {
+                skies.galaxy_says(at, &[]);
+            }
+            for at in relayed {
+                let (tick, rows) = (UniverseTick(*at), speeds_up(*at));
+                let inside = Skies::NEAR;
+                assert!(
+                    skies
+                        .round
+                        .ingest_relay_level(inside, tick, rows, &tuning())
+                );
+            }
+            let (mut seen, mut turned) = (Vec::new(), Vec::new());
+            for at in 95..=112 {
+                let rows = speeds_up(at).into_iter().filter(|_| at <= 100);
+                let says = level(UniverseTick(at), None, rows.collect());
+                assert_eq!(skies.near.ingest_frame(says, &tuning()), Ingested::Applied);
+                seen.push(skies.sees(at));
+                turned.extend((101..=110).contains(&at).then(|| skies.turned(at, 2)));
+            }
+            (seen, turned)
+        };
+        let goes_on = |at: i64| vec![(2, Some(Skies::NEAR), 100 * (at - 100), true)];
+        let flies: Vec<_> = (101..=110).map(goes_on).collect();
+        for relayed in [&[95, 96, 97, 98, 99][..], &[]] {
+            let (seen, turned) = runs(relayed);
+            assert_eq!(seen[6..16], flies);
+            assert_eq!(turned, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]);
+            assert_eq!(seen[16..], [vec![], vec![]]);
+        }
+    }
+
+    /// ★ G-LAST-WORD-ENDS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 17; FOUND by a wide run of the stories;
+    /// written before its run). The galaxy's computer hangs after tick 100, and meanwhile the ship 1 leaves System 9. The
+    /// galaxy's first word behind the silence names the ship no more, and what it relays of the inside of the ship 5, where
+    /// something moves, is still the word of tick 100: the ship 1 could be there.
+    /// - Ten ticks behind its last word the ship 1 flies on by that word. (So long the part of a silent computer goes on.)
+    /// - After eleven ticks it is gone. PREDICTED on the text before: FAILS (the ship comes back into the picture, 1.1 m on its
+    ///   old way).
+    #[test]
+    fn g_last_word_ends_when_it_is_older_than_a_silence_can_be() {
+        let sees = |speaks: u64| {
+            let mut skies = Skies::default();
+            for at in 95..=speaks {
+                skies.near_says(at, &[]);
+                if (at <= 100) | (at == speaks) {
+                    skies.galaxy_says(at, &[5]);
+                    let named: &[u64] = if at <= 100 { &[1] } else { &[] };
+                    skies.galaxy_relays(Skies::FAR, at, named);
+                }
+                if at == 100 {
+                    let (ship, tick) = (Skies::ship(5), UniverseTick(at));
+                    let frame = FrameRef::StationLocal { station_seed: 1 };
+                    let inside = Skies::frame_of(ship);
+                    let mut moves = row(RealmId::Station(1), frame, inside, DVec3::X, tick);
+                    moves.pose.vel = DVec3::X;
+                    let relays = skies
+                        .round
+                        .ingest_relay_level(ship, tick, vec![moves], &tuning());
+                    assert!(relays);
+                }
+            }
+            // (The rig's galaxy names System 9 alone as in range.)
+            skies.round.ingest_membership(&[Skies::ship(5)], &[]);
+            let seen = skies.sees(speaks).into_iter();
+            let seen = seen.filter(|(ship, ..)| *ship == 1);
+            seen.collect::<Vec<_>>()
+        };
+        assert_eq!(sees(110), [(1, Some(Skies::FAR), 1_000, true)]);
+        assert_eq!(sees(111), []);
+    }
+
+    /// ★ G-LAST-WORD, OF TWO STAYS THE OLDER ONE ENDS FIRST (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; FOUND by a wide run of the
+    /// stories, which took a rule of this slice back; written before that): NO LAST WORD OUTLIVES A NEWER ONE OF ANOTHER COMPUTER. The ship 2
+    /// was in one realm up to tick 90 and in the next one up to tick 101, and it went on into System 11, which nobody shows. On a bad line each
+    /// third word of the first realm's window comes, and each one of the next realm's.
+    /// - The ship flies on for the three ticks of a crossing, and from tick 105 on it is out of each picture. PREDICTED on the text before:
+    ///   FAILS from tick 112 on (a note lived for ten LEVELS of its own window, so the newer one was let go of first, and the ship came back by
+    ///   the word of tick 90).
+    /// - The first realm is the player's own, System 7, and then the galaxy; or it is System 9, whose inside the galaxy relays at each tick
+    ///   while the galaxy's own levels are lost, and then System 7.
+    /// - Or it is System 9 again, and of System 7's words each third one comes too. Then the ship flies on for three WORDS of System 7, but for no
+    ///   longer than ten ticks behind its last one: up to tick 109. (ADDED behind a control that no gate caught: a note of what is relayed lived
+    ///   for ten levels of the window. PREDICTED with that one: FAILS from tick 114 on. RESTATED with F38: up to tick 110, because that age was
+    ///   counted in the ticks in which System 7 spoke.)
+    ///
+    /// **Example.** A freighter flies out of System 7, and a second later into a far star system. A player whose line loses words saw it come
+    /// back beside System 7 for some ticks.
+    #[test]
+    fn g_last_word_of_two_stays_the_older_one_ends_first() {
+        let named = |is_there: bool| if is_there { &[2][..] } else { &[] };
+        let near_is_slow = (Skies::FAR, Skies::NEAR, 3, 109);
+        let quick = [
+            (Skies::NEAR, GALAXY, 1, 104),
+            (Skies::FAR, Skies::NEAR, 1, 104),
+        ];
+        for (first, next, each, last) in quick.into_iter().chain([near_is_slow]) {
+            let mut skies = Skies::default();
+            skies.goes(Skies::ship(2), next, 91);
+            skies.goes(Skies::ship(2), RealmId::System(11), 102);
+            let mut seen = Vec::new();
+            for at in 87..=117 {
+                let (was_first, was_next) = (named(at <= 90), named((91..=101).contains(&at)));
+                let comes = (at <= 90) | (at % 3 == 0);
+                if first == Skies::NEAR {
+                    skies.galaxy_says(at, was_next);
+                    if comes {
+                        skies.near_says(at, was_first);
+                    }
+                } else {
+                    if at % each == 0 {
+                        skies.near_says(at, was_next);
+                    }
+                    if comes {
+                        skies.galaxy_says(at, &[]);
+                    }
+                    skies.galaxy_relays(Skies::FAR, at, was_first);
+                }
+                seen.extend((at >= 103).then(|| skies.sees(at)));
+            }
+            let flies = (103..=last).map(|at| vec![(2, Some(next), 100 * (at - 100), true)]);
+            let out = (last..117).map(|_| vec![]);
+            let flies: Vec<_> = flies.chain(out).collect();
+            assert_eq!(seen, flies, "{first:?}, each {each}");
+        }
+    }
+
+    /// ★ G-LAST-WORD, THE PLAYER'S OWN COMPUTER HANGS (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; FOUND by a wide run of the
+    /// stories; written before the cure): THE WAIT FOR A NEWER WORD ENDS WHERE THE COMPUTER THAT NAMES THE SHIP NO MORE SPOKE ON FOR LONGER
+    /// THAN THAT, also where the player's own realm said nothing. The ship 2 leaves System 9 with tick 101, and nobody names it since.
+    /// - System 7's computer hangs between the ticks 100 and 108, and the galaxy's one speaks on: the picture of tick 108 is without the ship.
+    ///   PREDICTED on the text before: FAILS (the ship is there, 0.8 m on its old way, because System 7 spoke in one tick alone since).
+    /// - System 7's line is five ticks slower than the galaxy's: the ship goes on for the three ticks as ever. A word that is ahead of the picture
+    ///   ends no wait.
+    ///
+    /// **Example.** The computer of a pilot's ship hangs for one second. In that second a shuttle in the star system docks into a carrier,
+    /// whose computer is late too. Before, the shuttle came back beside the carrier for three pictures, one second ahead on its old way.
+    #[test]
+    fn g_last_word_is_over_where_the_computer_that_left_it_out_spoke_on() {
+        let leaves = |near: &[u64]| {
+            let mut skies = Skies::default();
+            near.iter().for_each(|at| skies.near_says(*at, &[]));
+            for at in 99..=108 {
+                skies.galaxy_says(at, &[]);
+                let named: &[u64] = if at <= 100 { &[2] } else { &[] };
+                skies.galaxy_relays(Skies::FAR, at, named);
+            }
+            skies
+        };
+        let hung = leaves(&[99, 100, 108]);
+        assert_eq!(hung.sees(108), []);
+        let slow = leaves(&[99, 100, 101, 102, 103, 104]);
+        let goes_on = |at: i64| vec![(2, Some(Skies::FAR), 100 * (at - 100), true)];
+        let seen = [102, 103, 104].map(|at| slow.sees(at));
+        assert_eq!(seen, [goes_on(102), goes_on(103), vec![]]);
+    }
+
+    /// ★ G-LAST-WORD, ONE COMPUTER SPEAKS FIRST BEHIND A SILENCE OF EVERYBODY (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17, F38;
+    /// FOUND by the stories, when they asked of each ship whether an old word brought it back; written before the cure): A WINDOW KNOWS WHO LEFT
+    /// FOR AS LONG AS A PICTURE CAN ASK FOR IT. The ship 2 flies out of System 7 into System 9 with tick 101, and the orchestrator's note says
+    /// so. It ends there: System 9 names it up to tick 103. Everybody is silent behind tick 107. The galaxy's computer is the first one that
+    /// speaks again, with tick 140, and it relays what System 9 says of that tick. The picture is of tick 107 still, until System 7 speaks.
+    /// - The ship is out from tick 107 on, and it stays so. PREDICTED on the text before: FAILS in the last picture (the galaxy's window forgot
+    ///   with tick 140 that the ship left System 9 too, and the note has it there: it flies on by System 7's word of tick 100).
+    ///
+    /// **Example.** A shuttle takes off from a carrier and lands on a planet, and it ends there. A moment later the orchestrator is out for one
+    /// second. When the first computer spoke again, the shuttle was in the sky for a moment, where it had taken off.
+    #[test]
+    fn g_last_word_nobody_comes_back_behind_a_silence_of_everybody() {
+        let mut skies = Skies::default();
+        skies.goes(Skies::ship(2), Skies::FAR, 101);
+        let mut seen = Vec::new();
+        for at in (93..=107).chain([140]) {
+            if at <= 107 {
+                skies.near_says(at, if at <= 100 { &[2] } else { &[] });
+            }
+            skies.galaxy_says(at, &[]);
+            let far: &[u64] = if (101..=103).contains(&at) { &[2] } else { &[] };
+            skies.galaxy_relays(Skies::FAR, at, far);
+            skies.round.prune_stale(&tuning());
+            seen.push(skies.stand(at.min(107)));
+        }
+        let is_seen = |at: u64| match at {
+            ..=100 => vec![(2, Some(Skies::NEAR))],
+            101..=106 => vec![(2, Some(Skies::FAR))],
+            _ => vec![],
+        };
+        let flies: Vec<_> = (93..=107).chain([140]).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-LAST-WORD, NOR BEHIND A HANG OF THE PLAYER'S OWN COMPUTER (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17, F38; written when
+    /// a story showed that no gate held it). The ship 2 flies out of System 9 into System 7 with tick 95, and it ends there: System 7's word of
+    /// tick 99 names it no more. System 7's computer, the player's own one, hangs behind tick 100. The galaxy's one speaks on up to tick 110,
+    /// and then it hangs too.
+    /// - System 7 speaks again with tick 140. The ship stays out: its last words are of the ticks 94 and 98. (A GUARD. PREDICTED on the text
+    ///   before: PASSES. PREDICTED where a word's age counts the ticks in which System 7 spoke: FAILS, the ship is there, 4 m on its old way.)
+    /// - Where System 7's computer hangs for four ticks alone, the ship flies on in the first picture behind that, for the third tick of its
+    ///   three.
+    #[test]
+    fn g_last_word_nobody_comes_back_behind_a_hang_of_the_players_computer() {
+        let sees = |speaks: u64| {
+            let mut skies = Skies::default();
+            skies.goes(Skies::ship(2), Skies::NEAR, 95);
+            for at in 90..=110 {
+                if (at <= 100) | (at == speaks) {
+                    skies.near_says(at, if (95..=98).contains(&at) { &[2] } else { &[] });
+                }
+                skies.galaxy_says(at, &[]);
+                skies.galaxy_relays(Skies::FAR, at, if at <= 94 { &[2] } else { &[] });
+            }
+            if speaks > 110 {
+                skies.near_says(speaks, &[]);
+            }
+            skies.stand(speaks)
+        };
+        assert_eq!(sees(140), []);
+        assert_eq!(sees(105), [(2, Some(Skies::NEAR))]);
+    }
+
+    /// ★ G-GRACE (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 17; FOUND by a wide run of the stories; written
+    /// before its run): THE TICKS FOR WHICH A SHIP THAT LEFT GOES ON BEGIN WITH THE WORD THAT NAMES IT NO MORE. The galaxy's
+    /// computer hangs behind tick 100, and the ship 1 was in System 9 then. The galaxy's next word is of tick 106, and its
+    /// relay of System 9 names the ship no more. No note came, and no other computer names the ship yet.
+    /// - The ship flies on by its last word up to tick 108: in the silence, also where the word of tick 106 is the nearer one
+    ///   already, and for three ticks from that word on. PREDICTED on the text before: FAILS (the three ticks were counted from
+    ///   the last word, so the ship was out from the galaxy's next word on, and before it too).
+    /// - From tick 109 on it is gone.
+    ///
+    /// **Example.** A pilot in System 7 sees a ship fly toward System 8's edge, and the galaxy's computer hangs for a third of a
+    /// second. In that time the ship crosses the edge. The galaxy speaks again one tick before System 8 names the ship. The
+    /// ship flies on evenly. Before, it was out for that tick.
+    #[test]
+    fn g_grace_a_ship_goes_on_from_the_word_that_names_it_no_more() {
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 95..=110 {
+            skies.near_says(at, &[]);
+            if (at <= 100) | (at >= 106) {
+                skies.galaxy_says(at, &[]);
+                let named: &[u64] = if at <= 100 { &[1] } else { &[] };
+                skies.galaxy_relays(Skies::FAR, at, named);
+            }
+            seen.push(skies.sees(at));
+            // (A picture of a tick from before, by the words of now: a player whose own computer is late has it.)
+            if at == 106 {
+                assert_eq!(skies.sees(104), [(1, Some(Skies::FAR), 400, true)]);
+            }
+        }
+        let flies = (95..=108).map(|at: i64| vec![(1, Some(Skies::FAR), 100 * (at - 100), true)]);
+        let flies: Vec<_> = flies.chain([vec![], vec![]]).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-PAUSE-STANDS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 16; FOUND by the wide run of the
+    /// stories; written before its run). The ship 1 is in System 9 and the ship 2 leaves System 7: the last word of both is of
+    /// tick 100. A tick is 100 mm of their way.
+    /// - Everybody speaks: both go on. (The orchestrator's note says that the one that left is in System 9, whose word of it is late. RESTATED
+    ///   by F8-16c: it can be there, and that alone kept it.)
+    /// - Nobody speaks between the ticks 100 and 120: everybody can have paused, so both stand where they stood.
+    /// - System 7's computer alone is silent up to tick 110: it hung, and it catches the time up. Both go on. PREDICTED on the
+    ///   text before: FAILS (both stood at their old place). (RESTATED by F8-16c, F38: up to tick 120. With one tick more the last word of the
+    ///   ship 2 is older than a silence can be, and the ship is out.)
+    /// - System 7's window opens behind the silence of everybody: both stand all the same. PREDICTED on the text before:
+    ///   FAILS (the ship 1 was two metres of its way ahead).
+    /// - A silence of one hold is none.
+    #[test]
+    fn g_pause_stands_only_a_silence_of_everybody_stops_the_world() {
+        let one = |went: i64, moves: bool| (1, Some(Skies::FAR), went, moves);
+        let two = |went: i64, moves: bool| (2, Some(Skies::NEAR), went, moves);
+        // (The ticks that System 7's computer says, those that the galaxy's does, and the tick of the picture, their last one.)
+        let sees = |near: &[u64], round: &[u64], at: u64| {
+            let mut skies = Skies::default();
+            skies.goes(Skies::ship(2), Skies::FAR, 101);
+            for tick in 99..=at {
+                let named = (tick <= 100).then_some(2);
+                let near = near.iter().filter(|said| **said == tick);
+                near.for_each(|at| skies.near_says(*at, named.as_slice()));
+                let round = round.iter().filter(|said| **said == tick);
+                round.for_each(|at| skies.galaxy_says(*at, &[]));
+            }
+            skies.galaxy_relays(Skies::FAR, 100, &[1]);
+            skies.sees(at)
+        };
+        let all: Vec<u64> = (99..=120).collect();
+        assert_eq!(sees(&all, &all, 103), [one(300, true), two(300, true)]);
+        assert_eq!(sees(&all, &all, 104), [one(400, true), two(400, true)]);
+        assert_eq!(
+            sees(&[99, 100, 120], &[100, 120], 120),
+            [one(0, false), two(0, false)]
+        );
+        assert_eq!(
+            sees(&[99, 100, 110], &all, 110),
+            [one(1_000, true), two(1_000, true)]
+        );
+        assert_eq!(sees(&[99, 100, 111], &all, 111), [one(1_100, true)]);
+        assert_eq!(sees(&[120], &[100, 120], 120), [one(0, false)]);
+        assert_eq!(
+            sees(&[99, 100, 106], &[100, 106], 106),
+            [one(600, true), two(600, true)]
+        );
+    }
+
+    /// ★ G-PAUSE-STANDS 2, A WORD THAT WAS OLD WHEN EVERYBODY FELL SILENT (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 16; FOUND by a
+    /// wide run of the stories; written before its run). The orchestrator is out: behind tick 104 nobody speaks until tick 120. A thing stands
+    /// where the picture had it in the last tick before that, and it faces so, also where its word is older. The ship 1 is in System 9 and
+    /// the ship 2 in System 7. The last word of both is of tick 100, and System 7's first one behind the silence names the ship 2 no more. A
+    /// tick is 100 mm of their way. PREDICTED on the text before: FAILS (both jump back to where they were at tick 100).
+    #[test]
+    fn g_pause_stands_an_old_word_goes_on_to_the_last_tick_before_the_silence() {
+        let faces = |skies: &Skies, at: u64| [1, 2].map(|k| skies.turned(at, k));
+        let there = |k: u64, parent: RealmId, moves: bool| (k, Some(parent), 400, moves);
+        let mut late = Skies::default();
+        (99..=100).for_each(|at| late.near_says(at, &[2]));
+        (99..=104).for_each(|at| late.galaxy_says(at, &[]));
+        (99..=100).for_each(|at| late.galaxy_relays(Skies::FAR, at, &[1]));
+        let both = |moves: bool| [there(1, Skies::FAR, moves), there(2, Skies::NEAR, moves)];
+        let sees = |skies: &Skies, at: u64| (skies.sees(at), faces(skies, at));
+        assert_eq!(sees(&late, 104), (both(true).to_vec(), [4.0; 2]));
+        late.near_says(120, &[]);
+        late.galaxy_says(120, &[]);
+        assert_eq!(sees(&late, 120), (both(false).to_vec(), [4.0; 2]));
+    }
+
+    /// ★ G-PAUSE-STANDS 3, SO DOES THE TURN THAT ANOTHER COMPUTER'S WORDS TELL (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 16; written
+    /// before its run). The ship 4 leaves System 7 with tick 102, and one word alone has it in System 9, the one of that tick: how it turns,
+    /// System 7's last two words say. Behind tick 103 nobody speaks until tick 110. The ship stands as it did at tick 103, three ticks of its
+    /// way and of its turn from tick 100. PREDICTED on the text before: FAILS (it is back at its place of tick 102, and it turned for ten
+    /// ticks).
+    #[test]
+    fn g_pause_stands_a_lone_word_turns_on_to_the_last_tick_before_the_silence() {
+        let mut skies = Skies::default();
+        for at in 99..=103 {
+            skies.near_says(at, if at > 101 { &[] } else { &[4] });
+            skies.galaxy_says(at, &[]);
+        }
+        skies.galaxy_relays(Skies::FAR, 101, &[]);
+        skies.galaxy_relays(Skies::FAR, 102, &[4]);
+        let sees = |skies: &Skies, at: u64| (skies.sees(at), skies.turned(at, 4));
+        let stands = |moves: bool| (vec![(4, Some(Skies::FAR), 300, moves)], 3.0);
+        assert_eq!(sees(&skies, 103), stands(true));
+        skies.near_says(110, &[]);
+        skies.galaxy_says(110, &[]);
+        assert_eq!(sees(&skies, 110), stands(false));
+    }
+
+    /// ★ G-SAID (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 17; written before its run): each row names the
+    /// tick of the word that it stands by, whatever the picture's tick is; a look ages by it. System 7 says each tick, and the
+    /// galaxy's computer hangs behind its word of tick 102. The ship 3 flies in System 9, whose inside comes one hop later;
+    /// then nothing moves there, and its computer says no word more. A quiet inside is as new as the galaxy's own word.
+    /// PREDICTED: PASSES.
+    #[test]
+    fn g_said_each_row_names_the_tick_of_its_word() {
+        let mut skies = Skies::default();
+        (100..=104).for_each(|at| skies.near_says(at, &[2]));
+        (100..=102).for_each(|at| skies.galaxy_says(at, &[]));
+        (100..=101).for_each(|at| skies.galaxy_relays(Skies::FAR, at, &[3]));
+        let said = |skies: &Skies, at: u64| {
+            let of = [Skies::ship(2), Skies::ship(3), Skies::FAR, GALAXY];
+            of.map(|realm| skies.said(at, realm))
+        };
+        assert_eq!(said(&skies, 101), [Some(101); 4]);
+        let late = [Some(104), Some(101), Some(102), Some(102)];
+        assert_eq!(said(&skies, 104), late);
+        let own = skies.picture(104).chain_said;
+        assert_eq!(own, [104, 102].map(UniverseTick));
+        let mut quiet = Skies::default();
+        (100..=104).for_each(|at| quiet.near_says(at, &[]));
+        (100..=102).for_each(|at| quiet.galaxy_says(at, &[]));
+        quiet.stands_since(Skies::FAR, 100, 100);
+        let stands = |at: u64| quiet.said(at, Skies::ship(2));
+        assert_eq!([101, 104].map(stands), [101, 102].map(Some));
+    }
+
+    /// ★ G-SAID, AN INSIDE THAT NOBODY RELAYS ANY MORE (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6; FOUND by a wide run
+    /// of the stories; written before the cure). A carrier with a parked ship in its hangar flies out of System 7 with tick 101, and
+    /// the galaxy's computer relays the hangar three ticks later. Nothing moves in the hangar, so its word is a quiet one: it is said
+    /// at a beat, and it is as new as the word of the carrier itself. Where nobody relays it, nobody says it again. The parked ship
+    /// stands by the last word then, and its look lives for as long as the ship is in the picture.
+    ///
+    /// RED on the text before: the ship stood by the galaxy's word of each tick. So its look grew old, and it went dark before it left.
+    #[test]
+    fn g_said_an_inside_that_nobody_relays_any_more_is_not_quiet() {
+        let mut skies = Skies::default();
+        let mut said = Vec::new();
+        for at in 98..=106 {
+            let is_there = at <= 100;
+            skies.near_says(at, if is_there { &[5] } else { &[] });
+            skies.galaxy_says(at, if is_there { &[] } else { &[5] });
+            Skies::has_the_carrier(&mut skies.near, is_there);
+            Skies::has_the_carrier(&mut skies.round, !is_there);
+            let hangar = Skies::hangar(at, &[Skies::PARKED]);
+            if at == 98 {
+                Skies::relays_the_hangar(&mut skies.near, at, hangar);
+            } else if at == 104 {
+                Skies::relays_the_hangar(&mut skies.round, at, hangar);
+            }
+            said.push(skies.said(at, Skies::ship(Skies::PARKED)));
+        }
+        let by = [98, 99, 100, 98, 98, 98, 104, 105, 106];
+        assert_eq!(said, by.map(Some));
+    }
+
+    /// ★ G-LAST-WORD (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 17; written before its run), the table of a
+    /// ship that a computer names no more:
+    /// - it goes on for three ticks in which the player's own realm speaks, a lost level not counted;
+    /// - and until somebody names it where the orchestrator's note says that it went to a computer that the picture hears. (RESTATED by F8-16c,
+    ///   F30: for as long as another word of the picture is not newer than its last one. That kept a ship that ended too.);
+    /// - where another computer names it, it is there once, by that one's word;
+    /// - where two of them named it last, the later word speaks, and of two of one tick the one that knows its turn;
+    /// - the realm that the player stands in is no leaver, and a row in a frame that is not the author's is no word.
+    #[test]
+    fn g_last_word_a_ship_that_left_goes_on_until_somebody_names_it() {
+        let near = |went: i64| (2, Some(Skies::NEAR), went, true);
+        let leaves = |near: &[u64], round: &[u64]| {
+            let mut skies = Skies::default();
+            skies.near_says(99, &[2]);
+            skies.near_says(100, &[2]);
+            near.iter().for_each(|at| skies.near_says(*at, &[]));
+            round.iter().for_each(|at| skies.galaxy_says(*at, &[]));
+            skies
+        };
+        let on_time = || leaves(&[101, 102, 103, 104], &[99, 100, 101, 102, 103, 104]);
+        let skies = on_time();
+        let seen = [100, 101, 103, 104].map(|at| skies.sees(at));
+        assert_eq!(
+            seen,
+            [vec![near(0)], vec![near(100)], vec![near(300)], vec![]]
+        );
+        let skies = on_time();
+        assert_eq!([101, 104].map(|at| skies.picture(at).rows_kept), [1, 0]);
+        let skies = on_time();
+        let said = [100, 101, 103, 104].map(|at| skies.said(at, Skies::ship(2)));
+        assert_eq!(said, [Some(100), Some(100), Some(100), None]);
+        let lossy = leaves(&[101, 103, 105], &[100, 101, 102, 103, 104, 105]);
+        assert_eq!(lossy.sees(105), [near(500)]);
+        // The ship 3 was parked in System 7 and flew off at tick 102: the statement of that tick names it no more, and the
+        // galaxy's word of it is late. It stands where it was parked until then, for as long as one that moved goes on.
+        let mut parked = leaves(&[101, 102, 103, 104, 105], &[99, 100, 101, 102, 103, 104]);
+        let stands = |at: u64| {
+            let mut row = Skies::ships(at, sys(), &[3]);
+            row[0].pose.vel = DVec3::ZERO;
+            row
+        };
+        parked
+            .near
+            .ingest_static_rows(stands(100), UniverseTick(100));
+        parked
+            .near
+            .ingest_static_rows(Vec::new(), UniverseTick(102));
+        let there = |at: u64| parked.sees(at).iter().any(|(k, ..)| *k == 3);
+        assert_eq!(
+            [100, 101, 102, 104, 105].map(there),
+            [true, true, true, true, false]
+        );
+        // The galaxy's word is still the one of the tick in which the ship was named last. That says nothing of the ship, and the note does. ★ A
+        // note that comes when the ship is out does not bring it back (RESTATED with F39).
+        for noted_from in [101, 104, 105] {
+            let mut late = leaves(&[101, 102, 103, 104, 105], &[99, 100]);
+            let seen = [103, 104, 105].map(|at| {
+                if at >= noted_from {
+                    late.goes(Skies::ship(2), GALAXY, 101);
+                }
+                late.sees(at)
+            });
+            let there = |went: i64| Vec::from_iter((noted_from <= 104).then(|| near(went)));
+            assert_eq!(
+                seen,
+                [vec![near(300)], there(400), there(500)],
+                "{noted_from}"
+            );
+        }
+        // The galaxy names it from tick 102 on.
+        let mut named = leaves(&[101, 102], &[100, 101]);
+        assert_eq!(named.sees(101), [near(100)]);
+        named.galaxy_says(102, &[2]);
+        assert_eq!(named.sees(102), [(2, Some(GALAXY), 200, true)]);
+        assert_eq!(named.picture(102).rows_kept, 0);
+        // It was in System 9 for two ticks more, and left that one too.
+        let mut twice = leaves(&[101, 102, 103], &[100, 101, 102, 103]);
+        for (at, ships) in [(100, &[][..]), (101, &[2]), (102, &[2]), (103, &[])] {
+            twice.galaxy_relays(Skies::FAR, at, ships);
+        }
+        assert_eq!(twice.sees(103), [(2, Some(Skies::FAR), 300, true)]);
+        // Both named it in tick 100 last, and only System 9 in tick 99 too: so System 9's words tell how it turns (RESTATED by F8-16c: the
+        // one that tells the turn spoke, and now any of them can tell it).
+        let mut alike = Skies::default();
+        alike.near_says(100, &[2]);
+        alike.near_says(101, &[]);
+        alike.galaxy_says(101, &[]);
+        for (at, ships) in [(99, &[2][..]), (100, &[2]), (101, &[])] {
+            alike.galaxy_relays(Skies::FAR, at, ships);
+        }
+        assert_eq!(alike.turned(101, 2), 1.0);
+        // The galaxy names System 7 no more, where the player stands. And a row of System 7's that is stated in the galaxy's
+        // frame is none, nor one of System 9's.
+        let mut odd = Skies::default();
+        let alien = Skies::ships(100, galaxy(), &[3]);
+        let says = level(UniverseTick(100), None, alien.clone());
+        assert_eq!(odd.near.ingest_frame(says, &tuning()), Ingested::Applied);
+        odd.near_says(101, &[]);
+        odd.galaxy_says(100, &[]);
+        let relays = odd
+            .round
+            .ingest_relay_level(Skies::FAR, UniverseTick(100), alien, &tuning());
+        assert!(relays);
+        odd.galaxy_relays(Skies::FAR, 101, &[]);
+        let away = level(
+            UniverseTick(101),
+            Some(hop(Skies::NEAR, DVec3::ZERO, DVec3::ZERO)),
+            Skies::ships(101, galaxy(), &[4]),
+        );
+        assert_eq!(odd.round.ingest_frame(away, &tuning()), Ingested::Applied);
+        let drawn: Vec<RealmId> = odd.picture(101).rows.iter().map(|row| row.realm).collect();
+        assert_eq!(drawn, [Skies::ship(4), GALAXY, Skies::FAR]);
+    }
+
+    /// ★ THE TURN THAT ANOTHER COMPUTER'S WORDS TELL STANDS IN THE PICTURE'S AXES (F8-16a, rule 16; written after a control
+    /// showed that no gate held it): a ship turns about the second axis of a realm that lies a quarter turn about the first
+    /// one against this one, so here it turns about the third.
+    ///
+    /// **Example.** A ship that rolls flies out of a planet's realm, which turns with the planet's day, into the star system.
+    /// It rolls on about its own axis, however the planet lies.
+    #[test]
+    fn the_turn_that_other_words_tell_is_read_in_the_axes_of_the_picture() {
+        let faces = DQuat::from_rotation_z(0.3);
+        let told = Turning {
+            facing: faces,
+            spin: DVec3::Y * 0.5,
+        };
+        let lies = DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+        let there = StampedPose {
+            orient: lies * faces,
+            ..StampedPose::at_rest(sys(), DVec3::X, UniverseTick(100))
+        };
+        let off = told.under(&there).distance(DVec3::Z * 0.5);
+        assert!(off < 1.0e-12, "{off}");
+    }
+
+    /// A row that rides in the sky's own frame is past 29 AU, so nobody sees there how the thing is turned: it keeps the facing of
+    /// its word. The words that would turn it speak in the axes of another frame.
+    #[test]
+    fn a_far_row_keeps_the_facing_of_its_word() {
+        let told = Turning {
+            facing: DQuat::IDENTITY,
+            spin: DVec3::Y * 0.5,
+        };
+        let (at, tuning, spoken) = (UniverseTick(100), tuning(), Spoken::default());
+        let fold = Folding {
+            out: Composed::default(),
+            rows: BTreeMap::new(),
+            t: at,
+            origin: Skies::NEAR,
+            frames: vec![sys()],
+            books: Vec::new(),
+            sky_frame: Some(galaxy()),
+            authors: &[Skies::NEAR],
+            windows: &[],
+            beyond: nothing_beyond(&spoken),
+            tuning: &tuning,
+            said: vec![at],
+            others: BTreeMap::new(),
+            gone: BTreeMap::new(),
+            insides: BTreeMap::new(),
+            turned: BTreeMap::new(),
+        };
+        let left = LastWord {
+            by: Known {
+                said: at,
+                turning: Some(told),
+            },
+            out: at,
+            lacked: 0,
+            frame: Skies::frame_of(Skies::ship(2)),
+            pose: StampedPose::at_rest(sys(), DVec3::X, at),
+            stratum: 0,
+            parent: Skies::NEAR,
+        };
+        let turns = [sys(), galaxy()].map(|frame| {
+            let row = ComposedRow {
+                realm: Skies::ship(2),
+                frame: Skies::frame_of(Skies::ship(2)),
+                pose: StampedPose::at_rest(frame, DVec3::X, at),
+                stratum: 0,
+                parent: Some(Skies::NEAR),
+                said: at,
+            };
+            fold.told_turn(&row, &[], std::slice::from_ref(&left))
+        });
+        assert_eq!(turns, [Some(DVec3::Y * 0.5), None]);
+    }
+
+    /// ★ THE ORDER IN WHICH REALMS FIND THEIR PLACE (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6): each one behind those that
+    /// it waits for, and one after the other by their number where nobody waits. A ring of realms that wait for each other opens at the
+    /// least one that is left, and each realm comes once.
+    #[test]
+    fn realms_find_their_places_behind_those_whose_words_name_them() {
+        let order = |open: &[u64], pairs: &[(u64, u64)]| -> Vec<RealmId> {
+            let pairs = pairs.iter();
+            let pairs: Vec<_> = pairs
+                .map(|(first, next)| (Skies::ship(*first), Skies::ship(*next)))
+                .collect();
+            in_their_order(open.iter().copied().map(Skies::ship).collect(), &pairs)
+        };
+        let ships = |ships: &[u64]| ships.iter().copied().map(Skies::ship).collect::<Vec<_>>();
+        assert_eq!(order(&[], &[]), []);
+        assert_eq!(order(&[3, 1, 2], &[]), ships(&[1, 2, 3]));
+        // The ship 1 stands in the ship 3, and that one in the ship 5, which left two computers' words.
+        let nested = [(5, 3), (3, 1), (5, 3)];
+        assert_eq!(order(&[1, 2, 3, 5], &nested), ships(&[2, 5, 3, 1]));
+        // The ships 2 and 3 wait for each other, and the ship 1 for both.
+        let ring = [(2, 3), (3, 2), (2, 1), (3, 1)];
+        assert_eq!(order(&[1, 2, 3], &ring), ships(&[1, 2, 3]));
+        let ring = [(2, 3), (3, 2), (3, 4)];
+        assert_eq!(order(&[2, 3, 4], &ring), ships(&[2, 3, 4]));
+    }
+
+    /// ★ G-TURN-ELSEWHERE, THE NEW COMPUTER'S WORD SPEAKS (F8-16a, rule 16; written after a control showed that no gate held it):
+    /// the ship 2 turned in System 7 up to tick 100. The galaxy's computer says at tick 101 alone where it is now, and then it
+    /// is two ticks late. System 7's last words stand in the picture as the ones of who left. The ship turns on from the
+    /// galaxy's word.
+    ///
+    /// **Example.** A ship that rolls flies out of System 7 beside a player, and the galaxy's computer is late for two ticks
+    /// behind its first word of the ship. The ship rolls on evenly.
+    #[test]
+    fn g_turn_elsewhere_the_word_that_comes_turns_on_as_the_older_ones_tell() {
+        let mut skies = Skies::default();
+        for at in 98..=103 {
+            skies.near_says(at, if at <= 100 { &[2] } else { &[] });
+            if at <= 101 {
+                skies.galaxy_says(at, if at == 101 { &[2] } else { &[] });
+            }
+        }
+        let seen = [101, 102, 103].map(|at| skies.turned(at, 2));
+        assert_eq!(seen, [1.0, 2.0, 3.0]);
+        // Both words stand beside the picture's tick, and each one alone in its realm's words: the nearer one speaks, and the
+        // other one tells no turn.
+        let mut alone = Skies::default();
+        alone.galaxy_says(99, &[]);
+        alone.galaxy_relays(Skies::FAR, 99, &[2]);
+        alone.near_says(101, &[2]);
+        alone.galaxy_says(101, &[]);
+        assert_eq!(alone.turned(101, 2), 1.0);
+    }
+
+    /// ★ G-TURN-ELSEWHERE, A SHIP THAT PARKS (F8-16a, rule 16; written after a control showed that no gate held it): the ship 2
+    /// turned in System 9 up to tick 100, and System 7 states at tick 101 that it stands still there. Then System 7's computer
+    /// is two ticks late. The ship faces as the statement says, whatever the words of System 9 tell of its turn.
+    ///
+    /// **Example.** A ship rolls into a hangar's realm and is moored there at once. It lies still, also where the hangar's
+    /// computer is late for some ticks.
+    #[test]
+    fn g_turn_elsewhere_a_ship_that_parks_turns_no_more() {
+        let mut skies = Skies::default();
+        for at in 98..=103 {
+            let named: &[u64] = if at <= 100 { &[2] } else { &[] };
+            skies.galaxy_says(at, &[]);
+            skies.galaxy_relays(Skies::FAR, at, named);
+            if at <= 101 {
+                skies.near_says(at, &[]);
+            }
+        }
+        let mut parked = Skies::ships(101, sys(), &[2]);
+        parked[0].pose.vel = DVec3::ZERO;
+        skies.near.ingest_static_rows(parked, UniverseTick(101));
+        let seen = [101, 102, 103].map(|at| (skies.sees(at), skies.turned(at, 2)));
+        let lies = (vec![(2, Some(Skies::NEAR), 100, false)], 1.0);
+        assert_eq!(seen, [lies.clone(), lies.clone(), lies]);
+    }
+
+    /// ★ G-TURN-ELSEWHERE (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 16; FOUND by M30 on the real path;
+    /// written before its run): A SHIP TURNS ON AS IT DID IN THE REALM THAT IT LEFT. A row states no turn, and of a ship that
+    /// came one tick ago the new realm's computer said one word alone. Four ways, each one with that word late: out of System
+    /// 7, into System 9, out of System 9, and out of System 7 as the galaxy's ring alone still knows it. Then the ends of it:
+    /// two words of the new computer tell the turn themselves; nobody knows it where the old one said one word too; and a
+    /// word from before a silence of everybody tells none.
+    ///
+    /// PREDICTED on the text before: in each of the four ways the ship stands as it stood in that one word, 1 or 2 ticks of
+    /// its turn behind.
+    ///
+    /// **Example.** A player floats in the galaxy beside System 9, and a hull that rolls flies in. What is inside System 9
+    /// reaches the player one hop later than the galaxy's own word. The hull rolls on evenly over the edge. Before, it stood
+    /// still for one tick there, and then it jumped.
+    #[test]
+    fn g_turn_elsewhere_a_ship_turns_on_as_it_did_where_it_left() {
+        type Said<'a> = &'a [(u64, &'a [u64])];
+        // (What System 7's computer says, what the galaxy's does, and what it relays of System 9.)
+        let hears = |near: Said, round: Said, far: Said| {
+            let mut skies = Skies::default();
+            near.iter()
+                .for_each(|(at, ships)| skies.near_says(*at, ships));
+            round
+                .iter()
+                .for_each(|(at, ships)| skies.galaxy_says(*at, ships));
+            let relays = |(at, ships): &(u64, &[u64])| skies.galaxy_relays(Skies::FAR, *at, ships);
+            far.iter().for_each(relays);
+            skies
+        };
+        let nobody: &[u64] = &[];
+        let (named, left) = (&[2][..], [(101, nobody), (102, nobody), (103, nobody)]);
+        let then = [(99, named), (100, named)];
+        let gone = [&then[..], &left[..]].concat();
+        let quiet = [(99, nobody), (100, nobody), left[0], left[1], left[2]];
+        let once = [(101, named)];
+        // Out of System 7: the galaxy's newest word is of tick 101.
+        let out = hears(&gone, &[(100, nobody), (101, named)], &[]);
+        assert_eq!([101, 102, 103].map(|at| out.turned(at, 2)), [1.0, 2.0, 3.0]);
+        assert_eq!(out.sees(103), [(2, Some(GALAXY), 300, true)]);
+        // Into System 9: its first word of the ship is one tick behind the galaxy's level.
+        let into = hears(&quiet, &gone[..4], &[(100, nobody), once[0]]);
+        assert_eq!(into.sees(102), [(2, Some(Skies::FAR), 200, true)]);
+        assert_eq!(into.turned(102, 2), 2.0);
+        // Out of System 9.
+        let back = hears(&quiet, &[(100, nobody), (101, named)], &gone[..3]);
+        assert_eq!(back.turned(103, 2), 3.0);
+        // Out of System 7, whose window opened in that tick: the galaxy relayed its inside of the two ticks before.
+        let mut opened = hears(&left, &[(100, nobody), (101, named)], &[]);
+        for (at, ships) in then {
+            opened.galaxy_relays(Skies::NEAR, at, ships);
+        }
+        assert_eq!(opened.turned(103, 2), 3.0);
+        // The galaxy's second word: it knows the turn itself, whatever System 7 said last.
+        let known = hears(&gone, &[(100, nobody), (101, named), (102, named)], &[]);
+        assert_eq!(known.turned(103, 2), 3.0);
+        // Out of System 9, whose computer hangs behind tick 100: no word of it says that the ship left (FOUND by a review).
+        let hangs = hears(&quiet, &[(100, nobody), (101, named)], &then);
+        assert_eq!(
+            [101, 102, 103].map(|at| hangs.turned(at, 2)),
+            [1.0, 2.0, 3.0]
+        );
+        // Nobody knows the turn: the ship keeps its facing.
+        let new = hears(&gone[1..], &[(100, nobody), (101, named)], &[]);
+        assert_eq!(new.turned(103, 2), 1.0);
+        // Everybody was silent behind the last word, and can have paused. The new word says how the ship stands now, and it
+        // turns on from there as it did before (RESTATED: the facing was taken from the old word, so no turn was. PREDICTED on
+        // the text before: FAILS, 20 ticks in place of 21).
+        let near = [then[0], then[1], (120, nobody), (121, nobody)];
+        let paused = hears(&near, &[(100, nobody), (120, named)], &[]);
+        assert_eq!(paused.turned(121, 2), 21.0);
+        // A word of the picture's own tick is no guess: the ship stood still in the tick of the edge. ★ And one tick later the
+        // new word says how it stands, and the old ones say its turn alone (CORRECTED; FOUND by a wide run of the stories: the
+        // facing was carried on from the old word, over a pause. PREDICTED on the text before: FAILS, 2 ticks in place of 1).
+        let mut stops = hears(&gone, &[(100, nobody), (101, nobody)], &[]);
+        let mut rows = Skies::ships(100, galaxy(), named);
+        rows[0].pose.universe_tick = UniverseTick(101);
+        let hop = Some(hop(Skies::NEAR, DVec3::ZERO, DVec3::ZERO));
+        let says = level(UniverseTick(101), hop, rows);
+        assert_eq!(stops.round.ingest_frame(says, &tuning()), Ingested::Applied);
+        assert_eq!([101, 102].map(|at| stops.turned(at, 2)), [0.0, 1.0]);
+    }
+
+    /// ★ G-TURN-ELSEWHERE, ONE THAT CAME AND WENT (F8-16c, ruling PH83; the step 1 plan's §3.126, rules 16 and 17; FOUND by a wide run of
+    /// the stories; written before the cure): A LAST WORD THAT STANDS ALONE TELLS NO TURN, SO THE OLDER LAST WORDS TELL IT. The ship 2 rolls
+    /// in the galaxy up to tick 100. It flies into System 9, whose computer names it in tick 101 alone, and with tick 102 it flies out
+    /// again. The galaxy's computer names it from tick 106 on.
+    /// - The ship rolls on evenly in each picture. PREDICTED on the text before: FAILS (from tick 102 on it stands as it stood at tick 101,
+    ///   until the galaxy's computer names it).
+    ///
+    /// **Example.** A ship that rolls cuts the corner of a star system. Behind that the galaxy's computer is late for half a second. Before,
+    /// the ship stopped its roll in the picture of each player who looked on, and then it jumped round.
+    #[test]
+    fn g_turn_elsewhere_a_ship_that_came_and_went_turns_on() {
+        let (rolls, nobody) = (&[2][..], &[][..]);
+        let mut skies = Skies::default();
+        skies.goes(Skies::ship(2), Skies::FAR, 101);
+        skies.goes(Skies::ship(2), GALAXY, 102);
+        let mut turned = Vec::new();
+        for at in 98..=106 {
+            let is_out = (at <= 100) | (at >= 106);
+            skies.near_says(at, nobody);
+            skies.galaxy_says(at, if is_out { rolls } else { nobody });
+            skies.galaxy_relays(Skies::FAR, at, if at == 101 { rolls } else { nobody });
+            turned.extend((at >= 101).then(|| skies.turned(at, 2)));
+        }
+        assert_eq!(turned, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    }
+
+    /// ★ G-TURN-ELSEWHERE, OF TWO COMPUTERS THAT TELL THE TURN THE NEARER ONE DOES (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 16;
+    /// found by a condition of the fold that no gate held; written before the cure). System 7's computer hangs since tick 91, and the ship 2
+    /// turned there three times as fast. System 9's computer says up to tick 100 how the ship turns since. The galaxy's computer names it in
+    /// tick 101 alone, and that word speaks.
+    /// - In the picture of tick 102 the ship turned on by one tick of its turn in System 9. PREDICTED on the text before: FAILS (by three
+    ///   ticks: the words of System 7 were read first, and they are ten ticks older).
+    #[test]
+    fn g_turn_elsewhere_of_two_computers_that_tell_it_the_nearer_one_does() {
+        let mut skies = Skies::default();
+        for at in [90, 91] {
+            let rolls = Skies::turner(at, sys(), (2, 3.0));
+            let says = level(UniverseTick(at), None, vec![rolls]);
+            assert_eq!(skies.near.ingest_frame(says, &tuning()), Ingested::Applied);
+        }
+        for at in 90..=101 {
+            skies.galaxy_says(at, if at == 101 { &[2] } else { &[] });
+        }
+        for at in [99, 100] {
+            skies.galaxy_relays(Skies::FAR, at, &[2]);
+        }
+        assert_eq!(skies.turned(102, 2), 2.0);
+    }
+
+    /// ★ G-TURN-ENDS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 16; FOUND by a review): WHAT ENDED ITS TURN
+    /// STANDS FROM THE SECOND WORD ON THAT SAYS SO. The ship 1 turns on the spot in System 9 up to tick 100, and the galaxy
+    /// relays System 9's inside. An inside in which nothing moves is relayed once in a beat, so the picture of tick 104 reads
+    /// the last word. With the words of the ticks 98 to 100 alone the ship turns on by four ticks of its turn, because no word
+    /// tells the end. System 9's computer says the last facing once more in tick 101 (G-RELAY-TURN-ENDS): the ship stands.
+    ///
+    /// **Example.** A pilot turns a parked ship on its pad and lets it stand. A player who floats beside System 7 sees it stop.
+    #[test]
+    fn g_turn_ends_a_ship_that_ended_its_turn_stands_in_a_quiet_inside() {
+        let turned = |relays: std::ops::RangeInclusive<u64>| {
+            let mut skies = Skies::default();
+            for at in 98..=104 {
+                skies.near_says(at, &[]);
+                skies.galaxy_says(at, &[]);
+            }
+            for at in relays {
+                let faces_as = Skies::ships(at.min(100), Skies::frame_of(Skies::FAR), &[1]);
+                let mut rows = faces_as;
+                rows[0].pose.universe_tick = UniverseTick(at);
+                rows[0].pose.vel = DVec3::ZERO;
+                let (far, at) = (Skies::FAR, UniverseTick(at));
+                assert!(skies.round.ingest_relay_level(far, at, rows, &tuning()));
+            }
+            skies.turned(104, 1)
+        };
+        assert_eq!([turned(98..=100), turned(98..=101)], [4.0, 0.0]);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 1, OUT OF THE PLAYER'S REALM (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6; FOUND by a
+    /// condition of the fold that no gate held; written before the rule). The carrier flies out of System 7 with tick 101, with a
+    /// ship that flies in its hangar and one that is parked there. The galaxy's computer relays the hangar 1, 2 or 5 ticks later,
+    /// because the carrier's own computer says it to the galaxy only when it heard where the carrier is now. Each relay comes in its
+    /// tick, or one hop later. The galaxy says six ticks behind the crossing that the carrier is in range.
+    /// - Both ships are in each picture, at their places in the carrier, and the one that flies turns evenly. PREDICTED on the text
+    ///   before: FAILS (both are out for 1, 2 and 5 pictures, and where the relay comes later than the list, longer).
+    /// - Nobody counts such a hangar as one with no place, and no gauge of a late relay reads it.
+    ///
+    /// **Example.** A carrier with a shuttle in its open hangar flies out of System 7. A player beside the edge sees the shuttle go
+    /// with it. Before, the shuttle vanished for a fifth of a second and came back.
+    #[test]
+    fn g_inside_goes_along_out_of_the_players_realm() {
+        let carrier = Some(Skies::ship(Skies::CARRIER));
+        for (later, hop) in [(1, 0), (2, 0), (5, 0), (1, 1), (2, 1), (5, 1)] {
+            let mut skies = Skies::default();
+            let (mut seen, mut gauges) = (Vec::new(), Vec::new());
+            // (Two ticks before the first picture: a thing that one word alone names does not turn.)
+            for at in 93..=112 {
+                let is_there = at <= 100;
+                skies.near_says(at, if is_there { &[5] } else { &[] });
+                skies.galaxy_says(at, if is_there { &[] } else { &[5] });
+                let said: u64 = at - hop;
+                let hangar = Skies::hangar(said, &[2, 3]);
+                if said <= 100 {
+                    Skies::relays_the_hangar(&mut skies.near, said, hangar);
+                } else if said >= 100 + later {
+                    Skies::relays_the_hangar(&mut skies.round, said, hangar);
+                }
+                Skies::has_the_carrier(&mut skies.near, is_there);
+                Skies::has_the_carrier(&mut skies.round, at >= 106);
+                if at < 95 {
+                    continue;
+                }
+                seen.push(skies.holds(at, &Skies::hangar(at, &[2, 3])));
+                let picture = skies.picture(at);
+                gauges.push((
+                    picture.relay_unrostered,
+                    picture.relay_stamp_missing,
+                    picture
+                        .relay_stamp_skew_ticks
+                        .max(picture.relay_moving_skew_ticks)
+                        <= hop,
+                    picture.dedup_disagree,
+                ));
+            }
+            let all = |round| vec![(2, carrier, true), (3, carrier, true), (5, round, true)];
+            let before = std::iter::repeat_n(all(Some(Skies::NEAR)), 6);
+            let behind = std::iter::repeat_n(all(Some(GALAXY)), 12);
+            let flies: Vec<_> = before.chain(behind).collect();
+            assert_eq!(
+                seen, flies,
+                "the next relay {later} ticks later, {hop} hops"
+            );
+            assert_eq!(gauges, [(0, 0, true, 0); 18]);
+        }
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 2, WHERE THE OLD COMPUTER HANGS (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6; written
+    /// before the rule). The galaxy's computer hangs behind tick 97. The carrier flies into System 7 with tick 99 and turns off its old
+    /// way there, by 3 m a tick. A ship in its hangar stopped at tick 98, and System 7's computer relays the hangar from tick 101 on.
+    /// - In each picture the ship stands in the carrier where the carrier IS, and behind tick 101 where it stopped. PREDICTED on the
+    ///   text before: FAILS (the galaxy's word of tick 97 speaks for the hangar in each picture: the ship flies on, in the
+    ///   carrier's old place).
+    #[test]
+    fn g_inside_goes_along_where_the_old_computer_hangs() {
+        let carrier = Skies::ship(Skies::CARRIER);
+        let mut skies = Skies::default();
+        Skies::has_the_carrier(&mut skies.round, true);
+        let mut stood = Vec::new();
+        for at in 95..=108 {
+            if at <= 97 {
+                skies.galaxy_says(at, &[5]);
+                Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[2]));
+            }
+            let named: &[u64] = if at >= 99 { &[5] } else { &[] };
+            let mut rows = Skies::ships(at, sys(), named);
+            let aside = DVec3::Z * (3.0 * (at as f64 - 98.0));
+            for row in &mut rows {
+                let there = StampedPose::at_rest(sys(), pm(&row.pose) + aside, UniverseTick(at));
+                row.pose.pos = there.pos;
+            }
+            let is_at = rows.first().map(|row| row.pose);
+            let says = level(UniverseTick(at), None, rows);
+            assert_eq!(skies.near.ingest_frame(says, &tuning()), Ingested::Applied);
+            skies.spoken.hear(UniverseTick(at), tuning().hold_ttl_ticks);
+            if at == 99 {
+                Skies::has_the_carrier(&mut skies.near, true);
+            }
+            if at >= 101 {
+                let mut stopped = Skies::hangar(98, &[2]);
+                stopped[0].pose.vel = DVec3::ZERO;
+                stopped[0].pose.universe_tick = UniverseTick(at);
+                Skies::relays_the_hangar(&mut skies.near, at, stopped);
+            }
+            let Some(is_at) = is_at else {
+                continue;
+            };
+            let picture = skies.picture(at);
+            let ship = composed_in(&picture.rows, Skies::ship(2)).expect("the ship in the hangar");
+            assert_eq!(ship.parent, Some(carrier));
+            let there = is_at.orient.inverse() * (pm(&ship.pose) - pm(&is_at));
+            assert!(there.with_x(0.0).length() < 1.0e-3, "tick {at}: {there}");
+            stood.push((there.x * 1_000.0).round() as i64);
+        }
+        let stopped = std::iter::repeat_n(19_800, 8);
+        let stands: Vec<i64> = [19_900, 20_000].into_iter().chain(stopped).collect();
+        assert_eq!(stood, stands);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 3, IN A CARRIER THAT NOBODY NAMES YET (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6; written
+    /// before the rule). The carrier flies out of System 7 with tick 101, and each word of the galaxy's computer comes three ticks late.
+    /// So for three pictures the carrier goes on by its last word (rule 17). One ship flies in its hangar, and the parked one ended at
+    /// tick 99.
+    /// - The one that flies is in each picture. PREDICTED on the text before: FAILS (it is out from tick 101 on).
+    /// - The one that ended goes on for three ticks as anywhere (rule 17), also in the picture of tick 101, and then it is gone.
+    #[test]
+    fn g_inside_goes_along_in_a_carrier_that_nobody_names_yet() {
+        let carrier = Some(Skies::ship(Skies::CARRIER));
+        let mut skies = Skies::default();
+        Skies::has_the_carrier(&mut skies.near, true);
+        let mut seen = Vec::new();
+        for at in 95..=112 {
+            skies.near_says(at, if at <= 100 { &[5] } else { &[] });
+            let late: u64 = at - 3;
+            skies.galaxy_says(late, if late <= 100 { &[] } else { &[5] });
+            let ships = |said: u64| if said <= 98 { &[2, 3][..] } else { &[2] };
+            if at <= 100 {
+                Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, ships(at)));
+            }
+            if late >= 102 {
+                Skies::relays_the_hangar(&mut skies.round, late, Skies::hangar(late, ships(late)));
+            }
+            Skies::has_the_carrier(&mut skies.near, at <= 100);
+            Skies::has_the_carrier(&mut skies.round, late >= 101);
+            seen.push(skies.holds(at, &Skies::hangar(at, &[2, 3])));
+        }
+        let is_seen = |at: u64| {
+            let round = if at <= 103 { Skies::NEAR } else { GALAXY };
+            let parked = (at <= 101).then_some((3, carrier, true));
+            let first = [(2, carrier, true)].into_iter().chain(parked);
+            first.chain([(5, Some(round), true)]).collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (95..=112).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 4, WHO LEAVES THE HANGAR BEHIND THE CROSSING (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6;
+    /// written before the rule). The carrier flies out of System 7 with tick 101, and the galaxy's computer relays its hangar from tick
+    /// 105 on.
+    /// - The ship 2 flies out of the hangar into the galaxy with tick 102: it is in each picture once, from then on where the galaxy
+    ///   says it. No two words of one tick are compared for it: the hangar's last word is of tick 100.
+    /// - The parked ship ended at tick 102. The first word that lacks it is the one of tick 105, so it goes with tick 108.
+    ///
+    /// PREDICTED on the text before: FAILS (both are out in the picture of tick 101, and the parked one for good).
+    #[test]
+    fn g_inside_goes_along_who_leaves_the_hangar_is_no_ghost() {
+        let carrier = Some(Skies::ship(Skies::CARRIER));
+        let mut skies = Skies::default();
+        let (mut seen, mut twice) = (Vec::new(), 0);
+        for at in 95..=112 {
+            Skies::has_the_carrier(&mut skies.near, at <= 100);
+            Skies::has_the_carrier(&mut skies.round, at >= 101);
+            skies.near_says(at, if at <= 100 { &[5] } else { &[] });
+            let named: &[u64] = match at {
+                ..=100 => &[],
+                101 => &[5],
+                _ => &[2, 5],
+            };
+            skies.galaxy_says(at, named);
+            if at <= 100 {
+                Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, &[2, 3]));
+            }
+            if at >= 105 {
+                Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[]));
+            }
+            seen.push(skies.holds(at, &Skies::hangar(at, &[2, 3])));
+            twice += skies.picture(at).dedup_disagree;
+        }
+        let is_seen = |at: u64| {
+            let round = if at <= 100 { Skies::NEAR } else { GALAXY };
+            let flies = if at <= 101 { carrier } else { Some(GALAXY) };
+            let parked = (at <= 107).then_some((3, carrier, true));
+            let first = [(2, flies, true)].into_iter().chain(parked);
+            first.chain([(5, Some(round), true)]).collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (95..=112).map(is_seen).collect();
+        assert_eq!(seen, flies);
+        assert_eq!(twice, 0, "two words of one tick for one ship");
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 5, AWAY AND BACK (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6; written before the rule).
+    /// The carrier flies out of System 7 with tick 101 and comes back with tick 106. System 7's computer relays the hangar up to tick
+    /// 100 and again from tick 108 on, and the galaxy's one from tick 102 to 104. The ship 2 stops in the hangar at tick 103, and the
+    /// parked one ends there with that tick.
+    /// - Of the two computers the one whose word of the hangar is the nearest speaks, wherever the carrier is: from tick 103 on the ship
+    ///   2 stands where it stopped. PREDICTED on the text before: FAILS (at tick 101 both are out, and behind the return the ship 2
+    ///   flies on by System 7's word of tick 100).
+    /// - The parked one goes on for three ticks, and no older word brings it back, not behind the return and not where System 7's
+    ///   computer speaks of the hangar again.
+    #[test]
+    fn g_inside_goes_along_away_and_back() {
+        let carrier = Some(Skies::ship(Skies::CARRIER));
+        let hangar = |at: u64| {
+            let ships: &[u64] = if at <= 102 { &[2, 3] } else { &[2] };
+            let mut rows = Skies::hangar(at.min(103), ships);
+            if at >= 103 {
+                rows[0].pose.vel = DVec3::ZERO;
+            }
+            for row in &mut rows {
+                row.pose.universe_tick = UniverseTick(at);
+            }
+            rows
+        };
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 95..=112 {
+            let is_away = (101..=105).contains(&at);
+            skies.near_says(at, if is_away { &[] } else { &[5] });
+            skies.galaxy_says(at, if is_away { &[5] } else { &[] });
+            if (at <= 100) | (at >= 108) {
+                Skies::relays_the_hangar(&mut skies.near, at, hangar(at));
+            }
+            if (102..=104).contains(&at) {
+                Skies::relays_the_hangar(&mut skies.round, at, hangar(at));
+            }
+            Skies::has_the_carrier(&mut skies.near, !is_away);
+            Skies::has_the_carrier(&mut skies.round, is_away);
+            // (The parked one stands where it was parked for as long as it goes on.)
+            let mut truth = hangar(at);
+            truth.extend((at > 102).then(|| Skies::hangar(at, &[3])[0]));
+            seen.push(skies.holds(at, &truth));
+        }
+        let is_seen = |at: u64| {
+            let is_away = (101..=105).contains(&at);
+            let round = if is_away { GALAXY } else { Skies::NEAR };
+            let parked = (at <= 105).then_some((3, carrier, true));
+            let first = [(2, carrier, true)].into_iter().chain(parked);
+            first.chain([(5, Some(round), true)]).collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (95..=112).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 6, A HANGAR THAT NOBODY RELAYS ANY MORE (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6;
+    /// written before the rule). The carrier flies out of System 7 with tick 101, and the galaxy's computer never says what is in it.
+    /// - The ship in its hangar goes on for as long as a look lives, seven levels behind the last word, and then it is gone. PREDICTED
+    ///   on the text before: FAILS (it is out from tick 101 on).
+    /// - ★ Such a hangar is no late computer: the ship 1, which ended in System 7 with tick 102, goes on for three ticks and no longer.
+    ///   PREDICTED on the text before: PASSES (a guard: a first form of the rule keeps the ship 1 up to tick 107).
+    #[test]
+    fn g_inside_goes_along_for_as_long_as_a_look_lives() {
+        let mut skies = Skies::default();
+        Skies::has_the_carrier(&mut skies.near, true);
+        let mut seen = Vec::new();
+        for at in 95..=112 {
+            let named: &[u64] = match at {
+                ..=100 => &[1, 5],
+                101 => &[1],
+                _ => &[],
+            };
+            skies.near_says(at, named);
+            skies.galaxy_says(at, if at <= 100 { &[] } else { &[5] });
+            if at <= 100 {
+                Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, &[2]));
+            }
+            skies.near.prune_stale(&tuning());
+            let ships = skies.holds(at, &Skies::hangar(at, &[2])).into_iter();
+            seen.push(ships.map(|(ship, ..)| ship).collect::<Vec<_>>());
+        }
+        let is_seen = |at: u64| {
+            let ended = (at <= 104).then_some(1);
+            let inside = (at <= 107).then_some(2);
+            let ships = ended.into_iter().chain(inside);
+            ships.chain([5]).collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (95..=112).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 7, WHO DOCKED A MOMENT AGO STAYS DOCKED (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6; FOUND
+    /// by a story with a shuttle that docks; written before the cure). The ship 3, with the ship 1 in it, docks into the carrier with
+    /// tick 101, and the carrier flies out of System 7 with tick 105. The galaxy's list of who is in range names it from then on. The
+    /// levels come on another lane: they name it from tick 108 on, and the galaxy relays its hangar from tick 110 on.
+    /// - The ship 3 stands in the hangar from tick 101 on. PREDICTED on the text before: FAILS in the pictures of the ticks 105 to 107
+    ///   (the carrier goes on by its last word there, and the ship 3 stands beside it, by the older last word that System 7 said of
+    ///   it).
+    /// - ★ The ship 1 stands in the ship 3 where the picture has that one, for as long as a look lives behind the last word that somebody
+    ///   relayed of it. PREDICTED on the text before: FAILS in the same three pictures.
+    ///
+    /// **Example.** A shuttle lands in the open hangar of a carrier, and a fifth of a second later the carrier flies out of System 7.
+    /// A player beside the edge sees the shuttle in the hangar all along. Before, it hung in the sky behind the carrier for some ticks.
+    #[test]
+    fn g_inside_goes_along_who_docked_a_moment_ago_stays_docked() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        skies.goes(docks, carrier, 101);
+        let mut seen = Vec::new();
+        for at in 93..=112 {
+            let named: &[u64] = match at {
+                ..=100 => &[3, 5],
+                101..=104 => &[5],
+                _ => &[],
+            };
+            skies.near_says(at, named);
+            skies.galaxy_says(at, if at >= 108 { &[5] } else { &[] });
+            let aboard = Skies::hangar(at, if at <= 100 { &[2] } else { &[2, 3] });
+            let in_it = Skies::ships(at, Skies::frame_of(docks), &[1]);
+            match at {
+                ..=104 => Skies::relays_the_hangar(&mut skies.near, at, aboard),
+                110.. => Skies::relays_the_hangar(&mut skies.round, at, aboard),
+                _ => {}
+            }
+            if at <= 100 {
+                let (near, at, rows) = (&mut skies.near, UniverseTick(at), in_it.clone());
+                assert!(near.ingest_relay_level(docks, at, rows, &tuning()));
+            }
+            Skies::has(&mut skies.near, 3, at <= 100);
+            Skies::has_the_carrier(&mut skies.near, at <= 104);
+            Skies::has_the_carrier(&mut skies.round, at >= 105);
+            skies.near.prune_stale(&tuning());
+            let inside = [Skies::hangar(at, &[2, 3]), in_it].concat();
+            seen.push(skies.holds(at, &inside));
+        }
+        let is_seen = |at: u64| {
+            let round = if at <= 107 { Skies::NEAR } else { GALAXY };
+            let stands = if at <= 100 { Skies::NEAR } else { carrier };
+            let drone = (at <= 107).then_some((1, Some(docks), true));
+            let ships = [
+                (2, Some(carrier), true),
+                (3, Some(stands), true),
+                (5, Some(round), true),
+            ];
+            drone.into_iter().chain(ships).collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (93..=112).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 8, WHO DOCKS RIGHT BEFORE THE CROSSING FLIES ON (F8-16c, ruling PH83; the step 1 plan's §3.126, rules C-6
+    /// and 17; FOUND by a wide run of the stories; written before the cure). The ship 3 docks into the carrier with tick 104, and the
+    /// carrier flies out of System 7 with tick 105. The last word of the hangar on this side is of tick 103, so it does not name the
+    /// ship. The galaxy's computer relays the hangar from tick 110 on, and says a tick later that the carrier is in range. The
+    /// orchestrator's notes say that the ship went into the carrier, and the carrier into the galaxy.
+    /// - The picture has the hangar all along, so the ship flies on by its last word until somebody whom the picture reads names it
+    ///   there. PREDICTED on the text before: FAILS (it is out in the pictures of the ticks 107 to 110: the rule asked for the list of
+    ///   who is in range alone).
+    /// - ★ The same where the galaxy's levels name the carrier from tick 109 on. Until then nobody names it, and it goes on by its last word.
+    ///   The ship waits until the carrier has its place, although its number is the lower one (F33; FOUND by a second reading of the
+    ///   rule). PREDICTED on the text before: FAILS in the pictures of the ticks 107 and 108 (the ship is out). (★ RESTATED with F34: that
+    ///   carrier came a moment ago, so the picture reads what is in it before the list names it, and the ship is in the hangar from tick
+    ///   110 on. ★ RESTATED with F46, for the first case too: System 7's window shows the hangar still, so the picture reads all words of it,
+    ///   also those of the galaxy's window, whose list names the carrier one tick later.)
+    /// - ★ The ends of it (guards, PREDICTED to pass on the text before). Where the carrier ended with tick 105, nobody has it, and the
+    ///   ship is out with it. And a carrier that System 7's computer has out of its range tells the picture nothing of its hangar, so
+    ///   a ship that docks there is out after three ticks.
+    #[test]
+    fn g_inside_goes_along_who_docks_right_before_the_crossing_flies_on() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        for named_from in [105, 109] {
+            let mut skies = Skies::default();
+            skies.goes(docks, carrier, 104);
+            let mut seen = Vec::new();
+            for at in 93..=112 {
+                let named: &[u64] = match at {
+                    ..=103 => &[3, 5],
+                    104 => &[5],
+                    _ => &[],
+                };
+                if at == 105 {
+                    skies.goes(carrier, GALAXY, at);
+                }
+                skies.near_says(at, named);
+                skies.galaxy_says(at, if at >= named_from { &[5] } else { &[] });
+                match at {
+                    ..=103 => {
+                        Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, &[2]));
+                    }
+                    110.. => {
+                        Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[2, 3]));
+                    }
+                    _ => {}
+                }
+                Skies::has_the_carrier(&mut skies.near, at <= 104);
+                Skies::has_the_carrier(&mut skies.round, at >= 111);
+                seen.push(skies.holds(at, &Skies::hangar(at, &[2, 3])));
+            }
+            let is_seen = |at: u64| {
+                let round = if at < named_from { Skies::NEAR } else { GALAXY };
+                let stands = if at >= 110 { carrier } else { Skies::NEAR };
+                vec![
+                    (2, Some(carrier), true),
+                    (3, Some(stands), true),
+                    (5, Some(round), true),
+                ]
+            };
+            let flies: Vec<_> = (93..=112).map(is_seen).collect();
+            assert_eq!(
+                seen, flies,
+                "the galaxy names the carrier from tick {named_from} on"
+            );
+        }
+        let ends = |is_over: bool| {
+            let mut skies = Skies::default();
+            skies.goes(docks, carrier, 104);
+            let mut seen = Vec::new();
+            for at in 93..=112 {
+                let named: &[u64] = match at {
+                    ..=103 => &[3, 5],
+                    104 => &[5],
+                    _ if is_over => &[],
+                    _ => &[5],
+                };
+                skies.near_says(at, named);
+                skies.galaxy_says(at, &[]);
+                Skies::relays_the_hangar(
+                    &mut skies.near,
+                    at.min(103),
+                    Skies::hangar(at.min(103), &[]),
+                );
+                Skies::has_the_carrier(&mut skies.near, is_over & (at <= 104));
+                // (Nobody has the carrier in range, so its hangar with no place is no fault of the levels.)
+                assert_eq!(skies.picture(at).relay_unrostered, 0, "tick {at}");
+                let ships = skies.stand(at).into_iter();
+                seen.push(ships.map(|(k, _)| k).collect::<Vec<_>>());
+            }
+            seen
+        };
+        let until = |last: [u64; 2]| {
+            let is_there = move |at: u64| {
+                let ships = [3, 5].into_iter().zip(last);
+                ships.filter_map(move |(k, last)| (at <= last).then_some(k))
+            };
+            let there = (93..=112).map(|at| is_there(at).collect::<Vec<_>>());
+            there.collect::<Vec<_>>()
+        };
+        assert_eq!(ends(true), until([107, 107]));
+        assert_eq!(ends(false), until([106, 112]));
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 9, NO OLD WORD BRINGS ANYBODY BACK (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; FOUND by a wide
+    /// run of the stories; written before the cure). The ship 1 docks into the carrier in System 9 with tick 101. The galaxy relays the
+    /// inside of System 9 and nothing of what is in a ship there, so the ship leaves the picture. With tick 108 the carrier flies out of
+    /// System 9 into the galaxy, whose list names it from tick 109 on. The galaxy relays its hangar from tick 112 on.
+    /// - The ship 1 flies on for three ticks, and it is back when the galaxy tells of the hangar. PREDICTED on the text before: FAILS (it
+    ///   is back in the pictures of the ticks 109 and 110, by its word of tick 100: the note says that it is in the carrier, and the
+    ///   carrier is in range).
+    ///
+    /// **Example.** A shuttle lands in a carrier's hangar far off in System 9. Half a second later the carrier flies out beside a player,
+    /// and turns. The hangar is told of some ticks later, and the shuttle is in it. Before, a second shuttle flew beside the carrier in
+    /// these ticks, on the way that it had half a second ago.
+    #[test]
+    fn g_inside_goes_along_no_old_word_brings_anybody_back() {
+        let [docks, carrier] = [1, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        skies.goes(docks, carrier, 101);
+        skies.goes(carrier, GALAXY, 108);
+        let mut seen = Vec::new();
+        for at in 93..=114 {
+            let named: &[u64] = match at {
+                ..=100 => &[1, 5],
+                101..=107 => &[5],
+                _ => &[],
+            };
+            skies.near_says(at, &[]);
+            skies.galaxy_says(at, if at >= 109 { &[5] } else { &[] });
+            skies.galaxy_relays(Skies::FAR, at, named);
+            if at >= 112 {
+                Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[1]));
+            }
+            Skies::has_the_carrier(&mut skies.round, at >= 109);
+            seen.push(skies.stand(at));
+        }
+        let is_seen = |at: u64| {
+            let stands = if at <= 103 { Skies::FAR } else { carrier };
+            let ship = ((at <= 103) | (at >= 112)).then_some((1, Some(stands)));
+            let round = if at <= 108 { Skies::FAR } else { GALAXY };
+            let ships = ship.into_iter().chain([(5, Some(round))]);
+            ships.collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (93..=114).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 10, WHO IS IN RANGE NOW SAYS NOTHING OF WHO LEFT (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6;
+    /// FOUND by a wide run of the stories; written before the cure). The carrier flies out of System 7 with tick 101. System 7's computer
+    /// says so in time, and its list of who is in range names the carrier no more. The galaxy's computer is one tick late, so the
+    /// picture is of tick 100, in which the carrier was in System 7.
+    /// - The two ships in its hangar are in that picture. PREDICTED on the text before: FAILS (both are out: the level of tick 100 names
+    ///   the carrier, and the list of now does not).
+    #[test]
+    fn g_inside_goes_along_who_left_is_judged_by_no_list_of_now() {
+        let carrier = Some(Skies::ship(Skies::CARRIER));
+        let mut skies = Skies::default();
+        for at in 93..=101 {
+            skies.near_says(at, if at <= 100 { &[5] } else { &[] });
+            Skies::has_the_carrier(&mut skies.near, at <= 100);
+            if at <= 100 {
+                skies.galaxy_says(at, &[]);
+                Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, &[2, 3]));
+            }
+        }
+        let seen = skies.holds(100, &Skies::hangar(100, &[2, 3]));
+        let round = Some(Skies::NEAR);
+        assert_eq!(
+            seen,
+            [(2, carrier, true), (3, carrier, true), (5, round, true)]
+        );
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 11, WHERE THE LEVELS ARE LATE (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6; found by reading;
+    /// written before the cure). The levels of System 7's computer come two ticks late, and what it relays comes in time: these are two
+    /// lanes. The ship 3, with the ship 1 in it, docks into the carrier with tick 101. So for two pictures System 7's late level has the
+    /// ship 3 in the star system, and the carrier's own word has it in the hangar, and that one is the nearer word.
+    /// - The ship 1 stands in the ship 3 where the picture has that one. PREDICTED on the text before: FAILS in the pictures of the ticks
+    ///   101 and 102. Where the list of who is in range comes in time, the ship 1 is out. Where it comes as late as the levels, it stands
+    ///   where the ship 3 would be outside.
+    #[test]
+    fn g_inside_goes_along_where_the_levels_are_late() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        for in_range_until in [100, 102] {
+            let mut skies = Skies::default();
+            skies.goes(docks, carrier, 101);
+            let mut seen = Vec::new();
+            for at in 93..=106 {
+                let late: u64 = at - 2;
+                skies.near_says(late, if late <= 100 { &[3, 5] } else { &[5] });
+                skies.galaxy_says(at, &[]);
+                let aboard: &[u64] = if at <= 100 { &[2] } else { &[2, 3] };
+                Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, aboard));
+                let in_it = Skies::ships(at, Skies::frame_of(docks), &[1]);
+                if at <= 100 {
+                    let (near, at, rows) = (&mut skies.near, UniverseTick(at), in_it.clone());
+                    assert!(near.ingest_relay_level(docks, at, rows, &tuning()));
+                }
+                Skies::has(&mut skies.near, 3, at <= in_range_until);
+                Skies::has_the_carrier(&mut skies.near, true);
+                let inside = [Skies::hangar(at, &[2, 3]), in_it].concat();
+                // (A level that stands alone tells of no turn, so the first pictures are not read.)
+                seen.extend((at >= 96).then(|| skies.holds(at, &inside)));
+            }
+            let is_seen = |at: u64| {
+                let stands = if at <= 100 { Skies::NEAR } else { carrier };
+                vec![
+                    (1, Some(docks), true),
+                    (2, Some(carrier), true),
+                    (3, Some(stands), true),
+                    (5, Some(Skies::NEAR), true),
+                ]
+            };
+            let flies: Vec<_> = (96..=106).map(is_seen).collect();
+            assert_eq!(seen, flies, "in range until tick {in_range_until}");
+        }
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 12, NO WORD OF AN OLDER STAY SPEAKS (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; FOUND by a wide
+    /// run of the stories; written before the cure). The ship 3 stands in the carrier's hangar in the galaxy. With tick 101 the carrier
+    /// flies into System 9, and nobody tells who is in a ship there, so the hangar goes on by its last word, of tick 100. The ship 3 takes
+    /// off there with tick 101, and with tick 102 it docks again.
+    /// - The ship flies on for three ticks by System 9's word of tick 101, and then it is out. PREDICTED on the text before: FAILS in the
+    ///   pictures of the ticks 105 to 107 (the hangar's word of tick 100 speaks for the ship again, and it is of the stay before).
+    ///
+    /// **Example.** A shuttle takes off from a carrier's hangar, flies half around the carrier and docks on the other side. In the picture
+    /// of a player far off the shuttle does not jump back to its old berth.
+    #[test]
+    fn g_inside_goes_along_no_word_of_an_older_stay_speaks() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 95..=110 {
+            let is_away = at >= 101;
+            skies.near_says(at, &[]);
+            skies.galaxy_says(at, if is_away { &[] } else { &[5] });
+            let named: &[u64] = match at {
+                ..=100 => &[],
+                101 => &[3, 5],
+                _ => &[5],
+            };
+            skies.galaxy_relays(Skies::FAR, at, named);
+            if at == 102 {
+                skies.goes(docks, carrier, at);
+            }
+            if !is_away {
+                Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[3]));
+            }
+            Skies::has_the_carrier(&mut skies.round, !is_away);
+            skies.round.prune_stale(&tuning());
+            seen.push(skies.stand(at));
+        }
+        let is_seen = |at: u64| match at {
+            ..=100 => vec![(3, Some(carrier)), (5, Some(GALAXY))],
+            101..=104 => vec![(3, Some(Skies::FAR)), (5, Some(Skies::FAR))],
+            _ => vec![(5, Some(Skies::FAR))],
+        };
+        let flies: Vec<_> = (95..=110).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 13, NOBODY COMES INTO A NEW PICTURE BY A LAST WORD (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; FOUND
+    /// by a wide run of the stories; written before the cure). The ship 3 docks into the carrier in System 7 with tick 101, and the carrier
+    /// flies out into the galaxy with tick 104. A player comes into System 7 behind the docking, and the gateway opens its window there. The
+    /// galaxy's computer relayed the inside of System 7 all along. ★ (RESTATED with F40: the player's old picture did not have the ship. One that
+    /// had it keeps it: gate 29. The rule asked when the window opened, and not whom the player had.)
+    /// - The window opens with tick 106, and the galaxy relays the hangar from tick 112 on: until then the ship 3 is in none of the player's
+    ///   pictures. PREDICTED on the text before: FAILS in the pictures of the ticks 106 to 110 (System 7's computer names the carrier no more,
+    ///   so it was taken for one that shows who is in it, and it never named the carrier in this window).
+    /// - It opens with tick 103. System 7's computer says then what the carrier said last of its hangar, the word of tick 100, and the galaxy
+    ///   relays the hangar from tick 107 on: the ship flies on until then, as for a player who was there at the docking. PREDICTED on the
+    ///   text before: PASSES.
+    /// - The window opens with tick 106, the carrier is there still, and its computer hangs since tick 101. System 7's computer says what the
+    ///   carrier said last of its hangar, the word of tick 100: the ship 3 is out. PREDICTED on the text before: FAILS in the pictures of the
+    ///   ticks 106 to 110 (that word is of before the docking, and the window heard it since tick 106 only).
+    /// - (The window on the realm that a thing went into tells who is in it, however new it is: G-NOTE-NEW-WINDOW.)
+    ///
+    /// **Example.** A shuttle lands in a carrier's hangar in System 7, and the carrier flies off. A moment later a player flies into System 7.
+    /// Before, the shuttle flew there for a third of a second, on the way that it had before it landed.
+    #[test]
+    fn g_inside_goes_along_a_window_that_opened_since_brings_nobody_back() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let comes = |opens: u64, told: u64| {
+            let mut skies = Skies::default();
+            skies.goes(docks, carrier, 101);
+            if opens == 106 {
+                skies.comes_in_from_elsewhere();
+            }
+            let mut seen = Vec::new();
+            for at in 95..=114 {
+                let named: &[u64] = match at {
+                    ..=100 => &[3, 5],
+                    101..=103 => &[5],
+                    _ => &[],
+                };
+                skies.galaxy_says(at, if at >= 104 { &[5] } else { &[] });
+                skies.galaxy_relays(Skies::NEAR, at, named);
+                if at >= told {
+                    Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[3]));
+                }
+                Skies::has_the_carrier(&mut skies.round, at >= 104);
+                if at >= opens {
+                    skies.near_says(at, named);
+                    Skies::has_the_carrier(&mut skies.near, at <= 103);
+                    if (at == opens) & (at <= 103) {
+                        let empty = Skies::hangar(100, &[]);
+                        Skies::relays_the_hangar(&mut skies.near, 100, empty);
+                    }
+                    seen.push(skies.stand(at));
+                }
+            }
+            seen
+        };
+        let hangar = vec![(3, Some(carrier)), (5, Some(GALAXY))];
+        let is_seen = |at: u64| match at {
+            ..=111 => vec![(5, Some(GALAXY))],
+            _ => hangar.clone(),
+        };
+        let flies: Vec<_> = (106..=114).map(is_seen).collect();
+        assert_eq!(comes(106, 112), flies);
+        let is_seen = |at: u64| match at {
+            103 => vec![(3, Some(Skies::NEAR)), (5, Some(Skies::NEAR))],
+            ..=106 => vec![(3, Some(Skies::NEAR)), (5, Some(GALAXY))],
+            _ => hangar.clone(),
+        };
+        let flies: Vec<_> = (103..=114).map(is_seen).collect();
+        assert_eq!(comes(103, 107), flies);
+        let mut skies = Skies::default();
+        skies.goes(docks, carrier, 101);
+        skies.comes_in_from_elsewhere();
+        for at in 95..=112 {
+            skies.galaxy_says(at, &[]);
+            skies.galaxy_relays(Skies::NEAR, at, if at <= 100 { &[3, 5] } else { &[5] });
+            if at >= 106 {
+                skies.near_says(at, &[5]);
+                Skies::has_the_carrier(&mut skies.near, true);
+                Skies::relays_the_hangar(&mut skies.near, 100, Skies::hangar(100, &[]));
+                assert_eq!(skies.stand(at), [(5, Some(Skies::NEAR))], "tick {at}");
+            }
+        }
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 14, THE WORD FROM OUTSIDE DOES NOT OUTLIVE THE HANGAR'S ONE (F8-16c, ruling PH83; the step 1 plan's §3.126, rule
+    /// 17; FOUND by a wide run of the stories; written before the cure). The ship 3 docks into the carrier in System 7 with tick 101. The
+    /// carrier's computer names it in its hangar in that tick, and then it hangs. The hangar's word lives as long as a look does, seven
+    /// levels of System 7.
+    /// - The ship is in the hangar for that time, and then it is out. PREDICTED on the text before: FAILS in the pictures of the ticks 109
+    ///   and 110 (the ship is back in the sky by System 7's word of tick 100, which is older than the hangar's one that ended).
+    ///
+    /// **Example.** A shuttle lands in a carrier, whose computer hangs for good a moment later. After a second and a half the hangar is
+    /// empty. Before, the shuttle flew beside the carrier then, for half a second, on the way that it had before it landed.
+    #[test]
+    fn g_inside_goes_along_an_older_word_does_not_outlive_the_hangars_one() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        skies.goes(docks, carrier, 101);
+        let mut seen = Vec::new();
+        for at in 95..=112 {
+            skies.near_says(at, if at <= 100 { &[3, 5] } else { &[5] });
+            skies.galaxy_says(at, &[]);
+            Skies::has_the_carrier(&mut skies.near, true);
+            if at <= 101 {
+                let aboard: &[u64] = if at <= 100 { &[] } else { &[3] };
+                Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, aboard));
+            }
+            skies.near.prune_stale(&tuning());
+            seen.push(skies.stand(at));
+        }
+        let is_seen = |at: u64| {
+            let stands = if at <= 100 { Skies::NEAR } else { carrier };
+            let ship = (at <= 108).then_some((3, Some(stands)));
+            let ships = ship.into_iter().chain([(5, Some(Skies::NEAR))]);
+            ships.collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (95..=112).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 15, THE NOTE OF A LATER CROSSING BRINGS NOBODY BACK (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17;
+    /// FOUND by a wide run of the stories; written before the cure). The ship 1 docks into the carrier in System 9 with tick 101, and nobody
+    /// tells who is in a ship there. The carrier flies out into the galaxy with tick 105, and the ship takes off there with tick 107. The
+    /// orchestrator's note says so in that tick, and the galaxy's levels name the ship from tick 109 on.
+    /// - The ship 1 is out from tick 104 on, and it is back where the galaxy names it. PREDICTED on the text before: FAILS in the pictures of
+    ///   the ticks 107 and 108 (the note names a realm whose computer the picture hears, and so the ship goes on by System 9's word of tick
+    ///   100).
+    ///
+    /// **Example.** A shuttle lands in a carrier far off in System 9. The carrier comes out into the galaxy, and the shuttle takes off beside a
+    /// player. Before, it flew for a tenth of a second where it had been before it landed, a third of a second further on that way.
+    #[test]
+    fn g_inside_goes_along_the_note_of_a_later_crossing_brings_nobody_back() {
+        let [docks, carrier] = [1, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 95..=112 {
+            let there: &[u64] = match at {
+                ..=100 => &[1, 5],
+                101..=104 => &[5],
+                _ => &[],
+            };
+            let here: &[u64] = match at {
+                ..=104 => &[],
+                105..=108 => &[5],
+                _ => &[1, 5],
+            };
+            match at {
+                101 => skies.goes(docks, carrier, at),
+                107 => skies.goes(docks, GALAXY, at),
+                _ => {}
+            }
+            skies.near_says(at, &[]);
+            skies.galaxy_says(at, here);
+            skies.galaxy_relays(Skies::FAR, at, there);
+            Skies::has_the_carrier(&mut skies.round, at >= 105);
+            seen.push(skies.stand(at));
+        }
+        let is_seen = |at: u64| {
+            let round = if at <= 104 { Skies::FAR } else { GALAXY };
+            let ship = ((at <= 103) | (at >= 109)).then_some((1, Some(round)));
+            let ships = ship.into_iter().chain([(5, Some(round))]);
+            ships.collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (95..=112).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 16, WHO DOCKED WHILE THE CARRIER WAS AWAY (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; found by
+    /// reading; a guard, PREDICTED to pass on the text before). The carrier flies out of the galaxy into System 9 with tick 101, where nobody
+    /// tells who is in a ship. The ship 1 docks into it there with tick 102, and with tick 106 the carrier is back. What the galaxy relayed of
+    /// its hangar up to tick 100 lives for seven levels, and the hangar is told anew from tick 110 on.
+    /// - The ship 1 is out from tick 105 on, until the hangar is told anew. A form of the rule that asks only whether the galaxy relays the
+    ///   hangar brings the ship back in the pictures of the ticks 106 and 107.
+    #[test]
+    fn g_inside_goes_along_who_docked_while_the_carrier_was_away() {
+        let [docks, carrier] = [1, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 95..=112 {
+            let is_away = (101..=105).contains(&at);
+            let there: &[u64] = match at {
+                ..=100 => &[1],
+                101 => &[1, 5],
+                102..=105 => &[5],
+                _ => &[],
+            };
+            match at {
+                101 => skies.goes(carrier, Skies::FAR, at),
+                102 => skies.goes(docks, carrier, at),
+                106 => skies.goes(carrier, GALAXY, at),
+                _ => {}
+            }
+            skies.near_says(at, &[]);
+            skies.galaxy_says(at, if is_away { &[] } else { &[5] });
+            skies.galaxy_relays(Skies::FAR, at, there);
+            Skies::has_the_carrier(&mut skies.round, !is_away);
+            match at {
+                ..=100 => Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[])),
+                110.. => Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[1])),
+                _ => {}
+            }
+            skies.round.prune_stale(&tuning());
+            seen.push(skies.stand(at));
+        }
+        let is_seen = |at: u64| {
+            let is_away = (101..=105).contains(&at);
+            let round = if is_away { Skies::FAR } else { GALAXY };
+            let stands = if at <= 104 { Skies::FAR } else { carrier };
+            let ship = ((at <= 104) | (at >= 110)).then_some((1, Some(stands)));
+            let ships = ship.into_iter().chain([(5, Some(round))]);
+            ships.collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (95..=112).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 17, WHO DOCKS RIGHT BEHIND THE CROSSING (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; found by
+    /// reading; written before the cure). The carrier comes into System 7 with tick 100, and the ship 3 docks into it with tick 102. System
+    /// 7's computer relays the hangar from tick 107 on, and the hangar names the ship from tick 109 on.
+    /// - The carrier came out of the galaxy, whose computer relayed the hangar up to tick 99. So the hangar stands in the picture all along,
+    ///   and the ship 3 flies on until the hangar names it. PREDICTED on the text before: FAILS in the pictures of the ticks 105 to 108 (System
+    ///   7's own window had to relay the hangar since the docking).
+    /// - ★ The carrier came out of a realm that the picture does not hear, and System 7's list names it at once. The same. (RESTATED, FOUND by a
+    ///   story on a calm line: nobody tells who is in it up to tick 106, and the ship was out from tick 105 on, until the hangar named it.
+    ///   PREDICTED on the text before: FAILS in the pictures of the ticks 105 to 108.)
+    #[test]
+    fn g_inside_goes_along_who_docks_right_behind_the_crossing() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let comes = |out_of_the_galaxy: bool| {
+            let mut skies = Skies::default();
+            skies.goes(carrier, Skies::NEAR, 100);
+            skies.goes(docks, carrier, 102);
+            let mut seen = Vec::new();
+            for at in 93..=112 {
+                let named: &[u64] = match at {
+                    ..=99 => &[3],
+                    100 | 101 => &[3, 5],
+                    _ => &[5],
+                };
+                skies.near_says(at, named);
+                let is_there = out_of_the_galaxy & (at <= 99);
+                skies.galaxy_says(at, if is_there { &[5] } else { &[] });
+                if is_there {
+                    Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[]));
+                }
+                if at >= 107 {
+                    let aboard: &[u64] = if at >= 109 { &[3] } else { &[] };
+                    Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, aboard));
+                }
+                Skies::has_the_carrier(&mut skies.near, at >= 100);
+                Skies::has_the_carrier(&mut skies.round, is_there);
+                let ships = skies.stand(at).into_iter();
+                let ship = ships.filter(|(k, _)| *k == 3).map(|(_, round)| round);
+                seen.push(ship.collect::<Vec<_>>());
+            }
+            seen
+        };
+        let is_seen = |last: u64| {
+            let there = (93..=112).map(|at| {
+                let round = if at >= 109 { carrier } else { Skies::NEAR };
+                let is_there = (at <= last) | (at >= 109);
+                Vec::from_iter(is_there.then_some(Some(round)))
+            });
+            there.collect::<Vec<_>>()
+        };
+        for out_of_the_galaxy in [true, false] {
+            let seen = comes(out_of_the_galaxy);
+            assert_eq!(seen, is_seen(108), "out of the galaxy: {out_of_the_galaxy}");
+        }
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 18, OF TWO WORDS OF ONE INSIDE THAT ARE AS NEAR THE COMPUTER THAT HAS THE SHIP SPEAKS (F8-16c, ruling PH83; the
+    /// step 1 plan's §3.126, rule C-6; a wide run of the stories FOUND that the rule left it open; written before the cure). The ship 3 docks
+    /// into the carrier with tick 100, the ship 2 is in its hangar already, and the carrier flies out of System 7 into the galaxy with tick
+    /// 101. System 7's computer relayed the hangar last with tick 99, and the galaxy's one relays it from tick 103 on, over a line that is
+    /// ahead of its levels.
+    /// - The picture of tick 101 stands two ticks from both words. The galaxy names the carrier in it, so its word speaks: the ship 3 is in
+    ///   the hangar. PREDICTED on the text before: FAILS (it is in System 7, by its last word there).
+    /// - The same with the two computers the other way round, into System 7. (A guard: the order of the chain said so too.)
+    /// - ★ The computer that the carrier left hangs since tick 100, so its last level names the carrier still. The next one's level of the
+    ///   picture's own tick names it too, and so its word of the hangar speaks: it is the one that has the carrier now. PREDICTED on the first
+    ///   form of this rule: FAILS where the carrier flew out of System 7.
+    /// - ★ Both computers are late. The picture is of tick 102, System 7's last level of tick 100 and the galaxy's one of tick 101. Both name
+    ///   the carrier, and the galaxy's word of it is the nearer one, so its word of the hangar speaks. (A guard.)
+    ///
+    /// **Example.** A shuttle lands in a carrier that flies out of the star system right then. In the first picture in which the galaxy's
+    /// computer names the carrier the shuttle stands in the hangar.
+    #[test]
+    fn g_inside_goes_along_of_two_words_as_near_the_computer_that_has_the_ship_speaks() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let crosses = |goes_out: bool, hangs: bool| {
+            let mut skies = Skies::default();
+            for at in 95..=101 {
+                let speaks = [
+                    at <= 100 || !(goes_out & hangs),
+                    at <= 100 || goes_out | !hangs,
+                ];
+                let last: &[u64] = match at {
+                    ..=99 => &[3, 5],
+                    100 => &[5],
+                    _ => &[],
+                };
+                let next: &[u64] = if at == 101 { &[5] } else { &[] };
+                let (near, round) = if goes_out { (last, next) } else { (next, last) };
+                if speaks[0] {
+                    skies.near_says(at, near);
+                }
+                if speaks[1] {
+                    skies.galaxy_says(at, round);
+                }
+            }
+            let to = if goes_out { GALAXY } else { Skies::NEAR };
+            skies.goes(docks, carrier, 100);
+            skies.goes(carrier, to, 101);
+            let (last, next) = if goes_out {
+                (&mut skies.near, &mut skies.round)
+            } else {
+                (&mut skies.round, &mut skies.near)
+            };
+            for at in 95..=99 {
+                Skies::relays_the_hangar(last, at, Skies::hangar(at, &[2]));
+            }
+            Skies::relays_the_hangar(next, 103, Skies::hangar(103, &[2, 3]));
+            Skies::has_the_carrier(last, hangs);
+            Skies::has_the_carrier(next, true);
+            (skies.stand(101), to)
+        };
+        for (goes_out, hangs) in [(true, false), (false, false), (true, true), (false, true)] {
+            let (ships, to) = crosses(goes_out, hangs);
+            let aboard = [(2, Some(carrier)), (3, Some(carrier)), (5, Some(to))];
+            assert_eq!(ships, aboard, "out {goes_out}, hangs {hangs}");
+        }
+        let mut late = Skies::default();
+        for at in 95..=100 {
+            late.near_says(at, if at <= 99 { &[3, 5] } else { &[5] });
+            Skies::relays_the_hangar(&mut late.near, at, Skies::hangar(at, &[2]));
+        }
+        for at in 95..=101 {
+            late.galaxy_says(at, if at == 101 { &[5] } else { &[] });
+        }
+        Skies::relays_the_hangar(&mut late.round, 104, Skies::hangar(104, &[2, 3]));
+        late.goes(docks, carrier, 100);
+        late.goes(carrier, GALAXY, 101);
+        Skies::has_the_carrier(&mut late.near, true);
+        Skies::has_the_carrier(&mut late.round, true);
+        let aboard = [2, 3].map(|k| (k, Some(carrier)));
+        assert_eq!(late.stand(102), [aboard[0], aboard[1], (5, Some(GALAXY))]);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 19, WHERE THE NOTE OF THE CROSSING COMES LATE (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; FOUND by
+    /// a wide run of the stories; written before the cure). The ship 2 docks into the carrier in System 9 with tick 101, and with tick 102
+    /// the carrier flies out into the galaxy. The galaxy's levels name it from tick 103 on. The galaxy relays its hangar from tick 104 on, and
+    /// the hangar names the ship from tick 108 on. The orchestrator's note of the carrier's crossing comes with tick 107. Until then an older
+    /// note says System 9.
+    /// - The ship flies on until the hangar names it. PREDICTED on the text before: FAILS (it is out in the pictures of the ticks 104 to 106,
+    ///   and with the note its old word brings it back).
+    ///
+    /// **Example.** A shuttle lands in a carrier that flies out of System 9 a tenth of a second later, beside a player. The shuttle is in the
+    /// player's picture all along. Before, it was out for a sixth of a second.
+    #[test]
+    fn g_inside_goes_along_where_the_note_of_the_crossing_comes_late() {
+        let [docks, carrier] = [2, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 95..=112 {
+            let there: &[u64] = match at {
+                ..=100 => &[2, 5],
+                101 => &[5],
+                _ => &[],
+            };
+            match at {
+                101 => {
+                    skies.goes(docks, carrier, 101);
+                    skies.goes(carrier, Skies::FAR, 101);
+                }
+                107 => skies.goes(carrier, GALAXY, 102),
+                _ => {}
+            }
+            skies.near_says(at, &[]);
+            skies.galaxy_says(at, if at >= 103 { &[5] } else { &[] });
+            skies.galaxy_relays(Skies::FAR, at, there);
+            if at >= 104 {
+                let aboard: &[u64] = if at >= 108 { &[2, 3] } else { &[3] };
+                Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, aboard));
+            }
+            Skies::has_the_carrier(&mut skies.round, at >= 103);
+            seen.push(skies.stand(at));
+        }
+        let is_seen = |at: u64| {
+            let round = if at <= 102 { Skies::FAR } else { GALAXY };
+            let stands = if at <= 107 { Skies::FAR } else { carrier };
+            let parked = (at >= 104).then_some((3, Some(carrier)));
+            let ships = [(2, Some(stands))].into_iter().chain(parked);
+            ships.chain([(5, Some(round))]).collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (95..=112).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 21, WHERE THE LEVELS NAME THE CARRIER A TICK BEHIND ITS CROSSING (F8-16c, ruling PH83; the step 1 plan's §3.126,
+    /// rule 17; FOUND by older stories on a simpler form of the rule; written before the cure): THE NOTE AND THE LEVEL BOTH SAY WHERE A CARRIER
+    /// WAS. It was in the galaxy up to tick 96, whose computer relayed its hangar, and flew into System 9 then. The ship 2 docks there with tick
+    /// 101. With tick 104 the carrier flies out again. The orchestrator's note says so in that tick, and the galaxy's levels name it from tick
+    /// 105 on. The hangar names the ship 2 from tick 108 on.
+    /// - The ship 2 flies on until the hangar names it. PREDICTED on the simpler form: FAILS (it is out in the pictures of the ticks 104 to 107).
+    ///
+    /// **Example.** A carrier flies into a star system and turns back. A shuttle docks in it three ticks before it is out again. The
+    /// shuttle is in the picture of a player in the galaxy all along.
+    #[test]
+    fn g_inside_goes_along_where_the_levels_name_the_carrier_late() {
+        let [docks, carrier] = [2, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        skies.goes(carrier, GALAXY, 90);
+        skies.goes(carrier, Skies::FAR, 97);
+        let mut seen = Vec::new();
+        for at in 90..=112 {
+            let is_out = (at <= 96) | (at >= 105);
+            let there: &[u64] = match at {
+                ..=96 => &[2],
+                97..=100 => &[2, 5],
+                101..=103 => &[5],
+                _ => &[],
+            };
+            match at {
+                101 => skies.goes(docks, carrier, 101),
+                104 => skies.goes(carrier, GALAXY, 104),
+                _ => {}
+            }
+            skies.near_says(at, &[]);
+            skies.galaxy_says(at, if is_out { &[5] } else { &[] });
+            skies.galaxy_relays(Skies::FAR, at, there);
+            if (at <= 96) | (at >= 108) {
+                let aboard: &[u64] = if at >= 108 { &[2, 3] } else { &[3] };
+                Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, aboard));
+            }
+            Skies::has_the_carrier(&mut skies.round, is_out);
+            let ship = skies.stand(at).into_iter().find(|(k, _)| *k == 2);
+            seen.push((at, ship.and_then(|(_, round)| round)));
+        }
+        let flies = |at: u64| {
+            let stands = if at <= 107 { Skies::FAR } else { carrier };
+            (at, Some(stands))
+        };
+        assert_eq!(seen, (90..=112).map(flies).collect::<Vec<_>>());
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 22, WHERE THE LIST COMES BEFORE THE WINDOW'S FIRST LEVEL (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6;
+    /// FOUND by a wide run of the stories; written before the cure). The gateway's window on System 7 is new, and the carrier is in System 7
+    /// up to tick 100. System 7's list says that the carrier is in range, and then that it is not. Both come before the first level, the one of
+    /// tick 100: the list and the levels come on two lanes.
+    /// - The carrier flew out, and the galaxy's computer names it in tick 101. The two ships in its hangar are in the picture of that tick.
+    ///   PREDICTED on the text before: FAILS (both are out: the window knew no tick when the list let go of the carrier, and that counted as
+    ///   an age that is over).
+    /// - The carrier stays in System 7, out of range. Its hangar is in the pictures of the first three levels and in no later one, as in a window
+    ///   that is not new. PREDICTED on the text before: FAILS in these three.
+    ///
+    /// **Example.** A player steps out of a hull onto the third planet while a carrier flies out of the star system. Before, the shuttles in
+    /// its hangar were out for some ticks.
+    #[test]
+    fn g_inside_goes_along_where_the_list_comes_before_the_first_level() {
+        let carrier = Some(Skies::ship(Skies::CARRIER));
+        let sees = |flies_out: bool| {
+            let mut skies = Skies::default();
+            for at in [99, 100] {
+                skies.galaxy_says(at, &[]);
+                Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, &[2, 3]));
+            }
+            Skies::has_the_carrier(&mut skies.near, true);
+            Skies::has_the_carrier(&mut skies.near, false);
+            skies.near_says(100, &[5]);
+            let mut seen = Vec::new();
+            for at in 100..=104 {
+                if at > 100 {
+                    skies.galaxy_says(at, if flies_out { &[5] } else { &[] });
+                }
+                if (at > 100) & !flies_out {
+                    skies.near_says(at, &[5]);
+                    Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, &[2, 3]));
+                }
+                seen.push(skies.holds(at, &Skies::hangar(at, &[2, 3])));
+            }
+            seen
+        };
+        let has = |round: RealmId, is_shown: bool| {
+            let aboard = [(2, carrier, true), (3, carrier, true)].into_iter();
+            let aboard = aboard.filter(|_| is_shown);
+            aboard.chain([(5, Some(round), true)]).collect::<Vec<_>>()
+        };
+        assert_eq!(sees(true)[1], has(GALAXY, true));
+        let stays = (100..=104).map(|at| has(Skies::NEAR, at <= 102));
+        assert_eq!(sees(false), stays.collect::<Vec<_>>());
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 20, WHO DOCKS WHERE THE HANGAR IS TOLD LATE (F8-16c, ruling PH83; the step 1 plan's §3.126, rules C-6 and 17;
+    /// written after a control showed that no gate held it). The carrier flies in the galaxy, and the ship 1 flies about in its hangar. The
+    /// galaxy's levels come one tick late, and what it relays of the hangar comes five ticks late. The ship 3 docks into the carrier with
+    /// tick 101.
+    /// - The orchestrator's note says so: the ship 3 flies on until the hangar's word of tick 101 is here. (A guard.)
+    /// - ★ No note says so: it is out after three ticks, and back with that word (RESTATED, F30: it flew on, because it could be with a computer
+    ///   whose word is not newer than its own last one. A ship that ended has no note either. PREDICTED on the text before: FAILS in the
+    ///   pictures of the ticks 104 and 105).
+    #[test]
+    fn g_inside_goes_along_who_docks_where_the_hangar_is_told_late() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        for is_noted in [true, false] {
+            let mut skies = Skies::default();
+            if is_noted {
+                skies.goes(docks, carrier, 101);
+            }
+            let mut seen = Vec::new();
+            for at in 95..=112 {
+                let (late, told): (u64, u64) = (at - 1, at - 5);
+                skies.near_says(at, &[]);
+                skies.galaxy_says(late, if late <= 100 { &[3, 5] } else { &[5] });
+                let aboard: &[u64] = if told <= 100 { &[1] } else { &[1, 3] };
+                Skies::relays_the_hangar(&mut skies.round, told, Skies::hangar(told, aboard));
+                Skies::has_the_carrier(&mut skies.round, true);
+                // (A level that stands alone tells of no turn, so the first pictures are not read.)
+                let inside = Skies::hangar(at, &[1, 3]);
+                seen.extend((at >= 97).then(|| skies.holds(at, &inside)));
+            }
+            let is_seen = |at: u64| {
+                let stands = if at <= 105 { GALAXY } else { carrier };
+                let is_there = is_noted | (at <= 103) | (at >= 106);
+                let ship = is_there.then_some((3, Some(stands), true));
+                let drone = [(1, Some(carrier), true)].into_iter();
+                let ships = drone.chain(ship).chain([(5, Some(GALAXY), true)]);
+                ships.collect::<Vec<_>>()
+            };
+            let flies: Vec<_> = (97..=112).map(is_seen).collect();
+            assert_eq!(seen, flies, "the note says so: {is_noted}");
+        }
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 23, WHO LEFT WHILE THE CARRIER WAS AWAY (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17, F30; FOUND by an
+    /// outside reader; written before the cure). The carrier flies out of the galaxy into System 9 with tick 101, with a drone that flies in
+    /// its hangar, and with tick 106 it is back. Meanwhile the ship 1 docks into it there with tick 102, and the ship 4 ends there in the same
+    /// tick. The galaxy relays the hangar anew from tick 110 on.
+    /// - Both ships go on for three ticks, and the ship 1 is back where the hangar names it. PREDICTED on the text before: FAILS in the pictures
+    ///   of the ticks 106 and 107: both are back, on the ways that they had. (Something moves in the hangar, so its old word counted as the
+    ///   one of a late computer, and everybody whose last word is not older could be with that one.)
+    ///
+    /// **Example.** A carrier with a drone in its hangar cuts through a star system. Meanwhile a freighter lands on a planet there. When the
+    /// carrier is out again, the freighter does not fly beside the star system once more.
+    #[test]
+    fn g_inside_goes_along_who_left_while_the_carrier_was_away() {
+        let [docks, carrier] = [1, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 93..=112 {
+            let is_away = (101..=105).contains(&at);
+            let there: &[u64] = match at {
+                ..=100 => &[1, 4],
+                101 => &[1, 4, 5],
+                102..=105 => &[5],
+                _ => &[],
+            };
+            match at {
+                101 => skies.goes(carrier, Skies::FAR, at),
+                102 => skies.goes(docks, carrier, at),
+                106 => skies.goes(carrier, GALAXY, at),
+                _ => {}
+            }
+            skies.near_says(at, &[]);
+            skies.galaxy_says(at, if is_away { &[] } else { &[5] });
+            skies.galaxy_relays(Skies::FAR, at, there);
+            Skies::has_the_carrier(&mut skies.round, !is_away);
+            match at {
+                ..=100 => Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[2])),
+                110.. => Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[1, 2])),
+                _ => {}
+            }
+            skies.round.prune_stale(&tuning());
+            seen.push(skies.stand(at));
+        }
+        let is_seen = |at: u64| {
+            let is_away = (101..=105).contains(&at);
+            let round = if is_away { Skies::FAR } else { GALAXY };
+            let stands = if at <= 104 { Skies::FAR } else { carrier };
+            let ship = ((at <= 104) | (at >= 110)).then_some((1, Some(stands)));
+            // (A look lives for seven levels behind the hangar's last word.)
+            let drone = ((at <= 107) | (at >= 110)).then_some((2, Some(carrier)));
+            let ended = (at <= 104).then_some((4, Some(Skies::FAR)));
+            let ships = ship.into_iter().chain(drone).chain(ended);
+            ships.chain([(5, Some(round))]).collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (93..=112).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 26, THE LIST COMES BEHIND THE LEVEL (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6, F34; FOUND by the
+    /// stories, when they asked of each ship whether an old word brought it back; written before the cure). The carrier flies out of the
+    /// galaxy into System 9 with tick 101, with a ship parked in its hangar, and is back with tick 105. The galaxy's levels name it from that
+    /// tick on. Its list of who is in range comes up to three ticks behind them, over the other lane, and with it what the carrier says of its
+    /// hangar.
+    /// - The parked ship is in each picture. PREDICTED on the text before: FAILS from tick 105 on up to the list: the carrier is there and its
+    ///   hangar is empty.
+    /// - Where the list never names the carrier, the window shows who is in it for three levels from its first name on, and then no more; and a
+    ///   window that is new shows nobody whom its list does not name.
+    ///
+    /// **Example.** A carrier cuts through System 9 and is back in the galaxy after 80 milliseconds. Before, the shuttle in its hangar went out
+    /// for some ticks when the carrier was back.
+    #[test]
+    fn g_inside_goes_along_the_list_comes_behind_the_level() {
+        let carrier = Skies::ship(Skies::CARRIER);
+        let parked = (Skies::PARKED, Some(carrier));
+        for listed in 105..=108 {
+            let mut skies = Skies::default();
+            let mut seen = Vec::new();
+            for at in 93..=112 {
+                let is_away = (101..=104).contains(&at);
+                match at {
+                    101 => skies.goes(carrier, Skies::FAR, at),
+                    105 => skies.goes(carrier, GALAXY, at),
+                    _ => {}
+                }
+                skies.near_says(at, &[]);
+                skies.galaxy_says(at, if is_away { &[] } else { &[5] });
+                skies.galaxy_relays(Skies::FAR, at, if is_away { &[5] } else { &[] });
+                let is_listed = (at <= 100) | (at >= listed);
+                Skies::has_the_carrier(&mut skies.round, is_listed);
+                if is_listed {
+                    let hangar = Skies::hangar(at, &[Skies::PARKED]);
+                    Skies::relays_the_hangar(&mut skies.round, at, hangar);
+                }
+                skies.round.prune_stale(&tuning());
+                seen.push(skies.stand(at));
+            }
+            let round = |at: u64| {
+                if (101..=104).contains(&at) {
+                    Skies::FAR
+                } else {
+                    GALAXY
+                }
+            };
+            let is_seen = |at: u64| vec![parked, (Skies::CARRIER, Some(round(at)))];
+            let flies: Vec<_> = (93..=112).map(is_seen).collect();
+            assert_eq!(seen, flies, "the list comes with tick {listed}");
+        }
+        let shows = |opens: u64| {
+            let mut skies = Skies::default();
+            let shows = (opens..=112).map(|at| {
+                skies.galaxy_says(at, if at < 105 { &[] } else { &[5] });
+                skies.round.shows_who_is_in(carrier)
+            });
+            shows.collect::<Vec<bool>>()
+        };
+        let while_new: Vec<bool> = (93..=112).map(|at| (105..108).contains(&at)).collect();
+        assert_eq!(shows(93), while_new, "a carrier that no list names");
+        assert_eq!(shows(105), [false; 8], "and in a window that is new");
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 27, A HANGAR THAT NOBODY SAW COMES INTO NO PICTURE WHEN THE CARRIER LEAVES (F8-16c, ruling PH83; the step 1 plan's
+    /// §3.126, rule C-6, F37; FOUND by the stories, when they asked of each ship whether an old word brought it back; written before the cure).
+    /// A carrier with a ship parked in its hangar flies in the galaxy out of the player's range: the galaxy's list does not name it. It flies
+    /// into System 9 with tick 101.
+    /// - The parked ship is in no picture. PREDICTED on the text before: FAILS from the picture of tick 100 on that is made when the level of
+    ///   tick 101 is here, up to the one of tick 107: the list says nothing of one that left, so the window showed who is in it.
+    /// - Where the list named the carrier up to its crossing, the parked ship is in each of these pictures.
+    ///
+    /// **Example.** A carrier is so far away that a player sees no more than its light. When it flies into the next star system, its shuttles
+    /// were in the picture for a moment.
+    #[test]
+    fn g_inside_goes_along_a_hangar_out_of_range_stays_out() {
+        let carrier = Skies::ship(Skies::CARRIER);
+        let parked = (Skies::PARKED, Some(carrier));
+        let sees = |is_in_range: bool| {
+            let mut skies = Skies::default();
+            let mut seen = Vec::new();
+            for at in 93..=107 {
+                let is_there = at <= 100;
+                if at == 101 {
+                    skies.goes(carrier, Skies::FAR, at);
+                }
+                skies.near_says(at, &[]);
+                skies.galaxy_says(at, if is_there { &[5] } else { &[] });
+                skies.galaxy_relays(Skies::FAR, at, if is_there { &[] } else { &[5] });
+                Skies::has_the_carrier(&mut skies.round, is_in_range & is_there);
+                if is_there {
+                    let hangar = Skies::hangar(at, &[Skies::PARKED]);
+                    Skies::relays_the_hangar(&mut skies.round, at, hangar);
+                }
+                skies.round.prune_stale(&tuning());
+                let before = (at > 93).then(|| skies.stand(at - 1));
+                seen.push([before.unwrap_or_default(), skies.stand(at)]);
+            }
+            seen
+        };
+        let is_seen = |at: u64, is_in_range: bool| {
+            let round = if at <= 100 { GALAXY } else { Skies::FAR };
+            let own = is_in_range.then_some(parked).into_iter();
+            own.chain([(Skies::CARRIER, Some(round))])
+                .collect::<Vec<_>>()
+        };
+        for is_in_range in [true, false] {
+            let flies = (93..=107).map(|at| {
+                let before = (at > 93).then(|| is_seen(at - 1, is_in_range));
+                [before.unwrap_or_default(), is_seen(at, is_in_range)]
+            });
+            assert_eq!(
+                sees(is_in_range),
+                flies.collect::<Vec<_>>(),
+                "the carrier is in range: {is_in_range}"
+            );
+        }
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 24, WHO DOCKS BEFORE THE CARRIER FLIES INTO ANOTHER STAR SYSTEM (F8-16c, ruling PH83; the step 1 plan's §3.126,
+    /// rule 17, F29; FOUND by an outside reader; written before the cure). The ship 1 docks into the carrier in the galaxy with tick 101, and
+    /// the carrier's computer did not say so yet when the carrier flies into System 9 with tick 103. Nobody tells there who is in a ship. The
+    /// galaxy's window still holds what was said of the hangar up to tick 102.
+    /// - The ship 1 goes on for three ticks, and then it is out. PREDICTED on the text before: FAILS in the pictures of the ticks 104 to 109: it
+    ///   flies on alone for as long as the hangar's last word lives.
+    /// - The same where the orchestrator's note of the carrier's crossing comes five ticks late: System 9's computer names the carrier.
+    /// - ★ The carrier is back with tick 107, and its hangar is told anew from tick 111 on. The ship 1 is back with that word and not before,
+    ///   whether the note of the return comes in time or three ticks late. PREDICTED on the text before: FAILS in the same pictures.
+    ///
+    /// **Example.** A shuttle lands in a carrier's hangar, and the carrier flies into the next star system at once. A player who stays outside
+    /// saw the shuttle fly on alone for one second and a half, on the way that it had before it landed.
+    #[test]
+    fn g_inside_goes_along_who_docks_before_the_carrier_flies_into_another_star_system() {
+        let [docks, carrier] = [1, Skies::CARRIER].map(Skies::ship);
+        let never = 200;
+        let told = |went: u64, back: u64, came: u64| {
+            let mut skies = Skies::default();
+            skies.goes(docks, carrier, 101);
+            let mut seen = Vec::new();
+            for at in 93..=114 {
+                let is_away = (103..back).contains(&at);
+                if at == went {
+                    skies.goes(carrier, Skies::FAR, 103);
+                }
+                if at == came {
+                    skies.goes(carrier, GALAXY, back);
+                }
+                let here: &[u64] = match at {
+                    ..=100 => &[1, 5],
+                    _ if is_away => &[],
+                    _ => &[5],
+                };
+                skies.near_says(at, &[]);
+                skies.galaxy_says(at, here);
+                skies.galaxy_relays(Skies::FAR, at, if is_away { &[5] } else { &[] });
+                Skies::has_the_carrier(&mut skies.round, !is_away);
+                let aboard: &[u64] = if at >= 111 { &[1, 2] } else { &[2] };
+                if (at <= 102) | (at >= back + 4) {
+                    Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, aboard));
+                }
+                skies.round.prune_stale(&tuning());
+                let ship = skies.stand(at).into_iter().find(|(k, _)| *k == 1);
+                seen.push((at, ship.and_then(|(_, round)| round)));
+            }
+            seen
+        };
+        let is_seen = |back: u64| {
+            let there = (93..=114).map(|at| {
+                let is_told = (back < never) & (at >= 111);
+                let flies = (at <= 103).then_some(GALAXY);
+                (at, flies.or(is_told.then_some(carrier)))
+            });
+            there.collect::<Vec<_>>()
+        };
+        for (went, back, came) in [
+            (103, never, never),
+            (108, never, never),
+            (103, 107, 107),
+            (103, 107, 110),
+        ] {
+            let seen = told(went, back, came);
+            assert_eq!(
+                seen,
+                is_seen(back),
+                "the notes come with tick {went} and {came}"
+            );
+        }
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 28, WHAT COMES LATER BRINGS NOBODY BACK (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17, F39; FOUND by
+    /// three random stories; written before the cure). The carrier flies out of System 9 into System 7 with tick 96, and the ship 1 docks into
+    /// it with tick 101. The orchestrator's note says so. The hangar names the ship from tick 110 on.
+    /// - System 7's computer says that the carrier is in range, and what it relays first of the hangar is of tick 103 and comes with tick 107.
+    ///   The ship 1 flies on until the hangar names it. PREDICTED on the text before: FAILS (it is out in the pictures of the ticks 104 to 106,
+    ///   and the hangar's first word brings it back, by its own word of tick 100).
+    /// - System 7's list names the carrier late, with tick 107. So nobody tells who is in it up to then, and the ship 1 is out from tick 104 on.
+    ///   The list does not bring it back. PREDICTED on the text before: FAILS in the pictures of the ticks 107 to 109.
+    ///
+    /// **Example.** A carrier flies into the star system, and a shuttle docks into it a tenth of a second later. The shuttle is in each
+    /// player's picture all along. Before, it was out for a moment, and then it flew on beside the carrier for some ticks more.
+    #[test]
+    fn g_inside_goes_along_what_comes_later_brings_nobody_back() {
+        let [docks, carrier] = [1, Skies::CARRIER].map(Skies::ship);
+        let comes = |listed: u64, told: u64| {
+            let mut skies = Skies::default();
+            skies.goes(carrier, Skies::NEAR, 96);
+            skies.goes(docks, carrier, 101);
+            let mut seen = Vec::new();
+            for at in 93..=112 {
+                let named: &[u64] = match at {
+                    ..=95 => &[1],
+                    96..=100 => &[1, 5],
+                    _ => &[5],
+                };
+                skies.near_says(at, named);
+                skies.galaxy_says(at, &[]);
+                if (at >= told) & (at < 110) {
+                    let of = at - (told - told.min(103));
+                    Skies::relays_the_hangar(&mut skies.near, of, Skies::hangar(of, &[3]));
+                }
+                if at >= 110 {
+                    Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, &[1, 3]));
+                }
+                Skies::has_the_carrier(&mut skies.near, at >= listed);
+                let ship = skies.stand(at).into_iter().find(|(k, _)| *k == 1);
+                seen.push((at, ship.and_then(|(_, round)| round)));
+            }
+            seen
+        };
+        let is_seen = |last: u64| {
+            let there = (93..=112).map(|at| {
+                let flies = (at <= last).then_some(Skies::NEAR);
+                (at, flies.or((at >= 110).then_some(carrier)))
+            });
+            there.collect::<Vec<_>>()
+        };
+        assert_eq!(comes(96, 107), is_seen(109));
+        assert_eq!(comes(107, 98), is_seen(103));
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 29, WHO COMES IN LATER KEEPS WHAT THE OLD PICTURE HAD (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17, F40;
+    /// FOUND by a random story; written before the cure). The carrier is in System 7, and the ship 1 docks into it there with tick 101. A
+    /// player in the galaxy flies into System 7 behind that, and the gateway's window there opens with tick 106. The player's old picture has the
+    /// ship still. The hangar names it from tick 110 on.
+    /// - The ship 1 flies on until then. PREDICTED on the text before: FAILS in the pictures of the ticks 106 to 109 (the window opened behind the
+    ///   docking, so the rule took it that nobody had heard who was in the carrier).
+    ///
+    /// **Example.** A pilot flies into a star system behind a carrier, and a shuttle lands in the carrier in that moment. The shuttle stays in
+    /// the pilot's picture.
+    #[test]
+    fn g_inside_goes_along_who_comes_in_later_keeps_whom_the_picture_had() {
+        let [docks, carrier] = [1, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        skies.goes(docks, carrier, 101);
+        let mut seen = Vec::new();
+        for at in 95..=112 {
+            let named: &[u64] = if at <= 100 { &[1, 5] } else { &[5] };
+            skies.galaxy_says(at, &[]);
+            skies.galaxy_relays(Skies::NEAR, at, named);
+            if at >= 106 {
+                skies.near_says(at, named);
+                Skies::has_the_carrier(&mut skies.near, true);
+                let aboard: &[u64] = if at >= 110 { &[1, 3] } else { &[3] };
+                Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, aboard));
+                let ship = skies.stand(at).into_iter().find(|(k, _)| *k == 1);
+                seen.push((at, ship.and_then(|(_, round)| round)));
+            }
+        }
+        let is_seen = |at: u64| (at, Some(if at >= 110 { carrier } else { Skies::NEAR }));
+        assert_eq!(seen, (106..=112).map(is_seen).collect::<Vec<_>>());
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 30, WHO DOCKED LAST GOES WITH THE HANGAR (F8-16c, ruling PH83; the step 1 plan's §3.126, rules C-6 and 17, F43; FOUND
+    /// by some thirty random stories; written before the cure). The carrier flies out of the galaxy into System 7 with tick 101, with a ship
+    /// parked in its hangar. It is out of the player's range there, so System 7's window does not show who is in it. The ship 1 docks into it with
+    /// tick 104, and the orchestrator's note says so.
+    /// - The parked ship stands in the hangar by the galaxy's last word, for as long as a look lives, up to tick 107. The ship 1 flies on for as
+    ///   long. PREDICTED on the text before: FAILS in the picture of tick 108: the ship 1 is there alone. (The window knew for one level more
+    ///   that the carrier had been in range than it held the word of the hangar.)
+    ///
+    /// **Example.** A carrier flies into System 7, far away from a player there, and a shuttle docks into it. A second and a half later the
+    /// hangar leaves the player's picture, with everybody in it. Before, the shuttle was in the sky alone for one picture more.
+    #[test]
+    fn g_inside_goes_along_who_docked_last_goes_with_the_hangar() {
+        let [docks, carrier] = [1, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 95..=110 {
+            match at {
+                101 => skies.goes(carrier, Skies::NEAR, at),
+                104 => skies.goes(docks, carrier, at),
+                _ => {}
+            }
+            let named: &[u64] = match at {
+                ..=100 => &[1],
+                101..=103 => &[1, 5],
+                _ => &[5],
+            };
+            skies.near_says(at, named);
+            skies.galaxy_says(at, if at <= 100 { &[5] } else { &[] });
+            Skies::has_the_carrier(&mut skies.round, at <= 100);
+            if at <= 100 {
+                Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[3]));
+            }
+            skies.round.prune_stale(&tuning());
+            seen.push(skies.stand(at));
+        }
+        let is_seen = |at: u64| {
+            let is_told = at <= 107;
+            let ship = is_told.then_some((1, Some(Skies::NEAR)));
+            let parked = is_told.then_some((3, Some(carrier)));
+            let round = if at <= 100 { GALAXY } else { Skies::NEAR };
+            let ships = ship.into_iter().chain(parked);
+            ships.chain([(5, Some(round))]).collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (95..=110).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 31, WHERE THE NEWEST WORDS OF A HANGAR ARE SHOWN NO MORE, NO OLDER ONES TAKE THEIR PLACE (F8-16c, ruling PH83; the step
+    /// 1 plan's §3.126, rule C-6, F46; FOUND by two random stories; written before the cure). The carrier flies out of the galaxy into System 7
+    /// with tick 101, with the ship 1 and a parked one in its hangar. System 7's computer tells of the hangar in the ticks 101 and 102, and the
+    /// ship 1 ended with tick 102. Then the carrier is out of the player's range, so System 7's window shows who is in it for three levels more.
+    /// - The ship 1 goes on for three ticks, and it is not back. PREDICTED on the text before: FAILS in the pictures of the ticks 106 and 107: the
+    ///   galaxy's window holds the hangar still as it was before the crossing, and it spoke when System 7's one was silent.
+    /// - The parked ship stands there up to tick 107, for as long as the galaxy's window shows who is in the carrier.
+    ///
+    /// **Example.** A carrier flies into System 7, and one of its shuttles ends in the hangar. A moment later the carrier is too far away for a
+    /// player to see who is in it. Before, the shuttle was in the hangar again for up to a second and a half.
+    #[test]
+    fn g_inside_goes_along_where_the_newest_words_are_shown_no_more() {
+        let carrier = Skies::ship(Skies::CARRIER);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 93..=109 {
+            let is_out = at <= 100;
+            if at == 101 {
+                skies.goes(carrier, Skies::NEAR, at);
+            }
+            skies.near_says(at, if is_out { &[] } else { &[5] });
+            skies.galaxy_says(at, if is_out { &[5] } else { &[] });
+            Skies::has_the_carrier(&mut skies.round, is_out);
+            Skies::has_the_carrier(&mut skies.near, at == 101);
+            let aboard: &[u64] = if at <= 101 { &[1, 3] } else { &[3] };
+            match at {
+                ..=100 => Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, aboard)),
+                101 | 102 => {
+                    Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, aboard));
+                }
+                _ => {}
+            }
+            skies.near.prune_stale(&tuning());
+            skies.round.prune_stale(&tuning());
+            seen.push((at, skies.stand(at)));
+        }
+        let is_seen = |at: u64| {
+            let ship = (at <= 104).then_some((1, Some(carrier)));
+            let parked = (at <= 107).then_some((3, Some(carrier)));
+            let round = if at <= 100 { GALAXY } else { Skies::NEAR };
+            let ships = ship.into_iter().chain(parked);
+            (at, ships.chain([(5, Some(round))]).collect::<Vec<_>>())
+        };
+        assert_eq!(seen, (93..=109).map(is_seen).collect::<Vec<_>>());
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 32, OF TWO WORDS THAT ARE AS NEAR THE EARLIER ONE SPEAKS WHERE NOBODY NAMES THE SHIP (F8-16c, ruling PH83; the step 1
+    /// plan's §3.126, rule C-6, F47; FOUND by two random stories; written before the cure). The carrier flies in System 7, out of the player's
+    /// range, so nobody sees its hangar, in which the ships 1 and 3 are. It flies out into the galaxy, where it is in range. The ship 1 takes off with
+    /// tick 102, and the galaxy's words come one tick ahead of the picture.
+    /// - The carrier crosses with tick 101, and the galaxy names it from tick 102 on. In the picture of tick 101 System 7's word of the hangar is a
+    ///   tick old and the galaxy's one is a tick ahead, and no level names the carrier. The earlier word speaks: the ship 1 is in the hangar, as it
+    ///   was in truth. Then it goes on for three ticks. PREDICTED on the text before: FAILS (the later word spoke, so the ship 1 was not seen to
+    ///   take off at all).
+    /// - It crosses with tick 102, and System 7's level of that tick is not here yet. So nothing says that the carrier left. System 7's word of the
+    ///   picture's own tick speaks. (A guard.)
+    ///
+    /// **Example.** A carrier comes into range right when it flies out of a star system, and a shuttle takes off from it in that moment. The player
+    /// sees the shuttle leave the hangar.
+    #[test]
+    fn g_inside_goes_along_of_two_words_as_near_the_earlier_one_speaks() {
+        let carrier = Skies::ship(Skies::CARRIER);
+        for crosses in [101, 102] {
+            let mut skies = Skies::default();
+            skies.galaxy_says(95, &[]);
+            let mut seen = Vec::new();
+            for at in 95..=106 {
+                if at == crosses {
+                    skies.goes(carrier, GALAXY, at);
+                }
+                let is_here = at < crosses;
+                skies.near_says(at, if is_here { &[5] } else { &[] });
+                if is_here {
+                    Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, &[1, 3]));
+                }
+                let ahead = at + 1;
+                let is_there = ahead >= 102;
+                skies.galaxy_says(ahead, if is_there { &[5] } else { &[] });
+                Skies::has_the_carrier(&mut skies.round, is_there);
+                if is_there {
+                    Skies::relays_the_hangar(&mut skies.round, ahead, Skies::hangar(ahead, &[3]));
+                }
+                seen.push((at, skies.stand(at)));
+            }
+            let is_seen = |at: u64| {
+                let ship = (101..=104).contains(&at).then_some((1, Some(carrier)));
+                let parked = (at >= 101).then_some((3, Some(carrier)));
+                let round = if at <= 101 { Skies::NEAR } else { GALAXY };
+                let ships = ship.into_iter().chain(parked);
+                (at, ships.chain([(5, Some(round))]).collect::<Vec<_>>())
+            };
+            let flies: Vec<_> = (95..=106).map(is_seen).collect();
+            assert_eq!(seen, flies, "the carrier crosses with tick {crosses}");
+        }
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 33, WHO ENDED WHILE THE CARRIER WAS AWAY IS NOT BACK WITH IT (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6,
+    /// F46; found by reading the cure; a guard, PREDICTED to pass on it). The carrier flies out of the galaxy into System 7 with tick 101, where it
+    /// is out of the player's range, and back out with tick 103. The ship 1 ended in its hangar with tick 101, and System 7's computer said so. The
+    /// galaxy's computer tells of the hangar again from tick 106 on. Until then the galaxy's window holds the hangar as it was before all that.
+    /// - The ship 1 goes on for three ticks and is not back, although the galaxy names the carrier and shows who is in it. PREDICTED on the text
+    ///   before F46: FAILS up to tick 105.
+    ///
+    /// **Example.** A carrier dips into a star system for a moment, and a shuttle ends in its hangar right then. When the carrier is out again, the
+    /// shuttle is not in the hangar.
+    #[test]
+    fn g_inside_goes_along_who_ended_while_the_carrier_was_away_is_not_back() {
+        let carrier = Skies::ship(Skies::CARRIER);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 93..=108 {
+            let is_away = (101..=102).contains(&at);
+            match at {
+                101 => skies.goes(carrier, Skies::NEAR, at),
+                103 => skies.goes(carrier, GALAXY, at),
+                _ => {}
+            }
+            skies.near_says(at, if is_away { &[5] } else { &[] });
+            skies.galaxy_says(at, if is_away { &[] } else { &[5] });
+            Skies::has_the_carrier(&mut skies.round, !is_away);
+            match at {
+                ..=100 => {
+                    Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[1, 3]));
+                }
+                101 | 102 => {
+                    Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, &[3]));
+                }
+                106.. => Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[3])),
+                _ => {}
+            }
+            seen.push((at, skies.stand(at)));
+        }
+        let is_seen = |at: u64| {
+            let ship = (at <= 103).then_some((1, Some(carrier)));
+            let is_away = (101..=102).contains(&at);
+            let round = if is_away { Skies::NEAR } else { GALAXY };
+            let ships = ship.into_iter().chain([(3, Some(carrier))]);
+            (at, ships.chain([(5, Some(round))]).collect::<Vec<_>>())
+        };
+        assert_eq!(seen, (93..=108).map(is_seen).collect::<Vec<_>>());
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 34, THE HANGAR ROUND A PLAYER IS TOLD BY ITS OWN COMPUTER (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6,
+    /// F46; written after a control showed that no gate held it; a guard, PREDICTED to pass). A player sits in the ship 3, which is moored in the
+    /// carrier's hangar. The carrier flies out of the galaxy into System 7 with tick 99, and the ship 2 ends in the hangar with that tick. Another
+    /// player is in System 7, so the galaxy's window round System 7 is open since before. The carrier was out of its range, and it holds the hangar
+    /// all the same, by the word of tick 98, for as long as a look lives, up to tick 105: a computer relays the inside of each child that runs.
+    /// - The ship 2 goes on for three ticks and is not back.
+    ///
+    /// **Example.** A shuttle ends in the hangar of a carrier right when the carrier flies into System 7. Whoever sits in another shuttle in that hangar
+    /// does not see it there again.
+    #[test]
+    fn g_inside_goes_along_the_hangar_round_a_player_is_told_by_its_own_computer() {
+        let [own, ends, carrier] = [Skies::PARKED, 2, Skies::CARRIER].map(Skies::ship);
+        let mut spoken = Spoken::default();
+        let mut windows = [(); 4].map(|()| WindowIngest::default());
+        let mut seen = Vec::new();
+        for at in 93..=107 {
+            let t = UniverseTick(at);
+            let is_in_near = at >= 99;
+            let inside = Skies::hangar(at, if is_in_near { &[3] } else { &[2, 3] });
+            let flies = |frame: FrameRef, is_there: bool| {
+                let carrier: &[u64] = if is_there { &[Skies::CARRIER] } else { &[] };
+                Skies::ships(at, frame, carrier)
+            };
+            let place = flies(sys(), true)[0].pose;
+            let near = Skies::frame_of(Skies::NEAR);
+            let near = row(Skies::NEAR, near, galaxy(), DVec3::ZERO, t);
+            let round = [near].into_iter().chain(flies(galaxy(), !is_in_near));
+            let moored = hop(own, DVec3::X * 30.0, DVec3::ZERO);
+            let says = [
+                level(t, None, Vec::new()),
+                level(t, Some(moored), inside.clone()),
+                level(
+                    t,
+                    Some(hop(carrier, pm(&place), place.vel)),
+                    flies(sys(), is_in_near),
+                ),
+                level(
+                    t,
+                    Some(hop(Skies::NEAR, DVec3::ZERO, DVec3::ZERO)),
+                    round.collect(),
+                ),
+            ];
+            for (window, says) in windows.iter_mut().zip(says) {
+                assert_eq!(window.ingest_frame(says, &tuning()), Ingested::Applied);
+            }
+            spoken.hear(t, tuning().hold_ttl_ticks);
+            Skies::has_the_carrier(&mut windows[2], is_in_near);
+            Skies::has_the_carrier(&mut windows[3], false);
+            let teller = if is_in_near { 2 } else { 3 };
+            Skies::relays_the_hangar(&mut windows[teller], at, inside);
+            windows[3].prune_stale(&tuning());
+            if !is_in_near {
+                continue;
+            }
+            let levels = windows.each_ref().map(|window| {
+                let level = window.level_for(t, None, &tuning());
+                level.expect("each of them spoke")
+            });
+            let picture = compose_in(
+                own,
+                Skies::frame_of(own),
+                t,
+                &[own, carrier, Skies::NEAR, GALAXY],
+                &[0, 1, 2, 3].map(|k| windows[k].roster_of(&levels[k])),
+                4,
+                &windows.each_ref(),
+                None,
+                nothing_beyond(&spoken),
+                &tuning(),
+            );
+            let aboard = picture
+                .rows
+                .iter()
+                .filter(|row| row.parent == Some(carrier));
+            seen.push((at, aboard.map(|row| row.realm).collect::<Vec<_>>()));
+        }
+        let goes_on = |at: u64| (at, (at <= 101).then_some(ends).into_iter().collect());
+        assert_eq!(seen, (99..=107).map(goes_on).collect::<Vec<_>>());
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 35, THE NOTE OF A DOCKING COMES LATE (F8-16c, ruling PH83; the step 1 plan's §3.126, rules C-6 and 17, F31; written after
+    /// a control showed that no gate held it; a guard, PREDICTED to pass). The ship 3 is in System 7 since tick 50, and the orchestrator's note says
+    /// so. It docks into the carrier with tick 100, and the carrier flies out into the galaxy with tick 102. The galaxy's computer names the
+    /// carrier from tick 104 on, and it relays the hangar from tick 107 on. The note of the docking comes with tick 104.
+    /// - The ship is in the hangar from tick 100 on. The note that is here meanwhile is older than the hangar's last word, so it says nothing
+    ///   of who left the hangar.
+    ///
+    /// **Example.** A shuttle lands in a carrier that flies over an edge a moment later. The carrier's own computer says that the shuttle is aboard
+    /// before the orchestrator's note of the landing comes.
+    #[test]
+    fn g_inside_goes_along_where_the_note_of_the_docking_comes_late() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        skies.goes(docks, Skies::NEAR, 50);
+        let mut seen = Vec::new();
+        for at in 93..=110 {
+            match at {
+                102 => skies.goes(carrier, GALAXY, at),
+                104 => skies.goes(docks, carrier, 100),
+                _ => {}
+            }
+            let named: &[u64] = match at {
+                ..=99 => &[3, 5],
+                100 | 101 => &[5],
+                _ => &[],
+            };
+            skies.near_says(at, named);
+            skies.galaxy_says(at, if at >= 104 { &[5] } else { &[] });
+            Skies::has_the_carrier(&mut skies.near, at <= 101);
+            Skies::has_the_carrier(&mut skies.round, at >= 104);
+            let hangar = Skies::hangar(at, if at >= 100 { &[3] } else { &[] });
+            match at {
+                ..=101 => Skies::relays_the_hangar(&mut skies.near, at, hangar),
+                107.. => Skies::relays_the_hangar(&mut skies.round, at, hangar),
+                _ => {}
+            }
+            seen.push((at, skies.stand(at)));
+        }
+        let is_seen = |at: u64| {
+            let docks = if at <= 99 { Skies::NEAR } else { carrier };
+            let round = if at <= 103 { Skies::NEAR } else { GALAXY };
+            (at, vec![(3, Some(docks)), (5, Some(round))])
+        };
+        assert_eq!(seen, (93..=110).map(is_seen).collect::<Vec<_>>());
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 36, A NOTE CAN SAY WHERE A SHIP IS, AND NOT THAT IT MOVED (F8-16c, ruling PH83; the step 1 plan's §3.126, rules C-6
+    /// and 17, F31; written after a control showed that no gate held it; a guard, PREDICTED to pass). The ship 3 is parked in the carrier's hangar for
+    /// long, and the gateway knows no note of that. The carrier flies out of System 7 with tick 101. The galaxy's computer names it from tick
+    /// 103 on, and it relays the hangar from tick 108 on. In tick 102 the gateway asks where the ship 3 stands, and the orchestrator's answer is dated
+    /// with that tick.
+    /// - The ship is in the hangar in each picture: a note that has it where the hangar's word has it takes nothing from that word.
+    ///
+    /// **Example.** A player logs in aboard a shuttle in a hangar, in the moment in which the carrier flies over an edge. The shuttle stays where it is for
+    /// everybody who looks on.
+    #[test]
+    fn g_inside_goes_along_a_note_that_says_where_a_ship_is_takes_it_from_nowhere() {
+        let [parked, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 93..=110 {
+            match at {
+                101 => skies.goes(carrier, GALAXY, at),
+                102 => skies.goes(parked, carrier, at),
+                _ => {}
+            }
+            skies.near_says(at, if at <= 100 { &[5] } else { &[] });
+            skies.galaxy_says(at, if at >= 103 { &[5] } else { &[] });
+            Skies::has_the_carrier(&mut skies.near, at <= 100);
+            Skies::has_the_carrier(&mut skies.round, at >= 103);
+            let hangar = Skies::hangar(at, &[3]);
+            match at {
+                ..=100 => Skies::relays_the_hangar(&mut skies.near, at, hangar),
+                108.. => Skies::relays_the_hangar(&mut skies.round, at, hangar),
+                _ => {}
+            }
+            seen.push((at, skies.stand(at)));
+        }
+        let is_seen = |at: u64| {
+            let round = if at <= 102 { Skies::NEAR } else { GALAXY };
+            (at, vec![(3, Some(carrier)), (5, Some(round))])
+        };
+        assert_eq!(seen, (93..=110).map(is_seen).collect::<Vec<_>>());
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 37, WHO FLIES IN WHILE A CARRIER FLIES OUT SEES ITS HANGAR (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-6;
+    /// FOUND by a wide run of the stories; this gate written after a control showed that no gate held it; a guard, PREDICTED to pass). A player
+    /// flies into System 7 with tick 101, and with that tick the carrier flies out of it. System 7's window for the player opens with the level of tick
+    /// 101, which does not name the carrier, and what the carrier said of its hangar at tick 100 comes with it. The galaxy's computer names the
+    /// carrier from tick 101 on, and it relays the hangar from tick 106 on.
+    /// - The parked ship is in the player's first picture and in each one behind it.
+    ///
+    /// **Example.** A pilot flies into a star system past a carrier that flies out. The shuttle in its open hangar is there from the first moment on.
+    #[test]
+    fn g_inside_goes_along_who_flies_in_while_the_carrier_flies_out_sees_its_hangar() {
+        let carrier = Skies::ship(Skies::CARRIER);
+        let mut skies = Skies::default();
+        skies.goes(carrier, GALAXY, 101);
+        skies.comes_in_from_elsewhere();
+        let mut seen = Vec::new();
+        for at in 95..=109 {
+            skies.galaxy_says(at, if at >= 101 { &[5] } else { &[] });
+            Skies::has_the_carrier(&mut skies.round, at >= 101);
+            if at >= 106 {
+                Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[3]));
+            }
+            if at >= 101 {
+                skies.near_says(at, &[]);
+                if at == 101 {
+                    Skies::relays_the_hangar(&mut skies.near, 100, Skies::hangar(100, &[3]));
+                }
+                seen.push((at, skies.stand(at)));
+            }
+        }
+        let is_seen = |at: u64| (at, vec![(3, Some(carrier)), (5, Some(GALAXY))]);
+        assert_eq!(seen, (101..=109).map(is_seen).collect::<Vec<_>>());
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 38, WHERE A SHIP IS ON ITS WAY TO IS SETTLED FIRST (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17, F33; FOUND by a
+    /// second reading of the rule; this gate written after a control showed that no gate held it; a guard, PREDICTED to pass). The ship 3 docks into
+    /// the carrier in System 7 with tick 99, and the carrier flies out into the galaxy with tick 101. The carrier's computer is late: its last
+    /// word of the hangar is of tick 98, and the next one comes with tick 108, by the galaxy. The galaxy's computer is late too: it names the
+    /// carrier from tick 105 on. Both ships are in the player's range, so the picture asks for the inside of each of them.
+    /// - The ship 3 flies on by System 7's word of tick 98 until the hangar's word has it. In the ticks 102 to 104 nobody names the carrier, and the
+    ///   ship asks where the carrier stands: by the carrier's own last word.
+    ///
+    /// **Example.** A shuttle lands in a carrier that flies over an edge a tenth of a second later. It stays in the picture, whichever of the two has the
+    /// lower number.
+    #[test]
+    fn g_inside_goes_along_who_docks_into_a_carrier_that_nobody_names_for_some_ticks() {
+        let [docks, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 93..=111 {
+            match at {
+                99 => skies.goes(docks, carrier, at),
+                101 => skies.goes(carrier, GALAXY, at),
+                _ => {}
+            }
+            let named: &[u64] = match at {
+                ..=98 => &[3, 5],
+                99 | 100 => &[5],
+                _ => &[],
+            };
+            skies.near_says(at, named);
+            skies.galaxy_says(at, if at >= 105 { &[5] } else { &[] });
+            Skies::has(&mut skies.near, Skies::PARKED, at <= 98);
+            Skies::has_the_carrier(&mut skies.near, at <= 100);
+            Skies::has_the_carrier(&mut skies.round, at >= 105);
+            match at {
+                ..=98 => Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, &[])),
+                108.. => Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[3])),
+                _ => {}
+            }
+            seen.push((at, skies.stand(at)));
+        }
+        let is_seen = |at: u64| {
+            let docks = if at <= 107 { Skies::NEAR } else { carrier };
+            let round = if at <= 104 { Skies::NEAR } else { GALAXY };
+            (at, vec![(3, Some(docks)), (5, Some(round))])
+        };
+        assert_eq!(seen, (93..=111).map(is_seen).collect::<Vec<_>>());
+    }
+
+    /// ★ G-INSIDE-GOES-ALONG 25, A HANGAR THAT NOBODY RELAYS BRINGS NOBODY BACK WHO LEFT IT (F8-16c, ruling PH83; the step 1 plan's §3.126, rules
+    /// C-6 and 17, F31; FOUND by an outside reader; written before the cure). The carrier flies into System 9 with tick 101, with the ship 1 in
+    /// its hangar and a parked one. Nobody tells there who is in a ship, so the hangar lives by its last word, for seven LEVELS of the
+    /// galaxy's window. The ship 1 takes off with tick 102 and ends with tick 103. Behind that tick the galaxy's computer hangs until tick 113.
+    /// - The parked ship stands in the hangar for as long as the hangar lives, up to tick 116. The ship 1 goes on for three ticks and is not
+    ///   back. PREDICTED on the text before: FAILS in the pictures of the ticks 113 to 116: it is in the hangar again. (What said that it left
+    ///   System 9 lives for ten TICKS.)
+    ///
+    /// **Example.** A carrier with a shuttle in its hangar is in a far star system. The shuttle takes off there and lands on a planet. The
+    /// galaxy's computer hangs for a second. Before, the shuttle was in the hangar again behind that second.
+    #[test]
+    fn g_inside_goes_along_a_hangar_that_nobody_relays_brings_nobody_back() {
+        let [leaves, carrier] = [1, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        let mut seen = Vec::new();
+        for at in 93..=118 {
+            match at {
+                101 => skies.goes(carrier, Skies::FAR, at),
+                102 => skies.goes(leaves, Skies::FAR, at),
+                _ => {}
+            }
+            let there: &[u64] = match at {
+                ..=100 => &[],
+                102 => &[1, 5],
+                _ => &[5],
+            };
+            skies.near_says(at, &[]);
+            if (at <= 103) | (at >= 113) {
+                skies.galaxy_says(at, if at <= 100 { &[5] } else { &[] });
+                skies.galaxy_relays(Skies::FAR, at, there);
+                Skies::has_the_carrier(&mut skies.round, at <= 100);
+            }
+            if at <= 100 {
+                Skies::relays_the_hangar(&mut skies.round, at, Skies::hangar(at, &[1, 3]));
+            }
+            skies.round.prune_stale(&tuning());
+            seen.push(skies.stand(at));
+        }
+        let is_seen = |at: u64| {
+            let round = if at <= 100 { GALAXY } else { Skies::FAR };
+            let stands = if at <= 101 { carrier } else { Skies::FAR };
+            let ship = (at <= 105).then_some((1, Some(stands)));
+            let parked = (at <= 116).then_some((3, Some(carrier)));
+            let ships = ship.into_iter().chain(parked);
+            ships.chain([(5, Some(round))]).collect::<Vec<_>>()
+        };
+        let flies: Vec<_> = (93..=118).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ WHERE NOTHING HAPPENS NOTHING IS LOOKED FOR, IN ONE FOLD (F8-16c, ruling PH83; the step 1 plan's §3.126 item 6; written after two
+    /// controls showed that no gate held it; a guard): an empty hangar costs a fold nothing, and so does a ship that is there.
+    /// - A carrier with nobody in its hangar, and one with two ships in it.
+    /// - A player flies into System 7 with tick 101. The galaxy relayed System 7's inside up to tick 100, with two ships, and System 7's own
+    ///   first level names both. So nobody left, and no last word is read.
+    ///
+    /// **Example.** A thousand hulls fly in System 7, and nobody parked a shuttle in one of them. Each picture asks each hull once whether it
+    /// is empty.
+    #[test]
+    fn g_quiet_fold_nobody_aboard_and_nobody_gone_cost_nothing() {
+        let counts = |skies: &Skies, at: u64| {
+            crate::tally::take();
+            let _picture = skies.picture(at);
+            let made = crate::tally::take();
+            let count = |what: &str| made.get(what).copied().unwrap_or_default();
+            ["an inside with somebody in it", "a last word"].map(count)
+        };
+        let hangar = |aboard: &[u64]| {
+            let mut skies = Skies::default();
+            skies.near_says(100, &[5]);
+            skies.galaxy_says(100, &[]);
+            Skies::relays_the_hangar(&mut skies.near, 100, Skies::hangar(100, aboard));
+            Skies::has_the_carrier(&mut skies.near, true);
+            counts(&skies, 100)
+        };
+        assert_eq!([hangar(&[]), hangar(&[2, 3])], [[0, 0], [1, 0]]);
+        let mut comes = Skies::default();
+        for at in 99..=101 {
+            comes.galaxy_says(at, &[]);
+        }
+        for at in [99, 100] {
+            comes.galaxy_relays(Skies::NEAR, at, &[1, 2]);
+        }
+        comes.near_says(101, &[1, 2]);
+        assert_eq!(counts(&comes, 101), [0, 0]);
+    }
+
+    /// ★ G-TURN-OVER-AN-EDGE 1, INTO A SHIP THAT TURNS AND OUT OF IT (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 16; FOUND by a
+    /// story with a shuttle that docks; written before the cure): A TURN GOES OVER AN EDGE IN AXES THAT DO NOT TURN. The carrier turns,
+    /// the ship 3 turns as fast, and the ship 2 twice as fast. So in the hangar the ship 3 lies still, and the ship 2 turns as fast as
+    /// the carrier does outside. Both dock with tick 101, and the carrier's computer says so in that tick alone; or both take off with
+    /// tick 101, and System 7's computer says so in that tick alone.
+    /// - Both turn on evenly. PREDICTED on the text before: FAILS in the pictures of the ticks 102 and 103. A ship that docked turns on by
+    ///   its turn under the sky, and the carrier's turn is in its place already: 5 and 8 ticks of the carrier's turn in place of 4 and 6
+    ///   for the ship 2, and 3 and 5 in place of 2 and 3 for the ship 3. One that took off turns on by its turn in the hangar alone: 3
+    ///   and 4, and 1 and 1.
+    /// - ★ Also where the carrier itself leaves System 7 with tick 102: nobody names it yet, or the galaxy's computer says one word of it.
+    ///   Then no word of the picture's tick tells how the carrier turns, and its older words do.
+    ///
+    /// **Example.** A carrier rolls slowly, and a shuttle lands in its hangar. The carrier's computer is late for one tick right then.
+    /// The shuttle rolls with the carrier. Before, it stood askew in the hangar for that tick.
+    #[test]
+    fn g_turn_over_an_edge_into_a_ship_that_turns_and_out_of_it() {
+        let hangar = Skies::frame_of(Skies::ship(Skies::CARRIER));
+        let cases = [
+            (true, None),
+            (false, None),
+            (true, Some(0)),
+            (true, Some(1)),
+        ];
+        let turned = cases.map(|(docks, carrier_leaves)| {
+            let mut skies = Skies::default();
+            Skies::has_the_carrier(&mut skies.near, true);
+            let mut turned = Vec::new();
+            for at in 97..=103 {
+                let is_aboard = (at >= 101) == docks;
+                // (With tick 102 the carrier leaves too, and the galaxy's computer says so many words of it.)
+                let away = carrier_leaves.filter(|_| at >= 102);
+                let told = away.is_some_and(|words| at < 102 + words);
+                if away.is_none() | told {
+                    skies.galaxy_says(at, if told { &[Skies::CARRIER] } else { &[] });
+                }
+                // (The computer of the realm that they went into says one word of them.)
+                if (at <= 101) | docks {
+                    let beside = [(2, 2.0), (3, 1.0)].map(|ship| Skies::turner(at, sys(), ship));
+                    let rows = beside.into_iter().filter(|_| !is_aboard);
+                    let carrier = Skies::ships(at, sys(), &[Skies::CARRIER]);
+                    let rows = rows.chain(carrier.into_iter().filter(|_| away.is_none()));
+                    let says = level(UniverseTick(at), None, rows.collect());
+                    assert_eq!(skies.near.ingest_frame(says, &tuning()), Ingested::Applied);
+                    skies.spoken.hear(UniverseTick(at), tuning().hold_ttl_ticks);
+                }
+                if (at <= 101) | !docks {
+                    let aboard = [(2, 1.0), (3, 0.0)].map(|ship| Skies::turner(at, hangar, ship));
+                    let rows = aboard.into_iter().filter(|_| is_aboard);
+                    Skies::relays_the_hangar(&mut skies.near, at, rows.collect());
+                }
+                let ships = [2, 3, Skies::CARRIER];
+                turned.extend((at >= 101).then(|| ships.map(|k| skies.turned(at, k))));
+            }
+            turned
+        });
+        let evenly = [[2.0, 1.0, 1.0], [4.0, 2.0, 2.0], [6.0, 3.0, 3.0]];
+        assert_eq!(turned, [evenly; 4], "cases {cases:?}");
+    }
+
+    /// ★ G-TURN-OVER-AN-EDGE 2, AS THOSE ABOARD SEE IT (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 16; written before the cure).
+    /// A player sits in the ship 3, which is moored in the hangar, a quarter turn on its side. The carrier turns, and the ship 2 turns
+    /// twice as fast. It takes off with tick 101, and System 7's computer says so in that tick alone; or it docks with tick 101, and the
+    /// carrier's computer says so in that tick alone. Both the carrier and System 7 are realms round the player's own one, so the
+    /// carrier's turn is the one that System 7's computer states with the way up.
+    /// - The ship 2 turns on evenly in the player's picture, about the axis of the carrier. PREDICTED on the text before: FAILS (askew by
+    ///   one and two ticks of the carrier's turn).
+    #[test]
+    fn g_turn_over_an_edge_as_those_aboard_see_it() {
+        let [own, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let [own_frame, hangar] = [own, carrier].map(Skies::frame_of);
+        let lies = DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+        let askew = [false, true].map(|docks| {
+            let mut windows = [(); 3].map(|()| WindowIngest::default());
+            let mut askew = Vec::new();
+            for at in 97..=103 {
+                let is_aboard = (at >= 101) == docks;
+                let says = |hop: Option<HopRow>, rows| level(UniverseTick(at), hop, rows);
+                let hop_of = |row: &RealmSnap, spin: DVec3| HopRow {
+                    child: row.realm,
+                    placement: FramePlacement {
+                        origin: pm(&row.pose),
+                        orientation: row.pose.orient,
+                        angular_velocity: spin,
+                        ..FramePlacement::identity()
+                    },
+                };
+                let mut moored = Skies::hangar(at, &[Skies::PARKED]);
+                moored[0].pose.orient = lies;
+                let rolls = Skies::ships(at, sys(), &[Skies::CARRIER]);
+                let aboard = is_aboard.then(|| Skies::turner(at, hangar, (2, 1.0)));
+                let beside = (!is_aboard).then(|| Skies::turner(at, sys(), (2, 2.0)));
+                let inside = moored.iter().copied().chain(aboard).collect();
+                let round = rolls.iter().copied().chain(beside).collect();
+                let levels = [
+                    (true, says(None, Vec::new())),
+                    (
+                        (at <= 101) | !docks,
+                        says(Some(hop_of(&moored[0], DVec3::ZERO)), inside),
+                    ),
+                    (
+                        (at <= 101) | docks,
+                        says(Some(hop_of(&rolls[0], DVec3::Y * Skies::TURN_RPS)), round),
+                    ),
+                ];
+                for (window, (is_said, says)) in windows.iter_mut().zip(levels) {
+                    let heard = is_said.then(|| window.ingest_frame(says, &tuning()));
+                    assert!(heard.is_none_or(|heard| heard == Ingested::Applied));
+                }
+                if at < 101 {
+                    continue;
+                }
+                let (t, spoken) = (UniverseTick(at), Spoken::default());
+                let levels = windows.each_ref().map(|window| {
+                    let level = window.level_for(t, None, &tuning());
+                    level.expect("each of them spoke")
+                });
+                let picture = compose_in(
+                    own,
+                    own_frame,
+                    t,
+                    &[own, carrier, Skies::NEAR],
+                    &[0, 1, 2].map(|k| windows[k].roster_of(&levels[k])),
+                    3,
+                    &windows.each_ref(),
+                    None,
+                    nothing_beyond(&spoken),
+                    &tuning(),
+                );
+                let ship = composed_in(&picture.rows, Skies::ship(2)).expect("the ship");
+                let in_the_hangar = Skies::turner(at, hangar, (2, 1.0)).pose.orient;
+                askew.push(
+                    ship.pose
+                        .orient
+                        .angle_between(lies.inverse() * in_the_hangar),
+                );
+            }
+            askew
+        });
+        assert!(
+            askew.iter().flatten().all(|askew| *askew < 1.0e-6),
+            "the take-off, the docking: askew by {askew:?}"
+        );
+    }
+
+    /// ★ G-TURN-OVER-AN-EDGE 6, THE CARRIER ROUND A PLAYER (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 16, F35; FOUND by the stories,
+    /// when a player stood in a carrier's hangar in them; written before the cure). A player sits in the ship 3, which is moored in the hangar of
+    /// a carrier that turns, a quarter turn on its side. The carrier flew out of the galaxy into System 7. The window round it there has one
+    /// word, two ticks behind the picture's tick or two ticks ahead of it. The galaxy's computer is heard too.
+    /// - (1) The galaxy's computer never named the carrier. It stands round the player as it is, in each picture. PREDICTED on the text before:
+    ///   FAILS (askew by two ticks of the carrier's turn: one row alone tells no turn, and the hop beside it tells it).
+    /// - (2) The galaxy's computer named it before, and tells how it turned. It stands round the player as it is. PREDICTED on the first text of
+    ///   the cure: FAILS (askew the other way round: the hop has the carrier in the picture's tick, and it was turned on once more).
+    /// - (3) The galaxy's computer names it in the picture's own tick still, a hand's breadth beside the place that System 7's word gives for
+    ///   that tick: the carrier brakes, and no word states that. It stands round the player as it is, in System 7. PREDICTED on that text:
+    ///   FAILS (it stands in the galaxy, 0.2 m off: the hangar moves about the player).
+    ///
+    /// **Example.** A shuttle is parked in the hangar of a carrier that rolls at 40 degrees a second. The carrier flies out of System 7. Before,
+    /// whoever sat in the shuttle saw the hangar round them jump by one degree and a half for a moment.
+    #[test]
+    fn g_turn_over_an_edge_the_carrier_round_a_player_stands_as_it_is() {
+        let [own, carrier] = [Skies::PARKED, Skies::CARRIER].map(Skies::ship);
+        let [own_frame, hangar] = [own, carrier].map(Skies::frame_of);
+        let lies = DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+        let t = UniverseTick(101);
+        let hop_of = |row: &RealmSnap, spin: DVec3| HopRow {
+            child: row.realm,
+            placement: FramePlacement {
+                origin: pm(&row.pose),
+                orientation: row.pose.orient,
+                angular_velocity: spin,
+                ..FramePlacement::identity()
+            },
+        };
+        let cases = [
+            (99, None),
+            (103, None),
+            (99, Some(98)),
+            (103, Some(100)),
+            (103, Some(101)),
+        ];
+        let stands = cases.map(|(said, last)| {
+            let mut moored = Skies::hangar(t.0, &[Skies::PARKED]);
+            moored[0].pose.orient = lies;
+            let rolls = |at: u64, frame: FrameRef| {
+                let mut rolls = Skies::ships(at, frame, &[Skies::CARRIER]);
+                rolls[0].pose.vel = DVec3::ZERO;
+                rolls
+            };
+            let round = rolls(said, sys());
+            let hops = hop_of(&round[0], DVec3::Y * Skies::TURN_RPS);
+            let own_levels = [
+                level(t, None, Vec::new()),
+                level(t, Some(hop_of(&moored[0], DVec3::ZERO)), moored),
+                level(UniverseTick(said), Some(hops), round),
+            ];
+            let mut windows = [(); 4].map(|()| WindowIngest::default());
+            for (window, says) in windows.iter_mut().zip(own_levels) {
+                assert_eq!(window.ingest_frame(says, &tuning()), Ingested::Applied);
+            }
+            for at in 95..=t.0 {
+                let frame = Skies::frame_of(Skies::NEAR);
+                let near = row(Skies::NEAR, frame, galaxy(), DVec3::ZERO, UniverseTick(at));
+                let named = last.filter(|last| at <= *last);
+                let named = named.into_iter().flat_map(|_| rolls(at, galaxy()));
+                let rows = std::iter::once(near).chain(named).collect();
+                let hop = Some(hop(Skies::NEAR, DVec3::ZERO, DVec3::ZERO));
+                let says = level(UniverseTick(at), hop, rows);
+                assert_eq!(windows[3].ingest_frame(says, &tuning()), Ingested::Applied);
+            }
+            let levels = windows.each_ref().map(|window| {
+                let level = window.level_for(t, None, &tuning());
+                level.expect("each of them spoke")
+            });
+            let spoken = Spoken::default();
+            let picture = compose_in(
+                own,
+                own_frame,
+                t,
+                &[own, carrier, Skies::NEAR, GALAXY],
+                &[0, 1, 2, 3].map(|k| windows[k].roster_of(&levels[k])),
+                4,
+                &windows.each_ref(),
+                None,
+                nothing_beyond(&spoken),
+                &tuning(),
+            );
+            let row = composed_in(&picture.rows, carrier).expect("the carrier");
+            let off_m = pm(&row.pose).distance(lies.inverse() * (DVec3::X * -30.0));
+            let askew = row.pose.orient.angle_between(lies.inverse());
+            assert_eq!((row.pose.frame, row.frame), (own_frame, hangar));
+            (row.parent, row.said.0, off_m < 1.0e-3, askew < 1.0e-6)
+        });
+        let as_it_is = cases.map(|(said, _)| (Some(Skies::NEAR), said, true, true));
+        assert_eq!(stands, as_it_is, "cases {cases:?}");
+    }
+
+    /// ★ G-TURN-OVER-AN-EDGE 3, TWO COMPUTERS RELAY ONE HANGAR (F8-16c, ruling PH83; the step 1 plan's §3.126, rules C-6 and 16; written after
+    /// a control showed that no gate held it; a guard, PREDICTED to pass on the text before). The ship 2 docks into the carrier with tick 98,
+    /// and the carrier flies out of System 7 with tick 101. The galaxy's computer relays the hangar from tick 103 on, one hop late. So in the
+    /// picture of tick 104 one word of the galaxy's names the ship, and the words that System 7 relayed before tell how it turns there.
+    /// - Both ships in the hangar stand and turn there as they do in truth, in each picture.
+    #[test]
+    fn g_turn_over_an_edge_where_two_computers_relay_one_hangar() {
+        let [docks, carrier] = [2, Skies::CARRIER].map(Skies::ship);
+        let mut skies = Skies::default();
+        skies.goes(docks, carrier, 98);
+        skies.goes(carrier, GALAXY, 101);
+        let mut seen = Vec::new();
+        for at in 93..=107 {
+            let named: &[u64] = match at {
+                ..=97 => &[2, 5],
+                98..=100 => &[5],
+                _ => &[],
+            };
+            skies.near_says(at, named);
+            skies.galaxy_says(at, if at >= 101 { &[5] } else { &[] });
+            let late: u64 = at - 1;
+            if at <= 100 {
+                let aboard: &[u64] = if at <= 97 { &[3] } else { &[2, 3] };
+                Skies::relays_the_hangar(&mut skies.near, at, Skies::hangar(at, aboard));
+            } else if late >= 103 {
+                Skies::relays_the_hangar(&mut skies.round, late, Skies::hangar(late, &[2, 3]));
+            }
+            Skies::has_the_carrier(&mut skies.near, at <= 100);
+            Skies::has_the_carrier(&mut skies.round, at >= 101);
+            let inside = Skies::hangar(at, &[2, 3]);
+            seen.extend((at >= 95).then(|| skies.holds(at, &inside)));
+        }
+        let is_seen = |at: u64| {
+            let stands = if at <= 97 { Skies::NEAR } else { carrier };
+            let round = if at <= 100 { Skies::NEAR } else { GALAXY };
+            vec![
+                (2, Some(stands), true),
+                (3, Some(carrier), true),
+                (5, Some(round), true),
+            ]
+        };
+        let flies: Vec<_> = (95..=107).map(is_seen).collect();
+        assert_eq!(seen, flies);
+    }
+
+    /// ★ G-TURN-OVER-AN-EDGE 4, A SHIP AND THE ONE IN IT COME WITH ONE WORD EACH (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 16;
+    /// written after a control showed that no gate held it; a guard, PREDICTED to pass on the text before). In System 9 the carrier turns, and
+    /// the ship 2 turns twice as fast. The ship docks with tick 101, and the carrier flies out into the galaxy with tick 102. The galaxy's
+    /// level of tick 102 is lost, so the one of tick 103 is its first word of the carrier. What it relays of the hangar is one hop late, so the
+    /// word of tick 102 is the first one there.
+    /// - Both turn on evenly in the picture of tick 103. The last words of the carrier in System 9 tell how the carrier turns, and only with
+    ///   that the ship's own ones tell how it turns in the hangar.
+    #[test]
+    fn g_turn_over_an_edge_where_both_come_with_one_word_each() {
+        let [far, hangar] = [Skies::FAR, Skies::ship(Skies::CARRIER)].map(Skies::frame_of);
+        let mut skies = Skies::default();
+        for at in 97..=103 {
+            skies.near_says(at, &[]);
+            if at != 102 {
+                skies.galaxy_says(at, if at == 103 { &[5] } else { &[] });
+            }
+            let ship = (at <= 100).then(|| Skies::turner(at, far, (2, 2.0)));
+            let carrier = (at <= 101).then(|| Skies::ships(at, far, &[5])[0]);
+            let (at, rows) = (UniverseTick(at), ship.into_iter().chain(carrier));
+            let round = &mut skies.round;
+            assert!(round.ingest_relay_level(Skies::FAR, at, rows.collect(), &tuning()));
+        }
+        let aboard = vec![Skies::turner(102, hangar, (2, 1.0))];
+        Skies::relays_the_hangar(&mut skies.round, 102, aboard);
+        Skies::has_the_carrier(&mut skies.round, true);
+        assert_eq!([2, 5].map(|k| skies.turned(103, k)), [6.0, 3.0]);
+    }
+
+    /// ★ G-TURN-OVER-AN-EDGE 5, BEHIND A SILENCE OF EVERYBODY (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 16; FOUND by a wide run of
+    /// the stories; written before the cure). The carrier turns in System 7. The ship 3 turns as fast, and the ship 2 twice as fast. Both dock
+    /// with tick 101, and the carrier's computer says so in that tick alone. Behind tick 102 everybody pauses for 6 ticks. System 7's
+    /// computer speaks first, and in its word of tick 109 the carrier stands as in tick 103.
+    /// - The ship 3 lies still in the hangar, and the ship 2 stands there as it did in the last tick before the silence. RED on the text
+    ///   before, as predicted (the carrier's turn was read off its words on the two sides of the silence, a seventh of what it is. So each
+    ///   ship turned in the hangar for one tick by nearly the whole turn of the carrier: 0.857 ticks askew).
+    ///
+    /// (★ RESTATED before the cure: with a silence of 12 ticks nobody knew any more that the two ships had left System 7, and so nobody told
+    /// a turn.)
+    ///
+    /// **Example.** The orchestrator is out for a second right behind the tick in which a shuttle landed in a carrier that rolls. When the
+    /// sky moves again, the shuttle lies in the hangar as it landed. Before, it stood askew there for some pictures.
+    #[test]
+    fn g_turn_over_an_edge_behind_a_silence_of_everybody() {
+        let hangar = Skies::frame_of(Skies::ship(Skies::CARRIER));
+        let mut skies = Skies::default();
+        Skies::has_the_carrier(&mut skies.near, true);
+        for at in (97..=102).chain([109]) {
+            // (For 6 ticks nothing moved.)
+            let stood = at - if at > 102 { 6 } else { 0 };
+            skies.galaxy_says(at, &[]);
+            let ships = [(2, 2.0), (3, 1.0), (Skies::CARRIER, 1.0)];
+            let ships = ships
+                .into_iter()
+                .filter(|(k, _)| (at <= 100) | (*k == Skies::CARRIER));
+            let rows = ships.map(|ship| {
+                let mut row = Skies::turner(stood, sys(), ship);
+                row.pose.universe_tick = UniverseTick(at);
+                row
+            });
+            let says = level(UniverseTick(at), None, rows.collect());
+            assert_eq!(skies.near.ingest_frame(says, &tuning()), Ingested::Applied);
+            skies.spoken.hear(UniverseTick(at), tuning().hold_ttl_ticks);
+            let aboard = [(2, 1.0), (3, 0.0)].map(|ship| Skies::turner(at, hangar, ship));
+            let rows = aboard.into_iter().filter(|_| at == 101);
+            if at <= 101 {
+                Skies::relays_the_hangar(&mut skies.near, at, rows.collect());
+            }
+        }
+        let turned = [2, 3, Skies::CARRIER].map(|k| skies.turned(109, k));
+        assert_eq!(turned, [5.0, 3.0, 3.0]);
+    }
+
+    /// ★ G-TWO-COMPUTERS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 16; FOUND by a wide run of the stories,
+    /// and then by reading; written before its run): OF TWO COMPUTERS THAT NAME ONE SHIP THE ONE WHOSE WORD IS NEARER TO THE
+    /// PICTURE'S TICK SPEAKS.
+    /// - The galaxy's computer hangs at tick 100, and the ship 1 flew into System 7 and stopped there. System 7 says at each
+    ///   tick where it stands. PREDICTED on the text before: FAILS (the galaxy's last word goes on, half a metre ahead).
+    /// - System 7's window opens with tick 101, and the picture is of tick 100, in which the ship 2 stood in System 9 still.
+    ///   PREDICTED: FAILS (System 7's word goes back, and tells no turn).
+    /// - The same with the galaxy's window that opens.
+    /// - Both words stand one tick off: the first word of System 7 behind the picture, and the last one of System 9 before it.
+    ///   System 9 knows how the ship turns.
+    /// - System 7's computer hangs, and the galaxy's one word of the ship is two ticks newer.
+    ///
+    /// **Example.** A ship lands beside a player on the third planet, and in that moment System 7's computer hangs for two
+    /// seconds. Its last word has the ship in the sky, on its way down. The ship stands on the ground, where the planet's
+    /// computer says it.
+    #[test]
+    fn g_two_computers_of_two_that_name_one_ship_the_nearer_word_speaks() {
+        let mut lands = Skies::default();
+        for at in 99..=105 {
+            let named = (at <= 100).then_some(1);
+            named.iter().for_each(|k| lands.galaxy_says(at, &[*k]));
+            let mut rows = Skies::ships(100, sys(), &[1]);
+            rows[0].pose.universe_tick = UniverseTick(at);
+            rows[0].pose.vel = DVec3::ZERO;
+            rows.truncate(usize::from(at > 100));
+            let says = level(UniverseTick(at), None, rows);
+            assert_eq!(lands.near.ingest_frame(says, &tuning()), Ingested::Applied);
+            lands.spoken.hear(UniverseTick(at), tuning().hold_ttl_ticks);
+        }
+        let stands = [(1, Some(Skies::NEAR), 0, false)];
+        assert_eq!([101, 103, 105].map(|at| lands.sees(at)), [stands; 3]);
+
+        let mut opens = Skies::default();
+        opens.near_says(101, &[2]);
+        for at in [99, 100] {
+            opens.galaxy_says(at, &[]);
+            opens.galaxy_relays(Skies::FAR, at, &[2]);
+        }
+        assert_eq!(opens.sees(100), [(2, Some(Skies::FAR), 0, true)]);
+        assert_eq!(opens.turned(100, 2), 0.0);
+
+        let mut out = Skies::default();
+        out.near_says(99, &[2]);
+        out.near_says(100, &[2]);
+        out.galaxy_says(101, &[2]);
+        assert_eq!(out.sees(100), [(2, Some(Skies::NEAR), 0, true)]);
+        assert_eq!(out.turned(100, 2), 0.0);
+
+        let mut between = Skies::default();
+        between.near_says(102, &[2]);
+        for at in [99, 100] {
+            between.galaxy_says(at, &[]);
+            between.galaxy_relays(Skies::FAR, at, &[2]);
+        }
+        assert_eq!(between.sees(101), [(2, Some(Skies::NEAR), 100, true)]);
+        assert_eq!(between.turned(101, 2), 1.0);
+
+        // ★ The nearer word says how the ship faces, and the other one its turn alone. The ship stood still for one tick on the
+        // way, so at tick 102 it faces as at tick 101 (FOUND by a wide run of the stories: everybody paused for a little less
+        // than one hold. PREDICTED on the text before: FAILS, 3 ticks in place of 2).
+        let mut paused = Skies::default();
+        for at in [99, 100] {
+            paused.galaxy_says(at, &[]);
+            paused.galaxy_relays(Skies::FAR, at, &[2]);
+        }
+        let mut rows = Skies::ships(101, sys(), &[2]);
+        rows[0].pose.universe_tick = UniverseTick(102);
+        let says = level(UniverseTick(102), None, rows);
+        assert_eq!(paused.near.ingest_frame(says, &tuning()), Ingested::Applied);
+        assert_eq!([102, 103].map(|at| paused.turned(at, 2)), [1.0, 2.0]);
+
+        // ★ The word that comes later in the picture's order is the nearer one, and it stands alone: System 7's computer hangs
+        // since tick 100, the ship flew out of System 7, and the galaxy said it once, at tick 102. It turns on from there as
+        // System 7's words tell (ADDED after a control showed that no gate held it).
+        let mut hangs = Skies::default();
+        hangs.near_says(99, &[2]);
+        hangs.near_says(100, &[2]);
+        hangs.galaxy_says(102, &[2]);
+        assert_eq!(hangs.sees(103), [(2, Some(GALAXY), 300, true)]);
+        assert_eq!(hangs.turned(103, 2), 3.0);
+    }
+
+    /// ★ G-NEWEST-WORD (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rules 16 and 17; FOUND by a review): THE NEWEST
+    /// WORD ABOUT A SHIP SPEAKS, whoever says it. The ship 2 flew in the galaxy up to tick 100, and then the galaxy's computer
+    /// is silent.
+    /// - The ship came into System 7 at tick 101 and stopped there. System 7 says at each tick where it stands.
+    /// - It came into System 9 so, and the galaxy's levels are lost while what it relays of System 9 comes.
+    /// - It stopped in System 7 for three ticks and left it at tick 104. System 7's last word is newer than the galaxy's old one,
+    ///   which is of the ship's stay before. RED on the text before: the ship stood 0.4 m on, by the galaxy's word.
+    #[test]
+    fn g_newest_word_no_word_of_an_older_stay_speaks_for_a_ship() {
+        let flew = || {
+            let mut skies = Skies::default();
+            for at in 99..=100 {
+                skies.near_says(at, &[]);
+                skies.galaxy_says(at, &[2]);
+            }
+            skies
+        };
+        let (mut lands, mut into, mut stops) = (flew(), flew(), flew());
+        for at in 101..=108 {
+            lands.stands_since(Skies::NEAR, at, 101);
+            assert_eq!(lands.sees(at), [(2, Some(Skies::NEAR), 100, false)]);
+        }
+        for at in 101..=105 {
+            into.near_says(at, &[]);
+            into.stands_since(Skies::FAR, at, 101);
+            assert_eq!(into.sees(at), [(2, Some(Skies::FAR), 100, false)]);
+        }
+        (101..=103).for_each(|at| stops.stands_since(Skies::NEAR, at, 101));
+        for at in 104..=105 {
+            stops.near_says(at, &[]);
+            assert_eq!(stops.sees(at), [(2, Some(Skies::NEAR), 100, false)]);
+        }
+    }
+
+    /// ★ G-NEWEST-WORD, THE WORD OF THE PICTURE'S OWN TICK IS NO GUESS (F8-16c, ruling PH83; the step 1 plan's §3.126, rules 16 and 17; found
+    /// by a condition of the fold that no gate held; written before the cure). The computer of a player's own ship hangs since tick 102, so the
+    /// player's picture stands at that tick. The carrier is in the galaxy then, with the ship 3 in its hangar. With tick 103 it flies into
+    /// System 7, and with tick 106 out again. The player's ship is in System 7 now, and the gateway opens its window there with tick 106. The
+    /// galaxy relayed the inside of System 7 up to tick 105.
+    /// - In the picture of tick 102 the carrier is in the galaxy, and the ship 3 in its hangar. PREDICTED on the text before: FAILS (the carrier
+    ///   is in System 7, because System 7's last word of it is the newer one).
+    #[test]
+    fn g_newest_word_the_word_of_the_pictures_own_tick_is_no_guess() {
+        let [own, carrier] = [1, Skies::CARRIER].map(Skies::ship);
+        let mut windows = [(); 3].map(|()| WindowIngest::default());
+        let [hull, near, round] = &mut windows;
+        for at in 98..=106 {
+            let t = UniverseTick(at);
+            let is_out = at <= 102;
+            let stands = hop(own, DVec3::X * 10.0, DVec3::ZERO);
+            let beside = hop(Skies::NEAR, DVec3::ZERO, DVec3::ZERO);
+            let system = row(Skies::NEAR, sys(), galaxy(), DVec3::ZERO, t);
+            let flies = Skies::ships(at, galaxy(), if is_out { &[5] } else { &[] });
+            let rows = flies.into_iter().chain([system]).collect();
+            let mut heard = vec![round.ingest_frame(level(t, Some(beside), rows), &tuning())];
+            if is_out {
+                Skies::relays_the_hangar(round, at, Skies::hangar(at, &[3]));
+                heard.push(hull.ingest_frame(level(t, None, Vec::new()), &tuning()));
+            }
+            if at == 106 {
+                let rows = Skies::ships(at, sys(), &[1]);
+                heard.push(near.ingest_frame(level(t, Some(stands), rows), &tuning()));
+            } else if !is_out {
+                let rows = Skies::ships(at, sys(), &[1, 5]);
+                assert!(round.ingest_relay_level(Skies::NEAR, t, rows, &tuning()));
+            }
+            assert!(heard.iter().all(|heard| *heard == Ingested::Applied));
+        }
+        Skies::has_the_carrier(round, true);
+        let (t, spoken) = (UniverseTick(102), Spoken::default());
+        let relayed = windows[2].inside_of(Skies::NEAR);
+        let levels = [None, relayed, None].into_iter().zip(&windows);
+        let levels = levels.map(|(relayed, window)| {
+            let level = window.level_for(t, relayed, &tuning());
+            level.expect("each of them spoke")
+        });
+        let levels: Vec<_> = levels.collect();
+        let picture = compose_in(
+            own,
+            Skies::frame_of(own),
+            t,
+            &[own, Skies::NEAR, GALAXY],
+            &[0, 1, 2].map(|k| windows[k].roster_of(&levels[k])),
+            3,
+            &windows.each_ref(),
+            None,
+            nothing_beyond(&spoken),
+            &tuning(),
+        );
+        let stands = [Skies::PARKED, Skies::CARRIER].map(|k| {
+            let row = composed_in(&picture.rows, Skies::ship(k));
+            row.expect("both are in the picture").parent
+        });
+        assert_eq!(stands, [Some(carrier), Some(GALAXY)]);
+    }
+
+    /// ★ G-WHO-STAYS 3, A WORD FROM AN EARLIER STAY KEEPS NOBODY (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17, F48; FOUND by a wide run of
+    /// the stories; written before the cure). System 7's computer names the ship 1 up to tick 97. The ship docks into a carrier that nobody tells of
+    /// with tick 98, takes off again with tick 101, and is named again from tick 105 on. A player comes to a place in System 7 whose window did not
+    /// hear the level of tick 105, with a last picture that another window made.
+    /// - (1) The last picture is of tick 104 and has the ship by the word of tick 97. The ship is in the picture of tick 105 by that word, as those
+    ///   have it who were there before.
+    /// - (2) It is of tick 105 and has the ship by the word of that tick. The next picture is of tick 105 too, and the ship is not in it: the only
+    ///   word that this window has is from before the ship docked. PREDICTED on the text before: FAILS (the ship flies on from tick 97).
+    /// - In both the ship is in the picture of tick 106, where System 7's computer says.
+    ///
+    /// **Example.** A shuttle takes off from a carrier that braked, and in that moment a player steps out of a ship onto a planet. The shuttle is out
+    /// for one picture, and the client draws it on from the one before to the one behind. Before, it was tens of metres off in that picture.
+    #[test]
+    fn g_who_stays_a_word_from_an_earlier_stay_keeps_nobody() {
+        let ship = Skies::ship(1);
+        let comes_with = |last: u64| {
+            let mut places = [(); 2].map(|()| Skies::default());
+            for (k, skies) in places.iter_mut().enumerate() {
+                skies.goes(ship, Skies::ship(Skies::CARRIER), 98);
+                skies.goes(ship, Skies::NEAR, 101);
+                for at in 93..=106 {
+                    let is_named = !(98..=104).contains(&at);
+                    skies.galaxy_says(at, &[]);
+                    if (k == 0) | (at != 105) {
+                        skies.near_says(at, if is_named { &[1] } else { &[] });
+                    }
+                }
+            }
+            let [before, mut now] = places;
+            now.before = Some(before.picture(last)).into();
+            [105, 106].map(|at| now.stand(at))
+        };
+        let there = vec![(1, Some(Skies::NEAR))];
+        assert_eq!(comes_with(104), [there.clone(), there.clone()], "(1)");
+        assert_eq!(comes_with(105), [Vec::new(), there], "(2)");
+    }
+
+    /// ★ G-WHO-STAYS 4, A SHIP THAT CUTS THE CORNER OF A STAR SYSTEM WHOSE COMPUTER IS LATE (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17;
+    /// written after a control showed that no gate held it; a guard, PREDICTED to pass). The ship 1 flies out of System 7 into System 9 with tick 101,
+    /// and out of System 9 into the galaxy with tick 102. What System 9's computer says of tick 101 comes one tick late, together with its word of
+    /// tick 102, which names the ship no more. The galaxy's computer names the ship from tick 104 on.
+    /// - The ship is in each picture. The one of tick 101 has it by System 7's word of tick 100. In the next one the last word of all is System
+    ///   9's of tick 101: that is a later word of another computer, so the picture before had the ship by an older one.
+    ///
+    /// **Example.** A freighter cuts through a star system in a twentieth of a second. It does not blink.
+    #[test]
+    fn g_who_stays_a_ship_that_cuts_a_corner_stays() {
+        let ship = Skies::ship(1);
+        let mut skies = Skies::default();
+        skies.goes(ship, Skies::FAR, 101);
+        skies.goes(ship, GALAXY, 102);
+        let mut seen = Vec::new();
+        for at in 93..=107 {
+            skies.near_says(at, if at <= 100 { &[1] } else { &[] });
+            skies.galaxy_says(at, if at >= 104 { &[1] } else { &[] });
+            let comes = match at {
+                101 => 0..0,
+                102 => 101..103,
+                _ => at..at + 1,
+            };
+            for said in comes {
+                skies.galaxy_relays(Skies::FAR, said, if said == 101 { &[1] } else { &[] });
+            }
+            seen.push((at, skies.stand(at)));
+        }
+        let is_seen = |at: u64| {
+            let round = match at {
+                ..=101 => Skies::NEAR,
+                102 | 103 => Skies::FAR,
+                _ => GALAXY,
+            };
+            (at, vec![(1, Some(round))])
+        };
+        assert_eq!(seen, (93..=107).map(is_seen).collect::<Vec<_>>());
+    }
+
+    /// ★ G-NOTE (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 17; FOUND by a review): THE ORCHESTRATOR'S NOTE KEEPS
+    /// A SHIP IN THE PICTURE UNTIL ITS NEW COMPUTER NAMES IT. A ship is taken up in one tick, and the first level that names it
+    /// is of the next one. RED on the text before in each of the four ways: the ship was out of the picture for some ticks.
+    /// - The ship flies out of the galaxy into System 9, whose computer hangs right behind the tick of the take-over.
+    /// - It flies out of System 7 while the galaxy's computer hangs. The first word behind the hang does not name it yet.
+    /// - It flies out of the galaxy into System 9, and the galaxy's line is two ticks late.
+    /// - System 7 lets go of it at tick 101, and the word that gives it to the galaxy is four ticks late.
+    /// - ★ ADDED by F8-16c (the step 1 plan's §3.126): it is so fast that it goes from System 7 right into System 9, and the word of that is
+    ///   four ticks late.
+    ///
+    /// Then the ends of it: a ship that ended has no note, so it is out after three ticks; one whose note names the realm
+    /// that named it last likewise, and one that went into a realm whose inside nobody shows.
+    ///
+    /// **Example.** A freighter flies out of System 7. The galaxy's computer takes it up and hangs in that moment. A player in
+    /// System 7 sees it fly on for two seconds. Before, it was out of the sky after a sixth of a second.
+    #[test]
+    fn g_note_a_ship_stays_until_its_new_computer_names_it() {
+        let flies = |skies: &Skies, at: u64| {
+            let sees = skies.sees(at);
+            let went: Vec<i64> = sees.iter().map(|(_, _, went, _)| *went).collect();
+            assert_eq!(went, [100 * (at as i64 - 100)], "tick {at}: {sees:?}");
+        };
+        let named = |is_named: bool| if is_named { &[2][..] } else { &[] };
+        let noted = |into: RealmId| {
+            let mut skies = Skies::default();
+            skies.goes(Skies::ship(2), into, 101);
+            skies
+        };
+        let mut hangs = noted(Skies::FAR);
+        for at in 99..=110 {
+            hangs.near_says(at, &[]);
+            hangs.galaxy_says(at, named(at <= 100));
+            if at <= 102 {
+                hangs.galaxy_relays(Skies::FAR, at - 1, &[]);
+            }
+            flies(&hangs, at);
+        }
+        let mut behind = noted(GALAXY);
+        for at in 99..=107 {
+            behind.near_says(at, named(at <= 100));
+            if !(101..=104).contains(&at) {
+                behind.galaxy_says(at, named(at >= 106));
+            }
+            flies(&behind, at);
+        }
+        let mut late = noted(Skies::FAR);
+        for at in 96..=107 {
+            late.near_says(at, &[]);
+            late.galaxy_says(at - 2, named(at - 2 <= 100));
+            late.galaxy_relays(Skies::FAR, at - 3, named(at - 3 >= 102));
+            flies(&late, at);
+        }
+        let mut waits = noted(GALAXY);
+        for at in 99..=106 {
+            waits.near_says(at, named(at <= 100));
+            waits.galaxy_says(at, named(at >= 106));
+            let by = if at < 106 { Skies::NEAR } else { GALAXY };
+            let went = 100 * (at as i64 - 100);
+            assert_eq!(waits.sees(at), [(2, Some(by), went, true)], "tick {at}");
+        }
+        let mut beside = noted(Skies::FAR);
+        for at in 99..=107 {
+            beside.near_says(at, named(at <= 100));
+            beside.galaxy_says(at, &[]);
+            beside.galaxy_relays(Skies::FAR, at, named(at >= 106));
+            flies(&beside, at);
+        }
+        let far = RealmId::System(11);
+        for ended in [Skies::default(), noted(Skies::NEAR), noted(far)] {
+            let mut ended = ended;
+            for at in 99..=105 {
+                ended.near_says(at, named(at <= 100));
+                ended.galaxy_says(at, &[]);
+                assert_eq!(ended.sees(at).len(), usize::from(at <= 103), "tick {at}");
+            }
+        }
+    }
+
+    /// ★ G-NOTE-THEN (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; FOUND by a wide run of the stories; written before the cure): A
+    /// PICTURE OF A TICK BEFORE ASKS FOR THE NOTE OF THEN. The computer of the player's own realm hangs behind tick 105, so the picture stands
+    /// at that tick while the others go on. The ship 2 flies out of the galaxy into System 9 with tick 101, whose computer never takes it
+    /// up, and back into the galaxy with tick 108. In each picture of tick 105 it flies on, five ticks behind its last word. PREDICTED on
+    /// the text before: FAILS from the second note on (the ship is out: the note of now says that it is in the galaxy, whose level of tick 105
+    /// does not name it).
+    ///
+    /// The same where nobody hangs: the pictures go on, and the galaxy's computer names the ship again from tick 111 on. The ship is in each
+    /// of them. PREDICTED on the text before: FAILS in the pictures of the ticks 108 to 110.
+    ///
+    /// **Example.** The computer of a player's own hull hangs for a second. Meanwhile a freighter flies into System 7 and turns back. The
+    /// player's picture stands still, and the freighter stays in it.
+    #[test]
+    fn g_note_a_picture_of_a_tick_before_asks_for_the_note_of_then() {
+        // (The word of one who left lives for ten ticks: `silent_ttl_ticks`.)
+        for (last, until) in [(105, 110), (113, 113)] {
+            let mut skies = Skies::default();
+            skies.goes(Skies::ship(2), Skies::FAR, 101);
+            let mut seen = Vec::new();
+            for at in 99..=until {
+                if at <= last {
+                    skies.near_says(at, &[]);
+                }
+                let is_named = (at <= 100) | (at >= 111);
+                skies.galaxy_says(at, if is_named { &[2] } else { &[] });
+                skies.galaxy_relays(Skies::FAR, at, &[]);
+                if at == 108 {
+                    skies.goes(Skies::ship(2), GALAXY, at);
+                }
+                seen.push(skies.sees(at.min(last)));
+            }
+            let mm = |at: u64| 100 * (at.min(last) as i64 - 100);
+            let flies = |at: u64| vec![(2, Some(GALAXY), mm(at), true)];
+            assert_eq!(seen, (99..=until).map(flies).collect::<Vec<_>>(), "{last}");
+        }
+    }
+
+    /// ★ G-NOTE-NEW-WINDOW (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; FOUND by a wide run of the stories; written before the
+    /// cure): WHO CHANGES THE REALM WHILE A SHIP CROSSES KEEPS THE SHIP. The ship 1 flies out of System 9 into System 7 with tick 101. The
+    /// player comes into System 7 too, so the gateway's window there is new: its first level is of tick 108, and it does not name the
+    /// ship yet.
+    /// - The ship flies on by its last word, as it did in the player's old picture, until System 7 names it with tick 109. PREDICTED on the
+    ///   text before: FAILS (it is out of the picture of tick 108).
+    /// - It went on into System 11 with tick 105. So the new window tells nothing of the time in which it was in System 7, and it is
+    ///   out. (A guard.)
+    /// - ★ A window that opens later has it from its first level on. (RESTATED: gate 13 of rule C-6 asked for the opposite, FOUND at the
+    ///   build of this one. Who is in a realm its own computer says, and the note says that the thing is there.) The ship 2 flies out of
+    ///   System 7 into the galaxy with tick 101. The galaxy's computer started again, and the window there opens with tick 106. The ship
+    ///   flies on by its last word from then on, and the galaxy names it with tick 109.
+    ///
+    /// **Example.** A player steps out of a hull onto the third planet while a ship flies into the star system, whose computer hangs in that
+    /// moment. The ship stays in the sky. Before, it was out for the tick in which the star system spoke again.
+    #[test]
+    fn g_note_a_window_that_is_new_keeps_who_came_in_just_before() {
+        let comes = |goes_on: bool| {
+            let mut skies = Skies::default();
+            skies.goes(Skies::ship(1), Skies::NEAR, 101);
+            if goes_on {
+                skies.goes(Skies::ship(1), RealmId::System(11), 105);
+            }
+            let mut seen = Vec::new();
+            for at in 99..=109 {
+                skies.galaxy_says(at, &[]);
+                skies.galaxy_relays(Skies::FAR, at, if at <= 100 { &[1] } else { &[] });
+                if at >= 108 {
+                    let is_named = !goes_on & (at == 109);
+                    skies.near_says(at, if is_named { &[1] } else { &[] });
+                    seen.push(skies.sees(at));
+                }
+            }
+            seen
+        };
+        let flies = |k: u64, by: RealmId, at: i64| vec![(k, Some(by), 100 * (at - 100), true)];
+        assert_eq!(comes(true), [vec![], vec![]]);
+        let stays = [flies(1, Skies::FAR, 108), flies(1, Skies::NEAR, 109)];
+        assert_eq!(comes(false), stays);
+        let mut skies = Skies::default();
+        skies.goes(Skies::ship(2), GALAXY, 101);
+        let mut seen = Vec::new();
+        for at in 99..=110 {
+            skies.near_says(at, if at <= 100 { &[2] } else { &[] });
+            if at >= 106 {
+                skies.galaxy_says(at, if at >= 109 { &[2] } else { &[] });
+                seen.push(skies.sees(at));
+            }
+        }
+        let by = |at: i64| if at <= 108 { Skies::NEAR } else { GALAXY };
+        let is_seen = |at: i64| flies(2, by(at), at);
+        assert_eq!(seen, (106..=110).map(is_seen).collect::<Vec<_>>());
+    }
+
+    /// ★ G-QUIET-INSIDE (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 17; FOUND by a review): AN INSIDE IN WHICH
+    /// NOTHING MOVES IS QUIET AND NOT LATE. Its computer says it again at its beat alone (F8-13). The ship 2 ends in System 7
+    /// at tick 101, and System 9's last word is of tick 97.
+    /// - A ship is parked in System 9, or nobody is there: the ship that ended is out after three ticks. RED on the text before:
+    ///   it flew on for up to a beat.
+    /// - ★ A ship flies in System 9, so its computer would say each tick, and it is late. That says nothing of the ship 2, and no note does:
+    ///   it is out after three ticks too (RESTATED by F8-16c, F30: "the ship 2 can be there". PREDICTED on the text before: FAILS, it flies on).
+    #[test]
+    fn g_quiet_inside_a_ship_that_ended_does_not_wait_for_a_beat() {
+        let out_at = |inside: Vec<RealmSnap>| {
+            let mut skies = Skies::default();
+            for at in 95..=108 {
+                skies.near_says(at, if at <= 100 { &[2] } else { &[] });
+                skies.galaxy_says(at, &[]);
+                if at == 98 {
+                    let (tick, rows) = (UniverseTick(97), inside.clone());
+                    let far = Skies::FAR;
+                    let relays = skies.round.ingest_relay_level(far, tick, rows, &tuning());
+                    assert!(relays);
+                }
+            }
+            let is_there = |at: &u64| skies.sees(*at).iter().any(|(k, ..)| *k == 2);
+            (101..=108).find(|at| !is_there(at))
+        };
+        let flies = Skies::ships(97, Skies::frame_of(Skies::FAR), &[1]);
+        let mut parks = flies.clone();
+        parks[0].pose.vel = DVec3::ZERO;
+        assert_eq!([Vec::new(), parks, flies].map(out_at), [Some(104); 3]);
+    }
+
+    /// ★ G-CLOCK-STANDS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rules 16 and 17; FOUND by a review): A SILENCE IN
+    /// WHICH THE CLOCK STANDS IS A SILENCE TOO. The orchestrator's program hangs. The clock is its word, so it stands at tick
+    /// 100 for everybody, and each realm pauses. Then the clock goes on. System 7 speaks from tick 101 on, and the galaxy's
+    /// computer still waits for the heads of its ships. The ship 1 is in System 9 and the ship 2 leaves System 7: the last
+    /// word of both is of tick 100, and they stand meanwhile where they stood.
+    /// - The gateway counted more than one hold of its own ticks: both stand. RED on the text before: they flew on, and they
+    ///   jumped back with the next word.
+    /// - One hold alone is no silence: the computers are late, and both fly on.
+    #[test]
+    fn g_clock_stands_a_silence_in_which_no_tick_passes_is_one_too() {
+        let hold = tuning().hold_ttl_ticks;
+        let sees = |silent: u64| {
+            let mut skies = Skies::default();
+            for at in 99..=102 {
+                let is_behind = at > 100;
+                skies.spoken.is_now(at + if is_behind { silent } else { 0 });
+                skies.near_says(at, if is_behind { &[] } else { &[2] });
+                skies.galaxy_says(at, &[]);
+            }
+            skies.galaxy_relays(Skies::FAR, 100, &[1]);
+            skies.sees(102)
+        };
+        let both = |went: i64, moves: bool| {
+            let one = |k: u64, parent: RealmId| (k, Some(parent), went, moves);
+            [one(1, Skies::FAR), one(2, Skies::NEAR)]
+        };
+        assert_eq!(sees(hold + 1), both(0, false));
+        assert_eq!(sees(hold), both(200, true));
+    }
+
+    /// ★ G-STANDS-OFF (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 16; written before its run), the table of a
+    /// computer that is late, silent or ahead, beside the player's own realm. A silent one is a part of the picture for ten
+    /// levels of the own realm (a hold is five ticks here):
+    /// - the levels of the own realm count and never its silence, where others spoke meanwhile;
+    /// - where nobody spoke for longer than one hold, it is none;
+    /// - ★ A NEW WINDOW MAKES NO WORD YOUNGER: the ticks before the first level of the own realm's window count (FOUND by the
+    ///   wide run of the stories; PREDICTED on the text before: FAILS, a word from 34 ticks before was a part);
+    /// - one that is ahead goes back for one hold at most.
+    #[test]
+    fn g_stands_off_how_long_a_silent_computer_is_a_part_of_the_picture() {
+        let says = |ticks: &[u64]| {
+            let mut window = WindowIngest::default();
+            for at in ticks {
+                let level = level(UniverseTick(*at), None, Vec::new());
+                assert_eq!(window.ingest_frame(level, &tuning()), Ingested::Applied);
+            }
+            window
+        };
+        let heard = |ticks: &[u64]| {
+            let mut spoken = Spoken::default();
+            let hold = tuning().hold_ttl_ticks;
+            ticks
+                .iter()
+                .for_each(|at| spoken.hear(UniverseTick(*at), hold));
+            spoken
+        };
+        let (own, all): (Vec<u64>, Vec<u64>) = ((85..=100).collect(), (80..=125).collect());
+        let off = |own: &[u64], other: &[u64], spoken: &[u64]| {
+            says(other).stands_off(&says(own), &heard(spoken), &tuning())
+        };
+        let last = [100, 97, 90, 89].map(|last| off(&own, &[last], &all));
+        assert_eq!(last, [Some(0), Some(3), Some(10), None]);
+        // The own realm hung for 29 ticks, alone, or everybody was silent.
+        let hung: Vec<u64> = (85..=90).chain(120..=125).collect();
+        assert_eq!(off(&hung, &[88], &all), Some(37));
+        assert_eq!(off(&hung, &[88], &hung), None);
+        // Its window is three ticks old.
+        let opened = [120, 121, 122];
+        assert_eq!(
+            [88, 115].map(|last| off(&opened, &[last], &all)),
+            [None, Some(7)]
+        );
+        let ahead = [103, 105, 106].map(|first| off(&own, &[first], &all));
+        assert_eq!(ahead, [Some(3), Some(5), None]);
+        assert_eq!([off(&own, &[], &all), off(&[], &[100], &all)], [None; 2]);
+    }
+
+    /// ★ G-TURNS-NOW (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 12), the table of the waits of a player
+    /// who changes from System 7 into a hull: at once where the hull's picture is whole, the player's row is in it and
+    /// System 7's picture came to its tick; else each wait has its own end, counted in levels of the hull.
+    #[test]
+    fn g_turns_now_each_wait_for_the_next_realm_has_its_end() {
+        let (near, hull, moon) = (RealmId::System(7), RealmId::Station(1), RealmId::Planet(31));
+        let tuning = tuning();
+        let (hold, overlap) = (tuning.hold_ttl_ticks, tuning.overlap_ticks);
+        let comes = |newest: u64, from: Option<u64>| Coming {
+            newest: Some(UniverseTick(newest)),
+            from: from.map(UniverseTick),
+        };
+        let shows = |last: Option<u64>| ShadowScene {
+            origin: Some(near),
+            last_t: last.map(UniverseTick),
+            ..ShadowScene::default()
+        };
+        let silent = Coming::default();
+        // A login has no picture, so it waits for nothing, also where the realm's computer says nothing.
+        let login = ShadowScene::default().turns_now(hull, silent, &tuning);
+        assert_eq!(login, Turn::Comes);
+        // System 7's picture is at the tick or past it; and a System 7 that never said a level has none.
+        for last in [Some(100), Some(103), None] {
+            let turn = shows(last).turns_now(hull, comes(103, Some(100)), &tuning);
+            assert_eq!(turn, Turn::Comes, "{last:?}");
+        }
+        // System 7's computer stopped one tick before it: the hull waits for some levels, and then it is forced.
+        let mut scene = shows(Some(99));
+        for newest in 100..=100 + overlap {
+            let turn = scene.turns_now(hull, comes(newest, Some(100)), &tuning);
+            assert_eq!(turn, Turn::Waits, "level {newest}");
+        }
+        let turn = scene.turns_now(hull, comes(101 + overlap, Some(100)), &tuning);
+        assert_eq!((turn, scene.swap_waits), (Turn::IsForced, None));
+        // The player left System 7 for good, so its picture stands and comes no farther: nothing waits for it. The hull's
+        // picture is another one, and it does not stand.
+        let mut scene = ShadowScene {
+            is_left: true,
+            ..shows(Some(99))
+        };
+        let turn = scene.turns_now(hull, comes(100, Some(100)), &tuning);
+        assert_eq!(turn, Turn::Comes);
+        let frame = FrameRef::StationLocal { station_seed: 1 };
+        let _ = scene.turn(frame, &[hull], None);
+        assert_eq!((scene.origin, scene.is_left), (Some(hull), false));
+        // A part of the hull's picture is missing, or the player's row: one hold of levels. A level that is read again is no
+        // level more, and the wait for another realm is another one.
+        let mut scene = shows(Some(99));
+        for to in [hull, moon] {
+            for newest in 100..100 + hold {
+                for _ in 0..3 {
+                    let turn = scene.turns_now(to, comes(newest, None), &tuning);
+                    assert_eq!(turn, Turn::Waits, "{to:?}, level {newest}");
+                }
+            }
+        }
+        let turn = scene.turns_now(moon, comes(100 + hold, None), &tuning);
+        assert_eq!((turn, scene.swap_waits), (Turn::IsForced, None));
+        // The hull's computer says nothing: only a picture takes the place of a picture.
+        let mut scene = shows(Some(99));
+        for pass in 0..10 * hold {
+            let turn = scene.turns_now(hull, silent, &tuning);
+            assert_eq!(turn, Turn::Waits, "pass {pass}");
+        }
     }
 
     /// ★ THE WALK-ABOARD BLANK (2026-09-04): an origin change whose new chain does not cover the
@@ -5266,13 +10595,12 @@ mod tests {
         );
         // The login: no old picture, a partial chain with its hop in flight — swaps at once.
         let mut scene = ShadowScene::default();
-        let report = scene.advance_covering(
+        let report = scene.advance_with(
             RealmId::System(7),
             &authors,
             Some(Arc::new(fold)),
             &tuning,
-            false,
-            true,
+            &[RealmId::Universe],
         );
         assert!(report.epoch_bumped & !report.swap_deferred & !report.swap_forced);
         let epoch = scene.origin_epoch;
@@ -5290,13 +10618,12 @@ mod tests {
         };
         for i in 1..=tuning.hold_ttl_ticks {
             let t = UniverseTick(T.0 + i);
-            let report = scene.advance_covering(
+            let report = scene.advance_with(
                 landing,
                 &[landing],
                 Some(Arc::new(planet_fold(t))),
                 &tuning,
-                false,
-                true,
+                &[RealmId::System(7), GALAXY],
             );
             assert!(report.swap_deferred & !report.epoch_bumped & !report.swap_forced);
             assert_eq!(
@@ -5315,13 +10642,16 @@ mod tests {
         }
         // The chain covers the lineage: the swap lands, the deferral resets.
         let t = UniverseTick(T.0 + tuning.hold_ttl_ticks + 1);
-        let report = scene.advance_covering(
+        let whole = Composed {
+            fresh_levels: 3,
+            ..planet_fold(t)
+        };
+        let report = scene.advance_with(
             landing,
-            &[landing],
-            Some(Arc::new(planet_fold(t))),
+            &[landing, RealmId::System(7), GALAXY],
+            Some(Arc::new(whole)),
             &tuning,
-            true,
-            false,
+            &[],
         );
         assert!(report.epoch_bumped & !report.swap_deferred & !report.swap_forced);
         assert_eq!(scene.origin, Some(landing));
@@ -5342,13 +10672,12 @@ mod tests {
                 1,
                 &[],
             );
-            let report = scene.advance_covering(
+            let report = scene.advance_with(
                 RealmId::System(7),
                 &[RealmId::System(7)],
                 Some(Arc::new(fold)),
                 &tuning,
-                false,
-                true,
+                &[GALAXY],
             );
             if report.swap_forced {
                 forced = Some(i);
@@ -5367,13 +10696,12 @@ mod tests {
         assert_eq!(scene.swap_waits, None);
         // No hop in flight (nothing is coming): a partial chain swaps at once, as before.
         let t = UniverseTick(t.0 + 40);
-        let report = scene.advance_covering(
+        let report = scene.advance_with(
             landing,
             &[landing],
             Some(Arc::new(planet_fold(t))),
             &tuning,
-            false,
-            false,
+            &[],
         );
         assert!(report.epoch_bumped & !report.swap_deferred & !report.swap_forced);
         assert_eq!(scene.origin, Some(landing));
@@ -5393,7 +10721,7 @@ mod tests {
         let (authors, leaf_level, parent_level) = two_level_fixture();
         // The old picture: the pilot stands in System 7, the whole chain folded.
         let mut scene = ShadowScene::default();
-        let report = scene.advance_covering(
+        let report = scene.advance_with(
             RealmId::System(7),
             &authors,
             Some(Arc::new(compose(
@@ -5406,8 +10734,7 @@ mod tests {
                 &[],
             ))),
             &tuning,
-            true,
-            false,
+            &[],
         );
         assert!(report.epoch_bumped);
         let epoch = scene.origin_epoch;
@@ -5426,13 +10753,12 @@ mod tests {
         };
         for i in 1..=tuning.hold_ttl_ticks {
             let t = UniverseTick(T.0 + i);
-            let report = scene.advance_covering(
+            let report = scene.advance_with(
                 landing,
                 &landing_authors,
                 Some(Arc::new(partial(t))),
                 &tuning,
-                true,
-                false,
+                &[],
             );
             assert_eq!(
                 (
@@ -5488,13 +10814,12 @@ mod tests {
             &[],
         );
         assert_eq!(whole.fresh_levels, 2, "both levels folded");
-        let report = scene.advance_covering(
+        let report = scene.advance_with(
             landing,
             &landing_authors,
             Some(Arc::new(whole)),
             &tuning,
-            true,
-            false,
+            &[],
         );
         assert_eq!(
             (
@@ -5512,22 +10837,20 @@ mod tests {
             "the swap level carries the whole chain, not the hull alone"
         );
         // A fold that NEVER becomes whole is forced after one hold, exactly as a chain that
-        // never covers the lineage is — the swap is bounded, never withheld for ever.
-        let base = t.0;
+        // never covers the lineage is — the swap is bounded, never withheld for ever. (The picture shows the galaxy too by
+        // now: what it does not show is not waited for, F8-16a.)
+        let base = t.0 + 1;
+        let round = [landing, RealmId::System(7), GALAXY];
+        let whole = folded(UniverseTick(base), 3, vec![]);
+        let _ = scene.advance(landing, &round, Some(whole), &tuning);
         let mut forced = None;
         for i in 1..=(tuning.hold_ttl_ticks + 1) {
             let t = UniverseTick(base + i);
             let own = level(t, None, Vec::new());
             let two = [RealmId::System(7), GALAXY];
             let fold = compose(RealmId::System(7), sys(), t, &two, &[&own], 1, &[]);
-            let report = scene.advance_covering(
-                RealmId::System(7),
-                &two,
-                Some(Arc::new(fold)),
-                &tuning,
-                true,
-                false,
-            );
+            let report =
+                scene.advance_with(RealmId::System(7), &two, Some(Arc::new(fold)), &tuning, &[]);
             if report.swap_forced {
                 forced = Some(i);
                 assert_eq!((report.epoch_bumped, report.swap_deferred), (true, false));
@@ -5543,7 +10866,7 @@ mod tests {
         // AND THE FOLD THAT IS ABSENT ALTOGETHER: no common tick anywhere at a swap is the same
         // partial picture, and it defers too (the login, with no old picture, still swaps).
         let mut fresh = ShadowScene::default();
-        let report = fresh.advance_covering(landing, &landing_authors, None, &tuning, true, false);
+        let report = fresh.advance_with(landing, &landing_authors, None, &tuning, &[]);
         assert_eq!(
             (
                 report.swap_deferred,
@@ -5634,91 +10957,6 @@ mod tests {
         assert!(!hop_pending(&lineage, 4, &Catalog::of(&[row(top, false)])));
     }
 
-    /// ★ A DEPARTED AUTHOR'S SUBTREE (2026-09-04): the hold admits the author's body, its direct
-    /// children, a relayed grandchild (parent = a child) and a parentless row of the stratum; it
-    /// refuses a row with a foreign parent and every row of another stratum.
-    #[test]
-    fn a_held_stratum_keeps_the_authors_whole_subtree_and_nothing_foreign() {
-        let author = RealmId::System(7);
-        let with_parent = |realm: RealmId, parent: Option<RealmId>, stratum: usize| ComposedRow {
-            parent,
-            ..one_row(realm, stratum, T)
-        };
-        let rows = vec![
-            with_parent(author, Some(GALAXY), 1), // the author's own body
-            with_parent(RealmId::Planet(7), Some(author), 1), // a direct child
-            with_parent(RealmId::Station(7), Some(RealmId::Planet(7)), 1), // a relayed grandchild (a station in the planet's orbit)
-            with_parent(RealmId::Universe, None, 1),                       // parentless: the root
-            with_parent(RealmId::Planet(9), Some(RealmId::System(9)), 1),  // a foreign parent
-            with_parent(RealmId::Planet(8), Some(author), 0),              // another stratum
-        ];
-        let held: Vec<RealmId> = author_subtree(&rows, 1, author)
-            .into_iter()
-            .map(|r| r.realm)
-            .collect();
-        assert_eq!(
-            held,
-            vec![
-                author,
-                RealmId::Planet(7),
-                RealmId::Station(7),
-                RealmId::Universe
-            ],
-            "body, child, grandchild and the root; never a foreign parent's row or another stratum"
-        );
-        assert!(
-            author_subtree(&rows, 2, author).is_empty(),
-            "an empty stratum holds nothing"
-        );
-    }
-
-    /// ★ G-OPENING, AN AUTHOR THAT STAYS AND TAKES ANOTHER PLACE (F8-15e part (h); a control found this rule with no gate):
-    /// the chain of a hull in System 7 is the hull, System 7 and the galaxy, and in the galaxy it is the hull and the
-    /// galaxy. The part of each old author is read by its place in the OLD chain, so System 8 and System 7's planet stay
-    /// until the new picture is whole. A new window makes the chain shrink to the hull first, so only a session that saw
-    /// none of that takes this step. **Example.** A pilot's session is paused while the hull flies out, and a second pilot
-    /// of the same hull has the new windows open when it comes back. PREDICTED: PASSES; it FAILS where the part is read by
-    /// the place in the new chain (System 8 went).
-    #[test]
-    fn g_opening_an_author_that_stays_keeps_its_own_part() {
-        let tuning = tuning();
-        let hull = RealmId::Ship(vd_core::EntityId(5));
-        let (near, far, planet) = (RealmId::System(7), RealmId::System(8), RealmId::Planet(7));
-        let row = |realm: RealmId, stratum: usize, round: RealmId| ComposedRow {
-            parent: Some(round),
-            ..one_row(realm, stratum, T)
-        };
-        let round = |strata: [usize; 3], at: u64, fresh_levels: usize| Composed {
-            at: UniverseTick(at),
-            rows: vec![
-                row(planet, strata[0], near),
-                row(near, strata[1], GALAXY),
-                row(far, strata[2], GALAXY),
-            ],
-            fresh_levels,
-            ..Composed::default()
-        };
-        let mut scene = ShadowScene::default();
-        // (★ CORRECTED by F8-15e part (i): the realms as a set, because nobody reads the order of the old parts' rows.)
-        let mut pass = |authors: &[RealmId], fold: Composed| -> (BTreeSet<RealmId>, usize) {
-            let _ = scene.advance(hull, authors, Some(fold), &tuning);
-            let drawn = scene.drawn_rows().map(|row| row.realm).collect();
-            (drawn, scene.held.len())
-        };
-        let whole = BTreeSet::from([planet, near, far]);
-        let first = pass(&[hull, near, GALAXY], round([1, 1, 2], 100, 3));
-        assert_eq!(first, (whole.clone(), 0));
-        // The new windows share no tick yet: the hull alone is heard afresh.
-        let alone = Composed {
-            at: UniverseTick(101),
-            fresh_levels: 1,
-            ..Composed::default()
-        };
-        assert_eq!(pass(&[hull, GALAXY], alone), (whole.clone(), 2));
-        let next = pass(&[hull, GALAXY], round([1, 1, 1], 102, 2));
-        assert_eq!(next, (whole, 0), "nothing of the old chain is held");
-    }
-
     /// A pilot in a hull, as the composer's folds tell it (F8-15e part (i)): System 7 with a planet that drifts past the
     /// hull at 100 m/s, and System 8. The pilot saw the three of them at tick 100, in the chain of the hull, System 7 and
     /// the galaxy.
@@ -5792,27 +11030,6 @@ mod tests {
         }
     }
 
-    /// ★ G-AGE, AN OLD PART (F8-15e part (i), the second reader's finding; ruling PH83; the step 1 plan's §3.123; written
-    /// before its run): it is held for one hold OF PICTURES. A time in which no picture was made is no part of its age.
-    /// PREDICTED on the text before: FAILS at the first picture after the silence (the planet and both star systems went).
-    ///
-    /// **Example.** A hull flies out of System 7, and one tenth of a second later its computer hangs for one second. The
-    /// galaxy's words for the hull are on their way. When the hull speaks again, its pilot still sees both star systems.
-    #[test]
-    fn g_age_an_old_part_is_held_for_one_hold_of_pictures() {
-        let hold = tuning().hold_ttl_ticks;
-        let mut drifter = Drifter::new();
-        // Two pictures of the hull alone, one hold of silence, and the pictures that fill the hold.
-        let back = 102 + hold;
-        for at in [101, 102].into_iter().chain(back..back + hold - 2) {
-            let there = (false, vec![], Drifter::planet_m(at));
-            assert_eq!(drifter.sees(&Drifter::OUTSIDE, at, 1), there, "tick {at}");
-        }
-        let gone = (false, Drifter::ALL.to_vec(), None);
-        let after = drifter.sees(&Drifter::OUTSIDE, back + hold - 2, 1);
-        assert_eq!(after, gone);
-    }
-
     /// ★ G-STILL, THE COUNT (F8-15e part (i); written after a control showed that no gate held it): the levels between two
     /// pictures are the ones behind the first and before the second, those two left out. So a realm that spoke at each tick
     /// was silent for one tick, and one that hung for a hold and a tick was silent for longer than a hold. PREDICTED:
@@ -5840,9 +11057,10 @@ mod tests {
 
     /// ★ G-STILL (F8-15e part (i); the second reader's finding; written before its run): A PICTURE THAT STOOD STILL FOR
     /// LONGER THAN ONE HOLD GOES ON WHOLE. It stays as it was until each computer of its chain is heard in one tick, for as
-    /// long as a look lives at most; then it goes on with what is heard. After one hold and no tick more it goes on at once,
-    /// with its old parts moved on. PREDICTED on the text before: FAILS at the first picture after the silence (in System 7
-    /// the planet was moved on by the silence; in the galaxy all three were gone).
+    /// long as a look lives at most; then it goes on with what is heard. After one hold and no tick more it goes on at once.
+    /// PREDICTED on the text before: FAILS at the first picture after the silence (in System 7
+    /// the planet was moved on by the silence; in the galaxy all three were gone). (★ RESTATED by F8-16a: no old part stays
+    /// beside a picture that goes on.)
     ///
     /// **Example.** The orchestrator is out for five seconds, so the pilot's picture stands still. The hull's computer
     /// speaks first, and the galaxy's half a second later. The pilot sees the old picture for that half second, and then
@@ -5855,7 +11073,10 @@ mod tests {
             let mut drifter = Drifter::new();
             let as_it_was = (true, vec![], Drifter::planet_m(100));
             for at in first..first + wait {
-                assert_eq!(drifter.sees(chain, at, 1), as_it_was, "tick {at}");
+                // (The hull's level is read again in each pass until its next one comes, and it is one level.)
+                for _ in 0..3 {
+                    assert_eq!(drifter.sees(chain, at, 1), as_it_was, "tick {at}");
+                }
             }
             let (at, mut alone) = (first + wait, drifter.clone());
             let whole = (false, vec![], Drifter::planet_m(at));
@@ -5864,7 +11085,7 @@ mod tests {
             assert_eq!(alone.sees(chain, at, 1), hull_alone);
         }
         let at = 100 + hold;
-        let goes_on = (false, vec![], Drifter::planet_m(at));
+        let goes_on = (false, Drifter::ALL.to_vec(), None);
         assert_eq!(Drifter::new().sees(&Drifter::OUTSIDE, at, 1), goes_on);
     }
 
@@ -5915,7 +11136,7 @@ mod tests {
         let mut step = |to: RealmId| {
             at += 1;
             let alone = Some(Arc::new(folded(UniverseTick(at), 1, vec![])));
-            let report = scene.advance_covering(to, &[to], alone, &tuning, false, true);
+            let report = scene.advance_with(to, &[to], alone, &tuning, &[carrier, planet]);
             (report.swap_deferred, report.swap_forced)
         };
         assert_eq!(step(planet), (false, false), "a login waits for nothing");
@@ -5928,124 +11149,29 @@ mod tests {
         assert_eq!(step(shuttle), (false, true), "one hold is the bound");
     }
 
-    /// ★ G-OLD-PARTS (F8-15e part (i), the second reader's finding; written before its run): where two old parts name one
-    /// realm, the part of an author that stands in the chain wins, and a realm is drawn once. PREDICTED on the text before:
-    /// FAILS in the last pass (the shuttle stood 1 km from the hull, where System 7 had told it last).
-    ///
-    /// **Example.** A hull flies out of System 7, and a shuttle flies out behind it. The galaxy tells the shuttle 5 km from
-    /// the hull, and its next level is late. The shuttle stays 5 km away.
-    #[test]
-    fn g_old_parts_the_part_of_the_chains_own_author_beats_a_departed_ones() {
-        let (tuning, shuttle) = (tuning(), RealmId::Station(5));
-        let mut scene = ShadowScene::default();
-        let mut pass =
-            |authors: &[RealmId], at: u64, fresh: usize, told: Option<(RealmId, f64)>| {
-                let row = told.map(|(round, x_m)| ComposedRow {
-                    parent: Some(round),
-                    pose: StampedPose::at_rest(sys(), DVec3::X * x_m, UniverseTick(at)),
-                    ..one_row(shuttle, 1, UniverseTick(at))
-                });
-                let fold = folded(UniverseTick(at), fresh, row.into_iter().collect());
-                // The realm round the galaxy is not heard yet, so no picture of this chain is whole.
-                let fold = Some(Arc::new(fold));
-                let _ = scene.advance_covering(Drifter::HULL, authors, fold, &tuning, false, true);
-                let named = scene.drawn_row(shuttle).map(|row| pm(&row.pose).x);
-                let drawn: Vec<f64> = scene.drawn_rows().map(|row| pm(&row.pose).x).collect();
-                assert_eq!(drawn, Vec::from_iter(named), "the shuttle is drawn once");
-                named
-            };
-        let (inside, outside) = (&Drifter::INSIDE, &Drifter::OUTSIDE);
-        let in_near = Some((Drifter::NEAR, 1_000.0));
-        assert_eq!(pass(inside, 100, 3, in_near), Some(1_000.0));
-        assert_eq!(pass(outside, 101, 1, None), Some(1_000.0));
-        assert_eq!(
-            pass(outside, 102, 2, Some((GALAXY, 5_000.0))),
-            Some(5_000.0)
-        );
-        assert_eq!(pass(outside, 103, 1, None), Some(5_000.0));
-    }
-
-    /// ★ A HELD ROW KEEPS MOVING (2026-09-05): a departed stratum's row with a relative velocity is
-    /// advanced by that velocity to every later fold's tick while it is held — the star does not
-    /// ride with the hull through the hop's round trip. At TEST_TICK_HZ (20 Hz) a row at 100 m/s
-    /// moves 5 m per tick; over three held ticks, 15 m.
-    #[test]
-    fn a_held_row_advances_by_its_relative_velocity_while_it_is_held() {
-        let tuning = tuning();
-        let mut scene = ShadowScene::default();
-        let authors = vec![RealmId::System(7), GALAXY];
-        let moving = ComposedRow {
-            parent: Some(GALAXY),
-            pose: StampedPose {
-                vel: DVec3::new(100.0, 0.0, 0.0),
-                ..StampedPose::at_rest(sys(), DVec3::new(1000.0, 0.0, 0.0), T)
-            },
-            ..one_row(RealmId::System(9), 1, T)
-        };
-        let fold = Composed {
-            at: T,
-            rows: vec![one_row(RealmId::Planet(7), 0, T), moving],
-            ..Composed::default()
-        };
-        let r = scene.advance(RealmId::System(7), &authors, Some(fold), &tuning);
-        assert!(r.epoch_bumped);
-        // The galaxy's stratum stops being fresh: fold only the leaf for three ticks.
-        for i in 1..=3u64 {
-            let t = UniverseTick(T.0 + i);
-            let leaf_only = Composed {
-                at: t,
-                rows: vec![one_row(RealmId::Planet(7), 0, t)],
-                fresh_levels: 1,
-                ..Composed::default()
-            };
-            let _ = scene.advance(RealmId::System(7), &authors, Some(leaf_only), &tuning);
-            let held = scene
-                .drawn_rows()
-                .find(|r| r.realm == RealmId::System(9))
-                .expect("the sibling system is held");
-            assert_eq!(
-                held.pose.universe_tick, t,
-                "the held row is stamped at the fold's tick"
-            );
-            assert_eq!(
-                pm(&held.pose),
-                DVec3::new(1000.0 + 5.0 * i as f64, 0.0, 0.0),
-                "…and advanced by its relative velocity"
-            );
-            assert_eq!(held.pose.vel, DVec3::new(100.0, 0.0, 0.0));
-        }
-    }
-
     /// A chain change under the same origin BEFORE ANY FOLD (the login's chain grows as hops
     /// confirm, ahead of the first common tick): nothing composed means nothing to hold — the
-    /// epoch still bumps, the held set stays empty (the coverage gate's last uncovered arm,
-    /// 2026-09-05).
+    /// epoch still bumps (the coverage gate's last uncovered arm, 2026-09-05).
     #[test]
     fn a_chain_change_before_the_first_fold_holds_nothing_and_still_bumps_the_epoch() {
         let tuning = tuning();
         let mut scene = ShadowScene::default();
-        let first = scene.advance_covering(
+        let first = scene.advance_with(
             RealmId::System(7),
             &[RealmId::System(7)],
             None,
             &tuning,
-            false,
-            false,
+            &[],
         );
         assert!(first.epoch_bumped & scene.fold.is_none());
-        let grown = scene.advance_covering(
+        let grown = scene.advance_with(
             RealmId::System(7),
             &[RealmId::System(7), GALAXY],
             None,
             &tuning,
-            false,
-            false,
+            &[],
         );
         assert!(grown.epoch_bumped, "the chain's shape changed");
-        assert!(
-            scene.held.is_empty(),
-            "no fold ever composed: nothing to hold"
-        );
         assert_eq!(grown.holds, 0, "a pre-first-fold tick is not a stall");
         assert_eq!(scene.chain_authors, vec![RealmId::System(7), GALAXY]);
     }
@@ -6189,7 +11315,8 @@ mod tests {
             vec![RealmId::Planet(7), GALAXY, RealmId::System(9)],
             "the newest fold's rows ride behind the origin (BTreeMap fold order — RealmId Ord)"
         );
-        // drawn_rows unions the newest fold with HELD strata: hold the top stratum and re-read.
+        // ★ A picture is its newest fold and nothing beside it (F8-16a; it held the rows of the galaxy, which left the chain):
+        // the next one shows the leaf alone, with nobody in it.
         let empty_leaf = level(UniverseTick(101), None, vec![]);
         let fold2 = compose(
             RealmId::System(7),
@@ -6200,29 +11327,12 @@ mod tests {
             1,
             &[],
         );
-        let _ = scene.advance(RealmId::System(7), &authors, Some(fold2), &tuning);
-        let rows = scene_level_rows(
-            RealmId::System(7),
-            sys(),
-            UniverseTick(101),
-            &authors,
-            &[&ingest],
-            &scene,
-        );
-        let held: Vec<(RealmId, UniverseTick)> = rows
-            .iter()
-            .skip(1)
-            .map(|r| (r.realm, r.pose.universe_tick))
-            .collect();
-        assert_eq!(
-            held,
-            vec![
-                (GALAXY, UniverseTick(101)),
-                (RealmId::System(9), UniverseTick(101))
-            ],
-            "the held stratum's rows ADVANCE to the fold's tick by their own relative velocity \
-             (2026-09-05; at rest here, so only the stamp moves)"
-        );
+        let (realm, alone, fold2) = (RealmId::System(7), &authors[..1], Some(Arc::new(fold2)));
+        let _ = scene.advance_with(realm, alone, fold2, &tuning, &[GALAXY]);
+        let rows = scene_level_rows(realm, sys(), UniverseTick(101), alone, &[&ingest], &scene);
+        let told = rows.iter().map(|r| (r.realm, r.pose.universe_tick));
+        let told: Vec<(RealmId, UniverseTick)> = told.collect();
+        assert_eq!(told, [(realm, UniverseTick(101))]);
     }
 
     /// G-PARENT-TRUE (look_horizon.md §3.5 C1, slice 0 — DECLARED RED BEFORE THE SLICE): a
@@ -6349,7 +11459,7 @@ mod tests {
         );
         // A re-delivered stamp REPLACES (latest-wins per tick), and the ring trims what no fold
         // can ask for: with the head at 106 the oldest tick of a fold is 101, and the level of 100
-        // is its picture, so the level of 99 goes and the level of 100 stays.
+        // is its picture. ★ The level of 99 stays beside it (F8-16a): the turn of a thing is read off the two.
         assert!(ingest.ingest_relay_level(child, UniverseTick(99), rows.clone(), &t));
         assert_eq!(
             ingest
@@ -6366,16 +11476,26 @@ mod tests {
         };
         assert_eq!(
             [99, 101, 105, 106].map(|tick| stamp(&ingest, tick)),
-            [Some(100), Some(100), Some(100), Some(106)],
+            [Some(99), Some(100), Some(100), Some(106)],
             "the picture of each tick at (99, 101, 105, 106): the ring keeps what a fold can ask for"
         );
-        // One tick past a look's life behind the newest (100 + 7 < 108), the old level goes.
+        // ★ CORRECTED by F8-16a (rule 16): a level older than a look may be stays too, for as long as a fold can ask for it.
+        // (Before, the level of tick 100 went here, one tick past a look's life behind the newest.)
         assert!(ingest.ingest_relay_level(child, UniverseTick(108), Vec::new(), &t));
         assert_eq!(
             [105, 106].map(|tick| stamp(&ingest, tick)),
-            [Some(106), Some(106)],
-            "no level older than a look may be stays"
+            [Some(100), Some(106)],
+            "a silence takes nothing from the ring"
         );
+        // What has a bound is their number: the frames of the author are lost from tick 100 on, and the reliable lane goes
+        // on. The ring holds one level for each tick of a look's life, and one more.
+        let mut bare = WindowIngest::default();
+        let _ = bare.ingest_frame(level(T, None, Vec::new()), &t);
+        for at in 100..=130 {
+            assert!(bare.ingest_relay_level(child, UniverseTick(at), Vec::new(), &t));
+        }
+        assert_eq!(bare.insides[&child].ticks().count(), 8);
+        assert_eq!(stamp(&bare, 100), Some(123));
         assert_eq!(
             ingest.relay_child_roster(child),
             BTreeSet::new(),

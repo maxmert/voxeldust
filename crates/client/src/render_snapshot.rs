@@ -8,9 +8,12 @@
 //! because the renderer interpolates at its display cursor — and it is still
 //! no-prediction (the cursor is clamped into each entity's window by
 //! [`EntityTrack::sample`](crate::interp::EntityTrack::sample); past the freshest tick an
-//! entity FREEZES, never coasts). DRY: it carries the SAME [`DeliveredView`] +
+//! entity FREEZES, never coasts). DRY: it carries the SAME [`Pictures`] +
 //! [`RenderClock`] the headless [`DevState`](vd_devproto::DevState) path already uses, so
 //! the window and `vdctl state` can never disagree about what was delivered.
+//!
+//! ★ ONE PICTURE AT ONE MOMENT (F8-16a, ruling PH83): at a crossing the client holds two pictures, in two realms' frames.
+//! Every reading of a frame goes through [`RenderSnapshot::drawn`], so all of them are of the same picture and instant.
 
 use std::sync::Arc;
 
@@ -21,30 +24,22 @@ use vd_wire::channels::SubId;
 
 use crate::interp::RenderPose;
 use crate::net::{ClientPhase, CloseCause};
+use crate::pictures::{Drawn, Pictures};
 use crate::realm_scene::RealmScene;
-use crate::realm_view::RealmView;
 use crate::render_clock::RenderClock;
-use crate::view::DeliveredView;
 
 /// An immutable snapshot of the delivered world + the render clock at one core step.
-/// Cheap to clone (the view is `BTreeMap`s of `Copy` tracks; the scene is a shared `Arc`);
+/// Cheap to clone (the pictures are `BTreeMap`s of `Copy` tracks; each scene is a shared `Arc`);
 /// published every step and read wait-free by the renderer.
 #[derive(Clone, Debug)]
 pub struct RenderSnapshot {
-    view: DeliveredView,
-    clock: RenderClock,
-    phase: ClientPhase,
-    /// The boot-loaded realm-geometry projection (Visual Crossing Playground V2), carried on the
-    /// SAME render seam as the poses so the renderer draws the realm boxes lock-free alongside the
-    /// entity dots. Boot-loaded ONCE (a dev-config `boxes.json`) and shared by `Arc` — a per-step
-    /// clone of the snapshot is a pointer bump, never a deep copy of the box map. Default EMPTY
-    /// (no boxes until a scene is loaded), so every existing pose-only path is unchanged.
-    scene: Arc<RealmScene>,
-    /// The streamed LIVE realm placements (SLICE 6 S4). Carried RAW — resolved to positions only at
-    /// [`RenderSnapshot::scene_at`], on the DISPLAY cursor. Previously the core thread baked an
+    /// The figures and the pictures (SLICE 6 S4; F8-16a). Carried RAW — read only at
+    /// [`RenderSnapshot::drawn`], on the DISPLAY cursor. Previously the core thread baked an
     /// overlaid scene once per 20 Hz step from whatever had most recently arrived, with no cursor, so
     /// the ground was on a different time axis from the player standing on it.
-    realm_view: RealmView,
+    pictures: Pictures,
+    clock: RenderClock,
+    phase: ClientPhase,
     /// THE STAR CATALOGUE THE CLIENT HOLDS (S11) — the galaxy, ready to draw.
     ///
     /// ★ BEHIND AN `Arc`, AND THAT IS THE WHOLE DESIGN. A snapshot is cloned every step. At the target
@@ -63,18 +58,6 @@ pub struct RenderSnapshot {
     /// ★ THE WEATHER THE CLIENT HOLDS (ruling B147 WA1) — each drawn body's last two weather statements, by pointer: the
     /// core replaces the book copy-on-write as statements land; the renderer draws the storms one statement back.
     weather: Arc<crate::weather_book::WeatherBook>,
-    /// THE REALM THE SESSION IS STANDING IN (S11) — the composed scene's own origin.
-    ///
-    /// Carried so the renderer can find the observer's ANCHOR in the star catalogue. It adds no wire
-    /// data: the gateway already states it on `ServerControlMsg::RealmRegistry.origin`, and the client
-    /// already stores it. It was simply private, with no way to reach the render path.
-    origin: Option<vd_core::pose::RealmId>,
-    /// THE SKY ANCHOR (owner ruling 2026-09-02 R1): the origin realm placed in the galaxy's frame,
-    /// as the gateway last stated it on the per-tick lane; `None` until the chain reaches the
-    /// galaxy. The renderer places its one star cloud by it — nothing else moves the sky.
-    sky_anchor: Option<vd_core::pose::StampedPose>,
-    /// The anchor's track, sampled at the render cursor (see `sky_anchor_at`).
-    sky_anchor_track: Option<crate::interp::EntityTrack>,
     /// Why the session ended; `None` while it goes on. The core's last snapshot carries it to the window
     /// ([`RenderSnapshot::closing_words`]).
     close_cause: Option<CloseCause>,
@@ -262,48 +245,16 @@ impl StarCloud {
 }
 
 impl RenderSnapshot {
-    /// A snapshot with NO realm boxes (the pose-only default — every pre-V2 construction site).
+    /// What the client holds of the world and the clock that says which moment of it is drawn.
     #[must_use]
-    pub fn new(view: DeliveredView, clock: RenderClock, phase: ClientPhase) -> RenderSnapshot {
-        RenderSnapshot::with_scene(view, clock, phase, Arc::new(RealmScene::default()))
-    }
-
-    /// A snapshot carrying a boot-loaded [`RealmScene`] + the streamed realm placements on the render
-    /// seam (V2). The `Arc` is the one the core holds — cloning the snapshot each step just bumps its
-    /// refcount.
-    #[must_use]
-    pub fn with_scene(
-        view: DeliveredView,
-        clock: RenderClock,
-        phase: ClientPhase,
-        scene: Arc<RealmScene>,
-    ) -> RenderSnapshot {
-        RenderSnapshot::with_realms(view, clock, phase, scene, RealmView::default())
-    }
-
-    /// A snapshot carrying the boot scene AND the streamed live realm placements (SLICE 6 S4). Both
-    /// ride the render seam unresolved; [`RenderSnapshot::scene_at`] evaluates them at the display
-    /// cursor, so the ground and the entities standing on it are read at ONE instant.
-    #[must_use]
-    pub fn with_realms(
-        view: DeliveredView,
-        clock: RenderClock,
-        phase: ClientPhase,
-        scene: Arc<RealmScene>,
-        realm_view: RealmView,
-    ) -> RenderSnapshot {
+    pub fn new(pictures: Pictures, clock: RenderClock, phase: ClientPhase) -> RenderSnapshot {
         RenderSnapshot {
-            view,
+            pictures,
             clock,
             phase,
-            scene,
-            realm_view,
             sky: None,
             artifacts: Arc::default(),
             weather: Arc::default(),
-            origin: None,
-            sky_anchor: None,
-            sky_anchor_track: None,
             close_cause: None,
         }
     }
@@ -381,108 +332,53 @@ impl RenderSnapshot {
         &self.weather
     }
 
-    /// The realm the session is standing in — the composed scene's origin.
+    /// Everything that the client holds, whatever the moment.
     #[must_use]
-    pub fn origin(&self) -> Option<vd_core::pose::RealmId> {
-        self.origin
+    pub fn pictures(&self) -> &Pictures {
+        &self.pictures
     }
 
-    /// The same snapshot, carrying the origin realm (S11).
-    #[must_use]
-    pub fn with_origin(mut self, origin: Option<vd_core::pose::RealmId>) -> RenderSnapshot {
-        self.origin = origin;
-        self
-    }
-
-    /// The sky anchor the gateway last stated (see [`RenderSnapshot::sky_anchor`]).
-    #[must_use]
-    pub fn sky_anchor(&self) -> Option<vd_core::pose::StampedPose> {
-        self.sky_anchor
-    }
-
-    #[must_use]
-    pub fn with_sky_anchor(mut self, anchor: Option<vd_core::pose::StampedPose>) -> RenderSnapshot {
-        self.sky_anchor = anchor;
-        self
-    }
-
-    #[must_use]
-    pub fn with_sky_anchor_track(
-        mut self,
-        track: Option<crate::interp::EntityTrack>,
-    ) -> RenderSnapshot {
-        self.sky_anchor_track = track;
-        self
-    }
-
-    /// ★ THE ANCHOR AT THE RENDER CURSOR (owner 2026-09-04): the sky anchor sampled on its track at
-    /// `cursor` — the same instant `scene_at` draws the bodies from — so the star cloud and the
-    /// bodies turn together when the hull turns. With no track yet, the newest stated anchor.
-    #[must_use]
-    pub fn sky_anchor_at_cursor(&self, cursor: f64) -> Option<vd_core::pose::StampedPose> {
-        let newest = self.sky_anchor?;
-        let Some(track) = &self.sky_anchor_track else {
-            return Some(newest);
-        };
-        let sampled = track.sample(cursor);
-        Some(vd_core::pose::StampedPose {
-            frame: newest.frame,
-            pos: vd_core::pose::LatticePos::at(sampled.cell, sampled.pos),
-            vel: newest.vel,
-            orient: sampled.orient,
-            universe_tick: newest.universe_tick,
-        })
-    }
-
-    /// [`sky_anchor_at_cursor`](Self::sky_anchor_at_cursor) at the display cursor for `now_s` —
-    /// the twin of [`scene_now`](Self::scene_now). Before the clock has a cursor: the newest anchor.
-    #[must_use]
-    pub fn sky_anchor_now(&self, now_s: f64) -> Option<vd_core::pose::StampedPose> {
-        match self.cursor(now_s) {
-            Some(cursor) => self.sky_anchor_at_cursor(cursor),
-            None => self.sky_anchor,
-        }
-    }
-
-    /// The scene to DRAW at `cursor`: the boot geometry with every streamed realm's placement
-    /// interpolated at that cursor — the SAME cursor [`RenderSnapshot::rendered`] samples entities at.
+    /// ★ WHAT IS DRAWN at display wall-time `now_s`: one picture at one moment. The bodies, the figures, the stars and the
+    /// realm that all of them are measured from come from here, so a frame never mixes two instants or two realms' frames.
+    /// Before the clock is anchored nothing moved yet, and it is the newest level as the gateway stated it: THE ONE place
+    /// where the unanchored case is decided, so no renderer site has to.
     ///
-    /// This is the one-moment seam. An empty feed (walk/static scale, no moving realm) returns the boot
-    /// scene by clone-of-pointer-content, so those rigs are unchanged. The map rebuild is a handful of
+    /// **Example.** A pilot steps out of the hull. For two or three ticks the hull's picture is still drawn, with the
+    /// hull's own realm, its stars and its bodies. Then, in one frame, all of them are the star system's.
+    #[must_use]
+    pub fn drawn(&self, now_s: f64) -> Drawn<'_> {
+        self.pictures
+            .drawn_at(self.cursor(now_s).unwrap_or(f64::INFINITY))
+    }
+
+    /// ★ THE PICTURE THAT IS DRAWN AT `now_s`, AT THE LEAD'S MOMENT ([`RenderSnapshot::lead_cursor`]). The ground is asked for
+    /// around that eye. It is the picture on the screen also where the next one is held already: two eyes in two realms'
+    /// frames have no way between them.
+    #[must_use]
+    pub fn drawn_ahead(&self, now_s: f64) -> Option<Drawn<'_>> {
+        let lead = self.lead_cursor(now_s)?;
+        Some(self.drawn(now_s).at_moment(lead))
+    }
+
+    /// The scene to DRAW at `now_s`: each realm where it stands at that moment ([`Drawn::scene`]). The map rebuild is a
+    /// handful of
     /// boxes per drawn frame — deliberately preferred over caching, because a cache would have to be
     /// invalidated per cursor and the whole point is that the cursor moves every frame.
     #[must_use]
-    pub fn scene_at(&self, cursor: f64) -> RealmScene {
-        if self.realm_view.is_empty() {
-            return (*self.scene).clone();
-        }
-        self.scene
-            .overlaid_at(&self.realm_view, cursor, self.origin)
-    }
-
-    /// The scene to DRAW at wall-time `now_s` — [`RenderSnapshot::scene_at`] on this snapshot's own
-    /// render cursor. Before the clock is anchored (no snapshot has landed yet) there is no cursor and
-    /// nothing has been streamed, so this is the boot scene. THE ONE place the unanchored case is
-    /// decided, so no renderer site has to.
-    #[must_use]
     pub fn scene_now(&self, now_s: f64) -> RealmScene {
-        match self.cursor(now_s) {
-            Some(cursor) => self.scene_at(cursor),
-            None => (*self.scene).clone(),
-        }
+        self.drawn(now_s).scene()
     }
 
-    /// The freshest tick the REALM feed has delivered (diagnosis; see the dev state).
+    /// Where the stars stand at `now_s` ([`Drawn::sky_anchor`]).
     #[must_use]
-    pub fn realm_view(&self) -> &RealmView {
-        &self.realm_view
+    pub fn sky_anchor_now(&self, now_s: f64) -> Option<vd_core::pose::StampedPose> {
+        self.drawn(now_s).sky_anchor()
     }
 
-    /// The boot-loaded realm-box scene to draw (empty until a `boxes.json` is loaded). The renderer
-    /// iterates this alongside [`RenderSnapshot::rendered`] to draw the translucent realm volumes.
+    /// The realm in whose frame everything is drawn at `now_s` ([`Drawn::origin`]).
     #[must_use]
-    pub fn scene(&self) -> &RealmScene {
-        &self.scene
+    pub fn origin_now(&self, now_s: f64) -> Option<vd_core::pose::RealmId> {
+        self.drawn(now_s).origin()
     }
 
     /// The client lifecycle phase (so the renderer can show "connecting…" vs live).
@@ -530,31 +426,24 @@ impl RenderSnapshot {
         self.clock.tuning().interp_buffer_ms / 1000.0
     }
 
-    /// The composited poses at a given cursor (the lead cursor, for the residency band): each
-    /// entity once, interpolated there — clamped into each entity's window like every sample, so
-    /// a cursor past a window freezes that entity at its freshest pose (never an extrapolation).
-    #[must_use]
-    pub fn rendered_at(&self, cursor: f64) -> Vec<(EntityId, SubId, RenderPose)> {
-        self.view.rendered(cursor)
-    }
-
     /// The composited poses to draw at display wall-time `now_s` — each entity exactly
     /// once, interpolated at the DISPLAY cursor (smooth at any refresh). Empty until the
     /// clock is anchored (nothing delivered yet).
     #[must_use]
     pub fn rendered(&self, now_s: f64) -> Vec<(EntityId, SubId, RenderPose)> {
         match self.clock.cursor(now_s) {
-            Some(cursor) => self.view.rendered(cursor),
+            Some(cursor) => self.pictures.drawn_at(cursor).figures(),
             None => Vec::new(),
         }
     }
 
-    /// Flatten a delivered pose to the drawn point — a PASSTHROUGH ([`DeliveredView::world_pos`]). The
+    /// Flatten a delivered pose to the drawn point — a PASSTHROUGH
+    /// ([`DeliveredView::world_pos`](crate::view::DeliveredView::world_pos)). The
     /// chain of shards already expressed it from the centre of the realm this session stands in; the
     /// client subtracts nothing and picks no unit (the pose carries the one it was shipped with).
     #[must_use]
     pub fn world_pos(&self, pose: &RenderPose) -> DVec3 {
-        self.view.world_pos(pose)
+        self.pictures.figures().world_pos(pose)
     }
 
     /// The freshest delivered universe tick (the run-stable capture-alignment quantity);
@@ -567,15 +456,15 @@ impl RenderSnapshot {
     /// This client's own entity (so the renderer can highlight its dot), if known.
     #[must_use]
     pub fn own_entity(&self) -> Option<EntityId> {
-        self.view.own_entity()
+        self.pictures.figures().own_entity()
     }
 
-    /// The player's LOCATION label (realm) for the stats HUD — the own entity's
-    /// authoritative frame, NOT a raw shard id. `None` until the own entity has a
+    /// The player's LOCATION label (realm) for the stats HUD — the frame of the own figure that is
+    /// drawn at `now_s`, NOT a raw shard id. `None` until the own entity has a
     /// delivered pose.
     #[must_use]
-    pub fn location(&self) -> Option<String> {
-        self.view.own_location_frame().map(FrameRef::label)
+    pub fn location(&self, now_s: f64) -> Option<String> {
+        self.drawn(now_s).own_frame().map(FrameRef::label)
     }
 }
 
@@ -600,6 +489,16 @@ mod tests {
 
     fn ent(seq: u64) -> EntityId {
         EntityId::pack(EntityKind::Player, 1, seq, seq as u32)
+    }
+
+    /// What a client holds that got these snapshots, on its one subscription. The first figure is its own.
+    fn held(snaps: Vec<SnapshotDatagram>) -> Pictures {
+        let mut pictures = Pictures::default();
+        for snap in snaps {
+            pictures.on_figures(&std::collections::BTreeSet::from([SubId(0)]), snap);
+        }
+        pictures.set_own_entity(ent(1));
+        pictures
     }
 
     /// ONE COMPOSED SCENE ROW — a realm at `pos` that draws ITSELF as a sphere of radius `r`. The
@@ -638,40 +537,42 @@ mod tests {
     }
 
     #[test]
-    fn a_default_snapshot_carries_an_empty_scene_and_with_scene_carries_the_streamed_one() {
-        use crate::realm_scene::{BoxShape, RealmScene};
-        use std::sync::Arc;
-        use vd_core::pose::RealmId;
+    fn a_default_snapshot_draws_an_empty_scene_and_a_level_is_drawn_before_the_clock_runs() {
+        use crate::realm_scene::BoxShape;
 
-        // The pose-only `new` carries an empty scene (every pre-V2 path is unchanged).
         let bare = RenderSnapshot::new(
-            DeliveredView::default(),
+            Pictures::default(),
             RenderClock::new(ClientInterpTuning::DEFAULT),
             ClientPhase::Connecting,
         );
-        assert!(bare.scene().is_empty(), "new() ⇒ no realm boxes");
+        assert!(bare.scene_now(0.0).is_empty(), "no level ⇒ no realm boxes");
+        assert_eq!(bare.origin_now(0.0), None, "no standing realm stated yet");
+        assert!(bare.drawn_ahead(0.0).is_none(), "no clock ⇒ no lead either");
 
-        // `with_scene` carries the COMPOSED scene (one level of rows) through the render seam.
-        let scene =
-            RealmScene::from_scene_rows(&[scene_row(RealmId::System(7), DVec3::ZERO, 100.0)])
-                .expect("scene");
-        let s = RenderSnapshot::with_scene(
-            DeliveredView::default(),
+        // The COMPOSED scene (one level of rows) goes through the render seam.
+        let mut pictures = Pictures::default();
+        let star = RealmId::System(7);
+        let level = [scene_row(star, DVec3::ZERO, 100.0)];
+        assert_eq!(pictures.on_level(star, 1, &level), Ok(true));
+        let s = RenderSnapshot::new(
+            pictures,
             RenderClock::new(ClientInterpTuning::DEFAULT),
             ClientPhase::Active,
-            Arc::new(scene),
         );
-        assert_eq!(s.scene().len(), 1, "the drawn box is carried on the seam");
+        let scene = s.scene_now(0.0);
+        assert_eq!(scene.len(), 1, "the drawn box is carried on the seam");
         assert_eq!(
-            s.scene().get(RealmId::System(7)).expect("box").shape,
+            scene.get(star).expect("box").shape,
             BoxShape::Sphere { r: 100.0 }
         );
+        assert_eq!(s.origin_now(0.0), Some(star));
+        assert_eq!(s.pictures().newest().epoch(), 1);
     }
 
     #[test]
     fn before_any_snapshot_it_is_empty_and_locationless() {
         let snap = RenderSnapshot::new(
-            DeliveredView::default(),
+            Pictures::default(),
             RenderClock::new(ClientInterpTuning::DEFAULT),
             ClientPhase::Connecting,
         );
@@ -679,12 +580,12 @@ mod tests {
         assert_eq!(snap.cursor(5.0), None, "no anchor ⇒ no cursor");
         assert!(snap.rendered(5.0).is_empty(), "no anchor ⇒ nothing to draw");
         assert_eq!(snap.own_entity(), None);
-        assert_eq!(snap.location(), None);
+        assert_eq!(snap.location(5.0), None);
         // The realm feed's own freshness, read straight through — this is the diagnosis surface an agent
         // and the dev overlay both read to tell "the feed is quiet" apart from "the feed is dead", so it
         // must survive a refactor that has no other reason to keep it.
         assert!(
-            snap.realm_view().is_empty(),
+            snap.drawn(5.0).realms().is_empty(),
             "a fresh snapshot has heard nothing from the realm feed yet"
         );
     }
@@ -693,15 +594,9 @@ mod tests {
     fn an_unanchored_clock_suppresses_even_a_populated_view() {
         // The cursor==None gate is the ANCHOR, not an empty view: a view WITH a delivered
         // track but a clock that never observed a tick renders nothing — while own_entity
-        // / location (cursor-independent) still read.
-        let mut view = DeliveredView::default();
-        view.on_snapshot(
-            &std::collections::BTreeSet::from([SubId(0)]),
-            snap(1, 10, vec![(ent(1), 0.0)]),
-        );
-        view.set_own_entity(ent(1));
+        // / location still read.
         let snap = RenderSnapshot::new(
-            view,
+            held(vec![snap(1, 10, vec![(ent(1), 0.0)])]),
             RenderClock::new(ClientInterpTuning::DEFAULT), // never observed → unanchored
             ClientPhase::Active,
         );
@@ -711,20 +606,15 @@ mod tests {
             "no cursor ⇒ nothing rendered, even with a delivered track"
         );
         assert_eq!(snap.own_entity(), Some(ent(1)), "own is cursor-independent");
-        assert_eq!(snap.location(), Some("System 1".to_owned()));
+        assert_eq!(snap.location(5.0), Some("System 1".to_owned()));
     }
 
     #[test]
     fn exposes_freshest_tick_and_world_pos_when_anchored() {
-        let mut view = DeliveredView::default();
-        view.on_snapshot(
-            &std::collections::BTreeSet::from([SubId(0)]),
-            snap(1, 10, vec![(ent(1), 4.0)]),
-        );
-        view.set_own_entity(ent(1));
         let mut clock = RenderClock::new(ClientInterpTuning::DEFAULT);
-        clock.observe(UniverseTick(10), 100.0);
-        let s = RenderSnapshot::new(view, clock, ClientPhase::Active);
+        clock.observe(UniverseTick(10), UniverseTick(10), 100.0);
+        let pictures = held(vec![snap(1, 10, vec![(ent(1), 4.0)])]);
+        let s = RenderSnapshot::new(pictures, clock, ClientPhase::Active);
         assert_eq!(s.freshest_tick(), Some(10), "the anchored tick");
         let rendered = s.rendered(100.0);
         assert_eq!(rendered.len(), 1);
@@ -738,7 +628,7 @@ mod tests {
     #[test]
     fn freshest_tick_is_none_and_world_pos_falls_back_before_anchor() {
         let s = RenderSnapshot::new(
-            DeliveredView::default(),
+            Pictures::default(),
             RenderClock::new(ClientInterpTuning::DEFAULT), // unanchored
             ClientPhase::Connecting,
         );
@@ -760,27 +650,21 @@ mod tests {
     fn it_interpolates_the_delivered_view_at_the_display_cursor() {
         // Two snapshots a tick-window apart; the renderer samples at ITS display cursor,
         // not the core's — so motion is smooth at any refresh rate.
-        let mut view = DeliveredView::default();
-        view.on_snapshot(
-            &std::collections::BTreeSet::from([SubId(0)]),
+        let pictures = held(vec![
             snap(1, 10, vec![(ent(1), 0.0)]),
-        );
-        view.on_snapshot(
-            &std::collections::BTreeSet::from([SubId(0)]),
             snap(2, 12, vec![(ent(1), 10.0)]),
-        );
-        view.set_own_entity(ent(1));
+        ]);
 
         // Anchor the clock at tick 12 (the freshest) at wall-time 100.0, default
         // tuning (2.4-tick buffer). cursor(100.0) = 12 - 2.4 = 9.6 → before the window
         // → clamps to prev (x=0).
         let mut clock = RenderClock::new(ClientInterpTuning::DEFAULT);
-        clock.observe(UniverseTick(12), 100.0);
-        let snap = RenderSnapshot::new(view, clock, ClientPhase::Active);
+        clock.observe(UniverseTick(12), UniverseTick(12), 100.0);
+        let snap = RenderSnapshot::new(pictures, clock, ClientPhase::Active);
 
         assert_eq!(snap.phase(), ClientPhase::Active);
         assert_eq!(snap.own_entity(), Some(ent(1)));
-        assert_eq!(snap.location(), Some("System 1".to_owned()));
+        assert_eq!(snap.location(100.0), Some("System 1".to_owned()));
 
         // At the anchor instant the cursor sits behind the window → frozen at prev.
         assert_eq!(snap.cursor(100.0), Some(9.6));
@@ -792,10 +676,10 @@ mod tests {
         // bounded ask divides the lead's METRES by to read the eye's speed. The cursor's 2.4 ticks
         // at the default 20 Hz are these 0.12 s.
         assert_eq!(snap.lead_seconds(), 0.12);
-        let lead = snap.rendered_at(12.0);
-        assert_eq!(lead.len(), 1);
-        assert_eq!(rp_world(&lead[0].2), DVec3::new(10.0, 0.0, 0.0));
-        let mid = snap.rendered_at(11.0);
+        let lead = snap.drawn_ahead(100.0).expect("the clock runs");
+        assert_eq!((lead.at(), lead.figures().len()), (12.0, 1));
+        assert_eq!(rp_world(&lead.figures()[0].2), DVec3::new(10.0, 0.0, 0.0));
+        let mid = lead.at_moment(11.0).figures();
         assert_eq!(rp_world(&mid[0].2), DVec3::new(5.0, 0.0, 0.0));
         let early = snap.rendered(100.0);
         assert_eq!(early.len(), 1);
@@ -824,10 +708,10 @@ mod slice6_tests {
 
     const REALM: RealmId = RealmId::Planet(1);
 
-    /// The scene as the composed LEVEL states it: one realm drawing its own outline at the origin.
+    /// The composed LEVEL: one realm drawing its own outline at the origin's centre.
     /// The streamed placements below move it; nothing here states where it is.
-    fn level_scene() -> RealmScene {
-        RealmScene::from_scene_rows(&[SceneRow {
+    fn level() -> [SceneRow; 1] {
+        [SceneRow {
             realm: REALM,
             parent: None,
             pose: StampedPose::at_rest(
@@ -836,8 +720,50 @@ mod slice6_tests {
                 UniverseTick(0),
             ),
             bag: look_bag(&Boundary::Shell { r: 1.0 }),
-        }])
-        .expect("scene")
+        }]
+    }
+
+    /// The sky's place at one tick, `x` metres from the galaxy's centre.
+    fn sky_at(tick: u64, x: f64) -> StampedPose {
+        StampedPose::at_rest(
+            FrameRef::GalaxySpace { galaxy_seed: 1 },
+            DVec3::new(x, 0.0, 0.0),
+            UniverseTick(tick),
+        )
+    }
+
+    /// The realm at `x` metres in one tick, with the sky's place beside it.
+    fn poses(tick: u64, x: f64, sky_anchor: Option<StampedPose>) -> RealmSnapshotDatagram {
+        RealmSnapshotDatagram {
+            sub: SubId(0),
+            frame_id: tick,
+            source_tick: vd_core::TickId(tick),
+            universe_tick: UniverseTick(tick),
+            origin_epoch: 1,
+            sky_anchor,
+            realms: vec![RealmSnap {
+                realm: REALM,
+                // The edge HEAD (proto_minor 8): REALM's own frame; `pose.frame` is the TAIL.
+                frame: vd_core::pose::frame_for_realm(REALM, None)
+                    .expect("a seeded realm resolves"),
+                pose: StampedPose::at_rest(
+                    FrameRef::SystemSpace { system_seed: 1 },
+                    DVec3::new(x, 0.0, 0.0),
+                    UniverseTick(tick),
+                ),
+            }],
+        }
+    }
+
+    /// The star system's picture with these poses.
+    fn system(feed: impl IntoIterator<Item = RealmSnapshotDatagram>) -> Pictures {
+        let mut pictures = Pictures::default();
+        let level = pictures.on_level(RealmId::System(1), 1, &level());
+        assert_eq!(level, Ok(true));
+        for snap in feed {
+            pictures.on_poses(snap);
+        }
+        pictures
     }
 
     /// SLICE 6 S4 — THE SHAKE ACCEPTANCE. A realm moving at a constant 1 m/tick is streamed on
@@ -849,43 +775,12 @@ mod slice6_tests {
     /// on it moved smoothly at the cursor. That difference — a step against a slide — is the shake.
     #[test]
     fn slice6_the_drawn_realm_centre_tracks_the_cursor_continuously() {
-        let mut realms = RealmView::default();
-        for t in 10..=30u64 {
-            realms.on_realm_snapshot(
-                None,
-                RealmSnapshotDatagram {
-                    sub: SubId(0),
-                    frame_id: t,
-                    source_tick: vd_core::TickId(t),
-                    universe_tick: UniverseTick(t),
-                    origin_epoch: 0,
-                    sky_anchor: None,
-                    realms: vec![RealmSnap {
-                        realm: REALM,
-                        // The edge HEAD (proto_minor 8): REALM's own frame; `pose.frame` is the TAIL.
-                        frame: vd_core::pose::frame_for_realm(REALM, None)
-                            .expect("a seeded realm resolves"),
-                        pose: StampedPose::at_rest(
-                            FrameRef::SystemSpace { system_seed: 1 },
-                            DVec3::new(t as f64, 0.0, 0.0),
-                            UniverseTick(t),
-                        ),
-                    }],
-                },
-            );
-        }
-        let snap = RenderSnapshot::with_realms(
-            DeliveredView::default(),
-            RenderClock::new(ClientInterpTuning::DEFAULT),
-            ClientPhase::Active,
-            Arc::new(level_scene()),
-            realms,
-        );
+        let pictures = system((10..=30u64).map(|t| poses(t, t as f64, None)));
         // Sweep the cursor across a whole tick in tenths and require the centre to follow it exactly.
         let mut prev = f64::NEG_INFINITY;
         for step in 0..=10 {
             let cursor = 20.0 + f64::from(step) / 10.0;
-            let rbox = snap.scene_at(cursor);
+            let rbox = pictures.drawn_at(cursor).scene();
             let rbox = rbox.get(REALM).expect("box");
             // Flatten the tiered centre (H-21): the streamed pose rides the lattice, so `.offset()`
             // alone would read only the sub-cell residual.
@@ -909,16 +804,12 @@ mod slice6_tests {
     /// static/walk-scale rigs are unchanged by the whole slice.
     #[test]
     fn slice6_an_unstreamed_scene_is_the_level_scene() {
-        let level = level_scene();
-        let snap = RenderSnapshot::with_realms(
-            DeliveredView::default(),
-            RenderClock::new(ClientInterpTuning::DEFAULT),
-            ClientPhase::Active,
-            Arc::new(level.clone()),
-            RealmView::default(),
-        );
-        assert_eq!(snap.scene_at(123.0), level);
+        let level = RealmScene::from_scene_rows(&level()).expect("scene");
+        let pictures = system([]);
+        assert_eq!(pictures.drawn_at(123.0).scene(), level);
         // And before the clock is anchored there is no cursor at all — still the level scene.
+        let clock = RenderClock::new(ClientInterpTuning::DEFAULT);
+        let snap = RenderSnapshot::new(pictures, clock, ClientPhase::Active);
         assert_eq!(snap.scene_now(9.0), level);
     }
 
@@ -1135,7 +1026,7 @@ mod slice6_tests {
     fn the_sky_rides_the_seam_by_pointer_and_only_when_whole() {
         use std::sync::Arc;
         let bare = RenderSnapshot::new(
-            DeliveredView::default(),
+            Pictures::default(),
             RenderClock::new(ClientInterpTuning::DEFAULT),
             ClientPhase::Connecting,
         );
@@ -1169,52 +1060,19 @@ mod slice6_tests {
 
         // And it can be taken away again — the generation exchange may replace a sky.
         assert!(carried.with_sky(None).sky().is_none());
-
-        // ★ THE ORIGIN RIDES THE SAME SEAM (S11), and it is what makes the sky drawable at all: the
-        // renderer finds the observer's ANCHOR by looking up this realm in the catalogue. Carried
-        // here rather than only read by the renderer, which is coverage-exempt — a datum only the
-        // exempt tier reads is a datum nothing proves.
-        let bare2 = RenderSnapshot::new(
-            DeliveredView::default(),
-            RenderClock::new(ClientInterpTuning::DEFAULT),
-            ClientPhase::Connecting,
-        );
-        assert_eq!(bare2.origin(), None, "no standing realm stated yet");
-        let placed = bare2.with_origin(Some(vd_core::pose::RealmId::System(7)));
-        assert_eq!(placed.origin(), Some(vd_core::pose::RealmId::System(7)));
-        assert!(
-            placed.with_origin(None).origin().is_none(),
-            "and it can be cleared — a session between realms states none"
-        );
     }
 
-    /// ★ THE SKY ANCHOR BEFORE THE HULL HAS TURNED TWICE. The gateway states the anchor with every
-    /// level, but the client builds a track only after the SECOND statement. Between the two, the
-    /// star cloud must still draw: the one stated anchor is the answer at every cursor.
+    /// ★ THE SKY ANCHOR BEFORE THE HULL HAS TURNED TWICE: the one stated anchor is the answer at every moment.
     ///
-    /// A session that just walked into a ship holds one anchor and no track. The sky must not
+    /// A session that just walked into a ship holds one anchor. The sky must not
     /// vanish for that one tick.
     #[test]
-    fn the_newest_sky_anchor_answers_at_any_cursor_while_no_track_exists_yet() {
-        let bare = RenderSnapshot::new(
-            DeliveredView::default(),
-            RenderClock::new(ClientInterpTuning::DEFAULT),
-            ClientPhase::Active,
-        );
-        assert_eq!(bare.sky_anchor_at_cursor(3.0), None, "no anchor stated yet");
-
-        let anchor = StampedPose::at_rest(
-            FrameRef::GalaxySpace { galaxy_seed: 1 },
-            DVec3::new(5.0, 0.0, 0.0),
-            UniverseTick(10),
-        );
-        let stated = bare.with_sky_anchor(Some(anchor));
-        assert_eq!(stated.sky_anchor(), Some(anchor));
-        assert_eq!(
-            stated.sky_anchor_at_cursor(3.0),
-            Some(anchor),
-            "one statement, no track: the stated anchor, whatever the cursor"
-        );
+    fn the_one_stated_sky_anchor_answers_at_any_moment() {
+        assert_eq!(system([]).drawn_at(3.0).sky_anchor(), None, "none stated");
+        let anchor = sky_at(10, 5.0);
+        let stated = system([poses(10, 0.0, Some(anchor))]);
+        assert_eq!(stated.newest().sky_anchor(), Some(anchor));
+        assert_eq!(stated.drawn_at(3.0).sky_anchor(), Some(anchor));
     }
 
     /// ★ THE SKY AND THE BODIES READ ONE INSTANT. `sky_anchor_now` is the twin of `scene_now`: it
@@ -1225,41 +1083,36 @@ mod slice6_tests {
     /// it, so the anchor must be read at the same instant the ship's own box is read at.
     #[test]
     fn the_sky_anchor_at_wall_time_uses_the_display_cursor_and_falls_back_before_one_exists() {
-        let anchor = StampedPose::at_rest(
-            FrameRef::GalaxySpace { galaxy_seed: 1 },
-            DVec3::new(5.0, 0.0, 0.0),
-            UniverseTick(10),
-        );
-        // No clock anchor yet ⇒ no cursor ⇒ the newest statement, unsampled.
+        let anchor = sky_at(10, 5.0);
+        // No clock anchor yet ⇒ no cursor ⇒ the newest statement.
         let unanchored = RenderSnapshot::new(
-            DeliveredView::default(),
+            system([poses(10, 0.0, Some(anchor))]),
             RenderClock::new(ClientInterpTuning::DEFAULT),
             ClientPhase::Active,
-        )
-        .with_sky_anchor(Some(anchor));
+        );
         assert_eq!(unanchored.cursor(0.0), None, "the clock is not anchored");
         assert_eq!(unanchored.sky_anchor_now(0.0), Some(anchor));
 
-        // A clock anchored on tick 10, plus a track over two statements: the cursor decides.
+        // A clock anchored on tick 13, plus a track over two statements: the cursor decides.
         let mut clock = RenderClock::new(ClientInterpTuning::DEFAULT);
-        clock.observe(UniverseTick(10), 0.0);
-        let mut track = crate::interp::EntityTrack::new(anchor);
-        let later = StampedPose::at_rest(
-            FrameRef::GalaxySpace { galaxy_seed: 1 },
-            DVec3::new(9.0, 0.0, 0.0),
-            UniverseTick(12),
-        );
-        track.observe(later);
-        let running = RenderSnapshot::new(DeliveredView::default(), clock, ClientPhase::Active)
-            .with_sky_anchor(Some(later))
-            .with_sky_anchor_track(Some(track));
+        clock.observe(UniverseTick(13), UniverseTick(13), 0.0);
+        let feed = [
+            poses(10, 0.0, Some(anchor)),
+            poses(12, 0.0, Some(sky_at(12, 9.0))),
+        ];
+        let running = RenderSnapshot::new(system(feed), clock, ClientPhase::Active);
         let cursor = running.cursor(0.0).expect("the clock is anchored");
         assert_eq!(
             running.sky_anchor_now(0.0),
-            running.sky_anchor_at_cursor(cursor),
+            running.pictures().drawn_at(cursor).sky_anchor(),
             "wall-time and the cursor it maps to name the same anchor"
         );
         let drawn = running.sky_anchor_now(0.0).expect("an anchor");
+        let x = drawn.pos.delta_m(
+            vd_core::pose::LatticePos::ORIGIN,
+            vd_core::pose::Tier::Galaxy,
+        );
+        assert!((x.x - 6.2).abs() < 1.0e-9, "0.6 ticks after the first: {x}");
         assert_eq!(drawn.frame, FrameRef::GalaxySpace { galaxy_seed: 1 });
         assert_eq!(
             drawn.universe_tick,

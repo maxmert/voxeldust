@@ -196,6 +196,12 @@ const SL1_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with F8-3 (ruling PH62; the step 1 plan's §3.92 item 8), before its run: the pause of a realm and the
     // answers to the heads of its paused things
     "crates/sim/src/stub/pause.rs",
+    // ★ ADDED with F8-16a (ruling PH83; the step 1 plan's §3.124 part A), before its run: the time that a hand-over takes
+    // from a thing, and where the thing stands past it
+    "crates/sim/src/stub/handed.rs",
+    // ★ ADDED with F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-13), before its run: the children that move, found
+    // where their realm wrote them
+    "crates/sim/src/stub/movers.rs",
 ];
 
 fn sl1_offending_lines(source: &str) -> Vec<(usize, String)> {
@@ -280,6 +286,12 @@ const LAW_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with F8-3 (ruling PH62; the step 1 plan's §3.92 item 8), before its run: the pause of a realm and the
     // answers to the heads of its paused things
     "crates/sim/src/stub/pause.rs",
+    // ★ ADDED with F8-16a (ruling PH83; the step 1 plan's §3.124 part A), before its run: the time that a hand-over takes
+    // from a thing, and where the thing stands past it
+    "crates/sim/src/stub/handed.rs",
+    // ★ ADDED with F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-13), before its run: the children that move, found
+    // where their realm wrote them, whatever moves them
+    "crates/sim/src/stub/movers.rs",
 ];
 
 /// The names the fenced modules may not hold, each a whole identifier. The seam's trait joins the list at step 3.
@@ -341,6 +353,15 @@ const LAW_FENCED_NAMES: &[&str] = &[
     "LooseLaw",
     "PointFloor",
     "rests_at_end",
+    // added with F8-16b (one time; ruling PH83; the step 1 plan's §3.124 part A2), before its run: the time that a thing
+    // did not live, and the bodies that it goes on beside
+    "Beside",
+    "RealmBodies",
+    "BodiesFn",
+    "hold_at",
+    "wait_for_their_leases",
+    "goes_on_beside",
+    "arrivals_go_on_beside",
     // added with S1.9 part 3 (the copy at the seam; the step 1 plan's §3.48 gate 11), before its run: the law's bound on
     // a thing's travel in a window, what its push can do, and the walker's statement of it
     "window_travel_m",
@@ -391,6 +412,8 @@ fn sl4_the_crossing_and_containment_modules_cannot_name_the_law_or_the_integrato
         "    let floor = PointFloor { ground };\n",
         "    let passes = rests_at_end(&next, None, false, &air, &place, t1);\n",
         "    let edge = from_anchor + walker.window_travel_m.unwrap_or(0.0);\n",
+        "    let gone = book.wait_for_their_leases(now, (57, dt), &beside);\n",
+        "    let beside = Beside::new(&config, &sky, &regions);\n",
         "fn reach(of: &Actuation) -> f64 {\n",
     ] {
         assert_eq!(
@@ -472,6 +495,12 @@ const KIND_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with F8-3 (ruling PH62; the step 1 plan's §3.92 item 8), before its run: the pause of a realm and the
     // answers to the heads of its paused things
     "crates/sim/src/stub/pause.rs",
+    // ★ ADDED with F8-16a (ruling PH83; the step 1 plan's §3.124 part A), before its run: the time that a hand-over takes
+    // from a thing, and where the thing stands past it
+    "crates/sim/src/stub/handed.rs",
+    // ★ ADDED with F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-13), before its run: the children that move, by their
+    // names only
+    "crates/sim/src/stub/movers.rs",
 ];
 
 /// The names the kinds' fence refuses, each a whole identifier: a kind's own state and its readers, the hull test, the
@@ -527,7 +556,7 @@ fn hr2_the_crossing_modules_cannot_name_a_kind_or_a_things_own_state() {
         "    if kind == EntityKind::Player {\n",
         "use vd_core::entity_kind::EntityKind::{Debris, Rocket};\n",
         "use vd_core::entity_kind::EntityKind::*;\n",
-        "    dot.walker.hands_over = true;\n",
+        "    dot.walker.hands_over = None;\n",
         "    let state = dot.walker;\n",
         "    let records = self.walker.map(|w| w.records());\n",
     ] {

@@ -46,6 +46,8 @@ pub(crate) struct LiveSaga {
     /// so `commit_result` is never re-entered for it and `since` stays put — which is
     /// exactly when it entered its current (stuck) state. The admin view reports
     /// `now - since` as staleness so a 2am operator sees how long a saga has been wedged.
+    /// ★ F8-16b: the ticks of a hang of the orchestrator's own computer count for nothing here
+    /// ([`LiveSagas::did_not_live`]), nor in each other tick below that a budget counts from.
     pub(crate) since: UniverseTick,
     /// The source's authoritative pose, stashed when its `SourceFlushed` reply arrives (1d.1) and
     /// read by the `EmitCrossing` executor at/after commit. The pose-before-promote gate guarantees
@@ -66,22 +68,14 @@ pub(crate) struct LiveSaga {
     /// it re-derives `None`, so a restarted orchestrator re-accrues the abort budget from scratch rather
     /// than firing an irreversible resolution immediately.
     pub(crate) dead_observed_since: Option<(NodeId, UniverseTick)>,
-    /// CA-1 S3/S4 — the OVER-DISCARD SAFETY latch. Monotone `true` once the orchestrator has ANY evidence
-    /// the dest adopted this batch (a `BatchAdopted` seen in the inbox). `rehome_event_for` fires the
-    /// destructive `SourceUnreachablePreAdopt` discard ONLY when this is `false` — so the discard is a
-    /// genuine "the dest never got the batch" loss, never a "the ack is lost/in-flight" false loss. Set in
-    /// the PRE-SCAN inbox pass (`latch_adopted_from_inbox`) BEFORE `scan_deadlines`, so a `BatchAdopted`
-    /// arriving on the exact budget-maturity tick suppresses the discard THAT tick (latching in `deliver`,
-    /// which runs in the post-scan drain, would be one tick too late). RAM-ONLY (NOT in `SagaSnapshot`): re-
-    /// derives `false` on rehydrate — safe, because the liveness tracker is EMPTY on rehydrate (the D-6
-    /// freeze), so no discard can fire until fresh notices re-accrue, and the dest's per-tick `BatchAdopted`
-    /// re-drive re-establishes the latch long before then.
+    /// ★ THE ADOPT ID (D10; ruling PH48; wire minor 54; the step 1 plan's §3.60 item 2.4 and §3.62 item 6.1): the adopt
+    /// id of the newest acknowledgement ([`TransferAck::CopyAdopted`]) from the saga's destination; `None` while no
+    /// acknowledgement came in this life of the orchestrator. The promote names it (0 with none: the query). RAM-ONLY:
+    /// a restarted orchestrator learns it again from the destination's re-drive, or asks with the query.
     ///
-    /// ★ THE ADOPT ID IN PLACE OF THE FLAG (D10; ruling PH48; wire minor 54; the step 1 plan's §3.60 item 2.4 and
-    /// §3.62 item 6.1): the adopt id of the newest acknowledgement ([`TransferAck::CopyAdopted`]) from the saga's
-    /// destination; `None` while no acknowledgement came in this life of the orchestrator (the flag's `false`). The
-    /// promote names it (0 with none: the query). RAM-ONLY, as the flag was: a restarted orchestrator learns it again
-    /// from the destination's re-drive, or asks with the query.
+    /// ★ F8-16b: the arm of the line that keeps it moves the saga out of `AwaitAdopt` in the same step
+    /// ([`adopt_for`](super::adopt_for)), before any deadline is judged. So CA-1's flag (the destination took the batch,
+    /// so its source's death is no loss) and the pass of its own that read it ahead of the scan are gone.
     ///
     /// [`TransferAck::CopyAdopted`]: vd_wire::intershard::TransferAck::CopyAdopted
     pub(crate) adopt: Option<u64>,
@@ -89,7 +83,7 @@ pub(crate) struct LiveSaga {
     /// Deliberately NOT [`LiveSaga::since`], which `scan_deadlines` re-arms to `now` on every re-drive:
     /// anchoring the cap there would refresh the shield forever on exactly the wedged saga the cap exists
     /// to bound. RAM-ONLY (not in [`SagaSnapshot`]) — a rehydrated saga re-derives it to the recovered
-    /// clock, the established precedent of `dead_observed_since`/`dest_adopted`, so a restart grants a
+    /// clock, the established precedent of `dead_observed_since`, so a restart grants a
     /// fresh budget rather than instantly expiring a recovered arrival.
     pub(crate) opened: UniverseTick,
     /// ★ F7-1, THE RUN OF "NO COPY" ANSWERS (ruling PH60; the step 1 plan's §3.90 item 3 (c)): the first destination's
@@ -97,6 +91,19 @@ pub(crate) struct LiveSaga {
     /// [`SagaSnapshot`]), as `dead_observed_since`: a rebuilt orchestrator starts with no run, so the rule acts later,
     /// never earlier.
     pub(crate) no_copy: NoCopyRun,
+}
+
+impl LiveSaga {
+    /// Each tick that a budget of this hand-over counts from goes on by `ticks` ([`LiveSagas::did_not_live`]).
+    fn did_not_live(&mut self, ticks: u64) {
+        let later = |tick: UniverseTick| UniverseTick(tick.0.saturating_add(ticks));
+        self.since = later(self.since);
+        self.opened = later(self.opened);
+        self.dead_observed_since = self
+            .dead_observed_since
+            .map(|(node, tick)| (node, later(tick)));
+        self.no_copy.since = self.no_copy.since.map(later);
+    }
 }
 
 /// ★ F7-1, THE RUN OF "NO COPY" ANSWERS (ruling PH60; the step 1 plan's §3.90 item 3 (c)) of one hand-over: the tick of
@@ -262,11 +269,11 @@ pub(crate) struct PendingStart {
 /// D-37 Slice 3: a STANDING re-home detected by the expiry reaper — an `Entity` key whose committed
 /// owner is confirmed-dead, lease lapsed, and key UNLOCKED (no live saga). Enqueued by
 /// [`reap_lapsed_leases`] and drained the SAME tick by [`process_rehome_starts`] (a within-barrier
-/// hand-off, RAM-only). It is NOT separately WAL'd: the durable artifacts are the locked directory
-/// record + the armed re-home saga (both persisted in the same group-commit barrier); a kill-9 in the
-/// enqueue→drain window loses only this RAM list, and on reboot the reaper re-detects the still-dead,
-/// still-UNLOCKED record (the directory IS the durable trigger) and re-enqueues — idempotent recovery
-/// with no new WAL family. Carries only REAL recoverable values (no fabricated pose — HR1: the dead
+/// hand-off, RAM-only). It is NOT separately WAL'd: the durable artifacts are the directory
+/// record + the armed re-home saga (persisted in the same group-commit barrier); a kill-9 in the
+/// enqueue→drain window loses only this RAM list, and on reboot the reaper re-detects the still-dead
+/// record that no live saga owns (the directory IS the durable trigger) and re-enqueues — idempotent recovery
+/// with no new WAL family. ★ The mark locks nothing (F8-16c; rule B-11). Carries only REAL recoverable values (no fabricated pose — HR1: the dead
 /// owner's store is sealed; the dot reconstruction is owed Slice 4/D-6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PendingReHome {
@@ -342,10 +349,16 @@ impl LiveSagas {
     /// ★ Whether a live hand-over names `thing` (F8-2; §3.91 item 3 (b)): one lookup in the index.
     #[must_use]
     pub(crate) fn owns(&self, thing: DirectoryKey) -> bool {
+        self.of_thing(thing).next().is_some()
+    }
+
+    /// ★ Each live hand-over that names `thing` (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9): one range read of
+    /// the index, never a walk over the hand-overs. Example: a crate's hand-over out of System 7 still waits for System 7's
+    /// word, and the crate asks to go back there; the index names the older hand-over.
+    pub(crate) fn of_thing(&self, thing: DirectoryKey) -> impl Iterator<Item = &LiveSaga> {
         self.by_thing
             .range((thing, TransferId(0))..=(thing, TransferId(u128::MAX)))
-            .next()
-            .is_some()
+            .filter_map(|(_, transfer)| self.get(transfer))
     }
 
     /// The hand-over `transfer`.
@@ -383,6 +396,23 @@ impl LiveSagas {
         self.by_id
             .iter_mut()
             .map(|(transfer, entry)| (transfer, &mut entry.live))
+    }
+
+    /// ★ A DEADLINE COUNTS THE TICKS THAT THE ORCHESTRATOR LIVED (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2):
+    /// behind a hang of its computer the clock of the universe went on by `ticks` ticks in which the orchestrator heard
+    /// nobody. A silence of that time says nothing about the other computers, so each tick that a budget of a hand-over
+    /// counts from goes on by it. On schedule `ticks` is nought, and that is one comparison; behind a hang it is one walk
+    /// over the live hand-overs, as the scan of the deadlines makes at each tick.
+    ///
+    /// **Example.** A crate's source died, and the galaxy took the crate. In that moment the orchestrator's whole computer
+    /// stands for five seconds. When it goes on, no word is in its line yet. The crate is not lost: the orchestrator waits
+    /// for the galaxy's word as long as it does on any other day.
+    pub(crate) fn did_not_live(&mut self, ticks: u64) {
+        if ticks > 0 {
+            for (_, live) in self.iter_mut() {
+                live.did_not_live(ticks);
+            }
+        }
     }
 
     /// Each live hand-over, in the order of the ids.
@@ -458,12 +488,14 @@ pub struct SagaRuntimeRes {
     /// saga. `commit_result` removes it in the step that removes the saga, and its store record in the same
     /// write; a boot loads a token only with its live saga. So the ledger holds the hand-overs in flight and
     /// never the ended ones, and the oracle reads the harness's own list of every token it saw. Example: a
-    /// crate goes out of System 7 and comes back; at rest this map is empty. `or_insert` idempotent: a
-    /// Slice-2a re-driven go-token re-records the SAME (batch → fence) without duplication.
+    /// crate goes out of System 7 and comes back; at rest this map is empty. One place writes it
+    /// ([`super::note_go`]): a re-driven go writes the same values again, and ★ a hand-over that goes on with its realm's
+    /// next computer writes that computer and the realm's new fence (F8-16c, rule C-4; the step 1 plan's §3.126).
     pub(crate) batch_goes: BTreeMap<BatchId, (Fence, NodeId, NodeId)>,
     /// THE G-TIER observable (D-7c): a MONOTONIC count of go-token WRITES (incremented once per
-    /// emitted `BatchGo`, BEFORE the idempotent `or_insert`). `batch_goes.len()` alone is FALSE-GREEN
-    /// for the "write rate scales with BATCH count, not ITEM count" claim — the `or_insert` collapses N
+    /// emitted `BatchGo`; ★ a hand-over that goes on with its realm's next computer counts once more, F8-16c's
+    /// rule C-4). `batch_goes.len()` alone is FALSE-GREEN
+    /// for the "write rate scales with BATCH count, not ITEM count" claim — the map collapses N
     /// same-key writes to one entry, so a per-item-write regression would leave `len` at 1 yet inflate
     /// THIS counter to N. The G-TIER gate asserts `batch_go_writes == distinct-batch-count` (== 1 for a
     /// 1000-item single batch). The metric is forward-compatible with [[D-6]]'s durable WAL: one
@@ -475,7 +507,7 @@ pub struct SagaRuntimeRes {
     /// by ANY successful inbound (`record_ack`); `scan_deadlines` reads the latch (`is_latched_dead`, past D-3's
     /// reassign horizon of the death: ★ F8-1, ruling PH59, the step 1 plan's §3.89) to resolve a
     /// `BatchHandoff` saga whose source/dest is dead. A single recoverable blip no longer confirms a HEALTHY
-    /// peer dead (needs `n_consecutive_unreachable` within the window), and the DESTRUCTIVE dest-abandon is
+    /// peer dead (needs `n_consecutive_unreachable` notices with no word of it between them), and the DESTRUCTIVE dest-abandon is
     /// further gated behind the LARGE `abort_deadline_ticks` from the per-saga `dead_observed_since`.
     pub(crate) liveness: LivenessTracker,
     /// D-7d anti-vacuity observables (orchestrator-side: the dest cannot tell a self-promote from a
@@ -483,6 +515,8 @@ pub struct SagaRuntimeRes {
     /// counts dead-SOURCE self-promote resolutions (BatchCommittedAt, zero loss); `dest_unreachable`
     /// counts dead-DEST abandon resolutions (BatchDroppedWithinBudget). Both 0 on every healthy run —
     /// `> 0` is the proof a crash cell's resolution actually fired (not that the happy path completed).
+    /// ★ F8-16c (the step 1 plan's §3.125, rule B-9): at most two in one hand-over, the promote alone and then the end where
+    /// the source can hold no copy any more.
     pub(crate) source_unreachable_resolutions: u64,
     pub(crate) dest_unreachable_resolutions: u64,
     /// R-6d3c anti-vacuity observable: dead-SOURCE PRE-adopt resolutions (`AwaitAdopt` +
@@ -490,7 +524,18 @@ pub struct SagaRuntimeRes {
     /// Distinct from `source_unreachable_resolutions` (post-adopt, zero-loss self-promote) so the two
     /// dead-source causes are never conflated in the ledger. 0 on every healthy run and on a RESTART
     /// recovery; `> 0` is the never-restart cell's proof its resolution fired.
+    /// ★ F8-16c (the step 1 plan's §3.125, rule B-9): only where the source can hold no copy any more, so a crate behind a
+    /// broken cable is never counted here.
     pub(crate) batch_lost_source_crash: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): the deadlines of loose hand-overs at which the source was
+    /// silent past its budget and D-3's horizon, and nobody knew that it can hold no copy. Example: System 7's cable is
+    /// broken for a minute behind its crate, which the galaxy took alone; the hand-over waits, and each eighth tick counts
+    /// here.
+    pub(crate) source_silent_deadlines: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): how often a loose thing's hand-over went on with another computer,
+    /// because the realm that the thing goes into went to that one. Example: the galaxy goes to another computer while a crate is
+    /// on its way out of System 7.
+    pub(crate) hand_overs_followed: u64,
     /// ★ F6-2 (ruling PH56; the step 1 plan's §3.86 item 5) anti-vacuity observable: the hand-overs that the end of their
     /// session ended at a deadline ([`super::deadlines::session_event`]). 0 on every run where each client stays to the
     /// end of its hand-over; `> 0` proves that a log-out cell's end fired.
@@ -562,6 +607,11 @@ pub struct SagaRuntimeRes {
     /// orders to demote). They move nothing. Example: System 7's late acknowledgement of the crossing's demote at fence
     /// 2, while the re-home waits for the galaxy's answer to its order at fence 3.
     pub(crate) demote_acks_foreign: u64,
+    /// ★ F8-16c, A PICTURE COUNTS ONLY WHERE ITS COMPUTER HAS THE REALM (ruling PH83; the step 1 plan's §3.126, rule C-4): the
+    /// gateway's words "the player sees their next picture" (`DeliveredToObservers`) about a computer that has not the realm of
+    /// the player's place. They move nothing; the gateway says the word again in each tick. Example: a picture of the galaxy that
+    /// waited on a broken cable comes when another computer runs the galaxy.
+    pub(crate) deliveries_foreign: u64,
     /// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (c)): the answers "no copy" to a durable promote that armed
     /// their hand-over's run (from its first destination, while it waits in `Promoting` with no re-home). Example: the
     /// galaxy answers "no copy" to a player's promote because the gateway's link to it is cut and it made no copy.
@@ -574,6 +624,11 @@ pub struct SagaRuntimeRes {
     /// fence (a later hand-over of the thing committed). Example: a player re-homed to System 7 at fence 3 crosses into
     /// the galaxy again at fence 4, and the older hand-over ends at its next deadline.
     pub(crate) hand_overs_overtaken: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-11): the standing re-homes (the marks of lost things) that
+    /// ended because their thing was not lost. Monotone; 0 in a run in which no computer was cut off for seven seconds. The
+    /// orchestrator's memory only: the admin's view does not name it. Example: System 7's computer had no cable for eight
+    /// seconds, and 40 pilots flew there: 40.
+    pub(crate) standing_rehomes_ended: u64,
     /// ★ F6-3, THE FLUSH THAT IS NOT TRUE (rulings PH55 and PH57; the step 1 plan's §3.86 item 6): the source's refusal
     /// of a `FlushSource` (`TransferAck::Rejected` at `FLUSH_SOURCE_STEP`) that cancelled its saga in `Freezing`.
     /// Example: a player flies out of System 7, turns back before the flush, and System 7 answers that the player no
@@ -601,6 +656,11 @@ pub struct SagaRuntimeRes {
     /// galaxy and came back; the head names System 7 at fence 3, and the request starts nothing. ★ The sender of a
     /// hull's late request gets the hull's head (§3.70 item 8): its lease can be older than the head.
     pub(crate) crossing_request_late: u64,
+    /// ★ A REQUEST THAT IS OVER (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-10): durable and exterior crossing requests
+    /// whose hand-over this orchestrator aborted and whose source did not acknowledge the abort yet. Nothing starts: the
+    /// source asks again under its next number once it hears the abort. ★ And loose requests whose hand-over only waits for its
+    /// source's keep (rule B-9): they get no grant. `0` in a run with no cut line.
+    pub(crate) crossing_request_over: u64,
     /// Slice 3f-B: durable `CrossingRequest`s whose SUBJECT had no directory `OwnerRecord` at all (the
     /// entity's authority already moved / was revoked between the source's latch and this resolve). No
     /// owner to reply to ⇒ a counted drop.
@@ -613,15 +673,18 @@ pub struct SagaRuntimeRes {
     /// Slice 3f-C: transient `TransientCrossingRequest`s whose dest `Realm` head was UNRESOLVED — no grant
     /// emitted (the source re-requests; the grant is idempotent, so a later-resolving realm still grants).
     pub(crate) transient_dest_unresolved: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): loose requests that started nothing, because their sender
+    /// does not hold the realm that they name, or holds it at a newer fence. Example: System 7's old computer comes back
+    /// from behind a broken cable, and another computer runs System 7 now.
+    pub(crate) transient_request_unattested: u64,
+    /// ★ F8-16c (rule B-9): loose requests that got no grant, because a live hand-over of the same thing left from the
+    /// computer that they go to, which can still hold the old copy. The thing's shard asks again. Example: a crate that
+    /// flies back into System 7 in the ticks behind a heal.
+    pub(crate) transient_request_waits: u64,
     /// ★ D10 (ruling PH48; wire minor 54): the loose hand-over's old acknowledgements received — `BatchAdopted` and
     /// the promote's `DropApplied` (step 12), which name no copy. This build no longer sends them, so they move no
     /// saga: counted only (a shard of an older build in the cluster, D-31).
     pub(crate) transient_old_acks: u64,
-    /// ★ D10's promote exit (ruling PH48; the step 1 plan's §3.62 item 6.4): the loose hand-overs that ended with a
-    /// counted loss in `PromoteAlone` — the source is dead, and the destination's proof says it holds no copy (it
-    /// restarted after its adopt), so no shard holds the thing. Example: System 7 dies after the galaxy adopted its
-    /// crate, and the galaxy restarts before the promote; the crate is lost and counted here.
-    pub(crate) transient_promote_alone_lost: u64,
     /// ★ D10's proof rules (the step 1 plan's §3.62 item 6.4): the promote's proofs that moved no saga — an older id's
     /// "no copy", a proof after the saga moved on (a promote sent again before the first proof came), a proof from a
     /// node that is not the saga's destination, or a proof for no live saga. Counted only.
@@ -644,7 +707,9 @@ pub struct SagaRuntimeRes {
 /// One batched `TransientGo` go-token emitted by the `IssueTransientGo` executor, COLLECTED by
 /// `run_to_quiescence` (which is deliberately denied a `runtime` handle — `commit_result`'s
 /// write-back soundness rests on it) and recorded into [`SagaRuntimeRes::batch_goes`] by
-/// `commit_result`. `batch` is the `BatchId` (the transient saga's transfer); `fence` is the dest
+/// `commit_result`. ★ F8-16c (rule C-4): also the go of a hand-over that goes on with its realm's next computer
+/// ([`super::goes_on_with_its_realm`]), recorded by the scan of the deadlines.
+/// `batch` is the `BatchId` (the transient saga's transfer); `fence` is the dest
 /// realm-lease fence the batch committed at; `source`/`dest` are the shards the D-7b handoff commands
 /// (`TransientRelease`/`TransientDrop`/`ReleaseComplete`) target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -899,7 +964,7 @@ impl SagaRuntimeRes {
     }
 
     /// The MONOTONIC go-token write count (D-7c G-TIER observable): how many `BatchGo`s have been
-    /// recorded, regardless of how many collapsed onto the same `BatchId` via `or_insert`. The gate
+    /// recorded, regardless of how many collapsed onto the same `BatchId`. The gate
     /// asserts this equals the distinct-batch count (NOT the item count) — the proof the orchestrator
     /// write rate scales with batch count, never burst size.
     #[must_use]
@@ -930,6 +995,34 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn batch_lost_source_crash(&self) -> u64 {
         self.batch_lost_source_crash
+    }
+
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9) — the deadlines at which a loose hand-over's source was
+    /// silent and nobody knew that it can hold no copy. 0 on every run where no computer is cut off.
+    #[must_use]
+    pub fn source_silent_deadlines(&self) -> u64 {
+        self.source_silent_deadlines
+    }
+
+    /// ★ F8-16c (rule C-4) — how often a loose thing's hand-over went on with its realm's next computer. 0 on every run where no
+    /// realm changes its computer.
+    #[must_use]
+    pub fn hand_overs_followed(&self) -> u64 {
+        self.hand_overs_followed
+    }
+
+    /// ★ F8-16c (rule B-9) — the loose requests that started nothing, because their sender does not hold the realm that they
+    /// name at the fence that they name.
+    #[must_use]
+    pub fn transient_request_unattested(&self) -> u64 {
+        self.transient_request_unattested
+    }
+
+    /// ★ F8-16c (rule B-9) — the loose requests that got no grant while an older copy of their thing can still stand where
+    /// they go.
+    #[must_use]
+    pub fn transient_request_waits(&self) -> u64 {
+        self.transient_request_waits
     }
 
     /// ★ F6-2 (ruling PH56) — the count of hand-overs that the end of their session ended at a deadline. 0 on every run
@@ -1023,6 +1116,13 @@ impl SagaRuntimeRes {
         self.demote_acks_foreign
     }
 
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): the gateway's words about the picture of a computer that has
+    /// not the realm of the player's place. They moved nothing.
+    #[must_use]
+    pub fn deliveries_foreign(&self) -> u64 {
+        self.deliveries_foreign
+    }
+
     /// ★ F7-1 (ruling PH60; the step 1 plan's §3.90 item 3 (c)): the answers "no copy" to a durable promote that armed
     /// their hand-over's run.
     #[must_use]
@@ -1034,6 +1134,13 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn promote_no_copy_rehomes(&self) -> u64 {
         self.promote_no_copy_rehomes
+    }
+
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-11): the marks of lost things that went because their thing
+    /// was not lost.
+    #[must_use]
+    pub fn standing_rehomes_ended(&self) -> u64 {
+        self.standing_rehomes_ended
     }
 
     /// ★ F7-1 PART (d) (ruling PH60; the step 1 plan's §3.90 item 3 (d)): the hand-overs that a later commit of their
@@ -1081,6 +1188,13 @@ impl SagaRuntimeRes {
     #[must_use]
     pub fn crossing_request_late(&self) -> u64 {
         self.crossing_request_late
+    }
+
+    /// ★ F8-16c (the step 1 plan's §3.125, rule B-10): crossing requests that came again behind the abort of their hand-over,
+    /// before their source acknowledged it: they start nothing.
+    #[must_use]
+    pub fn crossing_request_over(&self) -> u64 {
+        self.crossing_request_over
     }
 
     /// Slice 3f-B — durable `CrossingRequest`s whose subject had no directory owner (authority already

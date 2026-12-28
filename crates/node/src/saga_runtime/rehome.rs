@@ -9,12 +9,12 @@
 //! is the same saga started by a different trigger (HR3).
 
 use super::{
-    Deaths, LiveSaga, NoCopyRun, PendingReHome, SagaRuntimeRes, commit_result, dead_budget_elapsed,
-    run_to_quiescence,
+    BatchGo, Deaths, LiveSaga, NoCopyRun, PendingReHome, SagaRuntimeRes, before_proof,
+    commit_result, dead_budget_elapsed, run_to_quiescence,
 };
 use std::collections::BTreeMap;
 use vd_core::pose::{RealmId, StampedPose};
-use vd_core::{EpochId, Fence, NodeId, SessionId, TransferId, UniverseTick};
+use vd_core::{BatchId, EpochId, Fence, NodeId, SessionId, TransferId, UniverseTick};
 use vd_sim::capability::{CapRequest, ShardProfile};
 use vd_sim::directory::DirectoryCore;
 use vd_sim::io::MsgClass;
@@ -23,7 +23,7 @@ use vd_sim::saga::{self, BatchHandoffPhase, SagaCtx, SagaEvent, SagaState, SagaT
 use vd_wire::intershard::{
     InterShardFlow, RE_HOME_STEP, ReHomeCmd, ReHomeState, namespaced_transfer_id,
 };
-use vd_wire::seams::directory::DirectoryKey;
+use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 
 /// Build the `ReHome` adopt envelope the saga ships to a re-home `target` (D-37). Returns `None` (a
 /// no-op) for a subject that names no entity or a missing flushed pose. ★ An exterior walk's `Ship` key names its hull
@@ -104,18 +104,19 @@ pub(crate) fn emit_rehome(
 /// Whether the DEST is the holder-of-record of a loose hand-over's batch in this phase, so its fate decides
 /// and a dead source brings no resolution (the caller's `defer_to_dest`). Total over the phases, so a new
 /// phase must be classified here. Monomorphic (HR5).
-/// - `AwaitAdopt`: only once the dest's `BatchAdopted` is latched (CA-1 S3/S4, below).
 /// - ★ D2b (slice 2; ruling PH48; the step 1 plan's §3.60 item 3 and §3.61) `PromoteAlone`: always. The saga
 ///   resolved the dead source once and promotes the dest alone; a dead source there gives a timeout (the
 ///   promote again), never a second resolution. Example: System 7 died after the galaxy adopted its crate; each
 ///   later deadline sends the galaxy the promote again until the galaxy proves it, or until the galaxy dies.
 /// - The other phases: never (the source's death resolves them). ★ F8-10 (ruling PH79; the step 1 plan's §3.109 part
-///   (d)): `KeepAtSource` too: the destination refused the batch and holds nothing of it.
-pub(crate) fn dest_holds_the_batch(phase: BatchHandoffPhase, dest_adopted: bool) -> bool {
+///   (d)): `KeepAtSource` too: the destination refused the batch and holds nothing of it. ★ F8-16b (ruling PH83; the step 1
+///   plan's §3.124 part A2): and `AwaitAdopt`, always: the word of a destination that took the batch moves the saga on in
+///   the step that reads it, before a deadline is judged.
+pub(crate) fn dest_holds_the_batch(phase: BatchHandoffPhase) -> bool {
     match phase {
-        BatchHandoffPhase::AwaitAdopt => dest_adopted,
         BatchHandoffPhase::PromoteAlone => true,
-        BatchHandoffPhase::AwaitRelease
+        BatchHandoffPhase::AwaitAdopt
+        | BatchHandoffPhase::AwaitRelease
         | BatchHandoffPhase::AwaitPromote
         | BatchHandoffPhase::AwaitComplete
         | BatchHandoffPhase::KeepAtSource => false,
@@ -134,6 +135,42 @@ pub(crate) fn reads_dest_death(phase: BatchHandoffPhase) -> bool {
         | BatchHandoffPhase::AwaitPromote
         | BatchHandoffPhase::AwaitComplete
         | BatchHandoffPhase::PromoteAlone => true,
+    }
+}
+
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9; D-PHYS-1 (lllllllllllll)): THE EVENT OF A SOURCE THAT IS SILENT
+/// past its budget and D-3's horizon, phase by phase. `holds_none`: the source can hold no copy of the thing any more,
+/// because its process ended (the launcher's word), or another computer holds the realm that the thing left (a computer that
+/// comes back to a realm that is not its own drops the realm's loose things, F8-3). Each other silent source can be a
+/// living computer behind a broken cable, and it still holds what it held. Total over the phases, so a new phase must be
+/// classified here. Monomorphic (HR5).
+/// - The destination said that it holds the batch, and no proof of its promote came: it is promoted alone, whatever became
+///   of the source.
+/// - The proof came (`AwaitComplete`): the end only where the source can hold no copy.
+/// - The source can hold the only copy (`AwaitAdopt`, `KeepAtSource`): the counted loss only where it can hold none.
+/// - Else nobody knows: [`SagaEvent::SourceSilent`].
+///
+/// **Example.** System 7's cable breaks behind its crate, and the galaxy took the crate alone. While nobody hears System 7,
+/// the hand-over waits. If the cluster gives System 7's realm to another computer, the hand-over ends: the computer behind
+/// the broken cable drops its things when it hears that.
+fn event_of_a_silent_source(phase: BatchHandoffPhase, holds_none: bool) -> SagaEvent {
+    match (phase, holds_none) {
+        (
+            BatchHandoffPhase::AwaitRelease
+            | BatchHandoffPhase::AwaitPromote
+            | BatchHandoffPhase::PromoteAlone,
+            _,
+        )
+        | (BatchHandoffPhase::AwaitComplete, true) => SagaEvent::SourceUnreachable,
+        (BatchHandoffPhase::AwaitAdopt | BatchHandoffPhase::KeepAtSource, true) => {
+            SagaEvent::SourceUnreachablePreAdopt
+        }
+        (
+            BatchHandoffPhase::AwaitAdopt
+            | BatchHandoffPhase::KeepAtSource
+            | BatchHandoffPhase::AwaitComplete,
+            false,
+        ) => SagaEvent::SourceSilent,
     }
 }
 
@@ -180,6 +217,106 @@ fn party_death(
     }
 }
 
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): WHO HOLDS WHAT A HAND-OVER NAMES, as the directory says it in the
+/// step of a deadline. No record (`None`) says nothing about a living computer.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct HeldBy {
+    /// The holder of the thing. A loose thing has no record.
+    pub(crate) thing: Option<NodeId>,
+    /// The holder of the realm of the thing's flushed place.
+    pub(crate) place: Option<NodeId>,
+    /// The holder of the realm that a loose thing leaves.
+    pub(crate) left: Option<NodeId>,
+    /// The holder of the realm that the thing goes into.
+    pub(crate) entered: Option<NodeId>,
+}
+
+/// Whether the directory names another computer than `node` as the holder ([`HeldBy`]).
+fn moved_on(holder: Option<NodeId>, node: NodeId) -> bool {
+    holder.is_some_and(|now| now != node)
+}
+
+/// The holder of the realm in which a player's or a ship's record stands behind its commit: the realm that it goes into, and behind
+/// a re-home (`rehome_target`) the realm of its flushed place.
+fn realm_of_the_thing(rehome_target: Option<NodeId>, held: &HeldBy) -> Option<NodeId> {
+    if rehome_target.is_some() {
+        held.place
+    } else {
+        held.entered
+    }
+}
+
+/// The event of a re-home onto `target`; with no living target the hand-over waits.
+fn re_home_to(target: Option<NodeId>) -> SagaEvent {
+    target.map_or(SagaEvent::Timeout, |target| SagaEvent::ReHomeTo { target })
+}
+
+/// ★ THE ADDRESS OF A LOOSE THING'S HAND-OVER FOLLOWS ITS REALM (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4). The
+/// hand-over `live` goes into a realm, and `now_with` is that realm's record. While no proof came that the thing lives there
+/// ([`before_proof`]), and where another computer has the realm now, that computer is the hand-over's destination from here on, at
+/// the realm's new fence. The number of the old computer's copy is forgotten, so the next promote asks the new computer what it
+/// holds. It gives back the go-decision for that computer, which the caller writes in place of the first one
+/// ([`note_go`](super::note_go)); `None`: the address stays. One record, read at the hand-over's own deadline; no walk.
+///
+/// A realm goes to another computer only where the old one can act no more (D-3's horizon, or its process ended), and with the
+/// realm the old one loses each loose thing in it. The new computer reads the realm's own file, so it alone knows whether the
+/// thing came to rest there. So the source neither keeps its copy here nor gives it up: the new computer says which. No record
+/// says nothing: a computer that comes back takes its realm again, with its things.
+///
+/// ★ WHERE THE REALM'S NEXT COMPUTER COMES LATER THAN THE HAND-OVER WAITS, THE CRATE IS GIVEN UP FIRST ([`rehome_event_for`]; D-7d's
+/// first choice; D-PHYS-1 (oooo); FOUND by a review): always behind a broken cable, because the hand-over's end and the realm's
+/// move read one horizon and the next computer starts behind it; and behind a crash where the next one runs later than about a
+/// second.
+///
+/// **Example.** A ship gives a crate to a star system, and in that moment the star system's program crashes. The next one runs 0.8
+/// seconds later, and the orchestrator asks that one for the crate. It has the crate where it lies in the star system's file. If
+/// not, the ship gives the crate once more, to that computer.
+pub(crate) fn goes_on_with_its_realm(
+    live: &mut LiveSaga,
+    now_with: Option<OwnerRecord>,
+) -> Option<BatchGo> {
+    let SagaState::BatchHandoff { phase, .. } = live.state else {
+        return None;
+    };
+    let waits = before_proof(live.state);
+    let now = now_with.filter(|now| waits & (now.authority.node() != live.ctx.dest))?;
+    let (dest, fence) = (now.authority.node(), now.fence);
+    live.ctx.dest = dest;
+    live.ctx.expected_fence = fence;
+    live.state = SagaState::BatchHandoff {
+        phase,
+        new_fence: fence,
+    };
+    live.adopt = None;
+    Some(BatchGo {
+        batch: BatchId(live.ctx.transfer),
+        fence,
+        source: live.ctx.source,
+        dest,
+    })
+}
+
+/// ★ A WORD COUNTS ONLY FROM THE COMPUTER THAT HAS THE REALM (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4): whether the
+/// directory names the computer `from` as the holder of the realm in which the thing of `live` stands. That is the realm that the
+/// thing goes into; behind a re-home it is the realm of its flushed place. Where nobody has the realm, no word counts: a computer
+/// that lost its realm drops the loose things in it, and it moves no player and no ship. The next deadline asks again. One lookup; no
+/// walk.
+///
+/// **Example.** The planet's computer took a crate and said so into a broken cable. The cable is whole again, and that word comes
+/// three ticks after another computer took the planet. It ends nothing: the old computer drops the crate when it hears of the other
+/// one.
+pub(crate) fn speaks_for_its_realm(dir: &DirectoryCore, live: &LiveSaga, from: NodeId) -> bool {
+    let realm = match live.state {
+        SagaState::Promoting {
+            rehome_target: Some(_),
+            ..
+        } => live.flushed_pose.map(|pose| pose.frame.realm()),
+        _ => Some(live.ctx.to_realm),
+    };
+    let record = realm.and_then(|realm| dir.head(DirectoryKey::Realm(realm)));
+    record.is_some_and(|record| record.authority.node() == from)
+}
+
 #[allow(clippy::too_many_arguments)] // the dead-aware decision needs the full saga + liveness + roster context
 pub(crate) fn rehome_event_for(
     state: &SagaState,
@@ -190,9 +327,7 @@ pub(crate) fn rehome_event_for(
     now: UniverseTick,
     roster: &BTreeMap<NodeId, ShardProfile>,
     req: &CapRequest,
-    subject_owner: Option<NodeId>,
-    pose_realm_owner: Option<NodeId>,
-    dest_adopted: bool,
+    held: &HeldBy,
 ) -> SagaEvent {
     let budget = tuning.abort_deadline_ticks;
     match state {
@@ -205,23 +340,26 @@ pub(crate) fn rehome_event_for(
         // delivers via its durable outbox replay FIRST (the two recoveries race; the budget picks the
         // restart winner). R-6d3c ADDED the source-dead budget-gate (the former immediate self-promote
         // could not lose a race, but the AwaitAdopt discard MUST give the restart a chance).
+        // ★ CORRECTED (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9): a silent source is counted as lost only
+        // where it can hold no copy any more. A source that is only cut off keeps the thing (`event_of_a_silent_source`).
         SagaState::BatchHandoff { phase, .. } => {
-            // CA-1 S3/S4 OVER-DISCARD SAFETY (retires the R-6d4-F2 tripwire). Once the dest has ADOPTED an
-            // `AwaitAdopt` batch (`dest_adopted`, latched in the PRE-SCAN inbox pass), the DEST is the
-            // holder-of-record: its fate decides, NOT the source's. So DEFER to the dest-death ladder for
-            // that case and NEVER take the source-death resolution — because the AwaitAdopt re-solicit now
-            // makes the source's death reachable in AwaitAdopt (it was inert before), and letting the source's
-            // reading win would (a) over-discard a batch the dest holds when the dest is alive, and (b) WEDGE
-            // forever when BOTH are dead (the source's arm returns a bare Timeout that the dest's reading can
-            // never reach). Deferring restores the pre-CA-1-S3 terminal: dest alive → re-drive
-            // (the drain advances the phase off the latched `BatchAdopted`, then the post-adopt self-promote
-            // handles the dead source); dest dead → the budget-gated `DestUnreachable` abandon+tombstone
-            // (admin-visible via `dest_unreachable_resolutions`). The source-death resolutions
-            // (discard-if-never-adopted / self-promote-if-post-adopt) apply only when the dest is NOT the
-            // holder — i.e. `!defer_to_dest`.
-            // ★ D2b (slice 2; the step 1 plan's §3.61): `PromoteAlone` defers to the dest too
-            // (`dest_holds_the_batch`), so the dead-source resolution counts once.
-            let defer_to_dest = dest_holds_the_batch(*phase, dest_adopted);
+            // Where the DEST is the holder of the batch, its fate decides and not the source's: a dead source resolves
+            // nothing there, or it would do so again at each deadline and the dest's own death would never be read.
+            // ★ D2b (slice 2; the step 1 plan's §3.61): `PromoteAlone` defers to the dest (`dest_holds_the_batch`), so the
+            // dead-source resolution counts once.
+            // ★ F8-16b (ruling PH83; the step 1 plan's §3.124 part A2): CA-1's case (`AwaitAdopt` with an adopted batch) is
+            // gone with its flag: the dest's word moves the saga to `AwaitRelease` before the deadlines are judged, so a
+            // saga in `AwaitAdopt` is one whose dest never said that it took the batch.
+            let defer_to_dest = dest_holds_the_batch(*phase);
+            // ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): a source whose realm another computer holds can
+            // hold no copy of the thing any more, so it reads as a process that ended: no latch and no horizon, the budget
+            // alone. No record of that realm says nothing: a computer that is cut off comes back with its things.
+            let moved = moved_on(held.left, ctx.source);
+            let holds_none = |node: NodeId| moved | (deaths.ended)(node);
+            let of_source = Deaths {
+                ended: &holds_none,
+                ..*deaths
+            };
             // ★ F8-1 (§3.89 item 3): a party's death is its latch, past the budget AND D-3's reassign horizon; the
             // source is never read while the dest holds the batch (reading it would re-anchor the budget and wedge).
             let source = if defer_to_dest {
@@ -229,22 +367,18 @@ pub(crate) fn rehome_event_for(
             } else {
                 // Keyed by ctx.source so a dest-dead-then-source-dead cause-switch re-anchors (does NOT
                 // measure the source's restart-race budget from the dest's stale first-dead observation).
-                party_death(deaths, dead_observed_since, ctx.source, now, budget)
+                party_death(&of_source, dead_observed_since, ctx.source, now, budget)
             };
             match source {
+                // PRE-adopt: the dest never said that it took the batch → discard-to-dest + count the source-crash loss.
+                // POST-adopt: the dest provably holds the batch → zero-loss self-promote. ★ F8-16c: each phase by
+                // [`event_of_a_silent_source`]. A wait keeps its anchor, so the first deadline that knows that the source
+                // can hold no copy ends the hand-over.
                 PartyDeath::Past => {
-                    *dead_observed_since = None;
-                    match phase {
-                        // PRE-adopt (`!defer_to_dest` ⇒ dest never adopted here): the dest never received
-                        // the batch → discard-to-dest + count the source-crash loss. ★ F8-10 (§3.109 part (d)):
-                        // `KeepAtSource` too: the destination refused the batch, so the dead source held the thing
-                        // alone.
-                        BatchHandoffPhase::AwaitAdopt | BatchHandoffPhase::KeepAtSource => {
-                            SagaEvent::SourceUnreachablePreAdopt
-                        }
-                        // POST-adopt phase: the dest provably holds the batch → zero-loss self-promote.
-                        _ => SagaEvent::SourceUnreachable,
-                    }
+                    let event = event_of_a_silent_source(*phase, holds_none(ctx.source));
+                    *dead_observed_since =
+                        dead_observed_since.filter(|_| event == SagaEvent::SourceSilent);
+                    event
                 }
                 // A cheap re-drive while the restart-race budget and the horizon accrue.
                 PartyDeath::Waiting => SagaEvent::Timeout,
@@ -255,8 +389,8 @@ pub(crate) fn rehome_event_for(
                     SagaEvent::Timeout
                 }
                 // The dest's death — the DESTRUCTIVE gate (a recoverable blip that clears in time never abandons a
-                // healthy dest). Reached for a post-adopt dest-death AND (via `defer_to_dest`) for the
-                // AwaitAdopt-adopted-then-dead double-crash: both abandon the source's retained copy + tombstone.
+                // healthy dest): it abandons the source's retained copy + tombstones, also where both are dead (via
+                // `defer_to_dest`).
                 PartyDeath::Alive => {
                     match party_death(deaths, dead_observed_since, ctx.dest, now, budget) {
                         PartyDeath::Past => SagaEvent::DestUnreachable,
@@ -324,7 +458,14 @@ pub(crate) fn rehome_event_for(
         // the target's ack and, for a player, its picture's delivery come; ★ D-36 CURED by F4: each re-drive tells the
         // gateway where the player is). Checking `ctx.dest` would re-home EVERY fire (it stays
         // dead forever), bumping the fence past the journal-gated adopt into a FenceMismatch.
-        SagaState::Promoting { .. } => match subject_owner {
+        //
+        // ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): THE REALM WENT TO ANOTHER COMPUTER. The thing stands in the
+        // realm that it goes into, and behind a re-home in the realm of its flushed place. Where another computer than the
+        // thing's holder has that realm, the holder has no realm for it, and no word of the holder can end the hand-over, dead
+        // or alive. So the thing goes to the living holder of the realm of its flushed place, as where its holder is dead: down,
+        // that is the realm's new computer; up, the computer of the realm that it left. One re-home answers one move: behind it
+        // the record names the holder of that realm.
+        SagaState::Promoting { rehome_target, .. } => match held.thing {
             // ★ F7-7, (uuuuu)'s CURE (ruling PH72; the step 1 plan's §3.102 item 3 (c)): NO RECORD, NO OWNER, so no death
             // to read. While a hand-over names a key no reaper revokes it (F8-2), so the record of a durable thing goes
             // only by its holder's own revoke (a log-out), and F6-2's rule ends the hand-over when the session's head
@@ -333,6 +474,10 @@ pub(crate) fn rehome_event_for(
             None => {
                 *dead_observed_since = None;
                 SagaEvent::Timeout
+            }
+            Some(owner) if moved_on(realm_of_the_thing(*rehome_target, held), owner) => {
+                *dead_observed_since = None;
+                re_home_to(select_rehome_target(req, held.place, roster, deaths))
             }
             Some(owner) => match party_death(
                 deaths,
@@ -344,10 +489,7 @@ pub(crate) fn rehome_event_for(
                 budget,
             ) {
                 PartyDeath::Past => {
-                    match select_rehome_target(req, pose_realm_owner, roster, deaths) {
-                        Some(target) => SagaEvent::ReHomeTo { target },
-                        None => SagaEvent::Timeout, // no capable live target → stay parked
-                    }
+                    re_home_to(select_rehome_target(req, held.place, roster, deaths))
                 }
                 // A cheap re-drive while the budget and the horizon accrue (a dead dest won't ack).
                 PartyDeath::Waiting => SagaEvent::Timeout,
@@ -407,8 +549,8 @@ pub(crate) fn select_rehome_target(
 /// `TransferId` (those are minted small + sequential in the connection plane, never with this tag). Pure +
 /// branchless (HR5: no rng, no default hasher — the byte-identical seed-replay canary forbids both); the
 /// same orphan + fence always derives the same id, so a re-attempt after a lost RAM enqueue is idempotent.
-/// One orphan re-homes at most once per fence (the `in_transfer` lock dedups), so per-`(subject, fence)`
-/// uniqueness suffices. Slice 3f-D (L2 DRY): the FNV body is the shared [`namespaced_transfer_id`]
+/// One orphan has at most one standing re-home per fence (the index of the live hand-overs dedups), so per-`(subject, fence)`
+/// uniqueness suffices. ★ F8-16c (rule B-11): a second silence of a living holder marks the thing again under the same id. Slice 3f-D (L2 DRY): the FNV body is the shared [`namespaced_transfer_id`]
 /// primitive; only the `0x37` tag + the 2-arg seed are re-home's own.
 pub(crate) fn rehome_transfer_id(subject: DirectoryKey, prev_fence: Fence) -> TransferId {
     let seed = postcard::to_allocvec(&(subject, prev_fence)).expect("encode rehome id seed");
@@ -469,15 +611,24 @@ pub(crate) fn rehome_ctx(
 /// be named as placeable — the park records the DEAD OWNER (truthful: authority stays at the corpse)
 /// and the Slice-4 adopt, which arrives WITH the checkpoint pose, must select its target pose-aware
 /// (`select_rehome_target` over the pose realm's live directory owner) at adopt time, never earlier.
-/// `lock_transfer` makes the armed saga the SOLE owner of
-/// the key's transfer lifecycle (so the next reaper sweep SKIPS it via the `in_transfer` gate — no
-/// re-detection churn); `false` = already locked → skip (one key → one re-home saga). The saga ARMS via
+/// The saga ARMS via
 /// `saga::start_rehome` and PARKS in `ReHoming` (CONSERVATIVE Slice-3 split: no `ReHomeCommit`, no adopt —
 /// authority stays at the dead owner because a pre-flush death has no recoverable pose until the
 /// RealmId-keyed redb lands, D-6/P7/Slice 4). `run_to_quiescence` + `commit_result` PERSIST the parked saga
-/// (durable across kill-9; on reboot it rehydrates and the locked record keeps the reaper off it). Runs
-/// inside the D-6 group-commit barrier right after the reaper, so the lock + the armed saga are durable the
+/// (durable across kill-9; on reboot it rehydrates, and it keeps the reaper off its key). Runs
+/// inside the D-6 group-commit barrier right after the reaper, so the armed saga is durable the
 /// SAME tick. NO fabricated pose (HR1: the dead owner's store is sealed; `flushed_pose: None`).
+///
+/// ★ THE MARK LOCKS NOTHING (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-11). It took the lock of its key, so that
+/// the next sweep skipped it. But the reaper cannot tell a dead computer from one whose cable is out, and behind the heal the
+/// lock stood for good: no crossing of the player started any more, and a log-out could not remove the body. Now the index of
+/// the live hand-overs keeps "one mark for each key" ([`LiveSagas::owns`](super::LiveSagas::owns), which the reaper asks), the
+/// player's own hand-overs and its log-out go on beside the mark, and the mark goes at its next deadline
+/// ([`mark_event`](super::mark_event)). A commit of P7's re-home needs no lock either: it is the directory's compare and swap at
+/// `prev_fence`, and it loses where the player moved on.
+///
+/// **Example.** The cable of System 7's computer is out for eight seconds. Behind the heal a pilot of System 7 flies into the
+/// galaxy. Before, they could never leave System 7 again.
 pub(crate) fn process_rehome_starts(
     runtime: &mut SagaRuntimeRes,
     dir: &mut DirectoryCore,
@@ -496,9 +647,6 @@ pub(crate) fn process_rehome_starts(
         // realm-blind pick the Stage-C audit condemned, deferred one slice.
         let target = dead_owner;
         let transfer = rehome_transfer_id(subject, prev_fence);
-        if !dir.lock_transfer(subject, transfer) {
-            continue; // already locked (a concurrent arm / a prior sweep's saga) → one key, one re-home
-        }
         let ctx = rehome_ctx(subject, prev_fence, dead_owner, target);
         let (state, actions) = saga::start_rehome(target, prev_fence);
         runtime.sagas.insert(

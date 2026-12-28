@@ -134,13 +134,13 @@ fn held_drive(topo: &mut Topology, node: NodeId) -> Option<([i64; 3], [i64; 3])>
 /// life, and the hull stops pushing.
 fn step_restated(topo: &mut Topology) {
     let world = world_of(topo, HULL_NODE);
-    let now = world.resource::<vd_sim::runtime::ClockSample>().local_tick;
+    let clock = *world.resource::<vd_sim::runtime::ClockSample>();
     if let Some(pilot) = world
         .resource_mut::<vd_sim::stub::Dots>()
         .0
         .get_mut(&SessionId(1))
     {
-        pilot.stick_at = now;
+        (pilot.stick_at, pilot.stick_said) = (clock.local_tick, clock.universe_tick);
     }
     topo.step();
 }
@@ -238,6 +238,7 @@ fn pilot() -> vd_sim::stub::Dot {
         last_stick: Some((DVec3::new(0.0, 0.0, -1.0), [0.0, 0.0, 0.0])),
         walk_stick: None,
         stick_at: vd_core::TickId(0),
+        stick_said: vd_core::UniverseTick(0),
         session_ask_at: vd_core::TickId(0),
         walker: Some(vd_sim::stub::walker::Walker::login(&vd_tests::stub_config())),
         entity: vd_core::ids::EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 0),
@@ -264,10 +265,10 @@ fn pilot() -> vd_sim::stub::Dot {
         up: vd_core::glam::DVec3::Y,
         last_applied_seq: None,
         look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
+        prev_at: UniverseTick(0),
         prev_offset: pos,
         before_bytes: None,
         placed_by: None,
-        late_m: None,
     }
 }
 

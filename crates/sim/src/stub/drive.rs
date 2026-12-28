@@ -181,6 +181,11 @@ impl Ambient {
 #[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
 pub struct RealmField(pub Option<vd_core::law::FieldFn>);
 
+/// ★ THE BODIES THAT HOLD THE THINGS OF THIS REALM, as the shard holds them (F8-16b; [`crate::stub::beside`]): injected by
+/// the composition root with the field. `None` in a realm whose bodies stand still: a planet's own, a galaxy, a hull's inside.
+#[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
+pub struct RealmBodies(pub Option<vd_core::law::BodiesFn>);
+
 /// ★ WHAT IS UNDER A DRIVEN CHILD IN ITS REALM, for the law (ruling B143): its floor on the realm's ground, if the realm
 /// holds ground — a function of its place, read at the step's start and at its end (the cure of S1.6's downhill defect,
 /// part B, B3). (Its place is its own motion's: the tiered place in the realm's frame, S1.4.)
@@ -400,7 +405,7 @@ pub fn advance_driven_between(
     AuthoredMotion::new(
         state.place().translated(travel, state.tier()),
         vel,
-        turned(state.orient(), spin, dt_s),
+        kinematics::turned(state.orient(), spin, dt_s),
         spin,
         state.tier(),
     )
@@ -486,17 +491,6 @@ fn medium_at(ambient: &Ambient, at: glam::DVec3, t: f64) -> vd_core::law::Medium
 /// air (a body's told charter) and again when its climate's wind lands; `None` until then.
 #[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
 pub struct RealmMedium(pub Option<vd_core::law::MediumFn>);
-
-/// The facing after one tick of spin. A zero spin returns the facing unchanged rather than building a
-/// rotation about an undefined axis.
-fn turned(orient: glam::DQuat, spin: glam::DVec3, dt_s: f64) -> glam::DQuat {
-    let angle = spin.length() * dt_s;
-    if angle > 0.0 {
-        (glam::DQuat::from_axis_angle(spin.normalize(), angle) * orient).normalize()
-    } else {
-        orient
-    }
-}
 
 /// A whole grid number read back as metres per second, per second — the inverse of [`on_grid`].
 fn off_grid(units: i64, units_per: f64) -> f64 {
@@ -633,8 +627,8 @@ struct Walked {
     waits: bool,
 }
 
-/// ★ WHAT A CHILD OWES WHILE IT WAITS FOR ITS GROUND (F8-15d, rule W; the step 1 plan's §3.122). All nought for a child
-/// that waits for nothing.
+/// ★ WHAT A CHILD OWES WHILE IT WAITS FOR ITS GROUND (F8-15d, rule W; the step 1 plan's §3.122), ★ or for its own lease
+/// behind a pause of its realm (F8-16b). All nought for a child that waits for nothing.
 ///
 /// **Example.** A hull flies at 300 m/s over the home planet's plain, and the tile under it is read back from the
 /// planet's store. After three ticks of 0.02 s the hull owes three steps, each with the push that it had when the wait
@@ -643,6 +637,9 @@ struct Walked {
 pub struct Owed {
     /// The steps that it did not take.
     pub ticks: u64,
+    /// ★ How many ticks it was behind before it waited for its ground: the gap of its hand-over ([`Gap::before_the_wait`]),
+    /// or the wait for its own lease.
+    pub before: u64,
     /// The push and the turn of the tick in which the wait began: the missed steps take them, whatever its pilot does
     /// in the wait. The step of now takes the drive of now.
     pub drive: ([i64; 3], [i64; 3]),
@@ -688,9 +685,12 @@ fn walk_child(
         match step_driven_child(realm, child, drive, read.ambient, clock, read.place_of) {
             None => {
                 let ticks = owed - j;
-                let caught_up_next = ticks < read.bound;
+                let earlier = ((was.ticks > 0) & (j == 0)).then_some(was.before);
+                let before = Gap::before_the_wait(earlier, ticks);
+                let caught_up_next = ticks < read.bound + before;
                 child.owed = Owed {
                     ticks,
+                    before,
                     drive,
                     ahead_s: f64::from(u8::from(caught_up_next)) * ticks as f64 * read.dt_s,
                 };
@@ -744,6 +744,19 @@ impl Gap {
             ahead: at.0 > to.0,
             refused,
         }
+    }
+
+    /// ★ HOW MANY TICKS A THING WAS BEHIND WHEN ITS WAIT FOR ITS GROUND BEGAN (F8-16a; the step 1 plan's §3.124 item 4;
+    /// rule W; found by a review): the gap of its hand-over, nought for any other thing. The window bounds the ticks of the
+    /// wait, and this gap is not one of them, so the thing takes both when its ground is here. `behind` is how many ticks
+    /// it is behind now, and `was` what an earlier tick of the same wait said (`None` where the wait begins now).
+    ///
+    /// **Example.** A crate's batch comes to the planet five seconds late, so it counts as one window old, and the ground
+    /// under it is on its way from the disk for one tick. In the next tick the crate takes its window of steps, and the
+    /// tick that it waited. Before, it took one step, and stood one window of its own flight behind for good.
+    #[must_use]
+    pub(crate) fn before_the_wait(was: Option<u64>, behind: u64) -> u64 {
+        was.unwrap_or(behind.saturating_sub(1))
     }
 
     /// The gap counted in the shard's statistics: the longest gap stepped, an arrival ahead, a gap refused.
@@ -826,6 +839,27 @@ pub struct DrivenChild {
 }
 
 impl DrivenChild {
+    /// Whether the stand has it, so that no pass steps it: its ground carries it over the ramp, or it waits for its final
+    /// ground (PH22) in a realm that holds ground.
+    fn is_the_stands(&self, holds_ground: bool) -> bool {
+        self.carried | (holds_ground & !self.in_law)
+    }
+
+    /// ★ The child did not live from the tick `from` to the tick `to`: it goes on beside the body that holds it (F8-16b;
+    /// [`crate::stub::beside`]). For how many ticks a body held it so.
+    fn goes_on_beside(
+        &mut self,
+        beside: &crate::stub::beside::Beside<'_>,
+        (from, to): (vd_core::ids::UniverseTick, vd_core::ids::UniverseTick),
+    ) -> u64 {
+        let ticks = to.0.saturating_sub(from.0);
+        let gone = (ticks > 0)
+            .then(|| beside.motion(self.state, from, to))
+            .flatten();
+        self.state = gone.unwrap_or(self.state);
+        u64::from(gone.is_some()) * ticks
+    }
+
     /// ★ THE MOTION THAT THE REALM'S BOOK WRITES FOR IT (F8-15d, rule W; the step 1 plan's §3.122): its own motion; and
     /// where it waits for its ground, that motion carried on by its own speed and spin over the ticks that it missed
     /// ([`Owed::ahead_s`]). So a hull that waits does not stand still in every picture and then jump, and a player who
@@ -839,7 +873,7 @@ impl DrivenChild {
         AuthoredMotion::new(
             self.state.place().translated(vel * ahead_s, tier),
             vel,
-            turned(self.state.orient(), spin, ahead_s),
+            kinematics::turned(self.state.orient(), spin, ahead_s),
             spin,
             tier,
         )
@@ -909,6 +943,8 @@ pub(crate) fn on_child_drive(
 /// **THE LAWFUL-BODY GUARD.** A mass of zero divides by zero in the drag term, and a negative area is
 /// not an area. Refused WHOLE rather than clamped to something plausible: a hull quietly given a
 /// made-up mass flies wrong forever and nobody ever finds out, while a refusal is counted and visible.
+///
+/// ★ F8-16c, RULE B-4 (ii) (ruling PH83; the step 1 plan's §3.125): it says what became of them ([`FactsCame`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_child_facts(
     cf: vd_wire::intershard::ChildFacts,
@@ -919,29 +955,29 @@ pub(crate) fn on_child_facts(
     (parked, stood, tier): (glam::DQuat, vd_core::pose::LatticePos, vd_core::pose::Tier),
     held: &mut DrivenChildren,
     stats: &mut super::StubStats,
-) {
+) -> FactsCame {
     let child = cf.child.lowered();
     if cf.child.parent().map(|p| p.lowered()) != Some(own_realm) {
         stats.child_facts_misrouted += 1;
-        return;
+        return FactsCame::Passed;
     }
     if child_nodes.get(&child) != Some(&from) {
         stats.child_facts_unattested += 1;
-        return;
+        return FactsCame::TooEarly;
     }
     if !integrates_children {
         stats.child_drive_uncapable += 1;
-        return;
+        return FactsCame::Answered;
     }
     if (cf.mass_g == 0) | (cf.cross_section_mm2 == 0) {
         stats.child_facts_unlawful += 1;
-        return;
+        return FactsCame::Answered;
     }
     // Facts that arrive never wake a child at rest: what it IS changes no force on a body at rest.
     let entry = lane_entry(held, child, first_state(parked, stood, tier), "facts");
     if (cf.child_fence, cf.at) < entry.facts_at {
         stats.child_facts_stale += 1;
-        return;
+        return FactsCame::Passed;
     }
     stats.child_facts_received += 1;
     entry.facts = Some(BodyFacts {
@@ -950,6 +986,19 @@ pub(crate) fn on_child_facts(
         drag_coefficient: f64::from(cf.drag_micro) / 1.0e6,
     });
     entry.facts_at = (cf.child_fence, cf.at);
+    FactsCame::Answered
+}
+
+/// ★ WHAT BECAME OF A CHILD'S FACTS (F8-16c, rule B-4 (ii); ruling PH83; the step 1 plan's §3.125).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FactsCame {
+    /// Refused, because the directory did not name yet the computer that they came from. The child says them again only
+    /// where somebody asks.
+    TooEarly,
+    /// They have their answer: this realm took them, or it has no use for them.
+    Answered,
+    /// They change nothing: they name another parent, or this realm holds newer ones.
+    Passed,
 }
 
 /// The entry an up-lane admits into: the held one, or `first` opened for it — ★ with one log line when the lane opens it
@@ -1032,17 +1081,120 @@ impl DrivenChildren {
         );
     }
 
-    /// ★ F8-3, THE FREEZE (ruling PH62; the step 1 plan's §3.92 item 3 (e)): while its realm is paused no child steps,
-    /// and the book's last tick follows the clock, so at the resume each child takes one step a tick and none catches
-    /// up the paused time. Example: the galaxy's computer loses its link to the orchestrator for 6 s; at the resume a
-    /// ship in the galaxy goes on from where it stopped, and does not jump 6 s along its path. ★ A pause ends the count
-    /// of the ticks that a child missed while its ground was on its way too (F8-15d, rule W), as for a walker and a
-    /// loose thing.
-    pub(crate) fn hold_at(&mut self, now: vd_core::ids::UniverseTick) {
-        self.1 = Some(now);
-        for child in self.0.values_mut() {
-            child.owed = Owed::default();
+    /// The universe tick of the book's last pass; none before the first one.
+    #[must_use]
+    pub(crate) fn last_pass(&self) -> Option<vd_core::ids::UniverseTick> {
+        self.1
+    }
+
+    /// ★ A TICK THAT NO CHILD LIVES (F8-3, the freeze: ruling PH62, the step 1 plan's §3.92 item 3 (e); ★ F8-16b, rules 3
+    /// and 5, [`crate::stub::beside`]): the realm is paused, or its computer hung for longer than a window and `now` is one
+    /// of those ticks. No child steps, and the book's last pass is `now`, so none catches that time up. Each awake child goes
+    /// on beside the body that holds it, from the last tick that it lived. The wait for its ground (rule W) or for its own
+    /// lease ends there. An arrival counts its ticks from its own record on. The children that a body held, and for how many
+    /// ticks.
+    ///
+    /// **Example.** The galaxy's computer loses its link to the orchestrator for 6 s; at the resume a ship in the galaxy goes
+    /// on from where it stopped, and does not jump 6 s along its path. A cargo hull in a star system that pauses stays beside
+    /// the planet that it flew with, on each page of the star system's book.
+    pub(crate) fn hold_at(
+        &mut self,
+        now: vd_core::ids::UniverseTick,
+        beside: &crate::stub::beside::Beside<'_>,
+    ) -> Vec<(vd_core::pose::RealmId, u64)> {
+        let last = self.1.replace(now).unwrap_or(now);
+        let arrivals = &self.3;
+        let awake = self.0.iter_mut();
+        let awake = awake.filter(|(child, _)| !arrivals.contains_key(child));
+        let gone = awake.map(|(child, held)| {
+            let owed = std::mem::take(&mut held.owed);
+            let lived = vd_core::ids::UniverseTick(last.0.saturating_sub(owed.ticks));
+            (*child, held.goes_on_beside(beside, (lived, now)))
+        });
+        gone.filter(|(_, ticks)| *ticks > 0).collect()
+    }
+
+    /// ★ A CHILD WAITS FOR ITS OWN LEASE behind its realm's pause (F8-16b, rule 5; [`crate::stub::beside`]), before the pass of
+    /// the tick `now`: it owes the ticks since the resume, as one that waits for its ground owes them ([`Owed`]), each a step
+    /// of `dt_s` seconds. The pass behind its lease takes them, one window of `bound` ticks at most: the oldest ones past it
+    /// are ticks that it did not live, and it goes on beside the body that holds it over them. The realm's book writes it
+    /// where its own speed takes it. The children that a body held so, and for how many ticks. ★ A child that the stand has
+    /// owes nothing: no pass would have stepped it (FOUND by a reader: a hull parked over ground that was not final yet took
+    /// all the ticks of its lease at once, when it settled).
+    ///
+    /// **Example.** The star system goes on behind a pause, and the lease of a cargo hull comes back four ticks later. For
+    /// these four ticks the hull glides on in the picture, and then it takes its four steps.
+    pub(crate) fn wait_for_their_leases(
+        &mut self,
+        now: vd_core::ids::UniverseTick,
+        (bound, dt_s): (u64, f64),
+        beside: &crate::stub::beside::Beside<'_>,
+    ) -> Vec<(vd_core::pose::RealmId, u64)> {
+        let (last, holds_ground) = (self.1.unwrap_or(now), self.2.holds_ground);
+        let mut gone = Vec::new();
+        for child in self.4.keys().filter(|child| !self.3.contains_key(child)) {
+            let Some(held) = self.0.get_mut(child) else {
+                continue; // it rests, and no pass steps it
+            };
+            if held.is_the_stands(holds_ground) {
+                held.owed = Owed::default();
+                continue;
+            }
+            let at = last.0.saturating_sub(held.owed.ticks);
+            let oldest = at.max((now.0 + 1).saturating_sub(bound));
+            let (from, to) = (
+                vd_core::ids::UniverseTick(at),
+                vd_core::ids::UniverseTick(oldest),
+            );
+            gone.push((*child, held.goes_on_beside(beside, (from, to))));
+            // Where its lease comes back while its ground is on its way, that wait has a window of its own.
+            let ticks = now.0.saturating_sub(oldest);
+            held.owed = Owed {
+                ticks,
+                before: ticks,
+                ahead_s: ticks as f64 * dt_s,
+                ..Owed::default()
+            };
         }
+        gone.retain(|(_, ticks)| *ticks > 0);
+        gone
+    }
+
+    /// ★ AN ARRIVAL WHOSE LEASE CAME LATE (F8-16b, rule 5), at the realm's tick `now`: its realm was paused when it landed. It
+    /// counts as one of the window's oldest tick, as each other arrival does (F8-16a), and it goes on from its record to there
+    /// beside the body that holds it. Before, it took no step of its gap, and stood where its record was made. ★ For as long
+    /// as its lease is not here it owes its window of ticks, each of `dt_s` seconds and with no push, so the realm's book
+    /// writes it where its own speed takes it (FOUND by a reader: it was written one window behind). For how many ticks a body
+    /// held an arrival so.
+    ///
+    /// **Example.** A hull flies out of a planet's realm at 30 km/s round the star, and the star system's computer is paused
+    /// in that moment for six seconds. The hull is beside the planet when the star system goes on. Its own lease comes two
+    /// ticks later, and a player who leaves the hull in one of these ticks is beside it. Before, the player was 85 km away.
+    pub(crate) fn arrivals_go_on_beside(
+        &mut self,
+        now: vd_core::ids::UniverseTick,
+        (bound, dt_s): (u64, f64),
+        beside: &crate::stub::beside::Beside<'_>,
+    ) -> u64 {
+        let mut gone = 0;
+        for (child, at) in &mut self.3 {
+            let Some(held) = self.0.get_mut(child) else {
+                continue; // it left again
+            };
+            let oldest = vd_core::ids::UniverseTick(at.0.max(now.0.saturating_sub(bound)));
+            let from = std::mem::replace(at, oldest);
+            gone += held.goes_on_beside(beside, (from, oldest));
+            if self.4.contains_key(child) {
+                let ticks = now.0.saturating_sub(oldest.0);
+                held.owed = Owed {
+                    ticks,
+                    before: Gap::before_the_wait(None, ticks),
+                    ahead_s: ticks as f64 * dt_s,
+                    ..Owed::default()
+                };
+            }
+        }
+        gone
     }
 
     /// ★ [`advance_all`](Self::advance_all) WITH EACH CHILD'S PLACE (ruling B143): `place_of` answers where a child's
@@ -1060,7 +1212,8 @@ impl DrivenChildren {
     ///
     /// ★ A CHILD WAITS FOR ITS GROUND (F8-15d, rule W; the step 1 plan's §3.122): a child whose floor is on its way
     /// from the realm's own store takes no step, and owes it ([`walk_child`]). When its ground is here it takes the
-    /// steps that it owes with the pass's own, within `bound` ticks (the ledger's window); past the window it takes the
+    /// steps that it owes with the pass's own, within `bound` ticks of its wait (the ledger's window; ★ the gap of its
+    /// hand-over comes on top, [`Owed::before`]); past the window it takes the
     /// pass's step alone, and goes on from where it was. While it waits the realm's book writes it where its own speed
     /// takes it ([`DrivenChildren::written_of`]), and no hand-over ships it (`MovingChildren::waits_for_ground`).
     pub(crate) fn advance_all_in<'g>(
@@ -1091,13 +1244,16 @@ impl DrivenChildren {
             let mut now_at_rest = Vec::new();
             // ★ ONLY THE AWAKE (S1.5): the children at rest are in the rest book, so this loop never reaches them (SL9).
             for (realm, child) in &mut self.0 {
-                // ★ F8-3: a paused child takes no step until its lease comes back (the fifth field).
-                if child.carried | (holds_ground & !child.in_law) | self.4.contains_key(realm) {
-                    // Its ground carries it over the ramp (the stand), never the law; or it waits for the stand (PH22).
+                // ★ F8-3: a paused child takes no step until its lease comes back (the fifth field). ★ F8-16b: it owes them.
+                if child.is_the_stands(holds_ground) | self.4.contains_key(realm) {
                     continue;
                 }
                 let owed = child.owed.ticks + 1;
-                let take = if owed > bound { 1 } else { owed };
+                let take = if owed > bound + child.owed.before {
+                    1
+                } else {
+                    owed
+                };
                 let walked = walk_child(*realm, child, (owed, take, end), &read);
                 stepped += walked.steps;
                 waited += u64::from(walked.waits);
@@ -1334,6 +1490,12 @@ impl DrivenChildren {
             .map(|c| c.state)
     }
 
+    /// Whether `child`, awake or at rest, stated what it is ([`DrivenChild::facts`]).
+    pub(crate) fn is_built(&self, child: vd_core::pose::RealmId) -> bool {
+        let held = self.0.get(&child).or_else(|| self.2.at_rest.get(&child));
+        held.is_some_and(|held| held.facts.is_some())
+    }
+
     /// ★ THE MOTION THAT THE REALM'S BOOK WRITES FOR `child` (rule W; [`DrivenChild::written`]), awake or at rest:
     /// where it is, or, while it waits for its ground, where its own speed takes it.
     pub(crate) fn written_of(&self, child: vd_core::pose::RealmId) -> Option<AuthoredMotion> {
@@ -1528,11 +1690,14 @@ pub(crate) fn emit_own_drive(
     // the first slot that holds a stick (S1.7's interim), and past its life its push and turn read as nought; each tick
     // of it is counted where the realm flies on that stick (a realm whose walkers walk counts them in their own pass).
     let life = super::stick_life_ticks(&config);
-    let seat = dots.0.values().find(|d| d.last_stick.is_some());
-    let stick = seat.and_then(|d| d.pilot_stick_at(clock.local_tick, life));
+    // ★ Whoever is still on the way in is not at the controls (F8-16a).
+    let sits = |d: &&super::Dot| d.last_stick.is_some() && d.stands_at_the_controls();
+    let seat = dots.0.values().find(sits);
+    let now = (clock.local_tick, clock.universe_tick);
+    let stick = seat.and_then(|d| d.pilot_stick_at(now, life));
     stats.stale_stick_ticks += u64::from(
         crate::stub::dot::flies_on_a_stick(&identity, &own_body)
-            & seat.is_some_and(|d| !d.stick_is_held(clock.local_tick, life)),
+            & seat.is_some_and(|d| !d.stick_is_held(now, life)),
     );
     // ★ THIS HULL'S OWN RATING, from its own row. A realm that has no body states no drive: a hull
     // whose facts nobody wrote is a hull nobody knows the mass of, and guessing one flies it wrong for
@@ -3869,7 +4034,13 @@ mod tests {
     /// 1. The catch-up steps nothing: the record stays, bit for bit, and the child owes the four ticks of its gap. The
     ///    passes of the ticks 205 and 206 step nothing either, and count one wait each.
     /// 2. The pass of tick 207 takes the seven steps, and the hull is where the book's own passes would have taken it.
-    /// 3. Past the window (22 ticks) a hull that waited 23 ticks takes the pass's step alone.
+    /// 3. ★ RESTATED by F8-16a (f46): the window (22 ticks) bounds the wait alone. The gap before the wait, 3 ticks
+    ///    behind the record, comes on top. A hull that waited for 22 ticks takes its 25 steps, and one that waited for 23
+    ///    ticks takes the pass's step alone. Before, the gap of a hand-over ate the wait's window.
+    /// 4. ★ ADDED by F8-16a (written after a control showed that no gate held it): A SECOND WAIT BEGINS ANEW. A hull waits for
+    ///    ten ticks, takes four of its steps, and the ground ahead of it is on its way too. It is seven ticks behind, and six
+    ///    of them are no ticks of the second wait: 22 ticks of it later the hull takes all its 28 steps. PREDICTED: PASSES;
+    ///    where the second wait keeps what the first one said (the control v47), it FAILS: one step.
     #[test]
     fn g_ground_waits_an_arriving_hull_owes_its_gap_until_its_ground_is_here() {
         use crate::stub::authored::MovingChildren;
@@ -3883,19 +4054,24 @@ mod tests {
             DVec3::ZERO,
             Tier::Fine,
         );
-        let pass = |book: &mut MovingChildren, at: u64, comes: bool| {
+        // One pass: the ground is on its way from `from_x` metres on.
+        let pass_to = |book: &mut MovingChildren, at: u64, from_x: f64| {
             let _ = book.integrator_mut().advance_all_in(
                 UniverseTick(at),
                 super::DRIVE_STALE_AFTER_TICKS,
                 &air,
                 (0.02, 50.0, 22),
                 true,
-                &|_, _| Place {
-                    floor: Some(Box::new(Late(comes))),
+                &|_, motion| Place {
+                    floor: Some(Box::new(Late(motion.metres().x >= from_x))),
                     reach_m: 0.0,
                 },
             );
             book.integrator_book().waited_last()
+        };
+        let pass = |book: &mut MovingChildren, at: u64, comes: bool| {
+            let from_x = if comes { -1.0 } else { f64::INFINITY };
+            pass_to(book, at, from_x)
         };
         let passes = |to: u64| {
             let mut book = MovingChildren::default();
@@ -3933,19 +4109,44 @@ mod tests {
         assert_eq!(book.integrator_book().stepped_last(), 7);
         let caught = book.motion_of(child).expect("held");
         same_motion(&caught, &passes(F + 7), "the gap and the two waits");
-        // Past the window: it goes on from its record with one step, that of the last tick.
+        // The whole window of the wait, behind the gap: every step.
         let mut book = lands();
-        for t in F + 5..=F + 22 {
+        for t in F + 5..=F + 24 {
             assert_eq!(pass(&mut book, t, true), 1);
         }
-        assert_eq!(pass(&mut book, F + 23, false), 0);
+        assert_eq!(pass(&mut book, F + 25, false), 0);
+        assert_eq!(book.integrator_book().stepped_last(), 25);
+        let caught = book.motion_of(child).expect("held");
+        same_motion(&caught, &passes(F + 25), "the gap and the window");
+        // Past it: it goes on from its record with one step, that of the last tick.
+        let mut book = lands();
+        for t in F + 5..=F + 25 {
+            assert_eq!(pass(&mut book, t, true), 1);
+        }
+        assert_eq!(pass(&mut book, F + 26, false), 0);
         assert_eq!(book.integrator_book().stepped_last(), 1);
         let mut one = MovingChildren::default();
-        assert_eq!(pass(&mut one, F + 22, false), 0);
-        one.adopt(child, record, UniverseTick(F + 22));
-        assert_eq!(pass(&mut one, F + 23, false), 0);
+        assert_eq!(pass(&mut one, F + 25, false), 0);
+        one.adopt(child, record, UniverseTick(F + 25));
+        assert_eq!(pass(&mut one, F + 26, false), 0);
         let gone_on = book.motion_of(child).expect("held");
         same_motion(&gone_on, &one.motion_of(child).expect("held"), "one step");
+        // The second wait: the hull goes 60 mm a tick along x, and the ground is on its way from 230 mm on.
+        let mut book = MovingChildren::default();
+        assert_eq!(pass(&mut book, F, false), 0);
+        book.adopt(child, record, UniverseTick(F));
+        for t in F + 1..=F + 10 {
+            assert_eq!(pass(&mut book, t, true), 1);
+        }
+        assert_eq!(pass_to(&mut book, F + 11, 0.23), 1);
+        assert_eq!(book.integrator_book().stepped_last(), 4);
+        for t in F + 12..=F + 31 {
+            assert_eq!(pass_to(&mut book, t, 0.23), 1);
+        }
+        assert_eq!(pass(&mut book, F + 32, false), 0);
+        assert_eq!(book.integrator_book().stepped_last(), 28);
+        let caught = book.motion_of(child).expect("held");
+        same_motion(&caught, &passes(F + 32), "the steps behind two waits");
     }
 
     /// ★ THE CATCH-UP AT ITS EDGES (S1.9 part 1; the step 1 plan's §3.29 items 3 and 4; exact). A hull that arrives at rest

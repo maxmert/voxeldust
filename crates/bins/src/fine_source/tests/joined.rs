@@ -358,6 +358,7 @@ fn slides(dir: DVec3, lost_at: &[u64]) -> Slide {
         pose,
         anchor_fence: fence.expect("the planet's shard has its lease"),
         status: TransientStatus::Held { outbound: None },
+        prev_at: pose.universe_tick,
         prev_offset: pose.pos,
         stay: vd_wire::intershard::GENESIS_STAY,
     };

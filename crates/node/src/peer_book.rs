@@ -371,10 +371,8 @@ mod tests {
             };
             let mut node = build_app(cfg, wires.clone());
             assert_eq!(node.node_id(), SHARD, "(the transport is this shard's)");
-            node.world_mut().insert_resource(FollowerState {
-                orchestrator: Some(ORCH),
-                ..FollowerState::default()
-            });
+            node.world_mut()
+                .insert_resource(FollowerState::new(Some(ORCH), crate::universe_clock::GAME));
             Shard { node, wires }
         }
 

@@ -38,7 +38,7 @@ fn window_open() -> Inbound {
 }
 
 /// The gateway's word that opens the window `window`, or keeps it alive.
-fn window_opens(window: WindowId) -> Inbound {
+pub(super) fn window_opens(window: WindowId) -> Inbound {
     wire_msg(
         GATEWAY,
         MsgClass::Control,
@@ -179,8 +179,9 @@ fn parked_realm() -> RealmId {
     RealmId::Ship(parked())
 }
 
-/// The resume of G-PICTURE-CHILDREN: later than the life of a window that the gateway opened before the pause.
-const PICTURE_BACK_AT: u64 = LAPSE_AT + 5;
+/// The resume of G-PICTURE-CHILDREN: later than the life of a window that the gateway opened before the pause (26 ticks in
+/// this rig; ★ RESTATED by F8-16b, which made that life longer).
+const PICTURE_BACK_AT: u64 = LAPSE_AT + 25;
 
 /// The window that the gateway opened before the pause and stated no more.
 const OLD_WINDOW: WindowId = WindowId(2);

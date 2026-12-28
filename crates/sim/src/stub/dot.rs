@@ -12,14 +12,17 @@
 //! centre, full stop (SL1).
 
 use crate::authority::Authority;
+use crate::stub::WentOn;
+use crate::stub::walker::Walker;
 use bevy_ecs::prelude::Resource;
 use std::collections::VecDeque;
 use vd_core::entity_kind::EntityKind;
 use vd_core::glam::DVec3;
 use vd_core::kinematics::{self};
+use vd_core::placement::PlacementLedger;
 use vd_core::pose::{LatticePos, StampedPose};
 use vd_core::rng::SplitMix64;
-use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId};
+use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId, TickId, TransferId, UniverseTick};
 use vd_wire::channels::InputDatagram;
 
 /// One connected avatar.
@@ -49,6 +52,11 @@ pub struct Dot {
     /// input acts at once. `TickId(0)` at a birth (no stick yet). Example: a player holds `W` and the gateway's link to
     /// the planet's shard stops; the player's stick reads as released 7 ticks (at 50 Hz) after its last input.
     pub stick_at: TickId,
+    /// ★ THE STICK'S TICK IN THE UNIVERSE (F8-16b, rule 6): the tick in whose step the newest input acted here. A computer
+    /// that hung takes many ticks of the universe in one tick of its own, and a stick lives as long on both clocks. Example:
+    /// a player holds `W`, and the planet's computer hangs for 47 ticks with no newer input in its line: the player goes on
+    /// for 3 of them, and stands.
+    pub stick_said: UniverseTick,
     /// ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a); D-PHYS-1 (rrrrr)): this shard's own local tick from
     /// which this copy, while its input is stopped, may ask for its session's head again. An ask sets it one tick on, so
     /// a lost answer is asked again at the next renewal beat; an answer with a record sets it to one tick past the
@@ -82,6 +90,11 @@ pub struct Dot {
     /// conservation) but is NOT rendered and holds NO directory record — the real per-entity
     /// `Authority` attach + render + ghost is 1d (D-27), which sets `granted`. A regular
     /// attach sets `granted` (and `input_active` stays false; `granted` alone permits input).
+    ///
+    /// ★ ITS SLOT IS OPEN (F8-16a amends it; ruling PH83; the step 1 plan's §3.124 item 3b, rule 18): from the gateway's word that
+    /// the directory gave the player to this shard ([`Dot::opens_its_slot`]) until the promote makes the copy the owner, or an
+    /// order of a newer holder ends it ([`Dot::closes_its_slot`]). Before the player's record lands the inputs wait
+    /// ([`Dot::before_bytes`]), and from the landing on they act.
     pub input_active: bool,
     /// This dot is a TRANSFER-DESTINATION ADOPT (set by `OpenInputSlot` carrying the transfer
     /// subject): its `entity` is the SUBJECT id (not a fresh mint), and it ADOPTS the existing
@@ -100,7 +113,9 @@ pub struct Dot {
     /// retained Ghost emits its kinematic mirror ONLY while the hand-off hold is open — the leaver
     /// vanishes at hold closure — and the fed-ghost lane is DELETED (slice F). It integrates/accepts
     /// NOTHING (FG-2 — emit-eligibility is derived from authority + the hold,
-    /// never a competing authority store). Login AND the transfer-dest both mint
+    /// never a competing authority store). ★ F8-16a AMENDS IT for the source's copy of a hand-over: while its hold is
+    /// open the copy goes on as before the demote (it holds its speed for one window, then it stands at the seam;
+    /// `stub::walker::step_walkers`), a picture and no holder. Login AND the transfer-dest both mint
     /// `Ghost{GENESIS}` (simulate nothing
     /// pre-grant) and Promote `Ghost→Owned` via the IDENTICAL machinery (login at the grant fence,
     /// dest at the crossing fence) — kind-generic: a ship/block/signal entity uses the SAME states
@@ -108,7 +123,8 @@ pub struct Dot {
     pub authority: Authority,
     /// The mirror on release: a detached dot stays HELD (authoritative) until
     /// the directory confirms its revoke — authority is released AT the
-    /// directory, never by local despawn.
+    /// directory, never by local despawn. ★ A login that ends before its grant departs too, until its record is given back
+    /// (F8-16c, rule B-16: [`Dot::ended_before_its_grant`]).
     pub departing: bool,
     /// The directory-RECORDED PREDICATE fence for this entity (FENCE-1/5/8, the LeaseRevoke key + the
     /// crossing/grant fence): every grant/revoke uses THIS, never a hardcoded literal, so a transfer
@@ -130,21 +146,22 @@ pub struct Dot {
     /// tilted with it.
     pub up: DVec3,
     pub last_applied_seq: Option<u64>,
-    /// The frame-local offset (`pose.pos.offset()`) at the END of the previous tick, written LAST each
-    /// evaluation tick to `cur`. INERT under CONTAINMENT (task #135): the detector uses POINT membership
-    /// (`region_signed_distance` at `cur`), not a swept segment, so `prev_offset` is written-but-unread —
-    /// RESERVED for the deferred additive swept tunnel-guard (DEFERRED D-45). Seeded to the spawn offset
-    /// at every construction site.
     /// ★ THE FIGURE THIS OCCUPANT DRAWS AS (foundation slice 2): its extent in metres, a fact about
     /// what it IS, per entity — as a hull states its rating. A shard's interest reach reads it
     /// through the same rule a realm's reach uses (`visibility_reach_m` at the dot angle). Today every
     /// dot is born with the one figure the renderer draws ([`vd_core::look::OCCUPANT_FIGURE_EXTENT_M`]);
     /// a character with a body states its own.
     pub look_extent_m: f64,
+    /// ★ WHERE THE SCAN READ THIS THING LAST, in the frame of its pose, and at which tick (F8-16b, rule 7): the start of the
+    /// line that the containment asks about ([`vd_core::geometry::Asked`]). A thing that lands, and one that was carried over a
+    /// time that it did not live, begins a new line where it is. Example: a player flies beside a ship. The line of the next
+    /// tick begins at the place of this one, seen from where the ship is in this one.
     pub prev_offset: LatticePos,
+    pub prev_at: UniverseTick,
     /// ★ AN INPUT BEFORE THE THING'S BYTES (S1.9 part 3, rider (x); the step 1 plan's §3.52): while the destination's slot
-    /// holds no state for its thing, the inputs it applies keep their action bits (the latest) and their look (summed)
-    /// here; the landing applies them once ([`Dot::adopt_pose`]). `None` on every other dot.
+    /// waits for the thing's record, the inputs it takes keep their action bits (the latest) and their look (summed)
+    /// here; the landing applies them once ([`Dot::adopt_pose`]). `None` on every other dot. ★ Also where a copy of an earlier
+    /// stay is here: the record takes its state's place (F8-16a, rule 18).
     pub before_bytes: Option<BeforeBytes>,
     /// ★ THE HAND-OVER THAT PLACED THIS COPY HERE (F7-4, window 1; ruling PH66; the step 1 plan's §3.96 item 3 (a)):
     /// the promote that flipped it or the re-home that landed it sets it; a login and an arrival that waits for its
@@ -154,13 +171,6 @@ pub struct Dot {
     /// fence 3, and the order comes to the galaxy 300 ticks later. The galaxy's copy knows that this hand-over placed
     /// it, so the galaxy opens no hold and draws no frozen copy of the player at the seam.
     pub placed_by: Option<TransferId>,
-    /// ★ HOW FAR PAST ITS CROSSING LINE THIS COPY'S LAST CROSSING LANDED, metres (F8-8, N4; ruling PH78; the step 1
-    /// plan's §3.108 item 3 (b)): the crossing's first apply sets it from the landing's own measure
-    /// ([`crate::stub::past_the_line_m`]), and the promote takes it once into the copy's registration. `None` on every
-    /// other dot, and where this shard holds no region of the seam. Example: a player's hand-over out of the planet
-    /// waited while System 7's shard was cut off, and the player walked on by the planet's law; the crossing landed
-    /// 17.15 m past the line, so the dot keeps 17.15 m until its promote.
-    pub late_m: Option<f64>,
 }
 
 /// ★ WHAT THE INPUTS BEFORE THE BYTES STATED (S1.9 part 3, rider (x)): the latest action bits and the summed look, rad.
@@ -224,6 +234,8 @@ pub enum DiscardReason {
     /// The avatar is being released (detach received, revoke in flight) — it no
     /// longer consumes input.
     Departing,
+    /// The player's record left before it (F8-16a, rule 18): it turned the copy here, and it counts at the next computer.
+    HandedOver,
     /// The payload failed to decode.
     MalformedInput,
     /// The payload decoded but carried a non-finite (NaN/Inf) movement/look component —
@@ -318,14 +330,31 @@ pub(crate) fn mint_entity(mint: &mut EntityMint, node: NodeId) -> EntityId {
 
 /// The input path: fence gate → decode → seq gate → integrate. Every outcome lands
 /// in the [`InputLog`].
+///
+/// ★ AN INPUT ACTS IN THE STEP OF ITS OWN TICK (F8-16b, rule 6; [`crate::stub::late_inputs`]): on a computer that is on time
+/// that is the step behind this call, so the input acts here. Where this pass takes the universe over more than one tick,
+/// or the walker's ground is on its way, the input waits for its step. (Where the thing's own state has not landed, it goes from
+/// there into the slot, which keeps it for the landing: [`Dot::hears`].)
+///
+/// ★ EACH INPUT COUNTS ONCE AT A HAND-OVER (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18; FOUND on the real path by
+/// M36): a look is a step of the mouse, so one that is lost leaves the player's body beside the player's view.
+/// - The player's record holds the inputs up to its own number, and the next computer's slot names it. An input behind the
+///   record that comes here turns the copy, which others see and which an abort keeps, and the log says that it counts at the
+///   next computer ([`DiscardReason::HandedOver`]).
+/// - A record that landed here waits for its promote, and its slot has not come: the older body takes no input any more.
+///
+/// **Example.** A player flies out of a ship's door, thinks again and flies back in, and turns the mouse all the while. The ship's
+/// computer still has the player's older copy. The slot opens on it, the looks wait, and they turn the body that the
+/// record brings.
 pub(crate) fn apply_input(
     dots: &mut Dots,
     log: &mut InputLog,
+    ctx: &crate::stub::GatewayMsgCtx<'_>,
     session: SessionId,
     fence: Fence,
     input_bytes: &[u8],
-    now: TickId,
 ) {
+    let waits_behind_others = dots.0.an_input_waits(&session);
     let Some(dot) = dots.0.get_mut(&session) else {
         log.record_discarded(session, None, DiscardReason::UnknownSession);
         return;
@@ -337,7 +366,8 @@ pub(crate) fn apply_input(
     // (neither) drops input as PendingAuthority — incl. a RETAINED source Ghost (`simulates()==false`,
     // `input_active==false`), which correctly drops late input (was UnknownSession under the old
     // `dots.remove`; both record `seq=None` so they are INPUT-CONSERVATION-equivalent).
-    if !dot.authority.simulates() && !dot.input_active {
+    let lives_here = dot.authority.simulates() & !dot.its_promote_comes();
+    if !(lives_here | dot.input_active) {
         log.record_discarded(session, None, DiscardReason::PendingAuthority);
         return;
     }
@@ -369,42 +399,26 @@ pub(crate) fn apply_input(
         return;
     }
     dot.last_applied_seq = Some(input.seq);
-    let look = [f64::from(input.look[0]), f64::from(input.look[1])];
-    // ★ THE LOOK TURNS THE BODY, WHOEVER HOLDS THE STICK (owner, 2026-09-02). A pilot's facing is
-    // the direction the hull pushes (see `stick_from_input`), so the look must reach it; on foot it
-    // is the heading the feet follow, exactly as before (`face` then `walk` is the old integrator's
-    // own order, so a walker is byte-identical).
-    apply_look(dot, look);
-    // The pilot's own frame stick, kept for the realm's drive producer. Built here, once, AFTER the
-    // facing moved, so the push follows where the pilot looks this very tick.
-    dot.last_stick = Some(stick_from_input(&input, dot.pose.orient));
-    // ★ THE BODY FOLLOWS THE HELD STICK, ONE STEP A TICK (2026-10-01; since S1.6 by the law,
-    // `stub::walker::step_walkers`): the input states what the player holds; the shard's own tick moves the body.
-    dot.walk_stick = Some(input.movement);
     // ★ THE STICK'S INSTANT (F8-6; §3.100 item 4 (a)): this input states both sticks at this shard's own tick.
-    dot.stick_at = now;
+    dot.stick_at = ctx.clock.local_tick;
     // ★ F7-6 (ruling PH71; the step 1 plan's §3.101 item 3 (a)): the input came, so the next silence asks at its first
     // renewal beat.
     dot.session_ask_at = TickId(0);
-    // ★ AN INPUT BEFORE THE THING'S BYTES (PH33; the step 1 plan's §3.33 item 2, as S1.9 part 3's rider (x) amends it,
-    // §3.52): the state it would set is the thing's own, and it has not landed yet. So the slot keeps the input's action
-    // bits (the latest) and its look (summed), and the landing applies them once.
-    match dot.walker.as_mut() {
-        Some(walker) => {
-            // ★ THE ARRIVAL'S HOLD ENDS AT ITS FIRST STICK (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2).
-            walker.arrives = false;
-            read_bits(walker, input.action_bits);
-        }
-        None => {
-            let kept = dot.before_bytes.get_or_insert(BeforeBytes {
-                bits: 0,
-                look: [0.0, 0.0],
-            });
-            kept.bits = input.action_bits;
-            kept.look = [kept.look[0] + look[0], kept.look[1] + look[1]];
-        }
+    let is_behind_its_record = crate::stub::kinds::is_handed_over(dot) & !dot.input_active;
+    if is_behind_its_record {
+        log.record_discarded(session, Some(input.seq), DiscardReason::HandedOver);
+    } else {
+        log.record_applied(session, input.seq);
     }
-    log.record_applied(session, input.seq);
+    let heard = ctx.clock.universe_tick;
+    let steps_later = (ctx.clock.elapsed > 1) | dot.waits_for_ground() | waits_behind_others;
+    if steps_later {
+        let late = crate::stub::late_inputs::LateInput { input, heard };
+        let most = crate::stub::inputs_that_wait(ctx.config);
+        dots.0.keep_input(session, late, most);
+    } else {
+        dot.hears(&input, heard);
+    }
 }
 
 /// ★ THE STICK'S ACTION BITS ON THE WALKER: the boost (S1.6, decision 4: the legs' run, the suit's boost; latest wins), and
@@ -471,9 +485,124 @@ impl Dot {
         !self.granted | self.departing
     }
 
+    /// ★ Whether this is the copy of a login that ended before the directory's answer (F8-16c, rule B-16; ruling PH83; the
+    /// step 1 plan's §3.125): it asked for its player's record, so it stays until that record is given back, and it never
+    /// becomes the player.
+    ///
+    /// **Example.** A player clicks Play and closes the window in the same second.
+    pub(crate) fn ended_before_its_grant(&self) -> bool {
+        self.departing & !self.granted
+    }
+
+    /// ★ Whether this copy departs and knows the record that it gives back (rule B-16): a copy that held its grant, or a login
+    /// that ended before it and has heard its record's fence since ([`super::session::ended_login_hears`]).
+    pub(crate) fn gives_its_record_back(&self) -> bool {
+        self.departing & (self.granted | (self.entity_fence != Fence::GENESIS))
+    }
+
+    /// ★ THE WORD OF THE SLOT (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18): the gateway says that the
+    /// directory gave the player to this shard, and that the player's record holds the inputs up to `resume`. Whether the
+    /// slot opens: the thing comes, and the word is newer than the slot that is open here. An open slot counts from
+    /// `resume` on, whatever number an earlier stay left here: the number belongs to the state that comes.
+    ///
+    /// The thing comes where
+    /// - no copy here holds it: a fresh slot, or a copy of an earlier stay;
+    /// - its record landed here already ([`Dot::its_promote_comes`]);
+    /// - this one computer has both realms, and the thing's own record left it: the word names that record's number, or a
+    ///   higher one. A word of an older hand-over, which a line brought again, names a lower one.
+    ///
+    /// On a body that lives here the word opens nothing (a re-home's slot, [`super::session`]); one that has counted no
+    /// input yet counts from `resume` on, for example behind a promote that came before its slot.
+    pub(crate) fn opens_its_slot(&mut self, resume: u64) -> bool {
+        let left = self.walker.and_then(|walker| walker.hands_over);
+        let comes_back = left.is_some_and(|hands| hands.heard() <= Some(resume));
+        let comes = !self.authority.holds() | self.its_promote_comes() | comes_back;
+        let is_newer = !self.input_active | (self.last_applied_seq <= Some(resume));
+        let opens = comes & is_newer;
+        if opens {
+            self.input_active = true;
+            self.before_bytes = None;
+            self.last_applied_seq = Some(resume);
+        } else {
+            let _ = self.last_applied_seq.get_or_insert(resume);
+        }
+        opens
+    }
+
+    /// ★ ITS SLOT CLOSES (F8-16a, rule 18): the promote or a re-home made the copy the owner, or an order of a newer holder said
+    /// that the thing went elsewhere, and then nothing that waited here may turn the next record that lands.
+    pub(crate) fn closes_its_slot(&mut self) {
+        self.input_active = false;
+        self.before_bytes = None;
+    }
+
+    /// ★ WHETHER THE DIRECTORY GAVE THE THING TO THIS SHARD at a newer fence than this copy holds it, so the promote comes
+    /// (F8-16a, rule 18): a granted slot, or a copy on which the thing's record landed.
+    pub(crate) fn its_promote_comes(&self) -> bool {
+        self.authority.fence() < self.entity_fence
+    }
+
+    /// ★ WHETHER ITS SLOT IS OPEN AND THE THING'S RECORD HAS NOT LANDED (F8-16a, rule 18): the slot holds no state, or the state
+    /// of an earlier stay, or the state that left this very computer with its record. The record takes that state's place,
+    /// so an input that turned it now would be lost.
+    pub(crate) fn waits_for_its_record(&self) -> bool {
+        let is_of_an_earlier_stay = self.entity_fence < self.authority.fence();
+        let left = crate::stub::kinds::is_handed_over(self);
+        self.input_active & (!self.landed() | is_of_an_earlier_stay | left)
+    }
+
+    /// ★ WHAT AN INPUT DOES TO THIS COPY, in the step that ends at the tick `said` (F8-16b, rule 6): its look, its stick and
+    /// its keys.
+    pub(crate) fn hears(&mut self, input: &InputDatagram, said: UniverseTick) {
+        let look = [f64::from(input.look[0]), f64::from(input.look[1])];
+        // ★ AN INPUT BEFORE THE THING'S BYTES (PH33; the step 1 plan's §3.33 item 2, as S1.9 part 3's rider (x) amends it,
+        // §3.52; F8-16a, rule 18): the state it would set is the thing's own, and it has not landed yet. So the slot keeps the
+        // input's action bits (the latest) and its look (summed), and the landing applies them once.
+        if self.waits_for_its_record() {
+            let kept = self.before_bytes.get_or_insert(BeforeBytes {
+                bits: 0,
+                look: [0.0, 0.0],
+            });
+            kept.bits = input.action_bits;
+            kept.look = [kept.look[0] + look[0], kept.look[1] + look[1]];
+            return;
+        }
+        // ★ THE LOOK TURNS THE BODY, WHOEVER HOLDS THE STICK (owner, 2026-09-02). A pilot's facing is
+        // the direction the hull pushes (see `stick_from_input`), so the look must reach it; on foot it
+        // is the heading the feet follow, exactly as before (`face` then `walk` is the old integrator's
+        // own order, so a walker is byte-identical).
+        apply_look(self, look);
+        // The pilot's own frame stick, kept for the realm's drive producer. Built here, once, AFTER the
+        // facing moved, so the push follows where the pilot looks this very tick.
+        self.last_stick = Some(stick_from_input(input, self.pose.orient));
+        // ★ THE BODY FOLLOWS THE HELD STICK, ONE STEP A TICK (2026-10-01; since S1.6 by the law,
+        // `stub::walker::step_walkers`): the input states what the player holds; the shard's own tick moves the body.
+        self.walk_stick = Some(input.movement);
+        self.stick_said = said;
+        if let Some(walker) = self.walker.as_mut() {
+            // ★ THE ARRIVAL'S HOLD ENDS AT ITS FIRST STICK (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2).
+            walker.arrives = None;
+            read_bits(walker, input.action_bits);
+        }
+    }
+
+    /// Each input of `said` acts, in the order in which the client said them: this copy takes no step that they wait for.
+    pub(crate) fn hears_all(&mut self, said: crate::stub::late_inputs::InTheirTicks) {
+        for (at, late) in said {
+            self.hears(&late.input, at);
+        }
+    }
+
     /// ★ WHETHER THIS DOT'S STICKS ARE HELD (F8-6, ruling PH70; the step 1 plan's §3.100 item 4 (c)): the newest input set
-    /// them at most `life` ticks before the local tick `now`, on this shard's own clock ([`crate::stub::ttl_alive`]).
-    pub(crate) fn stick_is_held(&self, now: TickId, life: u64) -> bool {
+    /// them at most `life` ticks before now, on this shard's own clock ([`Dot::stick_is_heard`]), ★ and on the universe's
+    /// (F8-16b, rule 6). `now` is the local tick, and the tick of the universe at which the reader's step ends.
+    pub(crate) fn stick_is_held(&self, now: (TickId, UniverseTick), life: u64) -> bool {
+        self.stick_is_heard(now.0, life) & (now.1.0.saturating_sub(self.stick_said.0) <= life)
+    }
+
+    /// Whether an input came at most `life` ticks before the local tick `now`, on this shard's own clock
+    /// ([`crate::stub::ttl_alive`]).
+    pub(crate) fn stick_is_heard(&self, now: TickId, life: u64) -> bool {
         crate::stub::ttl_alive(self.stick_at, now, life)
     }
 
@@ -491,27 +620,92 @@ impl Dot {
     /// under them, and the home planet's computer loses the orchestrator; when the player's own head comes back, the
     /// player goes on from where they stood.
     pub(crate) fn ends_its_wait(&mut self) {
-        self.walker = self.walker.map(|walker| crate::stub::walker::Walker {
+        self.walker = self.walker.map(|walker| Walker {
             waited: None,
             ..walker
         });
     }
 
-    /// ★ THE WALKER'S STICK AT THE LOCAL TICK `now` (F8-6; §3.100 item 4 (c)): as the newest input stated it while it is
+    /// ★ PAST ITS WINDOW A THING THAT HANDS OVER STANDS AT THE SEAM (F8-16a; the step 1 plan's §3.124 item 4): at the tick
+    /// `now` it is where its window ended, at rest in the frame of the realm at the seam
+    /// ([`crate::stub::HandsOver::stand`]). A thing that hands nothing over stays as it is.
+    ///
+    /// **Example.** A player floats toward a planet that flies at 30 km/s, and the line to the planet's computer is cut.
+    /// After one window the player stands beside the planet's edge, and System 7 carries the player with the planet.
+    ///
+    /// ★ What the player looks at meanwhile is kept for the moment in which the thing goes on here (rule 18; FOUND by a gate).
+    pub(crate) fn stands_at_the_seam(&mut self, placements: &PlacementLedger, now: UniverseTick) {
+        let motion = (self.pose, DVec3::ZERO);
+        let stands = self.walker.as_mut().and_then(|walker| {
+            let (pose, _) = walker.hands_over.as_mut()?.stand(motion, placements, now);
+            walker.takes_up = true;
+            Some(pose)
+        });
+        if let Some(pose) = stands {
+            self.stays_in(pose);
+        }
+    }
+
+    /// ★ A THING THAT STANDS AT A SEAM TAKES UP ITS OWN MOTION AGAIN (F8-16a; §3.124 item 4), at the place where it stands:
+    /// its record leaves once more, or its hand-over ended here. Its next step here reads the realm's up again. A thing
+    /// that does not stand keeps its motion bit for bit. ★ What the player looked at while it stood turns it now. (Before, a
+    /// look in the tick of an abort was lost, and the body faced beside the view.)
+    pub(crate) fn takes_up_its_motion(&mut self, placements: &PlacementLedger) {
+        let own = self
+            .walker
+            .and_then(|walker| walker.hands_over)
+            .and_then(|hands| hands.own_motion(&self.pose, placements));
+        if let Some((pose, _)) = own {
+            self.stays_in(pose);
+            let looked = self.walker.as_mut().and_then(|walker| walker.looked.take());
+            if let Some(looked) = looked {
+                apply_look(self, [looked.yaw, looked.pitch]);
+            }
+        }
+    }
+
+    /// ★ ITS HAND-OVER ENDED HERE (S1.9 part 1; F8-16a): an abort gave the thing back, or its crossing is gone. It goes on
+    /// by its own push, with its own motion.
+    ///
+    /// **Example.** A player cruises at 15 m/s out of the planet's realm, and the hand-over is aborted after four seconds.
+    /// The player stood beside the planet for the last second of them; now the suit cruises on at 15 m/s from there.
+    pub(crate) fn ends_its_hand_over(&mut self, placements: &PlacementLedger) {
+        self.takes_up_its_motion(placements);
+        self.walker = self.walker.map(|walker| Walker {
+            hands_over: None,
+            ..walker
+        });
+    }
+
+    /// ★ THE WALKER'S STICK AT `now` (F8-6; §3.100 item 4 (c)): as the newest input stated it while it is
     /// held, RELEASED (no push on any axis) past its life, and `None` before any input. The realm's law steps a released
     /// walker as it steps a still stick: its legs stand, its suit holds it, or it falls with the switch off. Example: a
     /// player holds `W` and the link to the planet's shard stops; past the stick's life the player stands.
-    pub(crate) fn walk_stick_at(&self, now: TickId, life: u64) -> Option<[f32; 3]> {
+    pub(crate) fn walk_stick_at(&self, now: (TickId, UniverseTick), life: u64) -> Option<[f32; 3]> {
         let held = self.stick_is_held(now, life);
         self.walk_stick
             .map(|movement| if held { movement } else { [0.0; 3] })
     }
 
-    /// ★ THE PILOT'S PUSH AND TURN AT THE LOCAL TICK `now` (F8-6; §3.100 item 4 (c)): as stated while held, RELEASED (a
+    /// ★ WHETHER THIS BODY STANDS AT THE CONTROLS of a realm that flies on a stick (F8-16a, rule 4; the seat's interim; FOUND
+    /// by M35): it is this shard's own, and its way in is over. Whoever is on the way in pushes nothing.
+    ///
+    /// **Example.** A pilot dives into their ship with `W` pressed, and the ship starts when the pilot stands in it. Before, it
+    /// started while the pilot's record was on its way: the old picture showed the ship leave from under them.
+    pub(crate) fn stands_at_the_controls(&self) -> bool {
+        let comes_in = |walker: Walker| walker.catches_up | walker.flies_until.is_some();
+        self.authority.simulates() && self.walker.is_some_and(|walker| !comes_in(walker))
+    }
+
+    /// ★ THE PILOT'S PUSH AND TURN AT `now` (F8-6; §3.100 item 4 (c)): as stated while held, RELEASED (a
     /// push and a turn of nought) past its life, and `None` before any input. The realm states the push of nought to its
     /// parent at once, and the hull coasts. Example: a pilot holds full thrust and the gateway's link to the ship's shard
     /// stops; past the stick's life the ship pushes no more.
-    pub(crate) fn pilot_stick_at(&self, now: TickId, life: u64) -> Option<(DVec3, [f32; 3])> {
+    pub(crate) fn pilot_stick_at(
+        &self,
+        now: (TickId, UniverseTick),
+        life: u64,
+    ) -> Option<(DVec3, [f32; 3])> {
         let held = self.stick_is_held(now, life);
         self.last_stick
             .map(|stick| if held { stick } else { (DVec3::ZERO, [0.0; 3]) })
@@ -540,6 +734,27 @@ impl Dot {
         self.pose.orient = kinematics::orient_in_frame(self.up, self.yaw, self.pitch);
     }
 
+    /// The body stands in `pose`, whole: the up and the look's angles are the ones that its facing gives, so the next look
+    /// turns it from there (the two stores of one truth, [`Dot::adopt_pose`]).
+    fn stand_in(&mut self, pose: StampedPose) {
+        self.stand_upright(pose, pose.orient * DVec3::Y);
+    }
+
+    /// The body stands in `pose` with its head toward `up`.
+    fn stand_upright(&mut self, pose: StampedPose, up: DVec3) {
+        (self.pose, self.up) = (pose, up);
+        (self.yaw, self.pitch) = kinematics::yaw_pitch_in_frame(up, pose.orient);
+    }
+
+    /// ★ A BODY THAT STAYS IN ITS REALM STANDS IN ANOTHER POSE, AND ITS UP GOES WITH IT (F8-16a, the step 1 plan's §3.124 item
+    /// 3b, rule 18; FOUND by reading): the up lies to the body as it did before. A facing alone does not say the up, because
+    /// the look's pitch is in it. Example: a player looks 40° down while their hand-over out of a ship waits at the door, and
+    /// it ends there. The deck is level under them, as it was; before, it stood 40° askew.
+    fn stays_in(&mut self, pose: StampedPose) {
+        let up = pose.orient * (self.pose.orient.inverse() * self.up);
+        self.stand_upright(pose, up.normalize());
+    }
+
     /// ★ AN ARRIVING POSE IS ADOPTED WHOLE (2026-09-14, the boarding measurement). The pose's
     /// orientation and the look's angle pair are TWO STORES OF ONE TRUTH: [`face`] rebuilds the
     /// orientation from `up`, `yaw` and `pitch` on every input datagram, so a site that writes the
@@ -555,7 +770,7 @@ impl Dot {
     /// `up` starts as the pose's own up and the pair is derived from the converted orientation; the
     /// walker's first step here then takes THIS realm's up at the arrival point and keeps the look on
     /// it (S1.9 part 2, the step 1 plan's §3.31 item 2: an up from the realm left behind is not this
-    /// realm's level). The swept prior is re-seeded at the arrival point (an arrival is a
+    /// realm's level; ★ where nothing pulls it is the deck's up, F8-16a, §3.124 item 3b, rule 18). The swept prior is re-seeded at the arrival point (an arrival is a
     /// discontinuity, not a movement). The occupant's own state comes with its bytes, not here: it
     /// lands first (`stub::kinds::Restored::land_on`), and this write makes it an arrival.
     ///
@@ -563,12 +778,8 @@ impl Dot {
     /// rad down. The first step on the planet's shard turns the player's up to the planet's level and
     /// keeps the look 0.4 rad down from that level.
     pub(crate) fn adopt_pose(&mut self, pose: StampedPose) {
-        self.pose = pose;
-        self.up = pose.orient * DVec3::Y;
-        let (yaw, pitch) = kinematics::yaw_pitch_in_frame(self.up, pose.orient);
-        self.yaw = yaw;
-        self.pitch = pitch;
-        self.prev_offset = pose.pos;
+        self.stand_in(pose);
+        (self.prev_offset, self.prev_at) = (pose.pos, pose.universe_tick);
         // A stick held before the arrival is a statement about the realm left behind.
         self.walk_stick = None;
         // The suit keeps its switch and the parity crosses with the records (§3.31 item 4); the boost held in the realm left
@@ -582,7 +793,7 @@ impl Dot {
         let Some(walker) = self.walker.as_mut() else {
             return;
         };
-        walker.arrive();
+        walker.arrive(pose.universe_tick);
         let Some(kept) = self.before_bytes.take() else {
             return;
         };
@@ -590,6 +801,39 @@ impl Dot {
         // A look of nought turns nothing, so the arriving facing keeps its bits.
         if kept.look != [0.0, 0.0] {
             apply_look(self, kept.look);
+        }
+    }
+
+    /// ★ AN ARRIVING POSE WITH THE BODY'S MOTION (F8-16a; the step 1 plan's §3.124 item 4): [`Dot::adopt_pose`], and
+    /// `went_on` is how the body went on since its record ([`crate::stub::handed::Handed::went_on_in`]).
+    pub(crate) fn adopt_motion(&mut self, pose: StampedPose, went_on: WentOn) {
+        self.adopt_pose(pose);
+        self.went_on(went_on);
+    }
+
+    /// The body went on so since its record.
+    fn went_on(&mut self, went_on: WentOn) {
+        if let Some(walker) = self.walker.as_mut() {
+            walker.went_on = went_on;
+        }
+    }
+
+    /// ★ AN ARRIVAL IS PLACED ONCE MORE (F8-16a; the step 1 plan's §3.124 item 4; [`crate::stub::placed_again`]): the word
+    /// that gives the thing to this realm came later than the realm's window, so `pose` takes the place of the pose that
+    /// it landed with, and `went_on` of its motion. What the player looked at since the landing turns the new facing as it
+    /// turned the older one.
+    ///
+    /// **Example.** A player's record out of the planet waits in System 7 for five seconds, and the player looks 10° to
+    /// the right in that time. The player stands beside the planet of one window ago, and looks 10° to the right there.
+    pub(crate) fn arrives_again(&mut self, pose: StampedPose, went_on: WentOn) {
+        self.stand_in(pose);
+        self.went_on(went_on);
+        let looked = self.walker.as_mut().and_then(|walker| {
+            walker.arrives = walker.arrives.map(|_| pose.universe_tick);
+            walker.looked.take()
+        });
+        if let Some(looked) = looked {
+            apply_look(self, [looked.yaw, looked.pitch]);
         }
     }
 
@@ -713,6 +957,7 @@ mod stick_tests {
             last_stick: None,
             walk_stick: None,
             stick_at: vd_core::TickId(0),
+            stick_said: vd_core::UniverseTick(0),
             session_ask_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker {
                 body: vd_core::occupant::HUMAN_BODY,
@@ -721,9 +966,11 @@ mod stick_tests {
                 boost: false,
                 switch_seen: None,
                 waits: false,
-                hands_over: false,
-                arrives: false,
+                hands_over: None,
+                arrives: None,
                 catches_up: false,
+                went_on: crate::stub::WentOn::NOWHERE,
+                flies_until: None,
                 waited: None,
                 takes_up: false,
                 window_travel_m: None,
@@ -750,9 +997,9 @@ mod stick_tests {
             last_applied_seq: None,
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
             prev_offset: LatticePos::ORIGIN,
+            prev_at: vd_core::UniverseTick(0),
             before_bytes: None,
             placed_by: None,
-            late_m: None,
         };
         // A zero look leaves the stand where it was born: no roll appears, the nose stays 8° down.
         face(&mut dot, [0.0, 0.0]);

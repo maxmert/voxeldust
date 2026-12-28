@@ -84,6 +84,7 @@ spec:
             - { name: VD_SHARD, value: "3" } # the login-home DEFAULT id the bin still parses; the demand resolve supersedes it per login
             - { name: VD_DEMAND, value: "1" } # the dynamic-home login route: a login demands its home realm
             - { name: VD_BOOT_TICKS_P99, value: "500" } # must equal the orchestrator's, or the two sides disagree
+            - { name: VD_HANDOFF_HOLD_TICKS, value: "76" } # vd_bins::static_handoff_hold_env at 50 ticks a second: how far this gateway's clock goes on past the orchestrator's newest word
             - { name: VD_SESSION_SEED, value: "23" }
             - { name: VD_MAX_SESSIONS, value: "8" }
             - { name: VD_MAX_BUFFERED_INPUTS, value: "256" } # == TransportTuning::DEFAULT_MAX_BUFFERED_INPUTS (the DEV/parity value); required (no code default)

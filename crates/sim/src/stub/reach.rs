@@ -34,7 +34,9 @@ pub struct StatedReach(pub Option<(u64, u64)>);
 /// reliable: stated once, carried `Retained`, so a parent that restarts is restated to by the
 /// lineage path, never by a timer. ★ F8-5 (ruling PH69; the step 1 plan's §3.99 item 4): that path is the parent's
 /// lease newly given (part (a)), and the apply of the lineage forgets the stated reach (part (d)), so the reach goes
-/// out again to the parent's new life.
+/// out again to the parent's new life. ★ F8-16c (rule B-4; ruling PH83; the step 1 plan's §3.125): a parent owes its lineage
+/// to each child whose computer it learns newly, so a planet's reach goes out again too, and the reach that the parent
+/// takes is what pays that debt.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_own_reach(
     config: Res<StubConfig>,
@@ -72,23 +74,23 @@ pub(crate) fn emit_own_reach(
 }
 
 /// The consumer: a child's statement through the three guards (misroute, attestation, staleness),
-/// then the table. Monomorphic, every arm counted (HR5).
+/// then the table. Monomorphic, every arm counted (HR5). ★ F8-16c, rule B-4 (ii): it says whether this realm took the reach.
 pub(crate) fn on_reach_stated(
-    rs: ReachStated,
+    rs: &ReachStated,
     from: NodeId,
     own_realm: RealmId,
     child_nodes: &BTreeMap<RealmId, NodeId>,
     regions: &mut RealmRegions,
     stats: &mut StubStats,
-) {
+) -> bool {
     let child = rs.child.lowered();
     if rs.child.parent().map(|p| p.lowered()) != Some(own_realm) {
         stats.reach_misrouted += 1;
-        return;
+        return false;
     }
     if child_nodes.get(&child) != Some(&from) {
         stats.reach_unattested += 1;
-        return;
+        return false;
     }
     match regions.set_child_reach(
         child,
@@ -96,10 +98,14 @@ pub(crate) fn on_reach_stated(
         rs.size_reach_m,
         rs.light_reach_m,
     ) {
-        ReachOutcome::Applied { .. } => stats.reach_received += 1,
+        ReachOutcome::Applied { .. } => {
+            stats.reach_received += 1;
+            return true;
+        }
         ReachOutcome::Stale => stats.reach_stale += 1,
         // Attested as my child by the directory, yet not on my roster: the adopt has not landed
         // here yet. Counted with the misroutes; the child restates on its next lineage.
         ReachOutcome::NotMine => stats.reach_misrouted += 1,
     }
+    false
 }

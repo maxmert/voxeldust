@@ -673,6 +673,25 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   (ffffffffff), (rrrrrrrrrr), (ssssssssss), four points of (tttttttttt), (xxxxxxxxxxx) to (zzzzzzzzzzz) and
   (aaaaaaaaaaaa) to (cccccccccccc) and (hhhhhhhhhhhh) CURED; (dddddddddddd) to (ffffffffffff) and (iiiiiiiiiiii)
   registered). F8-15 is whole with it. NEXT: F8-16, the ends of a hand-over.
+- ★ PH83's BUILD, F8-16's PART A (the step 1 plan's §3.124; NOT A RULING; COMMITTED AND PUSHED on PH86's word): what a
+  player sees of a hand-over, and one time for all computers. The old picture goes on until the new one takes its place,
+  a hand-over takes at most one window of time from a thing, a late or silent computer never holds the picture, each
+  clock goes on by the time that passed, a pause is a pause beside the body that holds the thing, and the view and the
+  body are one ((bbbbbbb), (oooooo), (qqqqqq), (wwwwwww), (aaa), (eee), (qqqqqqqq), (yyyyyyyy), (aaaaaa) a second time,
+  and the new (jjjjjjjjjjjj) to (rrrrrrrrrrrr) and (ccccccccccccc) to (hhhhhhhhhhhhh) CURED; (ssssssssssss) to
+  (bbbbbbbbbbbbb) and (iiiiiiiiiiiii) to (kkkkkkkkkkkkk) registered, of which part C cured (tttttttttttt) and
+  (iiiiiiiiiiiii)). NEXT: part B, the words that must not be lost.
+- ★ PH83's BUILD, F8-16's PART B (the step 1 plan's §3.125; NOT A RULING; COMMITTED AND PUSHED on PH86's word): the
+  words that must not be lost. No word is kept until somebody acknowledges it; each fact is said by whoever has it until
+  it arrived ((hhhhhhhhhh), (ffffffffffff), (aaaaaaaaaa), (ccccccccc), the first half of (nnnnnnn), (lllllllllllll) to
+  (nnnnnnnnnnnnn), (ppppppppppppp) to (ttttttttttttt), (xxxxxxxxxxxxx) to (zzzzzzzzzzzzz) and (aaaaaaaaaaaaaa) to
+  (eeeeeeeeeeeeee) CURED; (ddddddddd) and (bbbbbbbbbb) closed; (ooooooooooooo), (vvvvvvvvvvvvv) and (wwwwwwwwwwwww)
+  registered). NEXT: part C.
+- ★ PH83's BUILD, F8-16's PART C (the step 1 plan's §3.126; NOT A RULING; COMMITTED AND PUSHED on PH86's word): the
+  small ends of a hand-over ((uuuuuuuuuuuuu), (iiiiiiiiiii), the first half of (ss), (iiiiiiiiiiiii), (mmmmmm),
+  (hhhhhhhhhhhhhh) to (llllllllllllll), (nnnnnnnnnnnnnn), (oooooooooooooo), (qqqqqqqqqqqqqq) to (wwwwwwwwwwwwww),
+  (yyyyyyyyyyyyyy) and (zzzzzzzzzzzzzz) CURED; (nnnnnnn) and (xxxxxxx) closed; (ffffffffffffff), (gggggggggggggg),
+  (mmmmmmmmmmmmmm), (pppppppppppppp) and (xxxxxxxxxxxxxx) registered). NEXT: F8-17, the shard's own costs.
 - ★ PH86 (2026-12-28, "Please proceed on repares, I indeed need it to be extremely robust and scalable"; then "Yes to
   all (Recommended)"): the list of the repairs goes on whole, and it is not closed after stage 4 of F8-17b (the track's
   reading, NOT RULED); the condition on every repair: extremely robust and scalable. SL6 YES for the gateway's statement
@@ -949,6 +968,12 @@ These are not the physics track's code. They are listed so that nothing is lost:
    F8-15e.
    ★ PH83's BUILD, F8-15e (the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's word): the picture's
    chain, the last slice of F8-15 (cured: see 4.1). NEXT: F8-16.
+   ★ PH83's BUILD, F8-16's PART A (the step 1 plan's §3.124; NOT A RULING; COMMITTED AND PUSHED on PH86's word): a
+   hand-over's picture and one time (cured: see 4.1). NEXT: F8-16's part B.
+   ★ PH83's BUILD, F8-16's PART B (the step 1 plan's §3.125; NOT A RULING; COMMITTED AND PUSHED on PH86's word): the
+   words that must not be lost (cured: see 4.1). NEXT: F8-16's part C.
+   ★ PH83's BUILD, F8-16's PART C (the step 1 plan's §3.126; NOT A RULING; COMMITTED AND PUSHED on PH86's word): the
+   small ends of a hand-over (cured: see 4.1). NEXT: F8-17.
    ★ PH86 ("Yes to all (Recommended)"): F8-15d, F8-15e and F8-16 COMMITTED in three commits and PUSHED; the repairs go
    on whole, extremely robust and scalable.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,

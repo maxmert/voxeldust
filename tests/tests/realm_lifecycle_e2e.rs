@@ -47,7 +47,7 @@ struct Orch {
 fn orch_cfg(rlm: RlmTuning, clock_peers: Vec<NodeId>) -> OrchestratorConfig {
     OrchestratorConfig {
         epoch: EpochId(1),
-        reserve_chunk: 1024,
+        clock: vd_tests::clock_bounds(),
         clock_peers,
         directory: DirectoryTuning::default(),
         saga: SagaTuning::default(),
@@ -557,7 +557,7 @@ impl Gw {
             kind: NodeKind::Gateway,
         });
         let mut schedule = vd_sim::schedule::tick_schedule();
-        register_clock_follower(&mut world, &mut schedule, ORCH);
+        register_clock_follower(&mut world, &mut schedule, ORCH, vd_tests::clock_bounds());
         // The ARMED injector — the ONLY difference from the default cluster gateway config: the
         // `GatewayConfig` FIELD SET is untouched, just its `seed_injector`. Both windows come from the SAME
         // `resolve_rlm_tuning` the orchestrator above reconciles with.
@@ -615,6 +615,7 @@ impl Gw {
                 // across a whole pod boot must keep its committed lease renewed.
                 lease_renew_interval_ticks: rlm.demand_ttl_ticks
                     / SeedInjectorConfig::REDRIVE_DIVISOR,
+                lease_ttl_ticks: DirectoryTuning::default().lease_ttl_ticks,
                 session_recheck_interval: 0,
                 self_fence_grace_ticks: 0,
                 reject_next_prepare: None,

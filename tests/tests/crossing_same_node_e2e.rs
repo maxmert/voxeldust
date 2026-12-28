@@ -34,7 +34,8 @@ use vd_core::{AccountId, EntityId, NodeId};
 use vd_harness::client::{InputCmd, ScriptedClient};
 use vd_harness::fabric::FaultFabric;
 use vd_harness::topology::{InspectReport, Topology};
-use vd_sim::stub::DiscardReason;
+use vd_sim::stub::{DiscardReason, Dot, Dots};
+use vd_tests::rigs::{Stick, steered, tick, world_of};
 use vd_tests::{
     ORCH, SHARD, entity_head_node, live_sagas, p1_client, p2_cluster_cohost,
     plant_seed_neighbourhood_held, read_subject, saga_states, set_shard_subject_offset,
@@ -351,8 +352,8 @@ fn a_committed_source_equals_dest_rehome_does_not_re_fire() {
 /// co-hosted boundary, stays on-node, and no input is dropped in the harness. The tight in-process harness
 /// timing collapses the demote→promote window to ~nothing, so this e2e does NOT by itself discriminate the
 /// fix (it is green both ways) — the fail-before/pass-after PROOF of the `input_active` bridge is the unit
-/// test `stub::open_input_slot_arms_input_active_on_an_already_granted_cohosted_dot`, which the wider
-/// process-tier latency window (where you saw the freeze) makes load-bearing.
+/// test `stub::tests::looks` (its case `Here`) with the cell below, which the wider process-tier latency window
+/// (where you saw the freeze) makes load-bearing.
 #[test]
 fn a_walking_player_keeps_its_input_across_a_source_equals_dest_rehome() {
     let fabric = FaultFabric::new(0x0A11_E777, 2);
@@ -447,5 +448,88 @@ fn a_walking_player_keeps_its_input_across_a_source_equals_dest_rehome() {
         worst_pending_auth, 0,
         "no forwarded WSAD input was dropped as PendingAuthority across the source==dest re-home window — \
          the input_active bridge holds across the source dot's demote→promote",
+    );
+}
+
+/// The player `subject` as the shard has them.
+fn player(topo: &mut Topology, subject: EntityId) -> Dot {
+    let dots = world_of(topo, SHARD).resource::<Dots>();
+    let dot = dots.0.values().find(|dot| dot.entity == subject);
+    *dot.expect("the shard has the player")
+}
+
+/// ★ G-LOOKS, ONE COMPUTER WITH BOTH REALMS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 18; written before its
+/// run): one shard holds System 7 and Planet 7. The player's record leaves the shard and comes back to it, so what the shard
+/// heard behind the record is in the body that the record replaces. The player walks from System 7 into Planet 7 and swings the
+/// mouse all the while: 4° to the left and 1° up in each of five ticks, then back, and in each tick 0.1° to the left besides, so
+/// the looks of no run of ticks sum to nought. Required on each of four lines, ten ticks behind the mouse's last turn: the body
+/// turned by all looks together, to 1 µrad; and each input up to the newest that the shard counted counts once. (The one or two
+/// newest are on their way when the test reads the logs. CORRECTED: the first form asked for them too.)
+///
+/// PREDICTED on the text before: FAILS on each line at the look (the looks between the record and the promote are lost).
+///
+/// **Example.** A small server runs a star system and its planet on one computer. A player walks down to the planet and looks
+/// round, and `W` goes where the player looks.
+#[test]
+fn g_looks_a_player_who_crosses_within_one_computer_loses_no_look() {
+    let tapes = (0..4_u64).map(|line| {
+        let fabric = FaultFabric::with_lane_order(0x0051_9790 + line, 2);
+        let mut topo = p2_cluster_cohost(&fabric, 8);
+        let stick = Stick::default();
+        topo.add_node(Box::new(steered(&fabric, &stick, 1)));
+        let is_live = step_until(&mut topo, 150, |t| {
+            let r = t.inspect_all();
+            let shard = report(&r, SHARD);
+            let planet = shard
+                .held_realms
+                .iter()
+                .any(|(rl, _)| *rl == RealmId::Planet(7));
+            planet && !shard.held_entities.is_empty() && !shard.applied_inputs.is_empty()
+        });
+        assert!(is_live, "the fixture: the player is in System 7");
+        let held = BTreeSet::from([RealmId::System(7), RealmId::Planet(7), RealmId::Area(7)]);
+        plant_seed_neighbourhood_held(&mut topo, SHARD, UNIVERSE_SEED, &held);
+        let (_, subject, _) = read_subject(&mut topo);
+        let begins = player(&mut topo, subject);
+        stick.set(1);
+        let mut looked = [0.0_f64; 2];
+        let mut there = 0;
+        for at in 0..500_u32 {
+            let swing = [1.0, -1.0][usize::from(at % 10 >= 5)];
+            let look = [4.0 * swing + 0.1, swing].map(f64::to_radians);
+            stick.looks(look);
+            looked = [0, 1].map(|n| looked[n] + look[n]);
+            tick(&mut topo);
+            let lands = shard_subject_frame(&mut topo, SHARD, subject)
+                == Some(FrameRef::PlanetCentered { planet_seed: 7 });
+            there += u32::from(lands && live_sagas(&mut topo) == 0);
+            if there > 10 {
+                break;
+            }
+        }
+        stick.set(0);
+        for _ in 0..10 {
+            tick(&mut topo);
+        }
+        let ends = player(&mut topo, subject);
+        let turned = [ends.yaw - begins.yaw, ends.pitch - begins.pitch];
+        let beside = [0, 1].map(|n| turned[n] - looked[n]);
+        let mut reports = topo.inspect_all();
+        for (_, report) in &mut reports {
+            report
+                .sent_inputs
+                .retain(|(_, seq)| Some(*seq) <= ends.last_applied_seq);
+        }
+        let counted = vd_harness::oracle::verify_input_conservation(&reports);
+        println!(
+            "[G-LOOKS, one computer] line {line}: there {there}, beside {beside:?} rad, {counted:?}"
+        );
+        (there > 10, beside.map(|rad| rad.abs() <= 1.0e-6), counted)
+    });
+    let tapes: Vec<_> = tapes.collect();
+    assert_eq!(
+        tapes,
+        vec![(true, [true; 2], Ok(())); 4],
+        "crossed, the look whole, each input once"
     );
 }

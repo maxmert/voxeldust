@@ -35,6 +35,16 @@
 //! **Example.** The last player leaves the home planet, and its computer closes a store of 32 GB in 11 seconds. Before,
 //! it was killed after 3 seconds, and the next player who came waited 14 minutes for the repair.
 //!
+//! ## What an ended shard leaves
+//!
+//! ★ F8-16c (the step 1 plan's §3.125, rule B-7). A shard's number never comes again, so nobody reads its files behind its end
+//! but a person. When the shard ended for certain and no disk has its record any more, its outbox, its boot counter and its
+//! own file go. Its log stays, and so does an outbox that still holds a message, which shows what the shard owed when it
+//! crashed: both until [`ProcSpawnTuning::logs_kept`] other shards ended behind it.
+//!
+//! **Example.** 50 ships with their computers start and stop each hour. After a month the folder holds 200 logs. Before, it
+//! held 36 000 logs and 36 000 outboxes, on the same disk as the orchestrator's store.
+//!
 //! The start is the SHARED [`crate::spawn_node_grouped`] and the signals are the SHARED [`crate::signal_group`] that the
 //! dev-cluster launcher also uses (the 5c DRY lift); [`stop_every_shard`] is the one stop for a program that is not the
 //! launcher (the cluster tool, and an orchestrator that is about to delete a store of another world).
@@ -72,6 +82,9 @@ const SURVIVOR_LOOK: Duration = Duration::from_secs(1);
 /// in which a page is asked at all ([`Others::pass`]).
 const PAGE_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// How many ended shards keep their log where the environment names no number ([`ProcSpawnTuning::logs_kept`]).
+pub const LOGS_KEPT: usize = 200;
+
 /// ★ F8-14b: the two times of a stop. The realm manager's bound for the stop's word counts the same two
 /// ([`vd_sim::rlm::stop_ttl_ticks`]); [`crate::realm_budget`] reads them once for both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,14 +110,17 @@ impl Default for StopTimes {
 pub struct ProcSpawnTuning {
     /// The ONE shard executable (HR3) resolved next to this process — always `"vd-shard"`.
     pub exe: &'static str,
-    /// The directory of each realm's `realm-<node>.log` (per-node stdout/stderr redirect) and of its own file,
-    /// `realm-<node>.pid`.
+    /// The directory of each launched shard's `realm-<node>.log` (its standard output and error), of its own file
+    /// `realm-<node>.pid` and of its outbox. Nothing but the files of launched shards belongs there.
     pub workdir: PathBuf,
     /// The host that every launched shard binds (the kernel's `SpawnTuning::bind_host`): where the admin page of a shard
     /// whose file is gone is asked.
     pub host: Ipv4Addr,
     /// See [`StopTimes`].
     pub stop: StopTimes,
+    /// ★ F8-16c: how many ended shards keep their log, and beside it an outbox that still holds messages
+    /// (`VD_REALM_LOGS_KEPT`; [`LOGS_KEPT`]).
+    pub logs_kept: usize,
     /// The fixed env EVERY spawned shard inherits (the cluster-wide anchors: `VD_TRUST_DIR`, tick rate,
     /// universe seed/scale, `VD_ORCH`, …). The per-realm vars (`VD_NODE_ID`/`VD_BIND`/`VD_OWN_COORD`/…) are
     /// derived per launch from the [`LaunchSpec`] and merged OVER these.
@@ -117,7 +133,7 @@ enum Order {
     Stop(NodeId),
     /// A shard of an earlier orchestrator that runs.
     Watch(Box<Adopted>),
-    /// The file of a node with no record goes, except where a process holds it.
+    /// The files of a node with no record go, except where a process holds its own file.
     Forget(NodeId),
 }
 
@@ -227,7 +243,7 @@ impl LaunchBackend for ProcLaunchBackend {
 
     fn adopt(&self, recorded: &[LaunchIntent]) -> Found {
         let named: BTreeSet<NodeId> = recorded.iter().map(|record| record.node).collect();
-        let mut strangers = Vec::new();
+        let (mut strangers, mut ended) = (Vec::new(), Vec::new());
         for own in own_files(&self.tuning.workdir) {
             if named.contains(&own.node) {
                 continue;
@@ -242,8 +258,7 @@ impl LaunchBackend for ProcLaunchBackend {
                 );
                 strangers.push(own.node);
             } else {
-                // A crash between a shard's end and its record's delete left it.
-                remove(&own.path);
+                ended.push(own.node);
             }
         }
         let judged = recorded
@@ -259,6 +274,11 @@ impl LaunchBackend for ProcLaunchBackend {
                 }
             })
             .collect();
+        // An earlier orchestrator died between the end of these shards and the end of their files. The thread knows each
+        // survivor first, so no log of a shard that runs goes with them.
+        for node in ended {
+            self.forget(node);
+        }
         Found { judged, strangers }
     }
 
@@ -676,22 +696,100 @@ impl Hands {
         }
     }
 
-    /// The file of a node with no record goes. ★ Not where a process holds it: it is the file of a shard that runs, which no
-    /// record of this life names, and it is the only thing that names that shard.
+    /// ★ The files of a node with no record go (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-7). ★ Not where a process
+    /// holds its own file: it is the file of a shard that runs, which no record of this life names, and it is the only thing
+    /// that names that shard.
+    ///
+    /// The own file goes LAST. It names the shard, so an orchestrator that dies in the middle gives the same order again at its
+    /// next start, and each step changes nothing where it was done before.
+    ///
+    /// **Example.** The last player leaves a planet, and its computer closes and ends. Its outbox, its boot counter and its own
+    /// file go, and its log stays.
     fn forget(&self, node: NodeId) {
-        let path = own_file_path(&self.tuning.workdir, node);
-        if may_run(&File::open(&path)) {
+        let own = own_file_path(&self.tuning.workdir, node);
+        if may_run(&File::open(&own)) {
             tracing::error!(
                 node = node.0,
-                file = %path.display(),
-                "THE LAUNCHER keeps the file of a node with no record: a running shard holds it, or it does not open"
+                file = %own.display(),
+                "THE LAUNCHER keeps the files of a node with no record: a running shard holds its own file, or that file does \
+                 not open"
             );
-        } else {
-            remove(&path);
+            return;
+        }
+        self.clear_outbox(node);
+        self.clear_boot_counter(node);
+        self.clear_old_logs(node);
+        remove(&own);
+    }
+
+    /// The outbox of the ended shard `node` goes where no message is left in it. One that the shard did not finish to make
+    /// ([`vd_io_prod::store::unfinished`]) never held any.
+    fn clear_outbox(&self, node: NodeId) {
+        let outbox = self.outbox(node);
+        remove(&vd_io_prod::store::unfinished(&outbox));
+        match vd_io_prod::outbox::messages_left(&outbox) {
+            Ok(0) => remove(&outbox),
+            Ok(left) => tracing::warn!(
+                node = node.0,
+                left,
+                file = %outbox.display(),
+                "THE LAUNCHER keeps the outbox of an ended shard beside its log: these messages never arrived, and nobody \
+                 sends them any more"
+            ),
+            Err(error) => tracing::warn!(
+                node = node.0,
+                file = %outbox.display(),
+                %error,
+                "THE LAUNCHER keeps the outbox of an ended shard beside its log: it does not open"
+            ),
+        }
+    }
+
+    fn outbox(&self, node: NodeId) -> PathBuf {
+        crate::node_outbox_path(&self.tuning.workdir, node).into()
+    }
+
+    /// The boot counter of the ended shard `node` goes with its folder. A launcher with no boot volume gives no shard one.
+    fn clear_boot_counter(&self, node: NodeId) {
+        let Some((_, folder)) = crate::child_boot_state_dir(&self.tuning.anchors, node) else {
+            return;
+        };
+        let folder = Path::new(&folder);
+        let counter = folder.join(crate::BOOT_COUNTER_NAME);
+        let gone = vd_io_prod::boot::BootCounter::remove(&counter)
+            .and_then(|()| std::fs::remove_dir(folder));
+        tell_of_a_file_that_stays(folder, gone);
+    }
+
+    /// `node` ended: of the logs of the ended shards, the [`ProcSpawnTuning::logs_kept`] with the newest last words stay, and
+    /// an older one goes with the outbox that stayed beside it. The numbers do not say which one is new: a shard that ran for
+    /// a month has a low one. At most as many go at one time as stay, so a folder full of old logs holds no start back.
+    fn clear_old_logs(&self, node: NodeId) {
+        let (mut logs, mut runs) = (Vec::new(), BTreeSet::new());
+        // A folder that does not open names nothing, and the next end reads it again.
+        let entries = std::fs::read_dir(&self.tuning.workdir).into_iter();
+        for entry in entries.flatten().flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            runs.extend(node_of_own_file(&name).filter(|own| *own != node));
+            let said = entry.metadata().and_then(|file| file.modified()).ok();
+            logs.extend(said.zip(node_of_log(&name)));
+        }
+        runs.extend(self.children.keys().chain(self.survivors.shards.keys()));
+        logs.retain(|(_, ended)| !runs.contains(ended));
+        logs.sort_unstable();
+        let kept = self.tuning.logs_kept;
+        let old = logs.len().saturating_sub(kept).min(kept.max(1));
+        for (_, ended) in &logs[..old] {
+            remove(&self.outbox(*ended));
+            remove(&realm_log_path(&self.tuning.workdir, *ended));
         }
     }
 
     /// Start a shard: its own file is opened and LOCKED, and the shard gets the same open file as its standard input.
+    ///
+    /// ★ F8-16c (rule B-7): a number is started once in a world, so an outbox under it is of an older world, whose shard ended.
+    /// It goes. (An outbox names its world, and the shard of another one refuses to boot on it.)
     fn start(&self, spec: &LaunchSpec) -> Result<Started, String> {
         let workdir = &self.tuning.workdir;
         let exe = crate::sibling_binary(self.tuning.exe)?;
@@ -719,6 +817,7 @@ impl Hands {
             Err(TryLockError::Error(e)) => return Err(refused(e)),
         }
         file.set_len(0).map_err(refused)?;
+        remove(&self.outbox(spec.node));
         let own = file.try_clone().map_err(refused)?;
         let log_path = realm_log_path(workdir, spec.node);
         let log = File::create(&log_path)
@@ -814,7 +913,12 @@ impl Hands {
 
 /// Take a file away. A file that is not there is what the caller wants.
 fn remove(path: &Path) {
-    match std::fs::remove_file(path) {
+    tell_of_a_file_that_stays(path, std::fs::remove_file(path));
+}
+
+/// `gone` is the answer to the delete of `path`. One that was not there is gone too.
+fn tell_of_a_file_that_stays(path: &Path, gone: std::io::Result<()>) {
+    match gone {
         Err(error) if error.kind() != ErrorKind::NotFound => {
             tracing::warn!(file = %path.display(), %error, "THE LAUNCHER cannot delete a file of an ended shard");
         }
@@ -826,6 +930,12 @@ fn remove(path: &Path) {
 #[must_use]
 pub fn realm_log_path(workdir: &Path, node: NodeId) -> PathBuf {
     workdir.join(format!("realm-{}.log", node.0))
+}
+
+/// The shard whose log has this name, or `None` where the name is another one's.
+fn node_of_log(name: &str) -> Option<NodeId> {
+    let number = name.strip_prefix("realm-")?.strip_suffix(".log")?;
+    number.parse().ok().map(NodeId)
 }
 
 /// What [`stop_every_shard`] found and left.
@@ -1129,6 +1239,287 @@ mod tests {
             "{in_one_pass} pages asked in one pass"
         );
         assert!(each.iter().all(|calls| *calls >= 1), "{each:?}");
+    }
+
+    /// ★ F8-16c (rule B-7): the launcher's folder, with a boot volume beside it. Its shards are played: their files stand, and no
+    /// process runs.
+    struct Folder {
+        base: PathBuf,
+        hands: Hands,
+        _words: Receiver<LaunchWord>,
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
+    }
+
+    impl Folder {
+        fn new(tag: &str, logs_kept: usize) -> Folder {
+            let name = format!("vd-ended-files-{tag}-{}", std::process::id());
+            let base = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&base);
+            let workdir = base.join("realm-logs");
+            std::fs::create_dir_all(&workdir).expect("a folder");
+            let boot = base.join("boot").display().to_string();
+            let (words, _words) = channel();
+            let tuning = ProcSpawnTuning {
+                exe: crate::launched::SHARD_PROGRAM,
+                workdir,
+                host: Ipv4Addr::LOCALHOST,
+                stop: StopTimes::default(),
+                logs_kept,
+                anchors: vec![("VD_BOOT_STATE_DIR", boot)],
+            };
+            Folder {
+                base,
+                hands: Hands {
+                    tuning,
+                    words,
+                    children: BTreeMap::new(),
+                    survivors: Others::default(),
+                },
+                _words,
+            }
+        }
+
+        fn own_file(&self, node: u64) -> PathBuf {
+            own_file_path(&self.hands.tuning.workdir, NodeId(node))
+        }
+
+        fn log(&self, node: u64) -> PathBuf {
+            realm_log_path(&self.hands.tuning.workdir, NodeId(node))
+        }
+
+        fn outbox(&self, node: u64) -> PathBuf {
+            crate::node_outbox_path(&self.hands.tuning.workdir, NodeId(node)).into()
+        }
+
+        fn boot_folder(&self, node: u64) -> PathBuf {
+            let state = crate::child_boot_state_dir(&self.hands.tuning.anchors, NodeId(node));
+            state.expect("a boot volume").1.into()
+        }
+
+        /// The log of the shard `node`, whose last word came at the second `at`.
+        fn says(&self, node: u64, at: u64) {
+            let log = File::create(self.log(node)).expect("a log");
+            log.set_modified(UNIX_EPOCH + Duration::from_secs(at))
+                .expect("its time");
+        }
+
+        /// The five files of the shard `node`, whose last word came at the second `at`, and its outbox, which is open.
+        fn shard(&self, node: u64, at: u64) -> vd_io_prod::outbox::NodeOutbox {
+            self.says(node, at);
+            std::fs::write(self.own_file(node), "7\n").expect("its own file");
+            let counter = self.boot_folder(node).join(crate::BOOT_COUNTER_NAME);
+            let _ = vd_io_prod::boot::BootCounter::increment_on_boot(&counter, 1).expect("a boot");
+            let vars = [
+                ("VD_OUTBOX_PATH", self.outbox(node).display().to_string()),
+                ("VD_OUTBOX_EPHEMERAL_OK", "1".to_owned()),
+            ];
+            let env = vars.map(|(key, value)| (key.to_owned(), value)).into();
+            crate::open_node_outbox(&vd_io_prod::runtime::EnvConfig::new(env))
+                .expect("an outbox")
+                .expect("its path is named")
+        }
+
+        /// Whether the shard's own file, its boot folder, its outbox and its log stand.
+        fn stands(&self, node: u64) -> [bool; 4] {
+            let files = [
+                self.own_file(node),
+                self.boot_folder(node),
+                self.outbox(node),
+                self.log(node),
+            ];
+            files.map(|file| file.exists())
+        }
+
+        /// Which of `nodes` have a log.
+        fn logs(&self, nodes: impl IntoIterator<Item = u64>) -> Vec<u64> {
+            let mut left: Vec<u64> = nodes.into_iter().collect();
+            left.retain(|node| self.log(*node).exists());
+            left
+        }
+    }
+
+    /// ★ G-ENDED-FILES 1 (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-7; written before its run): nothing but the log of
+    /// an ended shard stays. Required, exact, of its own file, its boot folder, its outbox and its log: all four stand while it
+    /// runs, and the log alone behind the order to forget it. A launcher that died in the middle of that order does it again at
+    /// its next start, and a node that never had a file loses none. Half an outbox, which a shard that was stopped within its
+    /// boot can leave, goes too.
+    ///
+    /// PREDICTED on the text before the rule: FAILS, because the boot folder and the outbox stay.
+    ///
+    /// **Example.** 50 ships with their computers start and stop each hour. After a month the launcher's folder holds the newest
+    /// 200 logs. Before, it held 36 000 logs and 36 000 outboxes.
+    #[test]
+    fn g_ended_files_1_nothing_but_the_log_of_an_ended_shard_stays() {
+        let folder = Folder::new("one", 3);
+        drop(folder.shard(1_000, 1));
+        drop(folder.shard(1_001, 2));
+        let runs = folder.stands(1_000);
+        std::fs::write(vd_io_prod::store::unfinished(&folder.outbox(1_000)), "half").expect("half");
+        // The launcher died behind the first two files of this one.
+        let counter = folder.boot_folder(1_001).join(crate::BOOT_COUNTER_NAME);
+        for gone in [folder.outbox(1_001), counter] {
+            std::fs::remove_file(gone).expect("a file of the shard");
+        }
+        for node in [1_000, 1_001, 1_000, 1_002] {
+            folder.hands.forget(NodeId(node));
+        }
+        let files = std::fs::read_dir(&folder.hands.tuning.workdir).expect("the folder");
+        assert_eq!(
+            (
+                [
+                    runs,
+                    folder.stands(1_000),
+                    folder.stands(1_001),
+                    folder.stands(1_002)
+                ],
+                files.count()
+            ),
+            (
+                [
+                    [true; 4],
+                    [false, false, false, true],
+                    [false, false, false, true],
+                    [false; 4]
+                ],
+                2
+            ),
+            "[G-ENDED-FILES 1] (the shard runs; it ended; the launcher died in the middle; no shard), and the files that stay"
+        );
+    }
+
+    /// ★ G-ENDED-FILES 2 (rule B-7): an outbox that still holds a message stays beside the log, because it shows what the shard
+    /// owed when it crashed. It goes with that log. An outbox that a process holds open, so that nobody can read it, stays too.
+    ///
+    /// PREDICTED on the text before the rule: FAILS (the boot folders stay, and the outboxes stay for good).
+    ///
+    /// **Example.** A freighter's computer crashes in the tick in which it sends a crate to System 7. Its outbox stays with the
+    /// crate's message in it, for as long as its log stays.
+    #[cfg(feature = "store-test-hooks")]
+    #[test]
+    fn g_ended_files_2_an_outbox_with_a_message_goes_with_its_log() {
+        let folder = Folder::new("two", 2);
+        let mut owes = folder.shard(1_000, 1);
+        let saga = vd_sim::io::MsgClass::Saga;
+        let _ = owes.seed_reliable_row(NodeId(1_000), NodeId(3), saga, 1, 0, b"a crate");
+        drop(owes);
+        let open = folder.shard(1_001, 2);
+        let mut seen = Vec::new();
+        for node in [1_000, 1_001] {
+            folder.hands.forget(NodeId(node));
+            seen.push(folder.stands(node));
+        }
+        drop(open);
+        for (node, at) in [(1_002, 3), (1_003, 4)] {
+            drop(folder.shard(node, at));
+            folder.hands.forget(NodeId(node));
+            seen.extend([folder.stands(1_000), folder.stands(1_001)]);
+        }
+        let log_and_outbox = [false, false, true, true];
+        assert_eq!(
+            seen,
+            [
+                log_and_outbox,
+                log_and_outbox,
+                [false; 4],
+                log_and_outbox,
+                [false; 4],
+                [false; 4],
+            ],
+            "[G-ENDED-FILES 2] (with a message; held open; both behind a third end; both behind a fourth)"
+        );
+    }
+
+    /// ★ G-ENDED-FILES 3 (rule B-7): the logs of the shards that ended last stay, whatever their numbers are, and the log of a
+    /// shard that runs always does: by its own file; as a shard of an earlier orchestrator whose file is gone; as a child of
+    /// this one whose file is gone. Where a folder holds many old logs, at most as many go at one end as stay, so no start waits
+    /// for them.
+    ///
+    /// PREDICTED on the text before the rule: FAILS (each log stays).
+    ///
+    /// **Example.** The home planet's computer runs for a month and crashes. Its number is the lowest of all, and its log is the
+    /// one that somebody wants to read.
+    #[test]
+    fn g_ended_files_3_the_newest_logs_stay_and_the_logs_of_running_shards() {
+        let mut folder = Folder::new("three", 3);
+        for (node, at) in [(1_007, 0), (1_008, 0), (1_009, 0)] {
+            drop(folder.shard(node, at));
+        }
+        let runs = File::open(folder.own_file(1_007)).expect("its own file");
+        runs.try_lock().expect("the shard holds its own file");
+        for node in [1_008, 1_009] {
+            std::fs::remove_file(folder.own_file(node)).expect("a hand deletes the file");
+        }
+        let survivor = Adopted::at(&folder.hands.tuning.workdir, NodeId(1_008));
+        let _ = folder
+            .hands
+            .survivors
+            .shards
+            .insert(NodeId(1_008), survivor);
+        let child = std::process::Command::new("sleep").arg("60").spawn();
+        let started = Started {
+            child: child.expect("a child process"),
+            file: File::open(folder.log(1_009)).expect("an open file"),
+            since: Instant::now(),
+            stop: None,
+        };
+        let _ = folder.hands.children.insert(NodeId(1_009), started);
+        for (node, at) in (1_001..=1_006).zip(1..).chain([(1_000, 7)]) {
+            drop(folder.shard(node, at));
+            folder.hands.forget(NodeId(node));
+        }
+        let stay = folder.logs(1_000..=1_009);
+        // The logs of an older build, which left no own file.
+        (1_100..1_110).for_each(|node| folder.says(node, 100 + node));
+        let heap = [(); 5].map(|()| {
+            folder.hands.forget(NodeId(1_200));
+            folder.logs(1_000..=1_200).len() - 3 // the three that run
+        });
+        let mut child = folder.hands.children.remove(&NodeId(1_009)).expect("it");
+        child.child.kill().expect("its end");
+        let _ = child.child.wait();
+        assert_eq!(
+            (stay, heap),
+            (
+                vec![1_000, 1_005, 1_006, 1_007, 1_008, 1_009],
+                [10, 7, 4, 3, 3]
+            ),
+            "[G-ENDED-FILES 3] (the logs behind seven ends; the count behind each further end over ten older ones)"
+        );
+    }
+
+    /// ★ G-ENDED-FILES 5 (rule B-7; 4 is in the process test G-SURVIVOR-LOCK): the launcher touches no other name. Required: where
+    /// no log is kept, the one of the ended shard goes, and each other file of the folder stands.
+    ///
+    /// **Example.** Somebody copies the log of a crashed computer to `realm-1001.log.old` before they read it. The copy stays.
+    #[test]
+    fn g_ended_files_5_no_other_name_is_touched() {
+        let folder = Folder::new("five", 0);
+        drop(folder.shard(1_001, 1));
+        let others = [
+            "realm-x.log",
+            "realm-1001.log.old",
+            "realm-01002.log",
+            "outbox-3.redb",
+            "realm-7.redb",
+            "notes.txt",
+        ]
+        .map(|name| folder.hands.tuning.workdir.join(name));
+        for other in &others {
+            std::fs::write(other, "somebody's").expect("another file");
+        }
+        for node in [1_001, 1_003] {
+            folder.hands.forget(NodeId(node));
+        }
+        assert_eq!(
+            (folder.stands(1_001), others.map(|other| other.exists())),
+            ([false; 4], [true; 6]),
+            "[G-ENDED-FILES 5] (the ended shard; the other files)"
+        );
     }
 
     /// The defaults are the realm manager's own two times, so its bound for the word counts what the launcher does.

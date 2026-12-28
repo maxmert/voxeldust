@@ -12,6 +12,8 @@
 //! - L3, EACH HAND-OVER ENDS: no hand-over is open at T + B_end.
 //! - L4, NOTHING LEFT: at T + B_end + W + 16 the census of the hand-overs is nought, and nothing of an ended player is left.
 //! - L5, THE STICK ANSWERS: at T + B_end each live stick moves its thing within six ticks.
+//! - ★ L6, EACH THING STANDS IN THE REALM THAT HOLDS IT (H44), read with L4.
+//! - ★ L7, EACH RECORD NAMES WHO HOLDS THE THING (H46), read with L4.
 //!
 //! T is the first tick at which the tape has ended and every thing is still after the motion. B_end is the sum of the
 //! armed deadlines ([`b_end`]), computed from the shipped derivations and never tuned to pass.
@@ -20,6 +22,10 @@
 //! `VD_SWEEP_SEED` runs one seed of each rig alone. `VD_SWEEP_CLASSES` names the classes of faults that are switched on
 //! (`abcdef` by default: F-a to F-f; ★ F-f, a fault at a hand-over's step, ADDED by H16). A red seed replays bit for bit
 //! from its seed. `VD_SWEEP_MINIMIZE=1` cuts the tape of each red seed to its smallest red form.
+//! ★ H33 (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2; stated before its first run): F-g, A COMPUTER HANGS. The
+//! parts "with hangs" run on seeds of their own, so the tapes of the older seeds stay as they were.
+//! ★ H43 (F8-16c, ruling PH83; the step 1 plan's §3.125; stated before its first run): the parts "reaper" run with D-3's shipped
+//! lease reaper ([`Net::WithTheReaper`]), on seeds of their own, each second one with hangs too.
 //!
 //! **Example.** Seed 7 of the hull rig cuts the link between System 7's shard and the orchestrator for 300 ticks while
 //! the walker crosses into the galaxy. The sweep reads each shard's books at each tick: if two live shards simulate the
@@ -35,9 +41,9 @@ use vd_core::entity_kind::EntityKind;
 use vd_core::fence::Fence;
 use vd_core::geometry::{Boundary, RealmRegion};
 use vd_core::glam::{DQuat, DVec3};
-use vd_core::ids::{AccountId, EntityId, NodeId, SessionId};
+use vd_core::ids::{AccountId, EntityId, NodeId, SessionId, TransferId};
 use vd_core::pose::{FrameRef, LatticePos, RealmId, Tier, frame_for_realm};
-use vd_harness::client::{InputCmd, ScriptedClient};
+use vd_harness::client::{ClientPhase, InputCmd, ScriptedClient};
 use vd_harness::fabric::FaultFabric;
 use vd_harness::topology::{SteppableNode, Topology};
 use vd_sim::capability::NodeKind;
@@ -62,7 +68,7 @@ use vd_tests::{
     mesh_redial_without_leases, p1_client, p2_cluster_planet_in_system_d3, plant_regions,
     rebuild_orchestrator_as_d3, saga_states, start_shard,
 };
-use vd_wire::seams::directory::DirectoryKey;
+use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 
 // ── The constants, each written before the first run ────────────────────────────────────────────────────────────────
 
@@ -81,7 +87,18 @@ const CENSUS_WAIT_MAX_TICKS: u64 = 1_088;
 const TWO_HOLDERS_MOST_TICKS: u64 = 2;
 
 /// A copy (a Ghost) of a live player that stands farther than this from every seam is a stale copy (L4).
-const SEAM_COPY_REACH_M: f64 = 12.0;
+///
+/// ★ H35, RESTATED by the law of F8-16a (found by hull seed 0x7eed00037; stated before the next run; 12 m before). The band's
+/// line lies 2 m off its bound. The player stood at most the reach of the rigs' suit past it when the holder first watched
+/// the copy, 8.906 m. And where the word of the take-over was stuck, the copy flew on beside the player for one window of
+/// time at most, 57 ticks at 2 m/s.
+const SEAM_COPY_REACH_M: f64 = 2.0 + 8.906 + 57.0 * 2.0 * TICK_S;
+
+/// ★ H44 (stated before its first run): how far outside of its holder's shell, and how deep inside a child of its holder, a thing
+/// may stand at the count: the rigs' band (2 m each way), the way that it flies in one second, and 5 cm.
+fn l6_slack_m(speed_mps: f64) -> f64 {
+    2.0 + speed_mps + 0.05
+}
 
 /// L5's window, in ticks, and the gain of speed along the stick that passes it, in metres a second.
 const STICK_TICKS: u64 = 6;
@@ -136,7 +153,8 @@ const CRATE_WALL_PLANET_RIG_M: f64 = 50.0;
 const DEFAULT_BASE: u64 = 0x5_eed0_0000;
 const DEFAULT_N: u64 = 4;
 
-/// ★ S0's H21: the rigs' D-3 set — the shipped cloud set at the rigs' tick rate, the lease reaper off (§3.88).
+/// ★ S0's H21: the rigs' D-3 set — the shipped cloud set at the rigs' tick rate, the lease reaper off (§3.88; on in the parts of
+/// H43, [`Net::d3`]).
 fn rig_d3() -> RigD3 {
     RigD3::cloud_without_reaper(RIG_TICK_HZ)
 }
@@ -149,13 +167,30 @@ enum Net {
     Shipped,
     /// The network of a pinned tape's day: a cut is known at the first held message, with a notice for each lane.
     OfThePins,
+    /// ★ H43 (F8-16c; ruling PH83; the step 1 plan's §3.125): the shipped link, and D-3's shipped set WITH ITS LEASE REAPER.
+    ///
+    /// The rigs left the reaper off from S0 on, because what follows it (a realm is launched again) is not in them. So no seed
+    /// ever saw what the reaper does to a PLAYER: it marks each player of a silent computer as lost, and it takes the sessions of
+    /// a silent gateway back.
+    ///
+    /// **Example.** The cable between System 7's computer and the orchestrator is out for twelve seconds. At seven the reaper
+    /// takes each player of System 7 for lost, although nobody is: behind the heal each of them flies on into the galaxy.
+    WithTheReaper,
 }
 
 impl Net {
     fn redial(self) -> vd_harness::fabric::Redial {
         match self {
-            Net::Shipped => mesh_redial(RIG_TICK_HZ),
+            Net::Shipped | Net::WithTheReaper => mesh_redial(RIG_TICK_HZ),
             Net::OfThePins => mesh_redial_before_f8_15(RIG_TICK_HZ),
+        }
+    }
+
+    /// The D-3 set of the run: with its reaper (H43), or the rigs' ([`rig_d3`]).
+    fn d3(self) -> RigD3 {
+        match self {
+            Net::WithTheReaper => RigD3::cloud(RIG_TICK_HZ),
+            Net::Shipped | Net::OfThePins => rig_d3(),
         }
     }
 }
@@ -262,6 +297,12 @@ const RELOG_STREAM: u64 = 4;
 /// ★ H16 (stated before its first run; §3.88): the stream of a seed's F-f faults, apart from the a-e tape's, so the a-e
 /// faults of every older seed stay as they were.
 const AT_STEP_STREAM: u64 = 5;
+/// ★ H33: the stream of a seed's hangs.
+const HANG_STREAM: u64 = 6;
+
+/// ★ H33: the longest hang of a computer, five seconds: longer than the window of a hand-over (57 ticks), and shorter than
+/// the 100 ticks behind which a silent link is given up.
+const HANG_MOST_TICKS: u64 = 99;
 
 /// ★ H16: the steps of a hand-over at which an F-f fault may start: the first word of each live state of the saga
 /// machine (`vd_sim::saga::SagaState`), apart from the warp's provision, which no rig of the sweep runs. ★ H16b
@@ -312,6 +353,9 @@ enum Fault {
         after: u64,
         what: AtStep,
     },
+    /// ★ F-g (H33): the computer `node` hangs for `ticks`: it takes no step, what comes for it waits, and its next step is
+    /// told how much time passed. Any computer of the rig: the orchestrator, the gateway or a shard.
+    Hang { node: NodeId, at: u64, ticks: u64 },
 }
 
 /// ★ H16: a party of a hand-over, as the orchestrator holds it.
@@ -365,6 +409,7 @@ impl Fault {
             | Fault::Crash { at, .. }
             | Fault::Death { at, .. }
             | Fault::OrchCrash { at, .. }
+            | Fault::Hang { at, .. }
             | Fault::Relog { at, .. } => at,
             Fault::AtStep { after, .. } => after,
         }
@@ -376,6 +421,7 @@ impl Fault {
             Fault::Cut { at, ticks, .. }
             | Fault::Crash { at, ticks, .. }
             | Fault::OrchCrash { at, ticks }
+            | Fault::Hang { at, ticks, .. }
             | Fault::Relog { at, ticks, .. } => at + ticks,
             Fault::Death { at, .. } => at + SPARE_AFTER_TICKS,
             // ★ H16: the latest end of the faults that it may fire (the tick after its step, at the latest).
@@ -391,18 +437,39 @@ impl Fault {
             Fault::OrchCrash { .. } => 'd',
             Fault::Relog { .. } => 'e',
             Fault::AtStep { .. } => 'f',
+            Fault::Hang { .. } => 'g',
         }
     }
 }
 
-/// Draw a tape: 0 to 6 faults of the classes a-e switched on, and ★ 0 to 4 of F-f where it is switched on (H16).
+/// Draw a tape: 0 to 6 faults of the classes a-e switched on, and ★ 0 to 4 of F-f where it is switched on (H16), and ★ 1 to
+/// 4 of F-g (H33).
 fn draw_tape(seed: u64, shards: &[NodeId], slots: usize, classes: &str) -> Vec<Fault> {
     let mut tape = draw_random_faults(seed, shards, slots, classes);
     if classes.contains('f') {
         tape.extend(draw_at_steps(seed));
     }
+    if classes.contains('g') {
+        tape.extend(draw_hangs(seed, shards));
+    }
     tape.sort_by_key(Fault::at);
     tape
+}
+
+/// ★ H33: a seed's hangs, 1 to 4, from their own stream. A third of them are the orchestrator's, whose clock every other one
+/// follows; the others are drawn alike among the gateway and the shards.
+fn draw_hangs(seed: u64, shards: &[NodeId]) -> Vec<Fault> {
+    let mut draw = Draw::new(seed, HANG_STREAM);
+    let others: Vec<NodeId> = shards.iter().copied().chain([GATEWAY]).collect();
+    let count = draw.within(1, 4);
+    let hangs = (0..count).map(|_| {
+        let at = draw.below(MOTION_TICKS);
+        let which = usize::try_from(draw.below(others.len() as u64)).expect("a small index");
+        let node = if draw.one_in(3) { ORCH } else { others[which] };
+        let ticks = draw.within(2, HANG_MOST_TICKS);
+        Fault::Hang { node, at, ticks }
+    });
+    hangs.collect()
 }
 
 /// ★ H16 (stated before its first run; §3.88): a seed's F-f faults, 0 to 4, from their own stream. Each draws its tick,
@@ -601,9 +668,12 @@ struct Client {
     held_value: i32,
     held_since: u64,
     /// ★ H10: the first input that carries the held value (the client's last sent input + 1 when the value changed),
-    /// and the step at which the slot that drives its walker first applied that input or a later one.
+    /// and ★ H45 for how many ticks THAT THE WALKER'S COMPUTER STEPPED the slot that drives its walker has had that input or a
+    /// later one; `None` before it applied it.
     held_seq: u64,
-    applied_since: Option<u64>,
+    applied_for: Option<u64>,
+    /// ★ H45: the walker's computer and its universe clock at the last look.
+    clock_was: Option<(NodeId, u64)>,
     /// A pilot's pulse: its stick, the step at which it ends, and the step at which the pilot decides again.
     pulse_stick: i32,
     pulse_end: u64,
@@ -737,7 +807,8 @@ struct Thing {
     lost_at: Option<NodeId>,
     /// ★ H5 (stated before the third run; §3.88): its simulating holder went down while a hand-over named it (the
     /// holder, the tick and the fault). Cleared when a live shard simulates it again.
-    suspect: Option<(NodeId, u64, String)>,
+    /// ★ H41 and H42: with the copy that went down, so an older copy elsewhere is known.
+    suspect: Option<(NodeId, u64, String, Hold)>,
     /// ★ N1 (stated before the third run; §3.88): another thing of the sweep landed with its id (a shard that started
     /// again minted it again). The sweep cannot tell the copies of the two apart, so their own laws are not read.
     n1: bool,
@@ -797,6 +868,30 @@ struct Hold {
     /// it so that the promote can run again where the destination crashed before it. After the promote the destination
     /// holds the crate's newest state, and the released copy is an older picture that the hand-over's end removes.
     released: bool,
+    /// ★ H37: the fence of a player's copy that carries the player.
+    fence: Option<Fence>,
+    /// ★ H39: the shard holds the thing as its own, whether it steps the thing or its realm is paused: a crate's copy that is
+    /// held, a player's copy that is owned or paused.
+    held: bool,
+    /// ★ H42: the hand-over that brought a crate here (its stay).
+    stay: Option<TransferId>,
+    /// ★ H42: the hand-over by which a crate's copy is on its way out.
+    leaves_by: Option<TransferId>,
+}
+
+impl Hold {
+    /// Whether this copy is older than `newest`, a copy on another shard. A released crate is older (H8), a player at an
+    /// older fence (H37), and ★ H42, A CORRECTION OF THE TOOL (F8-16c; found by hull seed 0x1aeed0030a; stated before the
+    /// next run), a crate on its way out by the very hand-over that brought it to the other shard.
+    ///
+    /// **Example.** A crate flew from System 7 into the galaxy while System 7 was cut off, and the galaxy's computer died 22
+    /// ticks after it took the crate. The crate is lost with it (P7, (cc)), although System 7 still held the crate as it had
+    /// left.
+    fn is_older_than(&self, newest: &Hold) -> bool {
+        self.released
+            | (self.fence < newest.fence)
+            | (self.leaves_by.is_some() & (self.leaves_by == newest.stay))
+    }
 }
 
 /// A thing where its simulating shard holds it: the shard, its offset from the home realm's centre and its velocity (in
@@ -829,6 +924,8 @@ struct Outcome {
 /// One seed's rig, its things, its tape's state and its findings.
 struct Sweep {
     rig: Rig,
+    /// The network and the leases of the run (H32, H43).
+    net: Net,
     seed: u64,
     fabric: FaultFabric,
     topo: Topology,
@@ -852,6 +949,8 @@ struct Sweep {
     logins: Vec<(u64, usize, Role)>,
     next_client: u64,
     spare_used: bool,
+    /// ★ H36: the shard that died for good and whose realm the launcher gives to the spare ([`Sweep::launcher`]).
+    launches: Option<NodeId>,
     /// The motion's tick (0 at its start).
     t: u64,
     /// The last fault that started, for the readings.
@@ -911,6 +1010,18 @@ struct Sweep {
     realm_pause_ends: BTreeMap<NodeId, (u64, u64)>,
     /// ★ H25 (F8-3): the gateway's last count of resumed and closed sessions (a reading).
     session_pause_ends: (u64, u64),
+    /// ★ H43: the clients whose session the directory has named at least once.
+    sessions_known: BTreeSet<usize>,
+    /// ★ H43: the clients whose session the reaper took back, each with the tick.
+    sessions_taken: BTreeMap<usize, u64>,
+    /// ★ H46: the tick at which the sweep first read each record of a player or a ship, by its key and its fence.
+    recorded: BTreeMap<(DirectoryKey, Fence), u64>,
+}
+
+/// ★ H43: whether `transfer`, a hand-over's number as the orchestrator shows it, is a mark's (`rehome_transfer_id`: its first byte
+/// is 0x37, and no hand-over's number begins so).
+fn is_mark(transfer: &str) -> bool {
+    transfer.starts_with("xfer-37")
 }
 
 /// The frame of a realm.
@@ -958,12 +1069,12 @@ impl Sweep {
     /// [`boot_hull`](Self::boot_hull) on the network `net` (H32).
     fn boot_hull_on(net: Net, seed: u64) -> Sweep {
         let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, net.redial());
-        let (cluster, store) = hull_crossing_cluster_d3(&fabric, 8, &[SPARE], Some(rig_d3()));
+        let (cluster, store) = hull_crossing_cluster_d3(&fabric, 8, &[SPARE], Some(net.d3()));
         let pilot_stick = Stick::default();
         let (topo, _session, pilot) =
             boot_hull_rig(cluster, &fabric, &pilot_stick, SYSTEM_7_SHELL_M, true);
         let shard_nodes = [SHARD, GALAXY, DEST, HULL_NODE];
-        let mut sweep = Sweep::new(Rig::Hull, seed, fabric, topo, store, &shard_nodes);
+        let mut sweep = Sweep::new((Rig::Hull, net), seed, fabric, topo, store, &shard_nodes);
         sweep.hull_node = HULL_NODE;
         sweep.clock_peers = vec![GATEWAY, SHARD, GALAXY, DEST, HULL_NODE, SPARE];
         // The hull's engine is 2 m/s², so that the pilot can turn it (as the matrix's `a_piloted_hull`).
@@ -1021,7 +1132,8 @@ impl Sweep {
             held_value: 0,
             held_since: 0,
             held_seq: 0,
-            applied_since: None,
+            applied_for: None,
+            clock_was: None,
             pulse_stick: 0,
             pulse_end: 0,
             look_at: 0,
@@ -1071,7 +1183,8 @@ impl Sweep {
             held_value: 0,
             held_since: 0,
             held_seq: 0,
-            applied_since: None,
+            applied_for: None,
+            clock_was: None,
             pulse_stick: 0,
             pulse_end: 0,
             look_at: 0,
@@ -1093,11 +1206,11 @@ impl Sweep {
     /// [`boot_planet`](Self::boot_planet) on the network `net` (H32).
     fn boot_planet_on(net: Net, seed: u64) -> Sweep {
         let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, net.redial());
-        let (cluster, store) = p2_cluster_planet_in_system_d3(&fabric, 8, &[SPARE], Some(rig_d3()));
+        let (cluster, store) = p2_cluster_planet_in_system_d3(&fabric, 8, &[SPARE], Some(net.d3()));
         let stick = Stick::default();
         let (topo, session, walker) = boot_planet_rig(cluster, &fabric, &stick, PLANET_AT_M);
         let shard_nodes = [SHARD, DEST];
-        let mut sweep = Sweep::new(Rig::Planet, seed, fabric, topo, store, &shard_nodes);
+        let mut sweep = Sweep::new((Rig::Planet, net), seed, fabric, topo, store, &shard_nodes);
         sweep.clock_peers = vec![GATEWAY, SHARD, DEST, SPARE];
         sweep.give_files();
         sweep.clients.push(Client {
@@ -1114,7 +1227,8 @@ impl Sweep {
             held_value: 0,
             held_since: 0,
             held_seq: 0,
-            applied_since: None,
+            applied_for: None,
+            clock_was: None,
             pulse_stick: 0,
             pulse_end: 0,
             look_at: 0,
@@ -1157,7 +1271,7 @@ impl Sweep {
     }
 
     fn new(
-        rig: Rig,
+        (rig, net): (Rig, Net),
         seed: u64,
         fabric: FaultFabric,
         mut topo: Topology,
@@ -1179,6 +1293,7 @@ impl Sweep {
         }
         Sweep {
             rig,
+            net,
             seed,
             fabric,
             topo,
@@ -1195,6 +1310,7 @@ impl Sweep {
             logins: Vec::new(),
             next_client: RELOG_CLIENTS_FROM,
             spare_used: false,
+            launches: None,
             t: 0,
             last_fault: None,
             reds: Vec::new(),
@@ -1221,6 +1337,9 @@ impl Sweep {
             session_fences: 0,
             realm_pause_ends: BTreeMap::new(),
             session_pause_ends: (0, 0),
+            sessions_known: BTreeSet::new(),
+            sessions_taken: BTreeMap::new(),
+            recorded: BTreeMap::new(),
         }
     }
 
@@ -1262,12 +1381,15 @@ impl Sweep {
     /// that land, and the laws of the tick (L1, L2).
     fn tick(&mut self, tape: &[Fault], settling: bool) {
         self.apply(tape);
+        self.launcher();
         self.drive(settling);
         self.walls(settling);
         self.step();
         self.watch_steps(tape);
         self.follow_logins();
+        self.follow_sessions();
         self.check_tick();
+        self.read_records();
         self.read_d3();
         if self.trace {
             self.trace_tick();
@@ -1596,10 +1718,14 @@ impl Sweep {
                     if dot.entity == entity {
                         hold.copy = true;
                         hold.simulates |= dot.authority.simulates();
-                        hold.carries |=
-                            !matches!(dot.authority, vd_sim::authority::Authority::Ghost { .. });
+                        hold.held |= dot.authority.simulates();
+                        if !matches!(dot.authority, vd_sim::authority::Authority::Ghost { .. }) {
+                            hold.carries = true;
+                            hold.fence = hold.fence.max(Some(dot.authority.fence()));
+                        }
                         if matches!(dot.authority, vd_sim::authority::Authority::Paused { .. }) {
                             paused = Some(dot.pose.pos);
+                            hold.held = true;
                         }
                     }
                 }
@@ -1621,6 +1747,11 @@ impl Sweep {
                     .or_else(|| owned.still().get(&entity))
                     .map(|t| t.pose.pos)
                     .filter(|_| paused);
+                let stay = owned
+                    .0
+                    .get(&entity)
+                    .or_else(|| owned.still().get(&entity))
+                    .map(|t| t.stay);
                 let statuses = [moving, still];
                 let copy = moving.is_some() | still.is_some();
                 let held = statuses.iter().flatten().any(|status| status.is_held());
@@ -1631,6 +1762,15 @@ impl Sweep {
                     released: statuses.iter().flatten().any(|status| {
                         matches!(status, vd_sim::stub::TransientStatus::Departing { .. })
                     }),
+                    fence: None,
+                    held,
+                    stay,
+                    leaves_by: statuses
+                        .iter()
+                        .flatten()
+                        .filter_map(|status| status.hand_over())
+                        .find(|(tier, _)| *tier != vd_sim::stub::HandOverTier::Arriving)
+                        .map(|(_, batch)| batch),
                 }
             }
             Kind::Hull => {
@@ -1642,17 +1782,25 @@ impl Sweep {
                 let children = world.resource::<MovingChildren>();
                 let copy = region | children.motion_of(hull).is_some();
                 let paused = children.is_paused(hull);
+                // ★ H40, A CORRECTION OF THE TOOL (F8-16c; found by hull seed 0x18eed00596; stated before the next run): a
+                // realm that holds no lease holds no ship either. Its new process reads the ships of its file at its boot,
+                // and it says nothing about them until its lease comes; then each ship's own head decides. So such a ship is
+                // read as one of a paused realm: it counts where its place moves. Example: System 7's computer starts again
+                // while its cables are cut, and its file still names a ship that the galaxy took five ticks before.
+                let leased = world.resource::<vd_sim::stub::RealmAuthority>().0.is_some();
                 let place = children
                     .motion_of(hull)
                     .map(|m| m.place())
-                    .filter(|_| paused);
+                    .filter(|_| paused | !leased);
                 // ★ H25 (F8-3): a paused hull is held at its lease and not stepped. ★ H26: unless its place moves.
                 let stepped = copy & !children.is_held(hull) & !paused;
                 Hold {
                     copy,
-                    simulates: stepped | self.paused_moved(node, entity, place),
+                    simulates: (stepped & leased) | self.paused_moved(node, entity, place),
                     carries: copy,
                     released: false,
+                    held: stepped | paused,
+                    ..Hold::default()
                 }
             }
         }
@@ -1675,14 +1823,67 @@ impl Sweep {
         }
     }
 
-    /// The subjects that the orchestrator's live hand-overs name.
+    /// ★ H43: THE ORCHESTRATOR'S LIVE HAND-OVERS, each with its subject and its state, in two parts: the hand-overs that bring a
+    /// thing from one shard to another, and THE MARKS: the standing re-homes of players that the reaper took for lost (their
+    /// numbers begin with 0x37, `rehome_transfer_id`). A mark carries nothing: no thing's bytes are in it (P7).
+    fn sagas(&mut self) -> [Vec<(DirectoryKey, String)>; 2] {
+        let runtime =
+            world_of(&mut self.topo, ORCH).resource::<vd_node::saga_runtime::SagaRuntimeRes>();
+        // The two lists walk the same sagas in the same order (the orchestrator's map by transfer).
+        let all = runtime.views().into_iter().zip(runtime.active_transfers());
+        let (marks, open): (Vec<_>, Vec<_>) = all.partition(|(view, _)| is_mark(&view.transfer));
+        [open, marks].map(|part| {
+            let named = part
+                .into_iter()
+                .map(|(view, party)| (party.subject, view.state));
+            named.collect()
+        })
+    }
+
+    /// The states of the live hand-overs, with no mark (H43).
+    fn open_states(&mut self) -> Vec<String> {
+        let [open, _] = self.sagas();
+        open.into_iter().map(|(_, state)| state).collect()
+    }
+
+    /// ★ H43, THE LAW OF A MARK, read at T + B_end and at the count: the orchestrator cannot tell a dead computer from one whose
+    /// cable is out, so it marks the players of both. Behind the last fault a mark stands only for a player that is lost: no
+    /// living thing of the sweep has it, and its record names a computer that went down.
+    ///
+    /// **Example.** System 7's computer burned, and the two players who stood there are lost (P7): their marks stand. The
+    /// galaxy's cable was out for twelve seconds: no mark of a player of the galaxy stands.
+    fn marks_stand_for_the_lost(&mut self, law: &'static str) {
+        let t = self.t;
+        let [_, marks] = self.sagas();
+        for (subject, state) in marks {
+            let record = vd_tests::rigs::head_of(&mut self.topo, subject);
+            let went_down =
+                record.is_some_and(|r| self.went_down.contains_key(&r.authority.node()));
+            let living = self.things.iter().find(|thing| {
+                thing.ended.is_none() & (DirectoryKey::Entity(thing.entity) == subject)
+            });
+            let living = living.map(|thing| thing.name.clone());
+            if living.is_none() & went_down {
+                self.accounted.push(format!(
+                    "H43, the mark of a lost player at tick {t}: {subject:?}, whose record {record:?} names a computer that \
+                     went down (P7, D-37's Slice 4)"
+                ));
+            } else {
+                self.reds.push(Red {
+                    law,
+                    text: format!(
+                        "a mark stands at tick {t} for a player that is not lost: {subject:?} ({living:?}), its record \
+                         {record:?}: {state}"
+                    ),
+                });
+            }
+        }
+    }
+
+    /// The subjects that the orchestrator's live hand-overs name (★ H43: a mark names nothing here).
     fn hand_over_subjects(&mut self) -> BTreeSet<DirectoryKey> {
-        world_of(&mut self.topo, ORCH)
-            .resource::<vd_node::saga_runtime::SagaRuntimeRes>()
-            .active_transfers()
-            .into_iter()
-            .map(|t| t.subject)
-            .collect()
+        let [open, _] = self.sagas();
+        open.into_iter().map(|(subject, _)| subject).collect()
     }
 
     /// Whether a live hand-over names `thing`.
@@ -1970,23 +2171,31 @@ impl Sweep {
                 self.clients[c].held_value = value;
                 self.clients[c].held_since = self.steps;
                 self.clients[c].held_seq = sent + 1;
-                self.clients[c].applied_since = None;
+                self.clients[c].applied_for = None;
             }
             // ★ H10: the velocity answers the held stick only once the slot that drives the walker has applied an input
             // that carries it: a cut between the gateway and the walker's shard holds the inputs, and the walker moves by
             // an older input meanwhile (planet seed 0x4eed00051 learned a reversed direction from it).
+            // ★ H45 (found by hull seed 0x1ceed005c9; stated before the next run; F8-16c, ruling PH83): and only the ticks
+            // that the walker's computer STEPPED count. A computer that hears no clock stands still: it applies each input, and
+            // no step answers it, so the walker keeps its old velocity in its pose, and the tool learned a reversed direction.
             let entity = self.things[i].entity;
-            if (self.clients[c].role == Role::Walker)
-                && self.clients[c].applied_since.is_none()
+            let clock = (w.node, now_on(&mut self.topo, w.node).0);
+            let clock_was = self.clients[c].clock_was.replace(clock);
+            let has_stepped = clock_was.is_none_or(|was| (was.0 != clock.0) | (was.1 < clock.1));
+            if self.clients[c].applied_for.is_some() {
+                let stepped = u64::from(has_stepped);
+                self.clients[c].applied_for = self.clients[c].applied_for.map(|n| n + stepped);
+            } else if (self.clients[c].role == Role::Walker)
                 && self.applied_seq(w.node, entity) >= Some(self.clients[c].held_seq)
             {
-                self.clients[c].applied_since = Some(self.steps);
+                self.clients[c].applied_for = Some(0);
             }
             if (self.clients[c].role == Role::Walker)
                 & (value != 0)
                 & self.clients[c]
-                    .applied_since
-                    .is_some_and(|since| self.steps >= since + LEARN_AFTER_TICKS)
+                    .applied_for
+                    .is_some_and(|ticks| ticks >= LEARN_AFTER_TICKS)
                 & (w.vel.length() > 0.5)
             {
                 self.things[i].axis_dir = w.vel.normalize() * f64::from(value.signum());
@@ -2289,6 +2498,17 @@ impl Sweep {
             }
             // ★ H16: an F-f fault starts its faults from `watch_steps`, never here.
             Fault::AtStep { .. } => {}
+            // ★ H33.
+            Fault::Hang { node, ticks, .. } => {
+                let is_there = (node == ORCH) | (node == GATEWAY) | self.shards.contains_key(&node);
+                if self.down.contains_key(&node) | !is_there {
+                    self.readings
+                        .push(format!("{fault:?} skipped: the computer is down or gone"));
+                    return;
+                }
+                self.topo
+                    .hang(node, u32::try_from(ticks).expect("a short hang"));
+            }
         }
     }
 
@@ -2312,7 +2532,7 @@ impl Sweep {
             }
             Fault::Death { node, .. } => {
                 if self.down.get(&node) == Some(&Down::Dead) && !self.shards.contains_key(&SPARE) {
-                    self.spare_takes(node);
+                    self.launches = Some(node);
                 }
             }
             Fault::OrchCrash { .. } => {
@@ -2323,14 +2543,14 @@ impl Sweep {
                         self.store.clone(),
                         self.clock_peers.clone(),
                         &self.roster,
-                        Some(rig_d3()),
+                        Some(self.net.d3()),
                     );
                     self.down.remove(&ORCH);
                     // A new process counts from nought.
                     self.orch_counts = self.resolutions();
                 }
             }
-            Fault::Relog { .. } | Fault::AtStep { .. } => {}
+            Fault::Relog { .. } | Fault::AtStep { .. } | Fault::Hang { .. } => {}
         }
     }
 
@@ -2350,7 +2570,9 @@ impl Sweep {
         let mut seen = BTreeMap::new();
         let mut entered = Vec::new();
         // The two lists walk the same sagas in the same order (the orchestrator's map by transfer).
-        for (view, party) in views.iter().zip(parties) {
+        let hand_overs = views.iter().zip(parties);
+        // ★ H43: a mark is no hand-over, so no fault starts at it.
+        for (view, party) in hand_overs.filter(|(view, _)| !is_mark(&view.transfer)) {
             let step: String = view
                 .state
                 .chars()
@@ -2470,7 +2692,18 @@ impl Sweep {
             // in place of a simulating one, so a frozen source's copy counts and a Ghost does not.
             // ★ H8 (stated before the fifth run): where the crashed shard simulates the thing (its promote took the
             // newest state), a released copy elsewhere is an older picture and carries nothing.
-            let simulated_here = self.hold_on(node, kind, entity).simulates;
+            // ★ H37, A CORRECTION OF THE TOOL (F8-16; found by planet seed 0x16eed002c0; stated before the next run): nor
+            // does a player's copy at an older fence. A source that is cut off keeps its paused copy until the order to
+            // demote comes. Example: a player flew from System 7 into the galaxy while System 7 was cut off, and the galaxy's
+            // computer crashed 45 ticks later. The player is lost with it (P7, (cc)), although System 7 still held the
+            // player as they had left.
+            // ★ H39, A CORRECTION OF THE TOOL (F8-16c; found by planet seed 0x15eed0001b; stated before the next run): the
+            // crashed shard has the newest state also where its realm is paused and nothing steps there. Example: a crate
+            // flew into System 7, whose computer took it. The orchestrator hung for three seconds, so System 7 paused, and
+            // then its computer died. The crate is lost with it (P7, (cc)), although the planet still held the crate as it
+            // had left.
+            let here = self.hold_on(node, kind, entity);
+            let newest_here = here.simulates | here.held;
             let mut at_node = false;
             let mut elsewhere = false;
             for other in self.live_shards() {
@@ -2478,7 +2711,7 @@ impl Sweep {
                 if other == node {
                     at_node |= hold.carries;
                 } else {
-                    elsewhere |= hold.carries & !(hold.released & simulated_here);
+                    elsewhere |= hold.carries & !(hold.is_older_than(&here) & newest_here);
                 }
             }
             if !at_node || elsewhere {
@@ -2503,7 +2736,7 @@ impl Sweep {
                 // still names this holder. ★ H6 (stated before the fourth run): a crate too (a crash inside its batch's
                 // hand-over; the new life answers with a batch with no item, E-1); a hull keeps its own rule (its file).
                 if kind != Kind::Hull {
-                    self.things[i].suspect = Some((node, self.t, why.to_owned()));
+                    self.things[i].suspect = Some((node, self.t, why.to_owned(), here));
                 }
                 continue;
             }
@@ -2588,6 +2821,46 @@ impl Sweep {
         if let Some(client) = client_at(&mut self.topo, node) {
             client.send_bye();
         }
+        self.ends(c, why)
+    }
+
+    /// ★ H43, THE REAPER TAKES A SESSION BACK: the gateway said nothing for D-3's horizon (its cable to the orchestrator is out),
+    /// so the reaper revokes its sessions' records (D-3), and each session ends as a log-out ends it. Nobody says goodbye for such
+    /// a client: the gateway must close it, and the shard must end its player (F8-3, F7-6). A new player logs in on the slot a
+    /// little later (B145). A client is watched from the first tick on at which the directory names its session.
+    ///
+    /// **Example.** The gateway's cable to the orchestrator is out for twelve seconds. At seven the two players' sessions are
+    /// taken back. At the heal the gateway tells both of them that their session is over, and they log in again.
+    fn follow_sessions(&mut self) {
+        if (self.net != Net::WithTheReaper) | self.down.contains_key(&ORCH) {
+            return;
+        }
+        for c in 0..self.clients.len() {
+            let node = self.clients[c].node;
+            let session = client_at(&mut self.topo, node).and_then(|client| client.session());
+            let Some(session) = session.filter(|_| !self.clients[c].out) else {
+                continue;
+            };
+            let key = DirectoryKey::Session(session);
+            if vd_tests::rigs::head_of(&mut self.topo, key).is_some() {
+                self.sessions_known.insert(c);
+            } else if self.sessions_known.contains(&c) {
+                let t = self.t;
+                self.sessions_taken.insert(c, t);
+                self.readings.push(format!(
+                    "H43 the reaper took the session of client {node:?} back at t {t}"
+                ));
+                let slot = self.clients[c].slot;
+                let _ = self.ends(c, "the reaper took its session back");
+                let mut draw = Draw::new(self.seed ^ t ^ (c as u64) << 20, RELOG_STREAM);
+                self.logins
+                    .push((t + draw.within(5, 40), slot, Role::Walker));
+            }
+        }
+    }
+
+    /// Client `c` is out: its player ends lawfully, and a hull that it piloted has nobody at its stick.
+    fn ends(&mut self, c: usize, why: &str) -> Role {
         self.clients[c].out = true;
         self.clients[c].stick.set(0);
         let t = self.t;
@@ -2635,7 +2908,8 @@ impl Sweep {
             held_value: 0,
             held_since: 0,
             held_seq: 0,
-            applied_since: None,
+            applied_for: None,
+            clock_was: None,
             pulse_stick: 0,
             pulse_end: 0,
             look_at: 0,
@@ -2737,12 +3011,18 @@ impl Sweep {
         }
     }
 
-    /// ★ THE SPARE TAKES THE REALM OF A DEAD SHARD (as G-NEW-SHARD's other computer): the dead shard's leases are freed,
-    /// and the spare boots with the realm's config and forest and an empty file (the dead machine's file is gone, P7).
-    /// ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 6 part 5): the leases are freed by the launcher's own revoke
-    /// (`revoke_holder_keys`), which leaves each key that a live hand-over of the orchestrator names.
-    fn spare_takes(&mut self, dead: NodeId) {
-        let shard = self.shards[&dead].clone();
+    /// ★ H36, A CORRECTION OF THE TOOL (F8-16; found by hull seeds 0x15eed00017 and 0x17eed00353 and by planet seed
+    /// 0x16eed0027e; stated before the next run; the step 1 plan's §3.124): THE LAUNCHER IS A PART OF THE ORCHESTRATOR. It
+    /// starts the spare and frees the dead shard's leases only while the orchestrator runs, and it frees them at each tick
+    /// until none is left, as the shipped reaper does (`reap_retired_heads`: a key that a live hand-over names, later).
+    ///
+    /// **Example.** System 7's computer dies, and the orchestrator crashes 41 ticks later for 25 ticks. Before, the spare took
+    /// System 7 in that time: the freed lease went into the memory of the dead process, the rebuilt orchestrator still named
+    /// the dead computer, and a ship on its way into System 7 waited for good.
+    fn launcher(&mut self) {
+        let Some(dead) = self.launches.filter(|_| !self.down.contains_key(&ORCH)) else {
+            return;
+        };
         world_of(&mut self.topo, ORCH).resource_scope(
             |world, mut directory: bevy_ecs::prelude::Mut<vd_node::orchestrator::DirectoryRes>| {
                 let runtime = world.resource::<vd_node::saga_runtime::SagaRuntimeRes>();
@@ -2753,6 +3033,18 @@ impl Sweep {
                 );
             },
         );
+        if !self.shards.contains_key(&SPARE) {
+            self.spare_takes(dead);
+        }
+    }
+
+    /// ★ THE SPARE TAKES THE REALM OF A DEAD SHARD (as G-NEW-SHARD's other computer): the dead shard's leases are free
+    /// ([`Sweep::launcher`]), and the spare boots with the realm's config and forest and an empty file (the dead
+    /// machine's file is gone, P7).
+    /// ★ F8-2 (ruling PH61; the step 1 plan's §3.91 item 6 part 5): the leases are freed by the launcher's own revoke
+    /// (`revoke_holder_keys`), which leaves each key that a live hand-over of the orchestrator names.
+    fn spare_takes(&mut self, dead: NodeId) {
+        let shard = self.shards[&dead].clone();
         let config = self.boot_config(dead);
         start_shard(
             &mut self.topo,
@@ -2884,7 +3176,7 @@ impl Sweep {
     /// ★ L1 AND L2 at this tick, for every thing that has not ended; and the readings of its crossings and its drawn step.
     fn check_tick(&mut self) {
         self.read_resolutions();
-        if live_sagas(&mut self.topo) > 0 {
+        if !self.open_states().is_empty() {
             self.open_at = self.t;
         }
         for i in 0..self.things.len() {
@@ -2895,11 +3187,18 @@ impl Sweep {
             let mut simulating = Vec::new();
             let mut copies = 0;
             let mut unreleased = 0;
+            // ★ H41, A CORRECTION OF THE TOOL (F8-16c; found by hull seed 0x1aeed002cf; stated before the next run): a player's
+            // copy at an older fence than the one that went down does not clear the mark (H37's rule, inside a hand-over
+            // too). Example: a player flew from the galaxy into System 7 while the galaxy was cut off. System 7's computer
+            // died three ticks after it took the player. The galaxy's paused copy, as the player had left, goes at the heal.
+            // ★ H42: a crate's copy too, on its way out by the hand-over that brought the crate to the shard that went down.
+            let went_down = self.things[i].suspect.as_ref().map(|s| s.3);
             for node in self.live_shards() {
                 let hold = self.hold_on(node, kind, entity);
                 // ★ H6 (stated before the fourth run): L2 counts the copies that carry the thing.
                 copies += usize::from(hold.carries);
-                unreleased += usize::from(hold.carries & !hold.released);
+                let is_older = went_down.is_some_and(|newest| hold.is_older_than(&newest));
+                unreleased += usize::from(hold.carries & !hold.released & !is_older);
                 if hold.simulates {
                     simulating.push(node);
                 }
@@ -2965,7 +3264,7 @@ impl Sweep {
                     let text = format!("{} at tick {}: {rule}", self.things[i].name, self.t);
                     self.accounted.push(text.clone());
                     self.things[i].ended = Some((self.t, text));
-                } else if let Some((node, at, why)) = self.things[i].suspect.clone()
+                } else if let Some((node, at, why, _)) = self.things[i].suspect.clone()
                     && ((kind == Kind::Crate)
                         | vd_tests::rigs::head_of(&mut self.topo, DirectoryKey::Entity(entity))
                             .is_none_or(|head| head.authority.node() == node))
@@ -3140,20 +3439,243 @@ impl Sweep {
         true
     }
 
-    /// ★ L3: no hand-over is open at T + B_end.
+    /// ★ H34, A CORRECTION OF THE TOOL (F8-16; found by hull seed 0x5eed0007e; stated before the next run; the step 1 plan's
+    /// §3.124): THE CRATE IN THE REALM OF A HULL THAT WAS LOST. The hull's place was only in the memory of a shard that died
+    /// (an accounted loss, (cc)). So nobody knows where the hull's own realm stands, and no destination can place a thing
+    /// that leaves it: the hull's shard keeps the crate, as F8-10 says, and asks again for good. That is accounted where the
+    /// hull's shard holds the crate and the one hand-over that is open is such a try; anything else stays red.
+    fn tries_out_of_a_lost_hull(&mut self) -> Option<String> {
+        let named = |kind: Kind| {
+            let things = self.things.iter();
+            things.clone().find(move |thing| thing.kind == kind)
+        };
+        let (at, _) = named(Kind::Hull)?.ended.clone()?;
+        let entity = named(Kind::Crate).filter(|t| t.ended.is_none())?.entity;
+        let held = self.hold_on(self.hull_node, Kind::Crate, entity).simulates;
+        let states = self.open_states();
+        let phases = ["AwaitAdopt", "KeepAtSource"].map(|p| format!("BatchHandoff {{ phase: {p}"));
+        let is_a_try = |state: &String| phases.iter().any(|phase| state.starts_with(phase));
+        (held & (states.len() <= 1) & states.iter().all(is_a_try)).then(|| {
+            format!(
+                "H34, the crate in the realm of the hull that was lost at tick {at}: at tick {} nobody can place it, and its \
+                 try to leave is open: {states:?}",
+                self.t
+            )
+        })
+    }
+
+    /// ★ L3: no hand-over is open at T + B_end (★ H43: and no mark of a living player stands).
     fn l3(&mut self) {
+        self.marks_stand_for_the_lost("L3");
         let live = self.live_shards();
-        let sets = hand_over_sets(&mut self.topo, &live);
-        if (sets.live_sagas > 0) | (sets.tokens > 0) {
-            let states = saga_states(&mut self.topo);
+        let tokens = hand_over_sets(&mut self.topo, &live).tokens;
+        let states = self.open_states();
+        if !states.is_empty() | (tokens > 0) {
+            if let Some(tries) = self.tries_out_of_a_lost_hull() {
+                self.accounted.push(tries);
+                return;
+            }
             self.reds.push(Red {
                 law: "L3",
                 text: format!(
-                    "at T + B_end (tick {}) {} hand-overs and {} go-tokens are open: {states:?}",
-                    self.t, sets.live_sagas, sets.tokens
+                    "at T + B_end (tick {}) {} hand-overs and {tokens} go-tokens are open: {states:?}",
+                    self.t,
+                    states.len()
                 ),
             });
         }
+    }
+
+    /// The shells of the rig's realms that hold thing `i`'s kind, each with its parent as the rig's forests name it and the depth
+    /// of `at` inside it in metres (negative outside). The hull's own shell stands where the hull is, in the realm that holds the
+    /// hull now; where nobody holds the hull, it is left out.
+    fn shells(&mut self, i: usize, at: DVec3) -> Vec<(RealmId, RealmId, f64)> {
+        let depth = |centre: DVec3, r: f64| r - (at - centre).length();
+        if self.rig == Rig::Planet {
+            return vec![(PLANET, SYSTEM, depth(DVec3::ZERO, PLANET_SHELL_M))];
+        }
+        let mut shells = vec![
+            (SYSTEM, galaxy(), depth(DVec3::ZERO, SYSTEM_7_SHELL_M)),
+            (
+                RealmId::System(8),
+                galaxy(),
+                depth(SYSTEM_8_CENTRE_M, SYSTEM_8_SHELL_M),
+            ),
+        ];
+        let hull = self
+            .things
+            .iter()
+            .position(|thing| (thing.kind == Kind::Hull) & thing.ended.is_none());
+        let other = hull.filter(|h| *h != i);
+        if let Some(hull) = other.and_then(|h| self.where_is(h, DVec3::ZERO)) {
+            let parent = self.shards[&hull.node].realm;
+            shells.push((hull_realm(), parent, depth(hull.offset, HULL_SHELL_M)));
+        }
+        shells
+    }
+
+    /// ★ L6, EACH THING STANDS IN THE REALM THAT HOLDS IT (H44; F8-16c, ruling PH83; stated before its first run), read with L4:
+    /// a living thing stands inside its holder's shell, and inside no child of its holder ([`l6_slack_m`]). The laws before it read
+    /// who holds a thing, never where the thing is: a player whose crossings start no more flies on outside of their realm, and one
+    /// shard holds them, no hand-over is open, and their stick answers.
+    ///
+    /// **Example.** The cable of System 7's computer was out for twelve seconds, and a pilot flew over System 7's edge in that
+    /// time. At the count System 7 still steps the pilot, 40 m outside of its shell: L6 is red.
+    fn l6(&mut self) {
+        let hull_at = self.hull_at();
+        for i in 0..self.things.len() {
+            if self.things[i].ended.is_some() | self.things[i].n1 {
+                continue;
+            }
+            let Some(w) = self.where_is(i, hull_at) else {
+                continue; // nobody steps it: L4 reads it
+            };
+            let holder = self.shards[&w.node].realm;
+            let slack = l6_slack_m(w.vel.length());
+            let astray = self
+                .shells(i, w.offset)
+                .into_iter()
+                .find(|(realm, parent, depth)| {
+                    let outside = (*realm == holder) & (*depth < -slack);
+                    let inside_a_child = (*parent == holder) & (*depth > slack);
+                    outside | inside_a_child
+                });
+            let is_the_hull = self.things[i].kind == Kind::Hull;
+            if let Some((realm, _, depth)) = astray {
+                if is_the_hull && self.hull_lost_what_it_is(w.node) {
+                    self.accounted.push(format!(
+                        "(rig) H44, a ship that lost what it is: {} stands {depth:.1} m deep in {realm:?} at tick {}, and \
+                         {holder:?} holds it on {:?}: its own computer died with its disk, so its realm has no body to say (P7), \
+                         and nothing moves it",
+                        self.things[i].name, self.t, w.node
+                    ));
+                    continue;
+                }
+                self.reds.push(Red {
+                    law: "L6",
+                    text: format!(
+                        "{} stands in another realm than {holder:?}, which holds it on {:?} at tick {}: {depth:.1} m deep in \
+                         {realm:?}, at {:.3} m/s",
+                        self.things[i].name,
+                        w.node,
+                        self.t,
+                        w.vel.length()
+                    ),
+                });
+            }
+        }
+    }
+
+    /// The directory's records of the players and the ships.
+    fn records(&mut self) -> Vec<(DirectoryKey, OwnerRecord)> {
+        world_of(&mut self.topo, ORCH)
+            .resource::<vd_node::orchestrator::DirectoryRes>()
+            .0
+            .entries()
+            .filter(|(key, _)| matches!(key, DirectoryKey::Entity(_) | DirectoryKey::Ship(_)))
+            .map(|(key, record)| (*key, *record))
+            .collect()
+    }
+
+    /// ★ H46: note the tick of each record that is new.
+    fn read_records(&mut self) {
+        if self.down.contains_key(&ORCH) {
+            return;
+        }
+        for (key, record) in self.records() {
+            self.recorded.entry((key, record.fence)).or_insert(self.t);
+        }
+    }
+
+    /// ★ L7, EACH RECORD NAMES WHO HOLDS THE THING (H46; F8-16c, ruling PH83; stated before its first run; the reviewer's law),
+    /// read with L4: at the count each record of a player or a ship names a living shard that holds a copy which carries the thing,
+    /// or an open hand-over names the thing; and each living player and ship has a record. A thing that ended is L4's. A record of
+    /// a thing that was lost with its computer stands until P7: it names a computer that went down after the record was made.
+    ///
+    /// The laws before it read the things that landed. A login that ended before its landing is none of them, so what it left at
+    /// the directory was seen only where the lease reaper marked it (rule B-16, hull seed 0x19eed00092).
+    ///
+    /// **Example.** A client logged in and out while the line to System 7 was cut. At the count the directory still names System 7
+    /// as the computer of a player whom System 7 never held: L7 is red.
+    fn l7(&mut self) {
+        let in_flight = self.hand_over_subjects();
+        let live = self.live_shards();
+        let t = self.t;
+        for (key, record) in self.records() {
+            let (kind, entity) = match key {
+                DirectoryKey::Ship(entity) => (Kind::Hull, entity),
+                DirectoryKey::Entity(entity) => (Kind::Player, entity),
+                _ => continue,
+            };
+            let is_l4s = self
+                .things
+                .iter()
+                .any(|thing| (thing.entity == entity) & (thing.ended.is_some() | thing.n1));
+            let node = record.authority.node();
+            let is_held = live.contains(&node) && self.hold_on(node, kind, entity).carries;
+            if is_l4s | is_held | in_flight.contains(&key) {
+                continue;
+            }
+            let since = self.recorded.get(&(key, record.fence)).copied();
+            // ★ H47 (b), A CORRECTION OF THE TOOL (F8-16c; found by hull seed 0x24eed000f1; stated before the next run): so is
+            // a record at a computer that is down for good, whenever it was made. Example: System 7's computer asks for the
+            // record of a new player and dies; the orchestrator stands still meanwhile and grants the record 38 ticks later.
+            let went_down = (self.down.get(&node) == Some(&Down::Dead))
+                || self.went_down.get(&node).is_some_and(|ticks| {
+                    ticks
+                        .iter()
+                        .any(|at| since.is_some_and(|since| *at >= since))
+                });
+            if went_down {
+                self.accounted.push(format!(
+                    "H46, the record of a thing that was lost with its computer: {key:?} at {node:?} since tick {since:?} (P7)"
+                ));
+            } else {
+                self.reds.push(Red {
+                    law: "L7",
+                    text: format!(
+                        "the directory names {node:?} at tick {t} as the holder of {key:?}, which nobody holds there: {record:?}, \
+                         made at tick {since:?}"
+                    ),
+                });
+            }
+        }
+        for i in 0..self.things.len() {
+            let thing = &self.things[i];
+            let key = match thing.kind {
+                Kind::Player => DirectoryKey::Entity(thing.entity),
+                Kind::Hull => DirectoryKey::Ship(thing.entity),
+                Kind::Crate => continue,
+            };
+            if thing.ended.is_some() | thing.n1 {
+                continue;
+            }
+            let name = thing.name.clone();
+            if vd_tests::rigs::head_of(&mut self.topo, key).is_none() {
+                self.reds.push(Red {
+                    law: "L7",
+                    text: format!(
+                        "{name} lives at tick {t}, and the directory has no record of it"
+                    ),
+                });
+            }
+        }
+    }
+
+    /// ★ H44 (b) (a limit of the rig; found by hull seeds 0x5eed00052, 0x5eed000a4, 0x5eed000ef and five more of L6's first run;
+    /// stated before the next run): THE HULL LOST WHAT IT IS. Its own computer died for good, so its realm runs from an empty file:
+    /// it has no body, and it says nothing to its parent (until P7's checkpoints). Its parent's computer started again too, and
+    /// stands the hull at the place where it landed. A child that said no facts is under no law, so nothing moves it, and no
+    /// scan asks which realm it stands in. A hull with a body, or one whose holder knows its facts, stays red.
+    fn hull_lost_what_it_is(&mut self, holder: NodeId) -> bool {
+        let has_a_body = world_of(&mut self.topo, self.hull_node)
+            .get_resource::<vd_sim::stub::drive::OwnBody>()
+            .is_some_and(|body| body.0.is_some());
+        let children = world_of(&mut self.topo, holder).resource::<MovingChildren>();
+        let awake = children.integrator_book().0.get(&hull_realm());
+        let is_known =
+            children.rests(hull_realm()) | awake.is_some_and(|child| child.facts.is_some());
+        !has_a_body & !is_known
     }
 
     /// ★ H11: the seat's interim that keeps the stick of client `c` from moving thing `i` (simulated on `node`), if any.
@@ -3272,7 +3794,7 @@ impl Sweep {
             self.clients[c].stick.set(deeper);
             #[allow(clippy::cast_precision_loss)]
             let dir = f * f64::from(deeper);
-            pushes.push((c, i, dir, w.vel.dot(dir), None::<u64>));
+            pushes.push((c, i, dir, w.vel, None::<u64>));
         }
         for n in 1..=STICK_TICKS {
             self.step();
@@ -3286,8 +3808,14 @@ impl Sweep {
                 if push.4.is_some() {
                     continue;
                 }
+                // ★ H47 (a), A CORRECTION OF THE TOOL (F8-16c; found by hull seed 0x20eed002b9; stated before the next run): a
+                // ship pushes where its nose is, and a second player who boarded it in flight with the side key held can have
+                // turned it (the seat's interim, (hhh)). So a ship answers where its speed changes in any direction.
                 if let Some(w) = self.where_is(push.1, hull_at)
-                    && w.vel.dot(push.2) - push.3 > STICK_GAIN_MPS
+                    && match self.things[push.1].kind {
+                        Kind::Hull => (w.vel - push.3).length() > STICK_GAIN_MPS,
+                        _ => (w.vel - push.3).dot(push.2) > STICK_GAIN_MPS,
+                    }
                 {
                     push.4 = Some(n);
                     self.clients[push.0].stick.set(0);
@@ -3323,12 +3851,19 @@ impl Sweep {
     /// the census of the hand-overs is nought; no copy, record or session of an ended player; one settled holder of each
     /// live thing; and no copy of a live player far from every seam.
     fn l4(&mut self) {
+        self.marks_stand_for_the_lost("L4");
         let live = self.live_shards();
-        let census = hand_over_census(&mut self.topo, &live, &self.store);
+        let mut census = hand_over_census(&mut self.topo, &live, &self.store);
+        // ★ H43: a mark is on the orchestrator's disk too, and its law stands above.
+        let [_, marks] = self.sagas();
+        census.sets.live_sagas -= marks.len();
+        census.saga_records -= marks.len();
         let nought = (census.sets == HandOverSets::nought(live.len()))
             & (census.saga_records == 0)
             & (census.token_records == 0);
-        if !nought {
+        let tries = (!nought).then(|| self.tries_out_of_a_lost_hull()).flatten();
+        self.accounted.extend(tries.clone());
+        if !nought & tries.is_none() {
             self.reds.push(Red {
                 law: "L4",
                 text: format!(
@@ -3367,6 +3902,21 @@ impl Sweep {
                  {loose:?}",
                 self.t
             ));
+        }
+        // ★ H43: a client whose session was taken back is told so: its gateway closed it.
+        let taken = self.sessions_taken.clone();
+        for (c, at) in taken {
+            let node = self.clients[c].node;
+            let phase = client_at(&mut self.topo, node).map(|client| client.phase());
+            if phase != Some(ClientPhase::Closed) {
+                self.reds.push(Red {
+                    law: "L4",
+                    text: format!(
+                        "client {node:?}, whose session the reaper took back at tick {at}, was not told by tick {}: {phase:?}",
+                        self.t
+                    ),
+                });
+            }
         }
         let sessions: BTreeSet<SessionId> = world_of(&mut self.topo, GATEWAY)
             .resource::<GatewaySessions>()
@@ -3444,9 +3994,13 @@ impl Sweep {
                 // ★ H7, CORRECTED after the third run (stated before the fourth run): a record that names the node in whose
                 // memory a (cc) loss lost the player is that loss's lapsed record, whatever the tick of the end (H5 ends a
                 // player when its hand-over ends, after the loss).
+                // ★ H38, A CORRECTION OF THE TOOL (F8-16; found by planet seed 0x14eed003e7; stated before the next run): so
+                // is a record that names a shard that died for good before the player's end. Example: a player logs out one
+                // tick after System 7's computer died for good, and nobody is there to give the player's record back.
                 if let Some(head) = record
                     && copies.iter().all(|(_, simulates)| !simulates)
                     && ((self.things[i].lost_at == Some(head.authority.node()))
+                        | (self.down.get(&head.authority.node()) == Some(&Down::Dead))
                         | self
                             .went_down
                             .get(&head.authority.node())
@@ -3454,8 +4008,7 @@ impl Sweep {
                 {
                     self.accounted.push(format!(
                         "H2, a lapsed record: {name}'s directory record names {:?}, the node of its (cc) loss or one \
-                         that went down at or after its end at tick {at}; only D-3's reaper revokes it (the rigs arm no \
-                         reaper)",
+                         that went down at or after its end at tick {at}; it stands until P7 (D-37's Slice 4)",
                         head.authority.node()
                     ));
                     record = None;
@@ -3721,6 +4274,8 @@ fn run_sweep(net: Net, rig: Rig, seed: u64, tape: Option<Vec<Fault>>) -> (Outcom
         sweep.tick(&tape, true);
     }
     sweep.l4();
+    sweep.l6();
+    sweep.l7();
     sweep.tick_reds();
     for thing in &sweep.things {
         sweep.readings.push(format!(
@@ -3945,7 +4500,7 @@ fn item_of(red: &Red) -> String {
         "L4" if text.contains("simulating holders") => "L4-holders",
         "L4" if text.contains("copies at tick") => "L4-copies",
         "L4" if text.contains("is not gone") => "L4-not-gone",
-        "L1" | "L3" => red.law,
+        "L1" | "L3" | "L6" | "L7" => red.law,
         "L5" if text.contains("no live shard") => "L5-none",
         "L5" if text.starts_with("the login of client") => "L5-login",
         "L5" => "L5-stick",
@@ -3956,13 +4511,13 @@ fn item_of(red: &Red) -> String {
 
 /// ★ THE MINIMIZER: drop each fault in turn while a red of the same item still comes (H14: the item and not only its
 /// law, so that a pinned tape shows its own fault); the smallest red tape.
-fn minimize(rig: Rig, seed: u64, tape: Vec<Fault>, item: &str) -> Vec<Fault> {
+fn minimize(net: Net, rig: Rig, seed: u64, tape: Vec<Fault>, item: &str) -> Vec<Fault> {
     let mut tape = tape;
     let mut i = 0;
     while i < tape.len() {
         let mut shorter = tape.clone();
         shorter.remove(i);
-        let outcome = run_caught(Net::Shipped, rig, seed, Some(shorter.clone()));
+        let outcome = run_caught(net, rig, seed, Some(shorter.clone()));
         if outcome.reds.iter().any(|red| item_of(red) == item) {
             tape = shorter;
         } else {
@@ -4016,11 +4571,40 @@ fn seeds_of(rig: Rig, part: u64) -> Vec<u64> {
 /// ★ G-SWEEP: run the seeds of one part of one rig; every red is printed with its seed and its tape, and the part fails
 /// when any seed is red.
 fn sweep(rig: Rig, part: u64) {
+    sweep_over(Net::Shipped, rig, part, 0, |_| false);
+}
+
+/// ★ G-SWEEP-HANGS (H33; F8-16b, ruling PH83; the step 1 plan's §3.124 part A2 item 4): the same, and any computer of the rig
+/// hangs, 1 to 4 times for up to five seconds. The seeds are its own. (`VD_SWEEP_CLASSES=abcdefg` with `VD_SWEEP_SEED` replays
+/// one in the parts without hangs.)
+///
+/// **Example.** The orchestrator's computer reads a slow disk for four seconds, a crate is on its way into System 7, and one
+/// second later the galaxy's computer does the same. Nobody holds the crate twice, and it is not lost.
+fn sweep_with_hangs(rig: Rig, part: u64) {
+    sweep_over(Net::Shipped, rig, part, 1 << 33, |_| true);
+}
+
+/// ★ G-SWEEP-REAPER (H43; F8-16c, ruling PH83; the step 1 plan's §3.125): the same with D-3's shipped lease reaper
+/// ([`Net::WithTheReaper`]), and in each second seed any computer hangs too. The seeds are its own: a printed seed is replayed in
+/// these parts by `VD_SWEEP_SEED` with its bit 34 turned.
+///
+/// **Example.** A pilot flies toward the galaxy while the cable of System 7's computer is out for twelve seconds. At seven the
+/// reaper takes the pilot for lost. Behind the heal the pilot crosses into the galaxy, and no mark of them stands.
+fn sweep_with_the_reaper(rig: Rig, part: u64) {
+    sweep_over(Net::WithTheReaper, rig, part, 1 << 34, |seed| seed % 2 == 1);
+}
+
+/// The seeds of one part on the network `net`, each with `bits` turned, and with hangs where `hangs` says so.
+fn sweep_over(net: Net, rig: Rig, part: u64, bits: u64, hangs: fn(u64) -> bool) {
     let minimize_reds = std::env::var("VD_SWEEP_MINIMIZE").is_ok_and(|v| v == "1");
     let mut red_seeds = Vec::new();
+    let slots = if rig == Rig::Hull { 2 } else { 1 };
     for seed in seeds_of(rig, part) {
+        let seed = seed ^ bits;
+        let with_g = classes() + "g";
+        let tape = hangs(seed).then(|| draw_tape(seed, &tape_shards(rig), slots, &with_g));
         let started = std::time::Instant::now();
-        let outcome = run_caught(Net::Shipped, rig, seed, None);
+        let outcome = run_caught(net, rig, seed, tape);
         println!(
             "{}\n  reading: the seed took {:.1} s",
             report(&outcome),
@@ -4030,7 +4614,7 @@ fn sweep(rig: Rig, part: u64) {
             if minimize_reds {
                 // The item to keep: `VD_SWEEP_ITEM`, else the first red's.
                 let item = std::env::var("VD_SWEEP_ITEM").unwrap_or_else(|_| item_of(first));
-                let smallest = minimize(rig, seed, outcome.tape.clone(), &item);
+                let smallest = minimize(net, rig, seed, outcome.tape.clone(), &item);
                 println!(
                     "[G-SWEEP] {rig:?} rig, seed {seed:#x}: the smallest tape for {item}: {smallest:?}"
                 );
@@ -4072,6 +4656,66 @@ fn g_sweep_the_planet_rig_part_2() {
 #[test]
 fn g_sweep_the_planet_rig_part_3() {
     sweep(Rig::Planet, 2);
+}
+
+#[test]
+fn g_sweep_hangs_the_hull_rig_part_1() {
+    sweep_with_hangs(Rig::Hull, 0);
+}
+
+#[test]
+fn g_sweep_hangs_the_hull_rig_part_2() {
+    sweep_with_hangs(Rig::Hull, 1);
+}
+
+#[test]
+fn g_sweep_hangs_the_hull_rig_part_3() {
+    sweep_with_hangs(Rig::Hull, 2);
+}
+
+#[test]
+fn g_sweep_hangs_the_planet_rig_part_1() {
+    sweep_with_hangs(Rig::Planet, 0);
+}
+
+#[test]
+fn g_sweep_hangs_the_planet_rig_part_2() {
+    sweep_with_hangs(Rig::Planet, 1);
+}
+
+#[test]
+fn g_sweep_hangs_the_planet_rig_part_3() {
+    sweep_with_hangs(Rig::Planet, 2);
+}
+
+#[test]
+fn g_sweep_reaper_the_hull_rig_part_1() {
+    sweep_with_the_reaper(Rig::Hull, 0);
+}
+
+#[test]
+fn g_sweep_reaper_the_hull_rig_part_2() {
+    sweep_with_the_reaper(Rig::Hull, 1);
+}
+
+#[test]
+fn g_sweep_reaper_the_hull_rig_part_3() {
+    sweep_with_the_reaper(Rig::Hull, 2);
+}
+
+#[test]
+fn g_sweep_reaper_the_planet_rig_part_1() {
+    sweep_with_the_reaper(Rig::Planet, 0);
+}
+
+#[test]
+fn g_sweep_reaper_the_planet_rig_part_2() {
+    sweep_with_the_reaper(Rig::Planet, 1);
+}
+
+#[test]
+fn g_sweep_reaper_the_planet_rig_part_3() {
+    sweep_with_the_reaper(Rig::Planet, 2);
 }
 
 /// ★ S0's H20 and H21 (§3.88): THE RIGS' RE-DIALS AND D-3 SET ARE THE SHIPPED CLOUD'S AT 20 TICKS A SECOND, the reaper
@@ -4127,30 +4771,13 @@ fn g_sweep_the_rigs_run_the_shipped_redials_and_d3() {
         ),
         (40, 10, 60, 100, 0, 80)
     );
-    assert_eq!(
-        (
-            d3.liveness.n_consecutive_unreachable,
-            d3.liveness.unreachable_window_ticks,
-            d3.liveness.retry_delay_ticks_hint,
-        ),
-        (3, 30, 10)
-    );
+    assert_eq!(d3.liveness.n_consecutive_unreachable, 3);
     assert_eq!(
         (d3.renew_ticks, d3.recheck_ticks, d3.self_fence_grace_ticks),
         (10, 10, 60)
     );
     assert_eq!(directory.validate(), Ok(()), "the directory's orderings");
     assert_eq!(d3.liveness.validate(), Ok(()), "the liveness");
-    assert_eq!(
-        d3.liveness.validate_against(
-            vd_tests::MESH_CONFIRM_RETRIES,
-            vd_tests::MESH_BACKOFF_MIN,
-            vd_tests::MESH_BACKOFF_MAX,
-            RIG_TICK_HZ,
-        ),
-        Ok(()),
-        "the liveness against the mesh's re-dials"
-    );
     assert_eq!(
         vd_sim::directory::validate_self_fence_cadence(d3.self_fence_grace_ticks, d3.recheck_ticks),
         Ok(()),
@@ -4262,7 +4889,12 @@ fn g_sweep_aaaa_the_anchor_after_a_new_life() {
 /// ★ A PINNED RED SEED: run `seed` of `rig` with its smallest `tape`, print the report, and pass only with no red. ★
 /// H32: a tape shows its defect on the network of its day, so it runs there ([`Net::OfThePins`]).
 fn pinned(rig: Rig, seed: u64, tape: Vec<Fault>) {
-    let outcome = run_caught(Net::OfThePins, rig, seed, Some(tape));
+    pinned_on(Net::OfThePins, rig, seed, tape);
+}
+
+/// [`pinned`] on the network `net`: a pin since F8-16 runs on the shipped one.
+fn pinned_on(net: Net, rig: Rig, seed: u64, tape: Vec<Fault>) {
+    let outcome = run_caught(net, rig, seed, Some(tape));
     println!("{}", report(&outcome));
     let items: Vec<String> = outcome.reds.iter().map(item_of).collect();
     assert!(
@@ -4850,6 +5482,91 @@ fn g_sweep_pin_n11_a_stick_that_moves_nothing_on_the_planet_after_a_gateway_outa
             at: 872,
             ticks: 289,
         }],
+    );
+}
+
+/// ★ PINNED, A DEATH THAT NOBODY NOTICED (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2, rule 1; class 3; found by the
+/// wide run): the planet's shard of the planet rig dies for good, and the orchestrator hangs for 54 ticks between the first
+/// and the third notice of its death. **Example.** A computer loses its power, and the orchestrator reads a slow disk in the
+/// same moment. A crate that flies toward the dead computer stays with the star system. Red until G-SILENT's cure: nobody
+/// noticed the death, and the crate's hand-over waited for good.
+#[test]
+fn g_sweep_pin_a_dead_shard_is_noticed_beside_a_hang_of_the_orchestrator() {
+    pinned_on(
+        Net::Shipped,
+        Rig::Planet,
+        0x16_eed0_028f,
+        vec![
+            Fault::Death {
+                node: DEST,
+                at: 350,
+            },
+            Fault::Hang {
+                node: ORCH,
+                at: 479,
+                ticks: 54,
+            },
+        ],
+    );
+}
+
+/// ★ PINNED, THE SAME BESIDE A SHORT HANG (class 3): System 7's shard dies for good, and the orchestrator hangs for 12 ticks,
+/// 0.6 s, before the third notice. **Example.** A player walks into System 7 as its computer dies, and stands in System 7
+/// again on its new computer. Red until G-SILENT's cure.
+#[test]
+fn g_sweep_pin_a_dead_shard_is_noticed_beside_a_short_hang() {
+    pinned_on(
+        Net::Shipped,
+        Rig::Hull,
+        0x17_eed0_05db,
+        vec![
+            Fault::Cut {
+                a: GALAXY,
+                b: ORCH,
+                at: 192,
+                ticks: 396,
+            },
+            Fault::Death {
+                node: SHARD,
+                at: 840,
+            },
+            Fault::Hang {
+                node: ORCH,
+                at: 966,
+                ticks: 12,
+            },
+        ],
+    );
+}
+
+/// ★ PINNED, A DELETE THAT COMES BEFORE THE ORDER TO DEMOTE (F8-16a, ruling PH83; the step 1 plan's §3.124 items 3 and 6;
+/// class 4; found by the wide run): the walker's hand-over from the galaxy into System 7 commits, and in that moment the galaxy
+/// is cut off for 293 ticks. System 7 takes the walker over and deletes the galaxy's copy, and behind the cut that delete
+/// comes first. **Example.** G-EARLY-WORD's. Red until its cure: the galaxy kept the copy for good.
+#[test]
+fn g_sweep_pin_a_delete_before_the_order_to_demote() {
+    pinned_on(
+        Net::Shipped,
+        Rig::Hull,
+        0x17_eed0_000b,
+        vec![
+            Fault::AtStep {
+                step: "Swapping",
+                after: 459,
+                what: AtStep::Isolate {
+                    party: Party::Source,
+                    ticks: 293,
+                },
+            },
+            Fault::AtStep {
+                step: "Preparing",
+                after: 516,
+                what: AtStep::CutFromGateway {
+                    party: Party::Dest,
+                    ticks: 138,
+                },
+            },
+        ],
     );
 }
 

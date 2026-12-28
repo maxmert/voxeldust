@@ -59,14 +59,15 @@ fn unplaceable_ingresses_are_refused_counted_and_never_acked() {
     ]);
     assert_eq!(rig.world.resource::<StubStats>().arrivals_unplaceable, 1);
     assert_eq!(rig.world.resource::<StubStats>().re_home_adopted, 0);
-    // (3) The flush for an entity nobody here holds: nothing ships, loudly.
+    // (3) The flush for an entity nobody here holds: no pose ships. ★ RESTATED (F8-16c, rule B-10, named before the run):
+    // its hand-over is not in flight here, so it is answered at once, and the orchestrator ends it without a wait.
     let mut rig = Rig::new();
     rig.grant_realm();
     let sent = rig.tick(vec![flush_msg(EntityId(0xDEAD))]);
     assert_eq!(
         to_orch(&sent),
-        vec![],
-        "no SourceFlushed (nothing at all) for an entity this shard does not hold"
+        vec![flush_refused(TransferId(7))],
+        "no SourceFlushed for an entity this shard does not hold: the flush is refused at once"
     );
     // (4) A flush whose Stage-B1 re-validation refuses (the dot is still HELD by this realm's
     // own band) ships no pose — the saga aborts pre-commit and this shard keeps authority. The
@@ -79,6 +80,8 @@ fn unplaceable_ingresses_are_refused_counted_and_never_acked() {
     plant_aoi(&mut rig, vec![root_region(), own_region()]);
     let _ = rig.attach();
     let held = rig.world.resource::<Dots>().0[&SESSION].entity;
+    // ★ RESTATED (F8-16c, rule B-10): the crossing is in flight here, so its flush meets the scan's own question.
+    plant_crossing_in_flight(&mut rig, held);
     let sent = rig.tick(vec![wire_msg(
         ORCH,
         MsgClass::Saga,
@@ -92,11 +95,7 @@ fn unplaceable_ingresses_are_refused_counted_and_never_acked() {
     )]);
     assert_eq!(
         to_orch(&sent),
-        vec![InterShardFlow::TransferAck(TransferAck::Rejected {
-            transfer_id: TransferId(7),
-            step_id: FLUSH_SOURCE_STEP,
-            reason: vd_wire::intershard::TransferStepRejectReason::SpatialPrecondition,
-        })],
+        vec![flush_refused(TransferId(7))],
         "a departure that is no longer true ships no SourceFlushed: it is answered at once"
     );
     assert_eq!(rig.world.resource::<StubStats>().flush_stale_exit, 1);
@@ -138,7 +137,10 @@ fn unplaceable_ingresses_are_refused_counted_and_never_acked() {
 /// one; a second gateway gets its own), each stamped with the realm fence and EXACTLY this
 /// shard's universe tick (the resurrect guard's whole input — a wrong stamp mis-gates every
 /// client refusal). A stale Despawn that removes nothing tells nobody, and a shard whose lease
-/// lapsed (self-fenced) withholds the removal LOUDLY — counted, never silent.
+/// lapsed (self-fenced) withholds the removal LOUDLY — counted, never silent. ★ RESTATED by F8-16a (f44): while the hold
+/// is open the copy still stands in this realm's picture, so the delete goes with the hold: nobody is told in its tick, and
+/// [`COPY_TICKS`] later each gateway is told once. Behind the hold a delete acts at once, and the clients heard it at the
+/// hold's end.
 #[test]
 fn a_despawned_leavers_removal_is_told_once_per_bystander_gateway_and_stamped() {
     const BYSTANDER_A: SessionId = SessionId(0xBB);
@@ -163,10 +165,20 @@ fn a_despawned_leavers_removal_is_told_once_per_bystander_gateway_and_stamped() 
         .get_mut(&BYSTANDER_FAR)
         .expect("just inserted")
         .gateway = OTHER_GATEWAY;
+    let is_hosted = |rig: &Rig| {
+        let dots = rig.world.resource::<Dots>();
+        dots.0.values().any(|dot| dot.entity == leaver)
+    };
     let sent = rig.tick(vec![ghost_lifecycle(GhostFlow::Despawn {
         entity: leaver,
         source_fence: Fence(2),
     })]);
+    assert_eq!(entity_removals(&sent), [], "the copy goes with its hold");
+    assert!(is_hosted(&rig), "the copy stands in the picture");
+    let deleted = rig.world.resource::<ClockSample>().local_tick.0;
+    rig.set_local_tick(deleted + COPY_TICKS);
+    let sent = rig.tick(vec![]);
+    assert!(!is_hosted(&rig), "the copy went");
     let removals = entity_removals(&sent);
     // The stamp is THE shard clock, exactly (the Rig clock reads universe_tick 100).
     assert_eq!(
@@ -186,11 +198,35 @@ fn a_despawned_leavers_removal_is_told_once_per_bystander_gateway_and_stamped() 
         entity_removals(&sent).is_empty(),
         "a no-op Despawn tells nobody"
     );
+    // The take-over's word came first and the hold ended: the clients heard it then, and the late delete removes the copy
+    // at once.
+    let mut rig = Rig::new();
+    let leaver = make_retained_ghost(&mut rig, Fence(2));
+    insert_owned_dot(&mut rig, BYSTANDER_A, player(9), DVec3::new(1.0, 0.0, 0.0));
+    let _ = rig.tick(vec![ghost_lifecycle(GhostFlow::SpawnV2 {
+        entity: leaver,
+        source_fence: Fence(2),
+    })]);
+    let taken = rig.world.resource::<ClockSample>().local_tick.0;
+    rig.set_local_tick(taken + COPY_TICKS);
+    let told = vec![(GATEWAY, leaver, UniverseTick(100))];
+    assert_eq!(entity_removals(&rig.tick(vec![])), told, "the hold's end");
+    let sent = rig.tick(vec![ghost_lifecycle(GhostFlow::Despawn {
+        entity: leaver,
+        source_fence: Fence(2),
+    })]);
+    assert_eq!(entity_removals(&sent), told, "the late delete");
+    let dots = rig.world.resource::<Dots>();
+    assert_eq!(
+        dots.0.values().filter(|dot| dot.entity == leaver).count(),
+        0
+    );
 }
 
 /// The despawn emit's NO-LEASE arm: a self-fenced shard (lease lapsed mid-teardown) withholds
 /// the removal — an unowned shard is silent — but COUNTS the suppression, because each one is
-/// a bystander who may keep a frozen figure until the sub machinery catches up.
+/// a bystander who may keep a frozen figure until the sub machinery catches up. ★ RESTATED by F8-16a (f44): at the end of
+/// the hold that the delete came into.
 #[test]
 fn a_despawn_on_a_leaseless_shard_suppresses_the_removal_loudly() {
     const BYSTANDER: SessionId = SessionId(0xBB);
@@ -198,10 +234,13 @@ fn a_despawn_on_a_leaseless_shard_suppresses_the_removal_loudly() {
     let leaver = make_retained_ghost(&mut rig, Fence(2));
     insert_owned_dot(&mut rig, BYSTANDER, player(9), DVec3::new(1.0, 0.0, 0.0));
     rig.world.resource_mut::<RealmAuthority>().0 = None; // the self-fenced shape
-    let sent = rig.tick(vec![ghost_lifecycle(GhostFlow::Despawn {
+    let _ = rig.tick(vec![ghost_lifecycle(GhostFlow::Despawn {
         entity: leaver,
         source_fence: Fence(2),
     })]);
+    let deleted = rig.world.resource::<ClockSample>().local_tick.0;
+    rig.set_local_tick(deleted + COPY_TICKS);
+    let sent = rig.tick(vec![]);
     assert!(
         entity_removals(&sent).is_empty(),
         "an unowned shard is silent"
@@ -214,21 +253,24 @@ fn a_despawn_on_a_leaseless_shard_suppresses_the_removal_loudly() {
         "…but never silently: the suppression is counted"
     );
     // The SAME suppression at the take-over proof: a fresh rig, lease dropped before the
-    // exact-fence SpawnV2 lands — the hold closes, the eviction is withheld + counted.
+    // exact-fence SpawnV2 lands — the hold ends `COPY_TICKS` later (F8-16a), the eviction is withheld + counted.
     let mut rig = Rig::new();
     let leaver = make_retained_ghost(&mut rig, Fence(2));
     insert_owned_dot(&mut rig, BYSTANDER, player(9), DVec3::new(1.0, 0.0, 0.0));
     rig.world.resource_mut::<RealmAuthority>().0 = None;
-    let sent = rig.tick(vec![ghost_lifecycle(GhostFlow::SpawnV2 {
+    let _ = rig.tick(vec![ghost_lifecycle(GhostFlow::SpawnV2 {
         entity: leaver,
         source_fence: Fence(2),
     })]);
+    let taken = rig.world.resource::<ClockSample>().local_tick.0;
+    rig.set_local_tick(taken + COPY_TICKS);
+    let sent = rig.tick(vec![]);
     assert!(
         !rig.world
             .resource::<HandoffHolds>()
             .0
             .contains_key(&(leaver, HoldRole::Source)),
-        "the proof still closes the hold"
+        "the proof still ends the hold"
     );
     assert!(
         entity_removals(&sent).is_empty(),
@@ -286,7 +328,9 @@ fn a_detached_dots_removal_is_told_to_the_bystanders_gateway() {
 }
 
 /// The detach path's two NEGATIVE arms, driven: (a) a PROVISIONAL (ungranted) dot's detach
-/// drops it with NO removal — it never emitted, so no client holds a figure to evict;
+/// fans NO removal — it never emitted, so no client holds a figure to evict. ★ RESTATED (F8-16c, rule B-16; ruling PH83; the
+/// step 1 plan's §3.125): it went at once, and the record that its ask made stayed at the directory for good; now it leaves when
+/// that record is given back;
 /// (b) a detach completing on a LEASELESS shard withholds the removal loudly (counted).
 #[test]
 fn a_provisional_drop_and_a_leaseless_completion_fan_no_removal() {
@@ -300,13 +344,31 @@ fn a_provisional_drop_and_a_leaseless_completion_fan_no_removal() {
         session: SESSION,
         fence: Fence(1),
     };
-    let sent = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &detach)]);
+    let entity = rig.world.resource::<Dots>().0[&SESSION].entity;
+    let key = DirectoryKey::Entity(entity);
+    let no_record = DirectoryReply::Head { key, record: None };
+    let mut fanned = Vec::new();
+    for word in [
+        wire_msg(GATEWAY, MsgClass::Control, &detach),
+        head(key, SHARD, Fence(3)),
+        wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::DirectoryReply(no_record),
+        ),
+    ] {
+        assert!(
+            rig.world.resource::<Dots>().0.contains_key(&SESSION),
+            "the login's copy stays until its record is given back"
+        );
+        fanned.extend(entity_removals(&rig.tick(vec![word])));
+    }
     assert!(
         !rig.world.resource::<Dots>().0.contains_key(&SESSION),
-        "the provisional dot is dropped immediately (no directory round-trip)"
+        "the head with no record ends it"
     );
     assert!(
-        entity_removals(&sent).is_empty(),
+        fanned.is_empty(),
         "…and NO removal fans — a pre-grant dot never emitted"
     );
     // (b) the completion on a leaseless shard: granted dot, detach, lease lapses, confirm.
@@ -349,7 +411,9 @@ fn flush_source_ships_the_held_dots_pose() {
     // (a) BEFORE any input: the dot is at origin with NO applied seq → drained_seq defaults 0.
     // ★ CORRECTED by S1.9 part 2 (the step 1 plan's §3.31 gate 8, named before the run): the flush ships the walker's
     // records after its step in the flush's tick, in place of no bytes.
+    // ★ RESTATED (F8-16c, rule B-10): the crossing is in flight here at each flush, as on the shipped path.
     let dot0 = rig.world.resource::<Dots>().0[&SESSION];
+    plant_crossing_in_flight(&mut rig, entity);
     let sent0 = rig.tick(vec![flush_msg(entity)]);
     let records0 = rig.world.resource::<Dots>().0[&SESSION]
         .walker()
@@ -370,9 +434,12 @@ fn flush_source_ships_the_held_dots_pose() {
     // (b) AFTER applying seq 1: the pose moved and the watermark is Some(1).
     // ★ CORRECTED by S1.9 part 1 (the step 1 plan's §3.29 item 1, named before the run): the source ships the walker's
     // state after its step in the flush's tick, not the state before it (the control: the two differ by that step).
+    // ★ RESTATED: the first crossing ends first, because a thing whose record left does not obey its stick.
+    rig.world.resource_mut::<RequestInFlight>().0.clear();
     let _ = rig.tick(vec![input_for(SESSION, 1, GATEWAY)]);
     let dot1 = rig.world.resource::<Dots>().0[&SESSION];
     assert_ne!(fm(dot1.pose.pos), DVec3::ZERO, "the dot moved on input");
+    plant_crossing_in_flight(&mut rig, entity);
     let sent1 = rig.tick(vec![flush_msg(entity)]);
     let dot2 = rig.world.resource::<Dots>().0[&SESSION];
     assert_ne!(
@@ -390,6 +457,15 @@ fn flush_source_ships_the_held_dots_pose() {
         })],
         "ships the pose after the flush tick's step + the real drain watermark"
     );
+}
+
+/// The answer at once to a flush of the hand-over `transfer` that takes nothing here.
+pub(super) fn flush_refused(transfer: TransferId) -> InterShardFlow {
+    InterShardFlow::TransferAck(TransferAck::Rejected {
+        transfer_id: transfer,
+        step_id: FLUSH_SOURCE_STEP,
+        reason: vd_wire::intershard::TransferStepRejectReason::SpatialPrecondition,
+    })
 }
 
 /// Plant an in-flight crossing of `entity` to the root under `TransferId(7)`: the latch AND its
@@ -426,15 +502,19 @@ pub(super) fn plant_crossing_named(rig: &mut Rig, entity: EntityId, transfer: Tr
 // the kept flush (D-TERRAIN-5 item 15) are gone with the kept table. A flush whose crossing is not true any more is
 // answered at once and kept nowhere: `containment::g_flush_not_true_the_flush_asks_the_scans_own_question_again`.
 
+/// ★ RESTATED AND RENAMED (F8-16c, rule B-10; named before the run): a flush of a thing that this shard does not hold, and of a
+/// key that names nothing that crosses, ships no pose, and it is refused at once. Before, nothing went out, and the
+/// orchestrator waited for its deadline.
 #[test]
-fn flush_source_for_an_unheld_or_non_entity_subject_ships_nothing() {
+fn a_flush_for_an_unheld_or_non_entity_subject_is_refused_at_once() {
     let mut rig = Rig::new();
     rig.grant_realm();
     let _ = rig.attach();
-    // An entity this shard does not hold → no ship (counted no-op).
+    let refused = vec![flush_refused(TransferId(7))];
+    // An entity this shard does not hold.
     let sent = rig.tick(vec![flush_msg(EntityId(0xDEAD))]);
-    assert!(to_orch(&sent).is_empty(), "no pose for an unheld entity");
-    // A non-Entity subject → no ship.
+    assert_eq!(to_orch(&sent), refused, "no pose for an unheld entity");
+    // A non-Entity subject.
     let sent = rig.tick(vec![wire_msg(
         ORCH,
         MsgClass::Saga,
@@ -446,9 +526,36 @@ fn flush_source_for_an_unheld_or_non_entity_subject_ships_nothing() {
             to_parent: None,
         }),
     )]);
-    assert!(
-        to_orch(&sent).is_empty(),
-        "no pose for a non-Entity subject"
+    assert_eq!(to_orch(&sent), refused, "no pose for a non-Entity subject");
+    assert_eq!(rig.world.resource::<StubStats>().flushes_late, 2);
+}
+
+/// ★ A PLAYER WHO LOGS OUT IN THE TICK OF THE FLUSH (F8-16c, rule B-10; written before its run). The crossing is in flight here,
+/// and the detach comes in the same tick before the flush, so the copy departs. No pose ships and nothing is answered: the
+/// hand-over ends with the session (F6-2). Predicted: PASS.
+#[test]
+fn a_flush_in_the_tick_of_the_log_out_ships_nothing() {
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    let _ = rig.attach();
+    let entity = rig.world.resource::<Dots>().0[&SESSION].entity;
+    plant_crossing_in_flight(&mut rig, entity);
+    let detach = GatewayToShard::DetachSession {
+        session: SESSION,
+        fence: Fence(1),
+    };
+    let sent = rig.tick(vec![
+        wire_msg(GATEWAY, MsgClass::Control, &detach),
+        flush_msg(entity),
+    ]);
+    let about_the_flush = to_orch(&sent)
+        .into_iter()
+        .filter(|flow| matches!(flow, InterShardFlow::TransferAck(_)));
+    let stats = rig.world.resource::<StubStats>();
+    assert_eq!(
+        (about_the_flush.count(), stats.flushes_late),
+        (0, 0),
+        "(the words about the flush, the flushes of another hand-over)"
     );
 }
 
@@ -507,7 +614,7 @@ fn an_arriving_crossing_keeps_the_facing_the_conversion_computed() {
     let _ = rig.tick(vec![crossing_msg(TransferId(7), Fence(2), pose)]);
     let _ = rig.tick(vec![promote_msg(Fence(2), NodeId(99))]);
     // The arriving dot's angle pair is DERIVED from the crossed orientation, and its up crosses
-    // with the pose (ruling V11).
+    // with the pose (ruling V11). Its first step takes the realm's own up (F8-16a, rule 18).
     let dot = rig.world.resource::<Dots>().0[&SESSION];
     assert_eq!(dot.up, pose.orient * DVec3::Y);
     assert_eq!(
@@ -842,6 +949,7 @@ fn producer_less_reliable_flows_push_with_the_retained_marker() {
                 batch: TransferId(0xB3),
                 to_parent: None,
             },
+            prev_at: UniverseTick(0),
             prev_offset: LatticePos::ORIGIN,
             stay: vd_wire::intershard::GENESIS_STAY,
         },
@@ -1351,6 +1459,7 @@ fn a_transient_crossing_emits_a_transient_crossing_request() {
             ),
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: UniverseTick(0),
             prev_offset: LatticePos::from_metres(
                 DVec3::new(100.0, 0.0, 0.0),
                 vd_core::pose::Tier::Fine,
@@ -1404,6 +1513,7 @@ fn a_durable_tagged_transient_degrades_instead_of_panicking() {
             ),
             anchor_fence: Fence(1),
             status: TransientStatus::Held { outbound: None },
+            prev_at: UniverseTick(0),
             prev_offset: LatticePos::from_metres(
                 DVec3::new(100.0, 0.0, 0.0),
                 vd_core::pose::Tier::Fine,
@@ -1549,19 +1659,48 @@ fn open_hold_supersedes_a_newer_fence_refuses_an_older_one_and_never_refreshes_t
 }
 
 #[test]
-fn close_hold_at_fence_accepts_the_matching_proof_and_refuses_a_stale_one() {
+fn a_take_over_ends_the_hold_some_ticks_later_and_a_stale_one_ends_nothing() {
     let mut holds = HandoffHolds::default();
     let k = hold_key(7);
-    // Nothing to close.
-    assert!(!close_hold_at_fence(&mut holds, k, Fence(3)));
+    // Nothing to end.
+    assert!(!note_take_over(&mut holds, k, Fence(3), TickId(2)));
 
-    open_hold(&mut holds, k, Fence(3), TickId(1), 8);
-    // A REPLAYED take-over from the superseded crossing must not close the live hold.
-    assert!(!close_hold_at_fence(&mut holds, k, Fence(2)));
-    assert!(holds.0.contains_key(&k));
-    // The matching proof does.
-    assert!(close_hold_at_fence(&mut holds, k, Fence(3)));
+    open_hold(&mut holds, k, Fence(3), TickId(1), 80);
+    // A REPLAYED take-over from the superseded crossing must not end the live hold.
+    assert!(!note_take_over(&mut holds, k, Fence(2), TickId(2)));
+    assert_eq!(holds.0[&k].taken_at, None);
+    // The matching proof does, `COPY_TICKS` later; a repeated one leaves the first one's tick.
+    assert!(note_take_over(&mut holds, k, Fence(3), TickId(2)));
+    assert!(note_take_over(&mut holds, k, Fence(3), TickId(4)));
+    assert_eq!(holds.0[&k].taken_at, Some(TickId(2)));
+    let last = TickId(1 + COPY_TICKS);
+    assert_eq!(prune_holds(&mut holds, last, 80), Vec::new());
+    assert!(handing_over(&holds, k.0, last, 80));
+    let end = TickId(2 + COPY_TICKS);
+    assert!(!handing_over(&holds, k.0, end, 80));
+    assert_eq!(prune_holds(&mut holds, end, 80), vec![(k, None)]);
     assert!(holds.0.is_empty());
+
+    // ★ A TAKE-OVER AT A NEWER FENCE ENDS IT TOO (F8-16a): the orchestrator landed the thing by a re-home, whose commit has a
+    // fence of its own.
+    open_hold(&mut holds, k, Fence(3), TickId(20), 80);
+    assert!(note_take_over(&mut holds, k, Fence(4), TickId(21)));
+    assert_eq!(
+        prune_holds(&mut holds, TickId(21 + COPY_TICKS), 80),
+        vec![(k, None)]
+    );
+
+    // ★ A DELETE OF THE COPY WAITS FOR THE HOLD'S END (F8-16a): it proves the take-over too, and the prune hands its fence
+    // back. A delete of an older hand-over, and one with no open hold, are not the hold's.
+    assert!(!note_delete(&mut holds, k.0, Fence(3), TickId(30)));
+    open_hold(&mut holds, k, Fence(3), TickId(30), 80);
+    assert!(!note_delete(&mut holds, k.0, Fence(2), TickId(31)));
+    assert!(note_delete(&mut holds, k.0, Fence(3), TickId(31)));
+    let last = TickId(30 + COPY_TICKS);
+    assert_eq!(prune_holds(&mut holds, last, 80), Vec::new());
+    let end = TickId(31 + COPY_TICKS);
+    let gone = vec![(k, Some(Fence(3)))];
+    assert_eq!(prune_holds(&mut holds, end, 80), gone);
 }
 
 #[test]
@@ -1625,6 +1764,8 @@ fn hold_live_covers_both_edges_and_a_backwards_clock() {
     let h = HandoffHold {
         takeover_fence: Fence(2),
         opened_at: TickId(10),
+        taken_at: None,
+        deleted_at: None,
     };
     assert!(hold_live(&h, TickId(10), 4), "age 0 is live");
     assert!(
@@ -1648,7 +1789,8 @@ fn prune_drops_exactly_the_expired_holds_and_reports_how_many() {
     open_hold(&mut holds, hold_key(2), Fence(2), TickId(6), 4);
     // The DROPPED KEYS come back (slice F: an expired Source hold is a leaver-vanish moment
     // the caller must fan the eviction for).
-    assert_eq!(prune_holds(&mut holds, TickId(8), 4), vec![hold_key(1)]);
+    let gone = vec![(hold_key(1), None)];
+    assert_eq!(prune_holds(&mut holds, TickId(8), 4), gone);
     assert_eq!(holds.0.len(), 1);
     assert!(holds.0.contains_key(&hold_key(2)));
     // A second prune with nothing due reports nothing — the arm that proves it is not clearing.
@@ -1860,33 +2002,55 @@ fn a_grandchilds_claim_still_crosses_one_hop_into_the_direct_child() {
     );
 }
 
-/// The conversion path's hop cap: a parent CYCLE (boot-rejected on any real forest) never
-/// reaches a root, so there is NO chain — the path refuses and the flush falls to the verbatim
-/// arm, never a hang and never an LCA over a chain that lies.
+/// ★ G-CARRIER 3 (F8-16c, rule B-15; the step 1 plan's §3.125): THE CONVERSION PATH STAYS AT AND UNDER THE SHARD'S OWN REALM. The own
+/// realm is a ship that flew into the galaxy, of which it has no row. A shuttle and a second shuttle stand in it, and a pod
+/// stands in the shuttle. Star system 7, with its planet, is a row of the ship's start. A realm that is neither the ship nor
+/// in it has no path: the galaxy (no row), star system 7 and its planet (beside the ship), a moon whose parent has no row, and
+/// a parent CYCLE (boot-rejected on any real forest), which comes by no ship, so the hop cap ends the walk. There the
+/// record ships verbatim, and the receiver judges.
+/// (★ RESTATED AND RENAMED: this was the hop cap's gate alone, and its own realm stood in the cycle.)
 #[test]
-fn a_cyclic_roster_yields_no_conversion_path() {
-    let cyclic = RealmRegions::new(vec![
-        region(
-            RealmId::Planet(1),
-            Some(RealmId::Planet(2)),
-            DVec3::ZERO,
-            10.0,
-        ),
-        region(
-            RealmId::Planet(2),
-            Some(RealmId::Planet(1)),
-            DVec3::new(100.0, 0.0, 0.0),
-            10.0,
-        ),
+fn a_conversion_path_stays_at_and_under_the_own_realm() {
+    let made = |n| RealmId::Ship(EntityId::pack(EntityKind::Ship, 1, n, 0));
+    let (ship, shuttle, second, pod) = (made(1), made(2), made(3), made(4));
+    let (system, galaxy) = (RealmId::System(7), RealmId::Galaxy(1));
+    let planet = RealmId::Planet;
+    let row = |realm, parent| region(realm, parent, DVec3::ZERO, 10.0);
+    let roster = RealmRegions::new(vec![
+        row(system, None),
+        row(planet(70), Some(system)),
+        row(ship, Some(galaxy)),
+        row(shuttle, Some(ship)),
+        row(second, Some(ship)),
+        row(pod, Some(shuttle)),
+        row(planet(98), Some(planet(99))),
+        row(planet(1), Some(planet(2))),
+        row(planet(2), Some(planet(1))),
     ]);
-    assert_eq!(
-        conversion_path(
-            &cyclic,
-            RealmId::Planet(1),
-            RealmId::Planet(1),
-            RealmId::Planet(2)
+    let ways = [
+        ((ship, shuttle), Some((vec![], vec![(ship, shuttle)]))),
+        (
+            (ship, pod),
+            Some((vec![], vec![(ship, shuttle), (shuttle, pod)])),
         ),
-        None,
-        "a cycle has no chain, so it has no path"
-    );
+        ((shuttle, ship), Some((vec![ship], vec![]))),
+        ((pod, ship), Some((vec![shuttle, ship], vec![]))),
+        ((pod, shuttle), Some((vec![shuttle], vec![]))),
+        ((shuttle, second), Some((vec![ship], vec![(ship, second)]))),
+        ((ship, ship), None),
+        ((ship, galaxy), None),
+        ((shuttle, galaxy), None),
+        ((ship, system), None),
+        ((ship, planet(70)), None),
+        ((planet(70), shuttle), None),
+        ((ship, planet(98)), None),
+        ((ship, planet(1)), None),
+    ];
+    for ((start, to), way) in ways {
+        assert_eq!(
+            conversion_path(&roster, ship, start, to),
+            way,
+            "{start:?} to {to:?}"
+        );
+    }
 }

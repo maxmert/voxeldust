@@ -184,7 +184,7 @@ fn p3_kill_source_in_demoting_self_promotes_the_committed_dest() {
 /// now a CORPSE, the directory at a dead UNLOCKED owner with NO live saga (the pre-Slice-3
 /// `DeadOwnerOrphan`). Slice 3a's machinery now recovers it: once the source is confirmed dead (D-3) and
 /// its short-lease Entity record has lapsed, the expiry REAPER detects the orphan and ARMS a fresh
-/// standing re-home — a saga PARKED in `ReHoming` at a LIVE capability-matched target, the key re-LOCKED.
+/// standing re-home — a saga PARKED in `ReHoming`, which locks nothing (★ F8-16c; the step 1 plan's §3.125, rule B-11).
 /// CONSERVATIVE Slice-3 split: authority STAYS at the dead owner (no CAS) and NOTHING is fabricated
 /// (HR1 — a pre-flush death has no recoverable pose; the dot ADOPT is owed Slice 4/D-6), so the cell is
 /// `ParkedHalfOpen{SOURCE}` (a LIVE parked re-home saga, directory still at the dead owner — the

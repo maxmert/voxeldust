@@ -143,7 +143,7 @@ fn p3_orchestrator_kill_9_without_a_durable_store_recovers_nothing() {
 /// zero-loss bar for the class that carries players.
 #[test]
 fn p3_orchestrator_kill_9_recovers_a_durable_player_post_commit() {
-    let mut out = run_orch_kill_durable(0xD6_D002, "Demoting", true);
+    let mut out = run_orch_kill_durable(0xD6_D002, "Demoting", true, 0);
     // RECOVERY EVIDENCE: the post-commit saga came back from the retained WAL, not the dropped World.
     assert!(
         out.recovered_states
@@ -166,7 +166,7 @@ fn p3_orchestrator_kill_9_recovers_a_durable_player_post_commit() {
 /// The rebuilt orchestrator re-hydrates NOTHING — proof the durable player recovery rode the RETAINED WAL.
 #[test]
 fn p3_orchestrator_kill_9_durable_without_a_store_recovers_nothing() {
-    let out = run_orch_kill_durable(0xD6_D003, "Demoting", false);
+    let out = run_orch_kill_durable(0xD6_D003, "Demoting", false, 0);
     assert!(
         out.recovered_states.is_empty(),
         "a non-durable restart re-hydrates no durable saga (the retained store is load-bearing): {:?}",
@@ -184,9 +184,13 @@ fn p3_orchestrator_kill_9_durable_without_a_store_recovers_nothing() {
 /// neutral `abort_clear` (this slice) is what makes the end state CLEAN: the surviving source's held fence
 /// equals the directory's recorded fence (FENCE-9, asserted inside `AbortedToSource`), so the player is
 /// neither stranded nor logout-wedged — the divergence that originally deferred this cell is fixed.
+///
+/// ★ RESTATED by F8-16b (ruling PH83; the step 1 plan's §3.124 part A2): the new process hears nobody in its first three
+/// ticks, because its links are dialed anew. (With the source's word in its line at the first tick the hand-over goes on: the
+/// next cell.)
 #[test]
 fn p3_orchestrator_kill_9_pre_commit_aborts_a_durable_player_back_to_the_live_source() {
-    let mut out = run_orch_kill_durable(0xD6_D004, "Freezing", true);
+    let mut out = run_orch_kill_durable(0xD6_D004, "Freezing", true, 3);
     // RECOVERY EVIDENCE: the pre-commit saga came back from the retained WAL (then the abort deadline fires).
     assert!(
         out.recovered_states
@@ -202,5 +206,28 @@ fn p3_orchestrator_kill_9_pre_commit_aborts_a_durable_player_back_to_the_live_so
         out.subject,
         &out.dead,
         EndState::AbortedToSource,
+    );
+}
+
+/// ★ THE WORD THAT WAITED FOR THE NEW ORCHESTRATOR COUNTS (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2; found by the
+/// run of the cell above on the text that reads the line before it judges: NOT PREDICTED). The same kill, and the word of
+/// the source that the orchestrator waited for lies in the line of the new one at its first tick. The hand-over goes on
+/// from where the store holds it, to its commit at the destination. Before, the scan came first: it called the flight off,
+/// and the source asked for it once more.
+#[test]
+fn p3_orchestrator_kill_9_pre_commit_goes_on_where_the_sources_word_waited() {
+    let mut out = run_orch_kill_durable(0xD6_D004, "Freezing", true, 0);
+    assert!(
+        out.recovered_states
+            .iter()
+            .any(|s| s.starts_with("Freezing")),
+        "the fixture: the hand-over came back from the store before its commit: {:?}",
+        out.recovered_states,
+    );
+    assert_end_state(
+        &mut out.topo,
+        out.subject,
+        &out.dead,
+        EndState::SettledAt(DEST),
     );
 }

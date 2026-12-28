@@ -320,7 +320,7 @@ fn law_pass(
 ) {
     crate::stub::placement::step_children(
         &config,
-        &clock,
+        clock.universe_tick,
         &mut regions,
         &mut driven,
         &mut standing,
@@ -384,6 +384,8 @@ impl Rig {
         world.insert_resource(crate::stub::drive::RealmMedium::default());
         // ★ THE REALM'S PAUSE (F8-3; ruling PH62): the placement writer reads it. Not paused here.
         world.insert_resource(crate::stub::pause::RealmPause::default());
+        world.insert_resource(crate::stub::drive::RealmBodies::default());
+        world.insert_resource(crate::stub::containment::ExteriorScan::default());
         world.insert_resource(StubStats::default());
         world.insert_resource(Standing::default());
         let (mut stand, mut writer, mut pass) = (
@@ -913,6 +915,51 @@ fn g_final_7_a_hull_whose_facts_come_first_waits_for_its_final_ground_then_falls
     }
 }
 
+/// ★ G-FINAL 13, A HULL THAT WAITS FOR ITS FINAL GROUND OWES NO TICK (F8-16b, rule 5; the step 1 plan's §3.124 part A2; FOUND
+/// by a reader, and written before the cure). Hull 15 of G-FINAL 7 (a) waits at its berth, 200 m over its floor. Its realm
+/// goes on behind a pause, and the hull's own lease comes back 30 ticks later. 20 ticks after that its ground becomes final.
+/// Required: from that tick on its record is, bit for bit, that of the hull whose ground is final from its first statement.
+///
+/// PREDICTED on the text before: FAILS at the first of these ticks: the hull takes a step for each tick of its lease too, so
+/// it falls for 0.6 s in one tick.
+///
+/// **Example.** The home planet's computer goes on after an outage of the orchestrator, and it still reads the fine ground
+/// under a parked ship from its disk. The ship stands still until the ground is here. Then it settles, as after each start of
+/// the planet, and does not drop by a metre in one picture.
+#[test]
+fn g_final_13_a_hull_that_waits_for_its_final_ground_owes_no_tick_of_its_lease() {
+    let berth = DVec3::X * (floor_along(DVec3::X) + 200.0);
+    let (first, k) = (1_000_u64, 1_060_u64);
+    let mut waiting = Rig::home(&[(HULL, berth)]);
+    waiting.ball.hold_not_final(1);
+    admit_up(&mut waiting, first - 1, [0; 3]);
+    for now in first..k {
+        let mut hulls = waiting.world.resource_mut::<MovingChildren>();
+        if now == first + 10 {
+            hulls.pause_child(HULL, Fence(3));
+        }
+        if now == first + 40 {
+            assert_eq!(hulls.unpause(HULL), Some(Fence(3)), "its lease is back");
+        }
+        waiting.tick(now);
+        admit_up(&mut waiting, now, [0; 3]);
+    }
+    waiting.ball.make_final(1);
+    let mut reference = Rig::home(&[(HULL, berth)]);
+    admit_up(&mut reference, k - 1, [0; 3]);
+    for now in k..k + 120 {
+        for rig in [&mut waiting, &mut reference] {
+            rig.tick(now);
+            admit_up(rig, now, [0; 3]);
+        }
+        assert_eq!(
+            waiting.motion(HULL).motion_record(0),
+            reference.motion(HULL).motion_record(0),
+            "tick {now}"
+        );
+    }
+}
+
 /// ★ G-FINAL 7, THE PUSH AND THE REALM WITH NO GROUND (PH22; §3.26, written before the run). A push that is not nought,
 /// admitted while hull 15 waits, puts it in the law at that tick: from then its record equals, bit for bit, that of a
 /// hull over the same ground whose facts and push first arrive at that tick. In a realm with no ground, a hull opened by
@@ -1329,6 +1376,106 @@ fn a_pad_at_rest_leaves_the_movers_and_its_static_row_stands_where_it_rests() {
     );
 }
 
+/// ★ G-LANDED (F8-16c, rule B-13 (a); D-PHYS-1 (xxxxxxxxxxxxx); written before its run): hull 15 is berthed 300 m over its floor on
+/// the home planet. It falls, lands and rests. A second later its engine pushes it up and to the side for three seconds; it flies on, lands,
+/// slides and rests again. At each tick the gate asks the two lookups of the edges' scan about three places: where the realm wrote
+/// the hull, its berth, and the place where it rested first. Required: at each tick the hull is found at a place exactly where it is not
+/// farther from there than its ball (1 mm at the ball's edge is left out).
+///
+/// PREDICTED: PASSES. Where a child that moves is found nowhere it FAILS in both flights; where the place in which a ship stood last
+/// answers too, it FAILS in the second one.
+///
+/// **Example.** A freighter falls into the spaceport's valley and lies there, and a player who walks into its hangar goes aboard. Its
+/// pilot flies it some hundred metres on and lands again, and the next player goes aboard there, and nobody at the old place.
+#[test]
+fn g_landed_a_ship_is_found_where_its_realm_wrote_it_at_each_tick() {
+    use crate::stub::movers::Movers;
+    use vd_core::geometry::Asked;
+    let up = DVec3::X;
+    let mut rig = Rig::home(&[(HULL, up * (floor_along(up) + 300.0))]);
+    let (own, tier) = (frame_of(PLANET), vd_core::pose::Tier::Fine);
+    let is_found = |rig: &Rig, now: u64, place: LatticePos| {
+        let regions = rig.world.resource::<RealmRegions>();
+        let placements = rig.world.resource::<Placements>();
+        let page = placements.0.head(PLANET).expect("this tick's page");
+        let pose = StampedPose {
+            pos: place,
+            ..StampedPose::at_rest(own, DVec3::ZERO, UniverseTick(now))
+        };
+        let asked = Asked {
+            now: (pose, page),
+            before: None,
+            lead_s: 0.0,
+        };
+        let (mut found, mut stats) = (Vec::new(), StubStats::default());
+        let line = (place, place);
+        let standing = regions.child_index();
+        standing.candidates_segment(line.0, line.1, tier, &mut found);
+        Movers::new(regions, rig.book()).beside(&asked, line, tier, &mut found, &mut stats);
+        found.contains(&HULL)
+    };
+    let hull = |rig: &Rig| {
+        let regions = rig.world.resource::<RealmRegions>();
+        let reaches_m =
+            crate::stub::regions::ball_m(regions.region_of(HULL).expect("the hull's row"));
+        (regions.stood_place(HULL).0, reaches_m)
+    };
+    let (berth, ball_m) = hull(&rig);
+    let mut places = vec![berth];
+    let mut phases: Vec<(bool, u64)> = Vec::new();
+    let mut wrong = Vec::new();
+    let mut now = 1_000_u64;
+    while phases.len() < 4 {
+        rig.tick(now);
+        let rests = rig.book().rests(HULL);
+        if phases.last().map(|(rested, _)| *rested) != Some(rests) {
+            phases.push((rests, now));
+        }
+        let here = rig.motion(HULL).place();
+        for (which, place) in std::iter::once(here).chain(places.clone()).enumerate() {
+            let off_m = here.delta_m(place, tier).length() - ball_m;
+            let as_it_must = is_found(&rig, now, place) == (off_m < 0.0);
+            if !as_it_must & (off_m.abs() > 1.0e-3) {
+                wrong.push((now, which, off_m));
+            }
+        }
+        let since = phases.last().map_or(0, |(_, from)| now - from);
+        if (phases.len() == 2) & (since == 0) {
+            places.push(here);
+        }
+        // Up and to the side, from 50 ticks behind the first rest on, for 150 ticks.
+        let begins = phases.get(1).map_or(u64::MAX, |(_, from)| from + 50);
+        if (begins..begins.saturating_add(150)).contains(&now) {
+            let mut driven = rig.world.resource_mut::<MovingChildren>();
+            let book = driven.integrator_mut();
+            let held = book.held_mut(HULL).expect("held");
+            held.drive = ([20_000_000, 0, 22_000_000], [0; 3]);
+            held.drive_at = (vd_core::fence::Fence(1), UniverseTick(now));
+            book.wake(HULL);
+        }
+        now += 1;
+        assert!(now < 8_000, "the story ends: {phases:?}");
+    }
+    let last = rig.motion(HULL).place();
+    let apart_m: Vec<f64> = places
+        .iter()
+        .map(|place| last.delta_m(*place, tier).length())
+        .collect();
+    eprintln!(
+        "G-LANDED READING: (at rest, from tick) {phases:?}; the ball {ball_m:.1} m; the last place is {apart_m:.1?} m from the two older ones"
+    );
+    assert!(
+        apart_m.iter().all(|m| *m > 2.0 * ball_m),
+        "the fixture: the hull lies far from its berth and from its first rest place: {apart_m:?}"
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} wrong answers, the first: (tick, which place, metres past the ball) {:?}",
+        wrong.len(),
+        wrong.first()
+    );
+}
+
 /// The hulls of G-SCALE: `n` of them, each berthed 5 m over its own floor at a direction spread over the planet.
 fn many_hulls(n: usize, over_m: f64) -> Vec<(RealmId, DVec3)> {
     spread(n)
@@ -1492,6 +1639,55 @@ fn g_scale_timing_the_law_and_the_stand_cost_nothing_for_hulls_at_rest() {
         (pass - base) / 600.0,
         rig.stepped()
     );
+}
+
+/// ★ THE COST OF THE PAGES BEHIND A HANG (F8-16b; the step 1 plan's §3.124 part A2, rules 2 and 3; a reading in a release
+/// build). The writer states a page of every child for each tick that passed, one window of them at most. Hulls in orbit,
+/// each one stepped by the law, or hulls that hang on nothing and fall alike: the time of one ordinary tick, and of the one
+/// tick behind a hang of 20 ticks, of one window, and of five windows (there the children lived none of them).
+///
+/// PREDICTED: a hang of `k` ticks costs at most `k` ordinary ticks, and one that is longer than the window no more than the
+/// window's.
+///
+/// `cargo test --release -p vd-sim --lib reading_the_cost_of_the_pages -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+#[allow(clippy::disallowed_methods)]
+fn reading_the_cost_of_the_pages_behind_a_hang() {
+    for n in [600_usize, 2_400] {
+        let mut rig = Rig::home(&many_hulls(n, 4.0e5));
+        rig.world
+            .resource_mut::<StubConfig>()
+            .handoff_hold_ttl_ticks = 76;
+        let window = u64::from(crate::stub::placement_window_ticks(
+            rig.world.resource::<StubConfig>(),
+        ));
+        rig.tick(999);
+        let one = timed(&mut rig, 1_000, true);
+        println!(
+            "G-PAGES: {n} hulls that fall, one tick of the writer {one:.1} µs, the window {window} ticks"
+        );
+        let mut now = 1_999;
+        for by in [20, window, 5 * window] {
+            let mut times = Vec::new();
+            for _ in 0..15 {
+                for by in [by, 1] {
+                    now += by;
+                    let mut clock = rig.world.resource_mut::<ClockSample>();
+                    (clock.universe_tick, clock.elapsed) = (UniverseTick(now), by);
+                    let start = std::time::Instant::now();
+                    rig.stand.run(&mut rig.world);
+                    rig.writer.run(&mut rig.world);
+                    times.extend((by > 1).then(|| start.elapsed().as_secs_f64() * 1.0e6));
+                }
+            }
+            let hang = median_us(times);
+            println!(
+                "G-PAGES: {n} hulls, the tick behind a hang of {by} ticks {hang:.1} µs: {:.1} ordinary ticks",
+                hang / one
+            );
+        }
+    }
 }
 
 /// ★ How many of the `trodden` places stand farther than a metre from every place that a body treads in a step: where

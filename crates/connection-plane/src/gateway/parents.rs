@@ -16,6 +16,10 @@
 //! key ([`Parents::turn`]), and a realm that nothing drives and that no path named by a player who is in it
 //! ([`Parents::open_turn`]). The orchestrator's note answers both with the whole path.
 //!
+//! ★ A REALM THAT GOES INTO ANOTHER ONE KEEPS ITS OLD WAY UP FOR SOME TICKS (F8-16a, ruling PH83; the step 1 plan's §3.124
+//! item 3b, rule 15): the chain through the realm that it left ([`Parents::before`]), until the windows of the new way show
+//! the realm ([`Parents::end_the_old_ways`]).
+//!
 //! **Example.** A thousand passengers stand in one hull that leaves System 7 for the galaxy. The orchestrator's note is
 //! one entry here, and the next pass reads the chain universe, galaxy, hull for all of them. A passenger who walked
 //! through the door in that tick finds the same entry. Before, each session kept a chain of its own: the note went
@@ -31,6 +35,7 @@ use vd_core::{NodeId, TickId, UniverseTick};
 use vd_wire::seams::directory::DirectoryKey;
 
 use super::AskTuning;
+use crate::words::Went;
 
 /// How the gateway knows a parent, the weaker way first. A word stands where nothing stronger does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,12 +50,18 @@ enum Known {
     World,
 }
 
+/// ★ How many stays of a realm the book remembers by the orchestrator's notes ([`Parents::noted`]). A picture can be two seconds older than
+/// the newest note, where the computer of the player's own realm hangs, and a crossing holds the next one back for half a second.
+const STAYS: usize = 4;
+
 /// What the book holds of one realm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Entry {
     /// The realm that it stands in. `None`: nothing is round it (the universe).
     parent: Option<RealmId>,
     known: Known,
+    /// ★ Its last stays by the notes, the newest one first: the tick of the first note of each one ([`Went::since`]), and the realm.
+    stays: [Option<(UniverseTick, RealmId)>; STAYS],
     /// The local tick of the word. `None`: the gateway booted with it, and it never leaves.
     heard: Option<TickId>,
 }
@@ -94,6 +105,9 @@ pub(crate) struct Parents {
     entries: BTreeMap<RealmId, Entry>,
     /// The realm that each computer serves, and the local tick of the last word that said so.
     serves: BTreeMap<NodeId, (RealmId, TickId)>,
+    /// ★ The realms that each realm stood in before its last changes, with the local tick of the change: the old ways up that
+    /// have not ended yet ([`Parents::before`]). Empty but for some ticks behind a crossing.
+    left: BTreeMap<RealmId, BTreeMap<RealmId, TickId>>,
     /// The driven realm whose place was asked for last; the next round goes on after it.
     asked: Option<RealmId>,
     /// The driven realm with no note whose place was asked for last; likewise.
@@ -115,6 +129,7 @@ impl Parents {
             let entry = Entry {
                 parent: region.parent,
                 known,
+                stays: [None; STAYS],
                 heard: None,
             };
             (region.realm, entry)
@@ -134,13 +149,32 @@ impl Parents {
         let stood = held.filter(|held| held.parent == Some(parent));
         // (What the gateway booted with stays its own when a home's path says it again.)
         let heard = stood.is_none_or(|held| held.heard.is_some()).then_some(now);
+        let mut stays = held.map_or([None; STAYS], |held| held.stays);
+        let is_noted = stays[0].is_some_and(|(_, held)| held == parent);
+        if let Known::Moved(at) = known
+            && !is_noted
+        {
+            stays.rotate_right(1);
+            stays[0] = Some((at, parent));
+        }
         let entry = Entry {
             parent: Some(parent),
             known,
+            stays,
             heard,
         };
         let _ = self.entries.insert(realm, entry);
-        stood.map_or(Heard::Moves, |_| Heard::Same)
+        if stood.is_some() {
+            return Heard::Same;
+        }
+        let mut ways = self.left.remove(&realm).unwrap_or_default();
+        let before = held.and_then(|held| held.parent);
+        ways.extend(before.map(|before| (before, now)));
+        ways.remove(&parent);
+        if !ways.is_empty() {
+            let _ = self.left.insert(realm, ways);
+        }
+        Heard::Moves
     }
 
     /// Each pair of a path from the root down says who stands in whom: what the world holds for good, what is driven the
@@ -225,14 +259,72 @@ impl Parents {
         Chain { realms, is_open }
     }
 
+    /// ★ Where the orchestrator's notes had `realm` at the tick `at` (F8-16c): in its newest stay that began up to then. None where the book
+    /// knows of none. (A note of a later crossing says nothing of then.)
+    ///
+    /// **Example.** The computer of a player's own hull hangs, so the player's picture stands at a tick of half a second ago. A freighter
+    /// went into System 7 before that tick and came out again since. In that picture it is in System 7.
+    pub(crate) fn noted(&self, realm: RealmId, at: UniverseTick) -> Option<Went> {
+        let mut stays = self.entries.get(&realm)?.stays.into_iter().flatten();
+        let stay = stays.find(|(since, _)| *since <= at);
+        stay.map(|(since, into)| Went { into, since })
+    }
+
+    /// Whether the book says that `realm` stands in `parent`.
+    pub(crate) fn is_in(&self, realm: RealmId, parent: RealmId) -> bool {
+        let entry = self.entries.get(&realm);
+        entry.is_some_and(|entry| entry.parent == Some(parent))
+    }
+
+    /// ★ THE OLD WAYS UP of a chain (F8-16a, rule 15): for each realm of it that changed its parent and whose old way has not
+    /// ended, the chain through the realm that it left. The windows of these ways stay open, so the picture goes on by the
+    /// old way while the new one is on its way. In the steady state there is none.
+    ///
+    /// **Example.** A hull flies out of System 7. The orchestrator's note comes in the tick of the commit, and the galaxy's
+    /// first word about the hull some ticks later: the gateway asks the galaxy for it with the note. In these ticks the
+    /// pilot's sky goes on by System 7's last word. Before, the gateway closed System 7's window with the note, and the sky
+    /// stood still in the hull's frame: in a hull that turned it stood askew, and then it jumped.
+    pub(crate) fn before(&self, chain: &Chain) -> Vec<Chain> {
+        let realms = chain.realms.iter().enumerate();
+        let changed = realms.filter_map(|(at, realm)| Some((at, self.left.get(realm)?)));
+        let ways = changed.flat_map(|(at, ways)| ways.keys().map(move |left| (at, *left)));
+        let ways = ways.map(|(at, left)| {
+            let mut way = self.chain(left);
+            way.realms.extend(&chain.realms[at..]);
+            way
+        });
+        // (Two words that contradict each other can put a realm above itself: that is no way.)
+        let is_way = |way: &Chain| {
+            let named: BTreeSet<RealmId> = way.realms.iter().copied().collect();
+            named.len() == way.realms.len()
+        };
+        ways.filter(is_way).collect()
+    }
+
+    /// ★ AN OLD WAY ENDS where `is_over` says so of the realm that moved and the realm that it left (F8-16a, rule 15).
+    pub(crate) fn end_the_old_ways(
+        &mut self,
+        is_over: impl Fn(&Parents, RealmId, RealmId) -> bool,
+    ) {
+        if self.left.is_empty() {
+            return;
+        }
+        let mut left = std::mem::take(&mut self.left);
+        for (realm, ways) in &mut left {
+            ways.retain(|before, _| !is_over(self, *realm, *before));
+        }
+        left.retain(|_, ways| !ways.is_empty());
+        self.left = left;
+    }
+
     /// ★ WHAT NOBODY NAMES LEAVES, at the beat: an entry whose realm stands in no chain (`named`) once its word is older
-    /// than the rows of a hand-over live, and a computer's realm likewise where another computer holds it now
-    /// (`heads`). So a passenger whose hand-over began before the note still finds the note
-    /// ([`AskTuning::place_life_ticks`]).
+    /// than the rows of a hand-over live, and a computer's realm likewise where another computer holds it now (`holds` says
+    /// whether a computer serves a realm). So a passenger whose hand-over began before the note still finds the note
+    /// ([`AskTuning::place_life_ticks`]). An old way whose new one never came ends at that age too.
     pub(crate) fn let_go(
         &mut self,
         named: &BTreeSet<RealmId>,
-        heads: &BTreeMap<RealmId, NodeId>,
+        holds: impl Fn(NodeId, RealmId) -> bool,
         now: TickId,
         asks: &AskTuning,
     ) {
@@ -240,7 +332,11 @@ impl Parents {
         self.entries
             .retain(|realm, entry| entry.heard.is_none_or(is_young) | named.contains(realm));
         self.serves
-            .retain(|node, (realm, heard)| is_young(*heard) | (heads.get(realm) == Some(node)));
+            .retain(|node, (realm, heard)| is_young(*heard) | holds(*node, *realm));
+        for ways in self.left.values_mut() {
+            ways.retain(|_, heard| is_young(*heard));
+        }
+        self.left.retain(|_, ways| !ways.is_empty());
     }
 
     /// ★ WHOSE PLACE THIS BEAT ASKS FOR: of the driven realms that a chain names, those that no note named yet, and a
@@ -308,6 +404,7 @@ impl Parents {
             let entry = Entry {
                 parent,
                 known: way(*realm, Known::Stored),
+                stays: [None; STAYS],
                 heard: None,
             };
             let _ = self.entries.insert(*realm, entry);

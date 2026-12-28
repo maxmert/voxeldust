@@ -11,8 +11,12 @@
 //! for each pilot.
 //!
 //! Only [`WindowBook::open`] and [`WindowBook::close`] change which windows stand here, and each of them keeps the
-//! index. A window's place and author are fixed when it opens. The few passes over every window go through
+//! index. A window's place is fixed when it opens. The few passes over every window go through
 //! [`WindowBook::all`] and [`WindowBook::all_mut`], so each one has a name to find it by.
+//!
+//! ★ A WINDOW CAN OPEN BEFORE ANYBODY KNOWS WHOSE IT IS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 11):
+//! the prepare of a hand-over names a computer and no realm. Such a window is a part of no picture until it has its name:
+//! the realm's own look says it, or anybody who knows the realm of that computer ([`WindowBook::names`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,6 +26,7 @@ use vd_wire::intershard::InteriorRelay;
 use vd_wire::session_flow::{BodyStmt, WindowId, WindowScope};
 
 use crate::window;
+use crate::words::Spoken;
 
 /// ONE open window as the gateway holds it: where it points (the shard node the gateway
 /// resolved as the stating realm's head when it derived the window), what it asks for, which
@@ -33,7 +38,7 @@ use crate::window;
 pub(crate) struct GatewayWindow {
     shard: NodeId,
     scope: WindowScope,
-    author: RealmId,
+    author: Option<RealmId>,
     /// Slice B: every attested row this window admitted, decoded once (`docs/design/
     /// window_lane.md` §2.6.2) — the ONLY write path is [`super::on_window_row`] AFTER attestation
     /// (§2.6.1 guard 2: the composer consumes only admitted rows).
@@ -46,9 +51,17 @@ pub(crate) struct GatewayWindow {
     pub(crate) waiting: BTreeMap<RealmId, Waiting>,
 }
 
-/// The newest relayed batch about a child, as it came: the fence of the child's computer, the sealed statements and the
-/// sealed interior.
-pub(crate) type Relayed = (Fence, Vec<u8>, Vec<InteriorRelay>);
+/// A relayed batch about a child, as it came.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Relayed {
+    /// The fence of the child's computer.
+    pub(crate) fence: Fence,
+    /// The tick of the newest level in the batch.
+    pub(crate) said: Option<UniverseTick>,
+    /// The sealed statements, and the sealed interior.
+    pub(crate) statements: Vec<u8>,
+    pub(crate) interior: Vec<InteriorRelay>,
+}
 
 /// ★ WHAT WAITS FOR THE ROSTER THAT NAMES ITS CHILD: for one child the newest statement of each kind, so a charter and a
 /// marker wait side by side (the physics track's F8-15a; the step 1 plan's §3.118, G-CHARTER-FIRST), and the newest
@@ -63,12 +76,16 @@ pub(crate) struct Waiting {
 }
 
 impl GatewayWindow {
-    /// A window that heard nothing yet.
-    pub(crate) fn new(shard: NodeId, scope: WindowScope, author: RealmId) -> GatewayWindow {
+    /// A window that heard nothing yet, with the realm that its computer serves where somebody said so.
+    pub(crate) fn new(
+        shard: NodeId,
+        scope: WindowScope,
+        author: impl Into<Option<RealmId>>,
+    ) -> GatewayWindow {
         GatewayWindow {
             shard,
             scope,
-            author,
+            author: author.into(),
             ingest: window::WindowIngest::default(),
             waiting: BTreeMap::new(),
         }
@@ -89,9 +106,25 @@ impl GatewayWindow {
     pub(crate) fn keep_relay(&mut self, child: RealmId, relay: Relayed) {
         let waiting = self.waits_for(child);
         let held = waiting.relay.as_ref();
-        if held.is_none_or(|(fence, ..)| !relay.0.is_stale_against(*fence)) {
+        if held.is_none_or(|held| !relay.fence.is_stale_against(held.fence)) {
             waiting.relay = Some(relay);
         }
+    }
+
+    /// ★ The batches that wait and need no name any more ([`window::WindowIngest::opened_behind`]), each with its child: the window's
+    /// first level is here, and it is of a later tick. They wait no more.
+    pub(crate) fn takes_the_early(&mut self) -> Vec<(RealmId, Relayed)> {
+        let ingest = &self.ingest;
+        let is_early = |relay: &mut Relayed| ingest.opened_behind(relay.said);
+        let early = self.waiting.iter_mut();
+        let early = early.filter_map(|(child, waiting)| {
+            let relay = waiting.relay.take_if(is_early);
+            relay.map(|relay| (*child, relay))
+        });
+        let early = early.collect();
+        self.waiting
+            .retain(|_, waiting| waiting.relay.is_some() | !waiting.bodies.is_empty());
+        early
     }
 
     /// What waits about `child`, to which one more statement comes now.
@@ -133,8 +166,9 @@ impl GatewayWindow {
     }
 
     /// The realm whose statements this window carries — [`WindowScope::Occupants`] ⇒ the realm
-    /// the sessions stand in; [`WindowScope::Child`] ⇒ that child's PARENT (the hop author).
-    pub(crate) fn author(&self) -> RealmId {
+    /// the sessions stand in; [`WindowScope::Child`] ⇒ that child's PARENT (the hop author). None while nobody said which
+    /// realm the window's computer serves (F8-16a, the module's head).
+    pub(crate) fn author(&self) -> Option<RealmId> {
         self.author
     }
 }
@@ -153,6 +187,11 @@ pub(crate) struct WindowBook {
     held: BTreeMap<WindowId, GatewayWindow>,
     /// One row for each window: its shard, the child that it asks round, its id.
     at: BTreeSet<(NodeId, Option<RealmId>, WindowId)>,
+    /// The windows with no author yet, by their shard: a window round a child has its author from the first, so there is one
+    /// at most for each shard. Empty but for the ticks round the prepare of a hand-over.
+    nameless: BTreeMap<NodeId, WindowId>,
+    /// When nobody spoke, of all computers that a window stands open on (F8-16a, rule 16).
+    pub(crate) spoken: Spoken,
 }
 
 impl WindowBook {
@@ -160,6 +199,9 @@ impl WindowBook {
     pub(crate) fn open(&mut self, id: WindowId, window: GatewayWindow) {
         self.close(id);
         self.at.insert((window.shard, child_of(window.scope), id));
+        if window.author.is_none() {
+            self.nameless.insert(window.shard, id);
+        }
         self.held.insert(id, window);
     }
 
@@ -167,7 +209,45 @@ impl WindowBook {
     pub(crate) fn close(&mut self, id: WindowId) -> Option<GatewayWindow> {
         let window = self.held.remove(&id)?;
         self.at.remove(&(window.shard, child_of(window.scope), id));
+        self.nameless.retain(|_, nameless| *nameless != id);
         Some(window)
+    }
+
+    /// ★ THE COMPUTER `shard` SERVES `realm` (F8-16a): its window that had no name yet has one from now on. A window that has
+    /// its name keeps it.
+    ///
+    /// **Example.** The prepare of a hand-over opens a window on the computer of a hull that nobody at this gateway watches.
+    /// The hull's own look comes with the first words of the window, and from that tick on the window is the hull's.
+    pub(crate) fn names(&mut self, shard: NodeId, realm: RealmId) {
+        let nameless = self.nameless.remove(&shard);
+        let window = nameless.and_then(|id| self.held.get_mut(&id));
+        window
+            .into_iter()
+            .for_each(|window| window.author = Some(realm));
+    }
+
+    /// The realm whose occupants the window on `shard` shows, where one is open and has its name.
+    pub(crate) fn realm_on(&self, shard: NodeId) -> Option<RealmId> {
+        let own = (shard, None, WindowId(0))..=(shard, None, WindowId(u64::MAX));
+        let (.., id) = self.at.range(own).next()?;
+        self.held[id].author
+    }
+
+    /// ★ THE NEWEST TICK THAT THIS GATEWAY HEARD OF THE COMPUTER `shard` (F8-16a, rule 8): of all the windows on it, the
+    /// newest level.
+    pub(crate) fn newest_of(&self, shard: NodeId) -> Option<UniverseTick> {
+        let on_it = self.at.range((shard, None, WindowId(0))..);
+        let on_it = on_it.take_while(|(node, ..)| *node == shard);
+        let newest = on_it.filter_map(|(.., id)| self.held[id].ingest.newest());
+        newest.max()
+    }
+
+    /// What `shard` shows round `child`, where a window for it stands open.
+    pub(crate) fn round(&self, shard: NodeId, child: RealmId) -> Option<&GatewayWindow> {
+        let child = Some(child);
+        let place = (shard, child, WindowId(0))..=(shard, child, WindowId(u64::MAX));
+        let (.., id) = self.at.range(place).next()?;
+        self.held.get(id)
     }
 
     pub(crate) fn get_mut(&mut self, id: WindowId) -> Option<&mut GatewayWindow> {
@@ -264,10 +344,49 @@ mod tests {
         let ids: Vec<WindowId> = book.all().map(|(id, _)| id).collect();
         assert_eq!(ids, [WindowId(1), WindowId(3)]);
         assert_eq!(book.all_mut().count(), 2);
-        assert_eq!(book[&WindowId(3)].author(), SYSTEM);
+        assert_eq!(book[&WindowId(3)].author(), Some(SYSTEM));
         assert_eq!(book[&WindowId(3)].shard(), a);
         assert_eq!(book[&WindowId(3)].scope(), round);
         assert!(book.get_mut(WindowId(9)).is_none());
+    }
+
+    /// ★ G-NAMELESS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 11): a window on a computer whose realm nobody
+    /// knows takes its name once, and only such a window does. A computer is heard by any window on it, from a tick on.
+    #[test]
+    fn a_window_that_opened_with_no_name_takes_one_once() {
+        let (a, b) = (NodeId(10), NodeId(20));
+        let own = WindowScope::Occupants;
+        let mut book = WindowBook::default();
+        book.open(WindowId(1), GatewayWindow::new(a, own, None));
+        book.open(WindowId(2), GatewayWindow::new(b, own, SYSTEM));
+        assert_eq!((book.realm_on(a), book.realm_on(b)), (None, Some(SYSTEM)));
+        assert_eq!(book.realm_on(NodeId(15)), None);
+        book.names(b, HULL);
+        book.names(NodeId(15), HULL);
+        assert_eq!((book.realm_on(a), book.realm_on(b)), (None, Some(SYSTEM)));
+        book.names(a, HULL);
+        book.names(a, SYSTEM);
+        assert_eq!(book.realm_on(a), Some(HULL), "the first name stays");
+        // A window that closes with no name leaves nothing behind.
+        book.close(WindowId(1));
+        book.open(WindowId(3), GatewayWindow::new(a, own, None));
+        book.close(WindowId(3));
+        assert!(book.nameless.is_empty());
+        assert_eq!(book.realm_on(a), None);
+        // Heard: by the window round a child too, and up to its newest level.
+        let round = GatewayWindow::new(b, WindowScope::Child(HULL), SYSTEM);
+        book.open(WindowId(4), round);
+        assert_eq!(book.newest_of(b), None, "no level came yet");
+        let level = window::WindowLevel {
+            at: UniverseTick(100),
+            hop: None,
+            rows: Vec::new(),
+        };
+        let tuning = window::WindowTuning::derive(5, 20);
+        let held = book.get_mut(WindowId(4)).expect("just opened");
+        let _ = held.ingest.ingest_part(level, 0, 1, &tuning);
+        let heard = [b, a, NodeId(30)].map(|node| book.newest_of(node));
+        assert_eq!(heard, [Some(UniverseTick(100)), None, None]);
     }
 
     /// ★ G-WINDOW-WALKS (F8-15c, ruling PH83; the step 1 plan's §3.120 item 4): FOUR PLACES PASS OVER EVERY WINDOW, all

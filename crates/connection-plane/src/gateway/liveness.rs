@@ -11,7 +11,7 @@
 
 use super::{
     GatewayConfig, GatewaySessions, GatewayStats, SessionPhase, demand_for_home, push_control,
-    push_directory, push_to_shard, session_target,
+    push_directory, push_passing, push_to_shard, session_target,
 };
 use bevy_ecs::prelude::{Res, ResMut};
 use vd_core::{SessionId, TickId};
@@ -24,8 +24,9 @@ use vd_wire::session_flow::GatewayToShard;
 
 /// D-3 Slice 5b — the PROACTIVE Session self-fence (fence rule 4, the gateway analog of the shard's
 /// `self_fence_lapsed_realm`). For every Active session whose lease has gone un-confirmed past
-/// `self_fence_grace_ticks` of the gateway's own `local_tick` — a partition from the orchestrator, where
-/// the recheck reply never arrives — hard-stop acting as its authority (phase ⇒ `SelfFenced`) BEFORE the
+/// `self_fence_grace_ticks` of the gateway's own time ([`ClockSample::own_time`]) — a partition from the orchestrator, where
+/// the recheck reply never arrives, ★ or a hang of the gateway itself — hard-stop acting as its authority (phase ⇒
+/// `SelfFenced`) BEFORE the
 /// orchestrator's reassign window opens. Runs right after `process_gateway_inbound`, so a `Session`-head
 /// reply applied THIS tick (re-arming `confirmed_at`) pre-empts a spurious fence; and before
 /// `renew_and_recheck_sessions`, so a just-fenced session is neither renewed nor re-checked. INERT unless
@@ -35,12 +36,18 @@ use vd_wire::session_flow::GatewayToShard;
 ///
 /// ★ THE PAUSE (F8-3; ruling PH62): the fenced session keeps its player, and its own head ends the pause
 /// (`renew_and_recheck_sessions` reads it; `directory::on_directory_reply` resumes or closes it).
+///
+/// ★ BEHIND A HANG IT ASKS AT ONCE (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2, rule 8): the line to the directory was
+/// not cut, the gateway stood, so each session's lease is renewed and read in this same tick ([`GatewaySessions::asks_at_once`]).
+/// **Example.** The gateway writes a big file for four seconds with 1 000 players logged in. It asks for the 1 000 at once,
+/// as at each recheck, and two ticks later they play on.
 pub(crate) fn self_fence_lapsed_sessions(
     config: Res<GatewayConfig>,
     clock: Res<ClockSample>,
     mut sessions: ResMut<GatewaySessions>,
     mut stats: ResMut<GatewayStats>,
 ) {
+    let mut lapsed = 0;
     for session in sessions.by_session.values_mut() {
         let SessionPhase::Active { entity } = session.phase else {
             continue;
@@ -49,13 +56,15 @@ pub(crate) fn self_fence_lapsed_sessions(
             true,
             config.self_fence_grace_ticks,
             config.session_recheck_interval,
-            clock.local_tick,
+            clock.own_time(),
             session.confirmed_at,
         ) {
             session.phase = SessionPhase::SelfFenced { entity };
-            stats.sessions_self_fenced_lapsed += 1;
+            lapsed += 1;
         }
     }
+    stats.sessions_self_fenced_lapsed += lapsed;
+    sessions.asks_at_once = (lapsed > 0) & (clock.passed > 1);
 }
 
 /// RLM 5f-3d — is the home-bootstrap RE-DRIVE due for a wait that OPENED at `since`, at gateway local tick
@@ -202,8 +211,8 @@ pub(crate) fn expire_home_bootstrap(
 }
 
 /// D-3 lease-liveness producers (gateway half), each on the gateway's own LOCAL cadence:
-/// (1) the HEARTBEAT — re-send `LeaseRenew` for every Active session's `Session` key, so the lease never
-///     lapses while the client is connected (the orchestrator's reaper revokes a lapsed-and-confirmed-dead
+/// (1) the HEARTBEAT — re-send `LeaseRenew` for the `Session` key of every session that was welcomed, so the lease
+///     never lapses while the client is connected (the orchestrator's reaper revokes a lapsed-and-confirmed-dead
 ///     lease); ONE mechanism with the shard's Realm/Entity heartbeat (the shared `push_renewals` shim —
 ///     HR3, never a match-on-shard-kind);
 /// (2) the RECHECK — re-read every Active session's `Session` head, the ROUND-TRIP CONFIRMATION channel
@@ -212,27 +221,31 @@ pub(crate) fn expire_home_bootstrap(
 ///     `self_fence_lapsed_sessions` timer non-inert.
 /// Both cadences are independent and INERT at interval `0` (the pre-D-3 default).
 ///
-/// RLM 5f-3d (MF2) — the RENEW set is `Active` **OR** mid-dynamic-home-bootstrap
-/// ([`Session::bootstrap_deadline`] `Some`). An `Active`-only renew set was correct while pre-`Active` lasted
-/// one or two ticks; the dynamic-home hold can last a whole measured pod boot
-/// ([`SeedInjectorConfig::bootstrap_ttl_ticks`] — 140 local ticks at the shipped budget, more with a bigger
-/// measured boot), which EXCEEDS the orchestrator's lease-reap horizon. Its lease was already COMMITTED at
-/// the grant, so without a renewal a held login's own lease lapses mid-hold and (once this gateway is latched
-/// dead by some unrelated blip) can be REVOKED under it, with nothing pre-`Active` watching. A STATIC session
-/// has `bootstrap_deadline == None` forever, so the renew set — and the wire bytes — are unchanged for an
-/// unarmed gateway. Bitwise `|`: no short-circuit region (HR5); both operands are cheap tests.
+/// ★ EVERY SESSION THAT WAS WELCOMED RENEWS ITS LEASE, WHATEVER IT WAITS FOR (RLM 5f-3d, MF2; F8-16c, ruling PH83; the
+/// step 1 plan's §3.125, rule B-12). Its lease was committed at the grant, and a login can wait for longer than a lease
+/// lives: for the start of its realm a whole measured pod boot ([`SeedInjectorConfig::bootstrap_ttl_ticks`]), and for the
+/// answer of a shard that is down for as long as that shard is down. A login that still asks for its first lease renews
+/// nothing: the ask that it repeats refreshes the lease. The directory answers a refused renewal with the session's own
+/// head (F7-4), and that head ends the login at once (`directory::on_directory_reply`).
+///
+/// **Example.** A player waits for their planet to start while the gateway's link to the orchestrator is out for eight
+/// seconds, and after seven seconds the reaper takes the session's record. Half a second behind the heal the renewal is
+/// refused, and the player reads that the session ended and logs in again. Before, the player got in and was thrown out
+/// at the next recheck.
 ///
 /// The RECHECK reads every `Active` session's head: it exists to re-arm `confirmed_at` for the proactive
-/// self-fence, which only guards a session the gateway is actively serving as authority. A pre-`Active`
-/// login has no authority to fence and is bounded by the bootstrap TTL instead, so polling its head would
-/// be pure round-trip cost.
+/// self-fence, which only guards a session the gateway is actively serving as authority. A login that waits
+/// has no authority to fence, and its refused renewal brings its head, so it asks for none.
 ///
 /// ★ THE PAUSE (F8-3; ruling PH62; the step 1 plan's §3.92 item 3 (f), the track's decisions under PH30): a
 /// fenced session is still RENEWED (a renewal is lost while the link is cut), and the recheck reads its head
 /// so that the directory's word ends the pause. It reads every fenced session where a directory reply came
 /// since the last recheck ([`GatewaySessions::directory_heard`]), else ONE fenced session (the probe): a cut
 /// link carries one read a recheck, not one for each fenced session. The reads ride the recheck's existing
-/// pass over the sessions; nothing is added at each tick. Bitwise operators: no short-circuit region (HR5).
+/// pass over the sessions; nothing is added at each tick. ★ Where the leases lapsed because the gateway hung, the recheck
+/// comes at once, for every session (F8-16b, rule 8), ★ and the renewals before it, so the first answer speaks of a renewal of now
+/// (F8-16c; the step 1 plan's §3.126, rule C-5 (e); a reader's finding: before, it spoke of the one before the hang, and the players
+/// waited for the gateway's next beat too). Bitwise operators: no short-circuit region (HR5).
 ///
 /// Example: the gateway's link to the orchestrator is cut for 15 s with 1 000 sessions fenced. The link
 /// carries one head read a recheck; at the first recheck after the link heals, the probe's answer sets the
@@ -244,21 +257,18 @@ pub(crate) fn renew_and_recheck_sessions(
     mut outbox: ResMut<OutboundBox>,
 ) {
     let tick = clock.local_tick.0;
-    if vd_sim::directory::due_this_tick(config.lease_renew_interval_ticks, tick) {
+    let at_once = std::mem::take(&mut sessions.asks_at_once);
+    let renews = config.lease_renew_interval_ticks;
+    if at_once | vd_sim::directory::due_this_tick(renews, tick) {
         let renewals = sessions
             .by_session
             .iter()
-            .filter(|(_, s)| {
-                matches!(
-                    s.phase,
-                    SessionPhase::Active { .. } | SessionPhase::SelfFenced { .. }
-                ) | s.bootstrap_deadline.is_some()
-            })
+            .filter(|(_, s)| !matches!(s.phase, SessionPhase::AwaitingDirectory))
             .map(|(id, s)| (DirectoryKey::Session(*id), s.fence));
         outbox.push_renewals(renewals, config.orchestrator);
     }
-    if vd_sim::directory::due_this_tick(config.session_recheck_interval, tick) {
-        let heard = std::mem::take(&mut sessions.directory_heard);
+    if at_once | vd_sim::directory::due_this_tick(config.session_recheck_interval, tick) {
+        let heard = std::mem::take(&mut sessions.directory_heard) | at_once;
         let mut probe_left = true;
         for (id, s) in &sessions.by_session {
             let fenced = matches!(s.phase, SessionPhase::SelfFenced { .. });
@@ -288,13 +298,23 @@ pub(crate) fn renew_and_recheck_sessions(
 ///
 /// RLM 5f-3d adds the DYNAMIC-HOME re-drive — the only producer here that is not per-session: it iterates the
 /// per-REALM [`GatewaySessions::home_bootstraps`] index on a BACKED-OFF cadence.
+///
+/// ★ THE SLOT OF A PLAYER WHO MOVED IS ASKED FOR UNTIL ITS ANSWER (F8-16c, ruling PH83; the step 1 plan's §3.125, rule B-3;
+/// [`SlotWord`](super::session::SlotWord)). The repeated word is a passing one, because the next one takes its place. A
+/// session that pauses says nothing, and goes on after its pause.
 pub(crate) fn drive_pending_sessions(
     config: Res<GatewayConfig>,
     identity: Res<NodeIdentity>,
     clock: Res<ClockSample>,
-    sessions: Res<GatewaySessions>,
+    mut sessions: ResMut<GatewaySessions>,
+    mut stats: ResMut<GatewayStats>,
     mut outbox: ResMut<OutboundBox>,
 ) {
+    let GatewaySessions {
+        by_session,
+        home_bootstraps,
+        ..
+    } = &mut *sessions;
     let cadence = config.seed_injector.redrive_interval_ticks();
     let asks = |session: SessionId| {
         session_turn(session, clock.local_tick, config.session_recheck_interval)
@@ -320,7 +340,7 @@ pub(crate) fn drive_pending_sessions(
     // (The ONE inline seed at a login's committed lease is unchanged and stays per-login — it must land the
     // instant the login lands. That is once per login, not once per cadence; the unbounded cost this loop
     // removes is the REPEAT.)
-    for (home_rid, wait) in &sessions.home_bootstraps {
+    for (home_rid, wait) in &*home_bootstraps {
         if home_redrive_due(clock.local_tick, wait.since, cadence) {
             // Rebuilt off the STORED lineage (no forest re-descend — O(1) per re-drive) through the SAME
             // `demand_for_home` the initial seed used, so it names EXACTLY the realm these sessions wait on;
@@ -345,7 +365,7 @@ pub(crate) fn drive_pending_sessions(
             }
         }
     }
-    for (session_id, session) in &sessions.by_session {
+    for (session_id, session) in by_session {
         match &session.phase {
             SessionPhase::AwaitingDirectory if !asks(*session_id) => {}
             SessionPhase::AwaitingDirectory => {
@@ -368,7 +388,7 @@ pub(crate) fn drive_pending_sessions(
                 // backed-off cadence as its realm's re-drive (a mass login must not re-attach every session
                 // at a just-booted shard every tick). ONE predicate, ONE anchor source — HR3.
                 if attach_retry_due(
-                    sessions.attach_anchor(session.home_rid),
+                    GatewaySessions::attach_anchor(home_bootstraps, session.home_rid),
                     asks(*session_id),
                     clock.local_tick,
                     cadence,
@@ -390,9 +410,22 @@ pub(crate) fn drive_pending_sessions(
                     );
                 }
             }
-            // Active needs no re-drive; a SelfFenced session is never re-attached (D-3 Slice 5b) — ★ its
-            // own head resumes or closes it (F8-3, `renew_and_recheck_sessions` reads it).
-            SessionPhase::Active { .. } | SessionPhase::SelfFenced { .. } => {}
+            SessionPhase::Active { .. } => {
+                let holder = session_target(session, &config);
+                let Some(slot) = &mut session.slot else {
+                    continue;
+                };
+                let since = *slot.since.get_or_insert(clock.local_tick);
+                let word = *slot;
+                let again = config.tuning.asks.slot_again_ticks;
+                if home_redrive_due(clock.local_tick, since, again) {
+                    push_passing(&mut outbox, holder, &word.says(*session_id, session));
+                    stats.slots_said_again += 1;
+                }
+            }
+            // A SelfFenced session is never re-attached (D-3 Slice 5b) — ★ its own head resumes or closes it
+            // (F8-3, `renew_and_recheck_sessions` reads it).
+            SessionPhase::SelfFenced { .. } => {}
         }
     }
 }

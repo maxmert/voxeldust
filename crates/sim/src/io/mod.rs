@@ -476,6 +476,11 @@ pub enum PeerLink {
     Unknown,
 }
 
+/// ★ WHAT THE SMALLEST FRAME COUNTS FOR WHILE IT WAITS ([`Transport::waiting`]; F8-16c, ruling PH83; the step 1 plan's §3.126, rule
+/// C-5), in bytes: a frame counts its payload and so much more, the most that a frame of the mesh adds on the wire. So where fewer than
+/// `n` times this number of bytes wait, fewer than `n` frames wait.
+pub const WAITING_FRAME_BYTES: usize = 64;
+
 /// The message-I/O half of `ShardIo`.
 ///
 /// Contract (enforced by the SPIKE-0a tests against BOTH implementations):
@@ -496,6 +501,10 @@ pub enum PeerLink {
 ///    orthogonal to `to`'s liveness (R-4d M3). Async local-failure feedback, like
 ///    `NodeUnreachable`; a consumer that tracks peer liveness MUST route the two
 ///    differently (a shed to a metric, an unreachability to the liveness tracker).
+/// 6. A reliable frame that [`waiting`](Transport::waiting) counts no more was TAKEN BY THE PEER: the peer's next `drain_inbound` gives
+///    it, or gave it already, or the peer's process died. The clock that a lease is read on rests on it
+///    ([`LeaseClock`](crate::runtime::LeaseClock); the physics track's F8-16c). So a transport acknowledges a frame behind the moment
+///    at which it lies where a drain finds it, and never before.
 ///
 /// ⚠️ DELIVERY SEMANTICS (F8-15a; DEFERRED.md D-6). Between two COMPUTERS the io-prod `MeshTransport` delivers each
 /// reliable message at least once while both processes live, however often and however long the link between them is
@@ -574,9 +583,10 @@ pub trait Transport {
     }
 
     /// ★ F8-15a (ruling PH83; the step 1 plan's §3.118 item 3 (n)): how many bytes this transport holds for `to` on
-    /// `class`, taken from the game and not acknowledged yet. The node runtime reads it for the
-    /// [`Bulk`](MsgClass::Bulk) lane at each flush, and (F8-15e) for the words of a client that was told a whole
-    /// picture. The default is that of a transport that delivers at once.
+    /// `class`, taken from the game and not acknowledged yet. Each frame counts its payload and [`WAITING_FRAME_BYTES`].
+    /// The node runtime reads it for the [`Bulk`](MsgClass::Bulk) lane at each flush, (F8-15e) for the words of a client
+    /// that was told a whole picture, and (F8-16c) for the words of the clock. The default is that of a transport that
+    /// delivers at once.
     ///
     /// **Example.** A player lands over a line of 10 Mbit a second. Two megabytes of tiles wait in the lane, so the
     /// gateway adds half a megabyte at this beat and no more.

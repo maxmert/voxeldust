@@ -371,8 +371,6 @@ impl D3 {
             directory: DirectoryTuning::cloud(20),
             liveness: LivenessTuning {
                 n_consecutive_unreachable: 3,
-                unreachable_window_ticks: 30,
-                retry_delay_ticks_hint: 10,
             },
             anchors: vec![],
         }
@@ -455,7 +453,7 @@ impl Life {
         let (seed, lengths) = (launcher.launch_ledger_seed(), launcher.lengths());
         let cfg = OrchestratorConfig {
             epoch: EpochId(1),
-            reserve_chunk: 64,
+            clock: crate::universe_clock::GAME,
             clock_peers: d3.anchors.clone(),
             directory: d3.directory,
             saga: SagaTuning::default(),

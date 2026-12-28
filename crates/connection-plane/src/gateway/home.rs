@@ -56,9 +56,10 @@ pub(crate) fn on_exterior_moved(
         return;
     }
     // ★ THE NEW PARENT'S NODE, AT ONCE (item 4): the window derivation reads the parent's head from
-    // this map; without it the new window waited for the half-second head poll — the blink.
+    // this map; without it the new window waited for the half-second head poll — the blink. (A note says no fence, so it
+    // takes nobody's place: `heads.rs`, F8-16a.)
     if let Some(parent) = parent {
-        let _ = sessions.realm_heads.insert(parent, moved.parent_node);
+        sessions.realm_heads.serves(parent, moved.parent_node);
     }
     stats.exterior_moves_applied += 1;
     stats.exterior_moves_new_parent += u64::from(heard == Heard::Moves);

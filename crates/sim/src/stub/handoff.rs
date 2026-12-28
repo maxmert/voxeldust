@@ -15,6 +15,8 @@ use bevy_ecs::prelude::Resource;
 use std::collections::BTreeMap;
 use vd_core::{EntityId, Fence, TickId};
 
+pub use vd_wire::channels::COPY_TICKS;
+
 /// WHICH END of a hand-off this shard is holding — never a shard KIND (HR3). The compound key
 /// `(EntityId, HoldRole)` is what lets a SAME-NODE re-home hold BOTH ends at once; a bare entity key
 /// could not express that, and a same-node re-home is the common case on a co-hosting shard.
@@ -37,11 +39,15 @@ pub enum HoldRole {
 /// which is when the seamlessness rule is strictest.
 ///
 /// ARMED BY `handoff_hold_ttl_ticks`: every helper below returns immediately at `0`, so a shard with an
-/// unarmed budget behaves exactly as it did before the ledger existed.
+/// unarmed budget behaves exactly as it did before the ledger existed. ★ F8-16a: an armed hold lasts for
+/// [`crate::stub::source_hold_ticks`], as long as the hand-over's rows live.
 ///
 /// NO POSE HERE (FG-2). The subject's pose is the retained ghost dot's, full stop — the dot is the single
 /// pose truth (slice F deleted its last cross-shard writer, `refresh_source_ghost`, with the whole fed-ghost
-/// pose feed; the surviving writers are the input integrator and the crossing adopt). A copy kept here would
+/// pose feed; the surviving writers are the input integrator and the crossing adopt). ★ AMENDED by F8-16a (the
+/// step 1 plan's §3.124 item 3): while the hold is open this shard steps that dot on by the hold rule, for one
+/// window from the record's tick, and then it stands at the seam (`stub::walker`). The destination steps the same
+/// record by the same rule, so the picture goes on, and nobody is told a pose. A copy kept here would
 /// be a second store that would only provably agree today, which is precisely the kind of agreement that
 /// stops holding the day someone adds a writer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,6 +59,12 @@ pub struct HandoffHold {
     /// The local tick this hold OPENED. The budget is TOTAL from here: a same-fence re-open leaves it
     /// untouched, so a saga re-drive heartbeat can never keep a realm alive forever.
     pub opened_at: TickId,
+    /// ★ F8-16a: the local tick in which the take-over's word came, or a head that names a later owner. The hold ends
+    /// [`COPY_TICKS`] later.
+    pub taken_at: Option<TickId>,
+    /// ★ F8-16a: the new owner deleted this shard's copy at this fence while the hold was open. The copy goes with the
+    /// hold ([`note_delete`]).
+    pub deleted_at: Option<Fence>,
 }
 
 /// The in-progress hand-offs this shard is a party to, keyed by `(subject, which end)`. RAM-only by
@@ -97,6 +109,8 @@ pub(crate) fn open_hold(
     let opened = HandoffHold {
         takeover_fence,
         opened_at: now,
+        taken_at: None,
+        deleted_at: None,
     };
     match holds.0.get(&key).map(|h| h.takeover_fence) {
         None => {
@@ -112,25 +126,56 @@ pub(crate) fn open_hold(
     }
 }
 
-/// Close a hold on a POSITIVE take-over proof: the fence must match exactly. A stale proof (a replayed
-/// take-over from a superseded crossing) leaves the hold standing.
+/// Note a POSITIVE take-over proof: an owner of the thing at the hold's fence or at a newer one. A stale proof (a replayed
+/// take-over from a superseded crossing) leaves the hold as it is, and a repeated one leaves the first one's tick.
+///
+/// ★ A NEWER FENCE PROVES IT TOO (F8-16a, found on the real path): a re-home lands the thing at the fence of its own commit.
+/// Example: a player floats down to a planet, and the gateway does not hear the planet's computer, so the player has no slot
+/// there. After 24 ticks the orchestrator lands the player from its record at fence 4. System 7's copy waited for a
+/// take-over at fence 3 and stood in the picture until its rows' life ended, 13 s later.
+///
+/// ★ F8-16a (the step 1 plan's §3.124 item 3): THE HOLD ENDS [`COPY_TICKS`] LATER, at the prune, which tells each client
+/// once that the copy went. Before, the hold ended here, so the last row of the old realm stood one tick before the first
+/// row of the new one, and a player's picture had no tick at which it could change without a jump. Example: a player
+/// floats out of the third planet at 30 km/s. The planet's picture still shows the player in the tick of System 7's first
+/// row, and in the two ticks behind it.
 ///
 /// The proof is the destination's ghost feed, which a SAME-NODE re-home does not send (there is nobody to
 /// send it to). Such a hold therefore runs to its budget rather than closing early — harmless, because on
 /// one shard the subject is simply Owned again by the receiving realm, so both consumers already answer
 /// yes through ownership and the stale entry only sits there until the prune takes it.
-pub(crate) fn close_hold_at_fence(
+pub(crate) fn note_take_over(
     holds: &mut HandoffHolds,
     key: (EntityId, HoldRole),
     proof: Fence,
+    now: TickId,
 ) -> bool {
-    match holds.0.get(&key) {
-        Some(h) if h.takeover_fence == proof => {
-            holds.0.remove(&key);
-            true
-        }
-        _ => false,
+    let hold = holds.0.get_mut(&key);
+    let hold = hold.filter(|h| h.takeover_fence <= proof);
+    hold.map(|h| h.taken_at.get_or_insert(now)).is_some()
+}
+
+/// ★ THE DELETE OF THE COPY WHILE ITS HOLD IS OPEN (F8-16a; the step 1 plan's §3.124 item 3; found by a review): whether
+/// the copy goes with the hold, and not now. The delete is a word of the new owner, so it proves the take-over too, and
+/// the copy has its last [`COPY_TICKS`] in the picture. A delete with no open hold, or one of an older hand-over, is not
+/// this rule's.
+///
+/// **Example.** A player floats out of the planet while the star system's computer is cut off for a moment, so the player
+/// crosses 17 m late, farther than they can come back. The star system's computer deletes the planet's copy in the tick in
+/// which it takes the player over. A friend at the planet's edge sees the player for three ticks more, until the star
+/// system's own picture shows them. Before, the player was gone for two ticks.
+pub(crate) fn note_delete(
+    holds: &mut HandoffHolds,
+    entity: EntityId,
+    fence: Fence,
+    now: TickId,
+) -> bool {
+    let key = (entity, HoldRole::Source);
+    let is_open = note_take_over(holds, key, fence, now);
+    if let Some(hold) = holds.0.get_mut(&key).filter(|_| is_open) {
+        hold.deleted_at = Some(fence);
     }
+    is_open
 }
 
 /// Close a hold unconditionally — the terminals where the subject is simply gone (a detach, an abort, a
@@ -139,28 +184,32 @@ pub(crate) fn close_hold(holds: &mut HandoffHolds, key: (EntityId, HoldRole)) ->
     holds.0.remove(&key).is_some()
 }
 
-/// Whether a hold is still inside its budget. `saturating_sub` makes a BACKWARDS clock read as age zero
-/// (still live) rather than wrapping to a colossal age and expiring everything at once.
+/// Whether a hold is still inside its budget, ★ and, once the take-over's word came, inside the copy's last
+/// [`COPY_TICKS`] (F8-16a). `saturating_sub` makes a BACKWARDS clock read as age zero (still live) rather than
+/// wrapping to a colossal age and expiring everything at once.
 pub(crate) fn hold_live(h: &HandoffHold, now: TickId, ttl: u32) -> bool {
-    now.0.saturating_sub(h.opened_at.0) < u64::from(ttl)
+    let age = |at: TickId| now.0.saturating_sub(at.0);
+    (age(h.opened_at) < u64::from(ttl)) & h.taken_at.is_none_or(|at| age(at) < COPY_TICKS)
 }
 
-/// Drop every expired hold, returning the DROPPED KEYS. Called UNGATED at the top of the inbound
+/// Drop every expired hold, returning the DROPPED KEYS, ★ each with the delete that waited for its end
+/// ([`HandoffHold::deleted_at`]). Called UNGATED at the top of the inbound
 /// pass so an expired hold is reclaimed even on a shard that has lost its lease and is doing
 /// nothing else. The keys go back to the caller because an expired SOURCE hold is a leaver-vanish
 /// moment (slice F): the retained ghost stops emitting the instant the hold dies, and the
 /// bystanders' clients must be told — the TTL backstop covers the take-over proof that never
-/// arrives (a logout mid-crossing kills the dest dot before it can send one).
+/// arrives (a logout mid-crossing kills the dest dot before it can send one). ★ F8-16a: a hold whose
+/// take-over's word came ends here too, [`COPY_TICKS`] behind that word.
 pub(crate) fn prune_holds(
     holds: &mut HandoffHolds,
     now: TickId,
     ttl: u32,
-) -> Vec<(EntityId, HoldRole)> {
+) -> Vec<((EntityId, HoldRole), Option<Fence>)> {
     let mut dropped = Vec::new();
     holds.0.retain(|key, h| {
         let live = hold_live(h, now, ttl);
         if !live {
-            dropped.push(*key);
+            dropped.push((*key, h.deleted_at));
         }
         live
     });

@@ -12,8 +12,8 @@
 
 use super::{
     AppliedSteps, Dot, Dots, GhostColliderRegistration, GhostNeighbor, HandoffHolds, HoldRole,
-    RealmRegions, RequestInFlight, StubConfig, StubStats, clientless_key, crossing_target,
-    flush_pose_for_dest, open_hold, place_arriving_pose, say_the_player_is_here,
+    RealmRegions, RequestInFlight, StubConfig, StubStats, WentOn, clientless_key, crossing_target,
+    flush_pose_for_dest, open_hold, say_the_player_is_here,
 };
 use crate::authority::{Authority, AuthorityCmd};
 use crate::io::{Durability, MsgClass};
@@ -140,6 +140,8 @@ fn self_fence_foreign_entity(
                     "a copy that does not simulate is a ghost, and a ghost takes a newer fence",
                 );
             stats.ghosts_fenced_by_demote += 1;
+            // ★ The thing went elsewhere, so what the player looked at meanwhile is no part of a later record (F8-16a, rule 18).
+            dot.closes_its_slot();
             return (DemoteMet::AsIs, placed_by, None);
         }
         return (DemoteMet::Again, placed_by, None);
@@ -271,7 +273,7 @@ pub(crate) fn on_saga_demote(
                     (entity, HoldRole::Source),
                     cmd.new_owner_fence,
                     clock.local_tick,
-                    config.handoff_hold_ttl_ticks,
+                    crate::stub::source_hold_ticks(config),
                 );
             }
         }
@@ -322,6 +324,8 @@ pub(crate) fn on_saga_promote(
     registration: &mut GhostColliderRegistration,
     exterior: &super::realm_head::ExteriorAuthority,
     realm_fence: Fence,
+    // ★ F8-16a: what places an arrival once more, where its promote comes late.
+    (regions, placements): (&RealmRegions, &PlacementLedger),
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
@@ -338,6 +342,7 @@ pub(crate) fn on_saga_promote(
             applied,
             registration,
             realm_fence,
+            (regions, placements),
             stats,
             outbox,
         )
@@ -385,6 +390,7 @@ fn occupant_promote_done(
     applied: &mut AppliedSteps,
     registration: &mut GhostColliderRegistration,
     realm_fence: Fence,
+    places: (&RealmRegions, &PlacementLedger),
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) -> bool {
@@ -400,6 +406,7 @@ fn occupant_promote_done(
         applied,
         registration,
         realm_fence,
+        places,
         stats,
         outbox,
     );
@@ -477,7 +484,8 @@ impl PromoteOutcome {
 /// else flip Ghost→Owned at `cmd.new_fence` (infallible: the dest Ghost's GENESIS `source_fence` is
 /// strictly below the post-CAS fence; ★ a body that this shard owns at an older fence takes the new one), announce
 /// the dest sub, register the ghost-neighbor, and spawn the source ghost. A non-Entity subject or a missing dot is a
-/// counted no-op (`promote_no_dot`).
+/// counted no-op (`promote_no_dot`). ★ F8-16a (§3.124 item 4): a copy whose record is older than the realm's window is
+/// placed once more before it flips ([`super::placed_again`]).
 #[allow(clippy::too_many_arguments)]
 fn promote_apply(
     cmd: PromoteCmd,
@@ -487,6 +495,7 @@ fn promote_apply(
     applied: &mut AppliedSteps,
     registration: &mut GhostColliderRegistration,
     realm_fence: Fence,
+    (regions, placements): (&RealmRegions, &PlacementLedger),
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) -> PromoteOutcome {
@@ -499,10 +508,8 @@ fn promote_apply(
         .0
         .copies_of(entity)
         .find(|(_, d)| crossing_target(d, entity))
-        .map(|(session, _)| session);
-    let Some((session, dot)) =
-        found.and_then(|session| dots.0.get_mut(&session).map(|dot| (session, dot)))
-    else {
+        .map(|(session, d)| (session, d.authority.step_is_late(cmd.new_fence)));
+    let Some((session, late)) = found else {
         stats.promote_no_dot += 1;
         tracing::warn!(
             %entity,
@@ -515,7 +522,7 @@ fn promote_apply(
     // that meets its dot owned at the Promote's fence or a newer one, or held at a newer fence, never flips and never
     // stops the shard. Example: a player promoted in the galaxy; a copy of the Promote comes after the galaxy's row
     // left; the galaxy only acknowledges it.
-    if dot.authority.step_is_late(cmd.new_fence) {
+    if late {
         stats.promotes_late += 1;
         return PromoteOutcome::Late;
     }
@@ -536,40 +543,40 @@ fn promote_apply(
         );
         return PromoteOutcome::Deferred;
     }
-    // Ghost→Owned at the post-CAS fence. THREE cases:
-    // - CROSS-NODE (`cmd.source != self_node`): the DEST's Ghost holds GENESIS `source_fence`, strictly < the
-    //   CAS fence, so the standard strict-newer `AuthorityCmd::Promote` is infallible.
-    // - SOURCE==DEST (`cmd.source == self_node`; task #149, a co-hosted-child crossing whose `head(Realm(dest))`
-    //   resolved to THIS node): the ordered `Demote` already self-fenced THIS SAME dot to
-    //   `Ghost{source_fence: cmd.new_fence}` (the demote lands the CAS fence), so a strict-newer Promote at
-    //   the SAME fence would `StaleFence`. The directory CAS committed THIS node as the owner at
-    //   `cmd.new_fence`, so RE-OWN the dot at that exact fence directly (the route swap completing as the
-    //   idempotent no-op the source==dest saga is).
-    // - ★ AN OLDER BODY (CORRECTED after a red run of F4 stopped the galaxy's shard here; the step 1 plan's §3.78): this
-    //   shard owns a body of the thing at a fence older than the commit's. The crossing has landed on that body, and the
-    //   directory names this shard at `cmd.new_fence`, so the body takes that fence directly, as in the case above.
-    //   Example: the galaxy's shard is cut off when a player arrives at fence 2, so the player goes back to System 7 at
-    //   fence 3. The held promote at fence 2 comes later, and the galaxy owns a body that the directory does not name.
-    //   Then the player flies into the galaxy again at fence 4: that body becomes the player's one body there.
-    // This monomorphic 2-arm `if` keeps each path covered (HR5): the strict-newer promote AND the direct re-own.
-    dot.authority = if (cmd.source == self_node) | dot.authority.simulates() {
-        Authority::Owned {
-            fence: cmd.new_fence,
-        }
-    } else {
-        dot.authority
-            .apply(AuthorityCmd::Promote {
-                new_fence: cmd.new_fence,
-            })
-            .expect(
-                "cross-node dest Ghost promotes at the post-CAS fence (strictly newer than GENESIS)",
-            )
+    let came = dots.0.take_record(&session);
+    // ★ F8-8 (ruling PH78; the step 1 plan's §3.108 item 3 (b)): the seam that the thing crossed, for the copy's watch.
+    let seam = came.map(|came| came.pose.frame);
+    let dot = dots
+        .0
+        .get_mut(&session)
+        .expect("the granted copy was just found");
+    // ★ THE PROMOTE CAME LATE (F8-16a; §3.124 item 4): the record is placed with the seam's place of the window's oldest
+    // tick, so the thing takes one window of steps from there, as its source did. Inside the window nothing changes.
+    let placed_at = dot.pose.universe_tick;
+    let again = came.and_then(|came| {
+        let again = super::placed_again(&came, placed_at, config, regions, placements, stats);
+        again.map(|(pose, spin)| (pose, came.went_on_in(pose.frame, spin)))
+    });
+    if let Some((pose, went_on)) = again {
+        dot.arrives_again(pose.sanitized(), went_on);
+    }
+    // ★ THE COPY IS THE OWNER AT THE COMMIT'S FENCE, whatever it was (CORRECTED by F8-16a: two cases of it went through
+    // the authority machine before, and a third one could stop the shard). The directory's commit named this shard at
+    // `cmd.new_fence`, the thing's record landed here, and the guard above refused each late order. So the copy takes that
+    // fence:
+    // - a fresh arrival, which is a ghost of nobody;
+    // - a thing that comes back, whose copy is a ghost of its holder at an older fence;
+    // - a hand-over whose source is its own destination (task #149): its own order to demote fenced the copy at this fence;
+    // - a body of an earlier stay, which its landing stopped at this fence ([`super::crossing_receive`]). Example: the
+    //   galaxy's computer is cut off when a player arrives at fence 2, so the player goes back to System 7 at fence 3.
+    //   The held promote at fence 2 comes later, and the galaxy owns a body that the directory does not name. Then the
+    //   player flies into the galaxy again at fence 4, and that body becomes the player's one body there.
+    dot.authority = Authority::Owned {
+        fence: cmd.new_fence,
     };
     // ★ F7-4 (ruling PH66; the step 1 plan's §3.96 item 3 (a)): this hand-over placed the copy here.
     dot.placed_by = Some(cmd.transfer);
-    // ★ F8-8 (ruling PH78; the step 1 plan's §3.108 item 3 (b)): the landing's lateness goes to the copy's registration
-    // once.
-    let late_m = dot.late_m.take();
+    dot.closes_its_slot(); // the owner takes the inputs from here on (F8-16a, rule 18)
     let pose = dot.pose;
     stats.promotes_confirmed += 1;
     // RELOCATED here from the adopt flip (1d.5b.3b): a crossing announces the dest read-sub ONLY now, at
@@ -586,7 +593,7 @@ fn promote_apply(
         self_node,
         pose,
         cmd.new_fence,
-        late_m,
+        seam,
         registration,
         outbox,
     );
@@ -621,7 +628,7 @@ fn register_and_spawn_source_ghost(
     self_node: NodeId,
     pose: StampedPose,
     source_fence: Fence,
-    late_m: Option<f64>,
+    seam: Option<vd_core::pose::FrameRef>,
     registration: &mut GhostColliderRegistration,
     outbox: &mut OutboundBox,
 ) {
@@ -638,7 +645,7 @@ fn register_and_spawn_source_ghost(
             session,
             fence: source_fence,
             edge_m: None,
-            late_m,
+            seam,
         },
     );
     // The pose-free proof (slice F), RETAINED: a promote redelivery re-acks without re-spawning,
@@ -725,7 +732,7 @@ pub(crate) fn on_re_home(
     } else if !waits.decided {
         waits.book.park(
             cmd.subject,
-            super::placing::PlacingStep::ReHome(cmd),
+            super::placing::PlacingStep::ReHome(Box::new(cmd)),
             waits.now,
             stats,
         );
@@ -918,24 +925,44 @@ fn re_home_occupant(
     // the command, so the realm it re-homes into is that shard's own. (The durable crossing ingress reads
     // its destination off the envelope, because a crossing can name a co-hosted child.)
     let sanitized = raw.sanitized();
-    // ★ F8-8 (ruling PH78; the step 1 plan's §3.108 item 3 (b)): a re-home measures its own pose, as a crossing's
-    // landing does, while its frame still names the seam.
-    let late_m = super::past_the_line_m(&sanitized, config.realm, config, regions);
-    let pose =
-        match place_arriving_pose(sanitized, config.realm, config, regions, placements, stats) {
-            Ok(placed) => placed,
-            Err(err) => {
-                stats.arrivals_unplaceable += 1;
-                tracing::error!(
-                    %err,
-                    arriving = ?sanitized.frame,
-                    own = ?config.realm,
-                    %entity,
-                    "refusing a re-home this shard cannot place — the entity is NOT reconstructed"
-                );
-                return false;
-            }
-        };
+    // ★ F8-8 (ruling PH78; the step 1 plan's §3.108 item 3 (b)): the seam that the thing crossed, as a crossing's record
+    // names it, for the copy's watch.
+    let seam = Some(sanitized.frame);
+    let placed = super::place_arriving_motion(
+        sanitized,
+        vd_core::glam::DVec3::ZERO,
+        config.realm,
+        config,
+        regions,
+        placements,
+        stats,
+    );
+    let (pose, spin) = match placed {
+        Ok(placed) => placed,
+        Err(err) => {
+            stats.arrivals_unplaceable += 1;
+            tracing::error!(
+                %err,
+                arriving = ?sanitized.frame,
+                own = ?config.realm,
+                %entity,
+                "refusing a re-home this shard cannot place — the entity is NOT reconstructed"
+            );
+            return false;
+        }
+    };
+    // ★ HOW ITS BODY WENT ON SINCE ITS RECORD (F8-16a; the step 1 plan's §3.124 item 4), as at a crossing's landing: out
+    // of a child it turned with the child; one that came down turns against this realm's own turn. One that comes back to
+    // the computer that it left kept its facing in this realm. Example: the galaxy's computer dies while a player flies out
+    // of a turning ship's hull, and the player is back in the hull, looking where they looked. ★ Its place is another
+    // matter: a record in this realm's own frame says that this realm is the one at the seam, also for one that comes back,
+    // so the body flew straight on beside it, as the copy here did.
+    let at_the_seam = sanitized.frame == pose.frame;
+    let comes_back = cmd.source == self_node;
+    let went_on = WentOn {
+        turns: (!at_the_seam | comes_back).then_some(spin),
+        at_the_seam,
+    };
     // SAME-ENTITY GUARD (batch review, MAJOR): the target may ALREADY hold a dot for this entity —
     // the retained Ghost its own outward demote left behind, found here whenever the forward
     // re-home's target resolution (the flushed pose's frame realm) lands the entity back on its
@@ -950,6 +977,8 @@ fn re_home_occupant(
     let held = dots.0.copies_of(entity).next().map(|(s, _)| s);
     let session = match (held, restored) {
         (Some(session), restored) if restored.is_some() | dots.0[&session].landed() => {
+            // The re-home's own record places the thing, so a crossing's record that waited here goes (F8-16a).
+            let _ = dots.0.take_record(&session);
             let dot = dots
                 .0
                 .get_mut(&session)
@@ -975,7 +1004,8 @@ fn re_home_occupant(
             if let Some(restored) = restored {
                 restored.land_on(dot);
             }
-            dot.adopt_pose(pose);
+            dot.adopt_motion(pose, went_on);
+            dot.closes_its_slot(); // the owner takes the inputs from here on (F8-16a, rule 18)
             stats.re_home_flipped += 1;
             session
         }
@@ -988,6 +1018,7 @@ fn re_home_occupant(
                 last_stick: None,
                 walk_stick: None,
                 stick_at: TickId(0),
+                stick_said: UniverseTick(0),
                 session_ask_at: TickId(0),
                 // ★ NO THING BUILT (PH32 item 1, PH33): the slot holds no state; the bytes land on it below.
                 walker: None,
@@ -1032,16 +1063,16 @@ fn re_home_occupant(
                 // Seed to the re-homed pose offset: this tick's swept segment is degenerate.
                 look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
                 prev_offset: pose.pos,
+                prev_at: pose.universe_tick,
                 before_bytes: None,
                 // ★ F7-4 (§3.96 item 3 (a)): this hand-over's re-home placed the copy here.
                 placed_by: Some(cmd.transfer),
-                late_m: None,
             };
             // ★ THE THING LANDS FROM ITS BYTES, THEN AS AN ARRIVAL (PH33; the track's decision under PH30): the one landing of
             // the crossing and the flip — its own state from the bytes, then the whole arriving pose through the one write,
             // which steps the gap from the record's tick by this realm's law and takes this realm's up (S1.9, §3.29, §3.31).
             restored.land_on(&mut dot);
-            dot.adopt_pose(pose);
+            dot.adopt_motion(pose, went_on);
             dots.0.insert(session, dot);
             session
         }
@@ -1069,7 +1100,7 @@ fn re_home_occupant(
         self_node,
         pose,
         cmd.new_fence,
-        late_m,
+        seam,
         registration,
         outbox,
     );
@@ -1145,6 +1176,9 @@ impl PendingFlushes {
 /// Example: a player flies out of System 7 and turns back in the tick after its shard asked for the hand-over. At the
 /// flush it is inside again: System 7 answers, and the hand-over aborts within about 3 ticks, not at the freeze's
 /// deadline 24 ticks later.
+///
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-10): so is a flush of a hand-over that is not the one in flight here
+/// ([`ship_due_flushes`]). The orchestrator drops an answer about a hand-over that is over.
 pub(crate) fn answer_not_true(
     flush_transfer: TransferId,
     step_id: u32,
@@ -1172,15 +1206,17 @@ pub(crate) fn answer_not_true(
 /// every arm is a test's. ★ A shipped flush starts the thing's hand-over (S1.9 part 1, the hold rule; the step 1 plan's
 /// §3.29 item 2): while its crossing stays in flight, its own push holds its speed, as the destination's does over the
 /// gap. ★ The bytes come from the table of kinds (`stub::kinds::hand_over`, PH33); an occupant whose own state has not
-/// landed hands over nothing, and nothing ships. ★ Only the flush of the crossing in flight here starts the hold (slice
-/// 2's part 2d; the step 1 plan's §3.68 item 12): `in_flight` names it. The place of any other flush goes out, and the
-/// flush is counted (`flushes_late`). ★ F6-3: a flush whose crossing is not true any more is answered at once
+/// landed hands over nothing, and nothing ships. ★ Only the flush of the crossing in flight here comes here (slice 2's part
+/// 2d, the step 1 plan's §3.68 item 12; F8-16c, rule B-10: before it the place of any other flush went out with no hold).
+/// ★ F8-16a (§3.124 item 4): a thing that stands at the seam, because its first record
+/// left more than one window ago, leaves again with its own motion, and its window starts again. ★ F6-3: a flush whose
+/// crossing is not true any more is answered at once
 /// ([`answer_not_true`]); a fault (no place for the destination, a missing book) sends nothing, and the saga's deadline
 /// aborts it with the source still holding the thing.
 #[allow(clippy::too_many_arguments)]
 fn ship_occupant_flush(
     flush: &FlushSource,
-    in_flight: &RequestInFlight,
+    entity: EntityId,
     config: &StubConfig,
     regions: &RealmRegions,
     placements: &PlacementLedger,
@@ -1189,9 +1225,6 @@ fn ship_occupant_flush(
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
-    let Some(entity) = flush.subject.transfer_subject_entity() else {
-        return; // a non-Entity subject is not a per-entity pose flush
-    };
     // ★ F7-9b (ruling PH76; the step 1 plan's §3.106 item 3 (b)): the copies of the thing alone, from the book's index.
     let found = dots
         .0
@@ -1199,9 +1232,11 @@ fn ship_occupant_flush(
         .find(|(_, d)| flush_target(d, entity))
         .map(|(session, _)| session);
     let Some(dot) = found.and_then(|session| dots.0.get_mut(&session)) else {
+        // (Its player logged out in this very tick: its crossing is in flight until the next scan.)
         tracing::warn!(%entity, "FlushSource for an entity this shard does not hold — no pose to ship");
         return;
     };
+    dot.takes_up_its_motion(placements);
     let stale_before = stats.flush_stale_exit + stats.flush_stale_entry;
     let Some(pose) = flush_pose_for_dest(
         dot.pose,
@@ -1211,7 +1246,6 @@ fn ship_occupant_flush(
         placements,
         tick,
         stats,
-        true,
     ) else {
         // Counted + logged inside the helper. ★ F6-3: a refusal that moved a stale counter is a crossing that is not true
         // any more, answered at once; a real fault ships nothing, so the saga times out and aborts, and the source keeps
@@ -1222,11 +1256,10 @@ fn ship_occupant_flush(
             .then(|| answer_not_true(flush.transfer, flush.step_id, config, stats, outbox));
         return;
     };
-    // ★ THE THING'S OWN BYTES (PH33; §3.33 item 2), with the start of its hold where this is the crossing in flight here.
+    // ★ THE THING'S OWN BYTES (PH33; §3.33 item 2), with the start of its hold.
     // No state, nothing to hand over: nothing ships, and the saga times out and aborts with the source still holding the
     // thing.
-    let holds = in_flight.names(entity, flush.transfer);
-    let Some(state) = super::kinds::hand_over(dot, holds) else {
+    let Some(state) = super::kinds::hand_over(dot, &pose) else {
         stats.flush_without_state += 1;
         tracing::error!(
             %entity,
@@ -1235,7 +1268,6 @@ fn ship_occupant_flush(
         );
         return;
     };
-    stats.flushes_late += u64::from(!holds);
     // THE B-1 MEASUREMENT (placement arc S0→S2): the instant the shipped pose SPEAKS AT against this
     // shard's clock at the flush. Before the fix the pose shipped at its frozen latch stamp and this
     // measured 1 tick in the in-process cluster; the flush now re-reads the world at the head book's
@@ -1250,8 +1282,8 @@ fn ship_occupant_flush(
             transfer_id: flush.transfer,
             step_id: flush.step_id,
             pose,
-            // The source's own input drain watermark (observability; the saga's CAS watermark is
-            // the GATEWAY's SourceFrozen seq, not this).
+            // The newest input that this record holds. ★ The gateway's cut goes back to it (F8-16a, rule 18;
+            // `vd_sim::saga`), so the inputs behind it count at the destination.
             drained_seq: dot.last_applied_seq.unwrap_or(0),
             // ★ THE THING'S OWN BYTES CROSS WITH IT (S1.9 part 2; §3.31 item 4; PH32 item 1; PH33): for a player its
             // body, its suit with the switch, and the switch key's parity, by the kind's schema (104 bytes with a suit,
@@ -1270,9 +1302,17 @@ fn ship_occupant_flush(
 /// its flush stays due, counted at each tick (`hand_overs_waited`), and ships in the tick in which its ground is here.
 /// A realm that pauses answers none of the flushes that waited (F8-3): the orchestrator asks again.
 ///
+/// ★ A HAND-OVER TAKES A THING ONLY FROM A SOURCE THAT ASKS FOR IT NOW (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-10;
+/// before it the place of such a flush went out and nothing held the thing). The first question, for each kind of thing: is
+/// this flush the one of the crossing in flight here ([`RequestInFlight::names`])? Where it is not, no place leaves: the flush
+/// is answered at once ([`answer_not_true`]) and counted (`flushes_late`), and the orchestrator ends the hand-over that
+/// waits for it. So each place that leaves a shard has its hold. Such a flush comes where this shard gave its request up or
+/// took it back and the request arrived late, where the shard started again, and as a late copy.
+///
 /// **Example.** A player cruises out of a hull's realm at the suit's boost, 500 m/s. The flush comes in tick N's inbound;
 /// the walker step takes the player 10 m on; this system ships that place, stamped N, and the player's hold starts. If
-/// the player waits two ticks for the ground of a planet, the place of tick N + 2 ships, stamped N + 2.
+/// the player waits two ticks for the ground of a planet, the place of tick N + 2 ships, stamped N + 2. A flush of the
+/// player's earlier crossing, which ended a minute ago, ships nothing, and the player walks on by its key.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ship_due_flushes(
     config: Res<StubConfig>,
@@ -1283,7 +1323,7 @@ pub(crate) fn ship_due_flushes(
     mut dots: ResMut<Dots>,
     mut driven: ResMut<crate::stub::authored::MovingChildren>,
     exterior: Res<crate::stub::realm_head::ExteriorAuthority>,
-    // ★ The crossing in flight of each thing: the flush of any other hand-over starts no hold (§3.68 item 12).
+    // ★ The crossing in flight of each thing: the flush of any other hand-over takes nothing (rule B-10).
     in_flight: Res<RequestInFlight>,
     mut pending: ResMut<PendingFlushes>,
     mut stats: ResMut<StubStats>,
@@ -1298,19 +1338,31 @@ pub(crate) fn ship_due_flushes(
         return;
     }
     for flush in due.into_values() {
+        // ★ Before all others, so a flush of another hand-over never waits for a ground here.
+        let thing = super::containment::crossing_thing(flush.subject);
+        let Some(entity) = thing.filter(|thing| in_flight.names(*thing, flush.transfer)) else {
+            stats.flushes_late += 1;
+            answer_not_true(
+                flush.transfer,
+                flush.step_id,
+                &config,
+                &mut stats,
+                &mut outbox,
+            );
+            continue;
+        };
         if waits_for_ground(flush.subject, &dots, &driven) {
             stats.hand_overs_waited += 1;
             pending.due(flush);
             continue;
         }
         // The ruler switch, slice 2: a `Ship` subject is a driven child's EXTERIOR, flushed by its parent.
-        if let DirectoryKey::Ship(entity) = flush.subject {
+        if flush.subject == DirectoryKey::Ship(entity) {
             crate::stub::exterior::flush_exterior(
                 flush.transfer,
                 flush.step_id,
                 entity,
                 flush.to_realm,
-                in_flight.names(entity, flush.transfer),
                 &config,
                 &regions,
                 &placements.0,
@@ -1324,7 +1376,7 @@ pub(crate) fn ship_due_flushes(
         }
         ship_occupant_flush(
             &flush,
-            &in_flight,
+            entity,
             &config,
             &regions,
             &placements.0,

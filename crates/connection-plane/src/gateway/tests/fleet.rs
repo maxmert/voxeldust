@@ -70,7 +70,7 @@ fn a_fleet(fleet: Fleet) -> Rig {
         (RealmId::Galaxy(1), 1_001),
         (RealmId::System(7), 1_002),
     ] {
-        sessions.realm_heads.insert(realm, NodeId(node));
+        sessions.realm_heads.is_given(realm, NodeId(node));
     }
     for k in 0..fleet.players {
         let (ship, node) = fleet_ship(k % fleet.ships);
@@ -110,7 +110,7 @@ fn say_the_looks(rig: &mut Rig, fleet: Fleet) {
     let sessions = &mut *rig.world.resource_mut::<GatewaySessions>();
     let looks = &mut sessions.looks;
     for held in sessions.windows.all_mut() {
-        let author = held.author();
+        let author = held.author().expect("a window with a name");
         let look = |bag: Vec<u8>| BodyStmt::SelfLook { bag };
         let mut say = |realm: RealmId, stmt: &BodyStmt| {
             assert!(held.ingest.ingest_look(looks, realm, stmt, at));
@@ -141,7 +141,7 @@ fn say_the_looks(rig: &mut Rig, fleet: Fleet) {
 /// The level that `held`'s author states for tick `at`: System 7 names its planets and the ship that the window asks
 /// about, each realm above names the one realm of the chain, and a ship names no child.
 fn level_of(held: &GatewayWindow, fleet: Fleet, at: UniverseTick) -> window::WindowLevel {
-    let author = held.author();
+    let author = held.author().expect("a window with a name");
     let in_the_system = u64::from(author == RealmId::System(7));
     let planets = (0..fleet.planets * in_the_system)
         .map(|p| row_at(author, RealmId::Planet(p), 1.0e9 * (p + 1) as f64, at));
@@ -271,6 +271,11 @@ fn a_flying_fleet(fleet: Fleet) -> (Rig, [Schedule; 3]) {
 /// one hull, then fifty in fifty hulls, with twenty planets and ten parked hulls in each picture. PREDICTED: PASSES; it
 /// FAILS where a player makes a catalog, a chain, a fold, its looks or its rows again, or where a player's own pass
 /// walks over the windows.
+///
+/// ★ AND WHERE NOTHING HAPPENS NOTHING IS LOOKED FOR (F8-16c, the step 1 plan's §3.126 item 6): each computer says its tick, and
+/// nobody comes or leaves. So no fold asks what a computer knows of a realm, and no level is searched for one that left.
+/// PREDICTED: FAILS before the two savings. RUN then: 4 / 4 / 100 looks a tick (two a fold; the fold of a realm with a second
+/// player is made twice, by the instrument of §2.14) and 4 / 4 / 102 searches (one a window).
 #[test]
 fn g_pass_work_a_tick_makes_each_picture_once_for_each_realm() {
     let work = |players, ships| {
@@ -297,6 +302,7 @@ fn g_pass_work_a_tick_makes_each_picture_once_for_each_realm() {
             ("a walk over the windows", walks),
             ("a catalog", 1),
             ("a chain", ships),
+            ("a picture that the next one goes on from", ships),
             ("the encoded rows of a picture", ships),
         ];
         (BTreeMap::from(made), ships)
@@ -319,6 +325,7 @@ fn g_pass_work_a_tick_makes_each_picture_once_for_each_realm() {
 #[test]
 #[ignore = "a timing reading: run in a release build on the owner's word"]
 fn g_gateway_cost_one_tick_with_a_fleet_of_players_in_their_own_ships() {
+    crate::tally::RESTS.set(true);
     let fleet = |players, ships, planets, parked| Fleet {
         players,
         ships,
@@ -501,6 +508,7 @@ impl Crowd {
             universe_tick: UniverseTick(100),
             epoch: EpochId(1),
             synced: true,
+            ..ClockSample::default()
         };
         self.tick += 1;
         let counts = |stats: &GatewayStats| {

@@ -58,8 +58,6 @@ pub fn derive_dormant_after_ticks(rows_life_ticks: u32, tick_dt_s: f64) -> u32 {
 pub struct RestRows {
     /// The book's life this state belongs to ([`StillThings::life`]).
     life: u64,
-    /// Whether this life's rows were read from the store.
-    restored: bool,
     /// The commits this module made in this life: the rows of commit k are proven when this passes k.
     commits: u64,
     /// The dwell's queue: (the universe tick of the rest, the thing), the oldest first.
@@ -80,12 +78,6 @@ impl RestRows {
     #[must_use]
     pub fn commits(&self) -> u64 {
         self.commits
-    }
-
-    /// Whether this life's rows were read from the store.
-    #[must_use]
-    pub fn restored(&self) -> bool {
-        self.restored
     }
 
     /// A new life of the book starts this state again (its rows are read at the next lease).
@@ -240,6 +232,12 @@ pub(crate) fn keep_rest_rows(
 /// its dwell from the instant of its rest, its row in batch 0: a thing whose dwell ended by the universe's clock goes
 /// dormant in the same tick at this life's first commit (★ CORRECTED by the build, §3.84). A row that does not decode
 /// is kept, never planted, never defaulted, and counted; a thing that the book holds already is not planted again.
+///
+/// ★ THE FILE IS RIGHT ABOUT A THING THAT CAME TO REST HERE (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4). The row names
+/// the hand-over behind which the thing came to rest. A moving copy in that same stay came by a second batch of that hand-over, which
+/// waited in the source's line while this computer started again. The copy goes, and the thing lies where it lay. (Before, the row
+/// stayed in the file beside the copy: the thing was gone behind the copy's discard until the realm's next start, or it was there
+/// twice behind that start.)
 pub(crate) fn restore_things_at_rest(
     config: Res<StubConfig>,
     authority: Res<RealmAuthority>,
@@ -250,11 +248,11 @@ pub(crate) fn restore_things_at_rest(
 ) {
     let OwnedTransients(moving, still, _, _) = &mut *owned;
     rows.follow(still.life());
-    let (Some(fence), Some(store), false) = (authority.0, store.0.as_deref_mut(), rows.restored)
+    let (Some(fence), Some(store), false) = (authority.0, store.0.as_deref_mut(), still.is_read())
     else {
         return;
     };
-    rows.restored = true;
+    still.reads_its_file();
     let armed = config.dormant_after_ticks > 0;
     // Every batch that the shard committed is written before the scan reads (the store's read sees only those).
     store.flush();
@@ -268,8 +266,13 @@ pub(crate) fn restore_things_at_rest(
             anchor_fence: fence,
             status: TransientStatus::Held { outbound: None },
             prev_offset: row.pose.pos,
+            prev_at: row.pose.universe_tick,
             stay: row.stay,
         };
+        if moving.get(&row.thing).map(|copy| copy.stay) == Some(row.stay) {
+            moving.remove(&row.thing);
+            stats.rest_rows_over_a_late_copy += 1;
+        }
         if moving.contains_key(&row.thing) {
             stats.rest_rows_restore_skipped += 1;
             continue;

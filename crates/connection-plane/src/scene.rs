@@ -30,6 +30,12 @@
 //! after its last word. A charter is what a body IS, and its parent alone says it: silence takes nothing of it away.
 //! **Example.** A pilot lands on the third planet. The picture's windows are new ones, and for some ticks none of them
 //! says what the star system says of the planet. The planet keeps its weight and its air, and its sky stays blue.
+//!
+//! ★ AND IT STAYS KNOWN FOR ONE HOLD BEHIND THE REALM'S LEAVING (F8-16a, ruling PH83; the step 1 plan's §3.124; FOUND by a
+//! wide run of the stories). A realm can leave the old picture and begin the new one in one tick. **Example.** A pilot flies
+//! into the planet's realm, and since half a second the star system's computer hangs. The old picture lets go of the star
+//! system with all that is in it, and the new one begins with the planet. Its new window never heard the charter. Before, the
+//! pilot stood over a planet with no ground and no air until the star system's computer was back.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -42,7 +48,7 @@ use vd_wire::session_flow::WindowId;
 
 use crate::look::{Look, LookTable, composed_bag};
 use crate::window::{
-    LookSources, PictureClock, ShadowScene, WindowIngest, look_sources, scene_bag,
+    LookSources, PictureClock, ShadowScene, WindowIngest, look_sources, scene_bag, stated_charter,
 };
 
 /// ★ HOW MANY BYTES OF ROWS ONE WORD OF A PICTURE HOLDS (F8-15e, a review's finding; ruling PH83; the step 1 plan's
@@ -120,6 +126,18 @@ impl Picture<'_> {
         std::iter::once((self.origin, self.round())).chain(drawn)
     }
 
+    /// ★ The tick of the word that each realm of [`Picture::realms`] stands by, in the same order: for the one that the
+    /// session stands in, its own computer's.
+    fn said(&self, t: UniverseTick) -> impl Iterator<Item = UniverseTick> + '_ {
+        let own = self
+            .shadow
+            .fold
+            .iter()
+            .flat_map(|fold| fold.chain_said.first());
+        let own = own.copied().next().unwrap_or(t);
+        std::iter::once(own).chain(self.shadow.drawn_rows().map(|row| row.said))
+    }
+
     /// The realm round the one that the session stands in, as the poses beside it have it: while an old picture waits for
     /// a new one (F8-15e part (i)), the chain of the windows can be another one already.
     fn round(&self) -> Option<RealmId> {
@@ -190,16 +208,17 @@ pub struct SentScene {
     grounds: Vec<Ground>,
     /// The realms whose air the client knows.
     aired: Vec<RealmId>,
-    /// ★ The realms that a whole level left out and that did not come back: the client is still to be told that they
-    /// left.
-    owed: BTreeMap<RealmId, Owed>,
+    /// ★ The realms that left the picture and did not come back, for one hold behind the word that they left.
+    away: BTreeMap<RealmId, Away>,
 }
 
-/// A realm that a whole level left out.
+/// A realm that left the picture.
 #[derive(Clone, Debug)]
-struct Owed {
-    /// How many pictures had passed then ([`LookShelf`]).
+struct Away {
+    /// How many pictures had passed then ([`LookShelf`]): when it left, and from the word on when the client was told.
     since: u64,
+    /// Whether the client was told that it left. Where a whole level left the realm out, it is still to be told.
+    is_told: bool,
     /// The charter that the client was told, for the realm's way back ([`Told::charter`]).
     charter: Option<Arc<Look>>,
 }
@@ -215,15 +234,35 @@ impl SentScene {
         ttl: u64,
         looks: &mut LookTable,
     ) -> SceneChange {
-        let (mut change, _) = self.renew(picture, t, ttl, looks);
+        let (mut change, left) = self.renew(picture, t, ttl, looks);
+        self.go_away(left, true);
         let now = self.shelf.clock.passed();
-        let late = self.owed.iter().filter(|(_, owed)| owed.since + ttl < now);
-        let late: Vec<RealmId> = late.map(|(realm, _)| *realm).collect();
-        for realm in &late {
-            self.owed.remove(realm);
-        }
-        change.gone.extend(late);
+        // Whom a level left out one hold ago: the client is told now. And whom it was told of one hold ago is forgotten.
+        self.away.retain(|_, away| {
+            let is_late = away.since + ttl < now;
+            !(is_late & away.is_told)
+        });
+        let late = self.away.iter_mut();
+        let late = late.filter(|(_, away)| !away.is_told & (away.since + ttl < now));
+        change.gone.extend(late.map(|(realm, away)| {
+            (away.since, away.is_told) = (now, true);
+            *realm
+        }));
         change
+    }
+
+    /// These realms left the picture that passed last.
+    fn go_away(&mut self, left: BTreeMap<RealmId, Told>, is_told: bool) {
+        let since = self.shelf.clock.passed();
+        self.away.extend(left.into_iter().map(|(realm, told)| {
+            let charter = told.charter;
+            let away = Away {
+                since,
+                is_told,
+                charter,
+            };
+            (realm, away)
+        }));
     }
 
     /// Bring the looks to the tick `t` for a whole level, which tells the client each realm of the picture again: a
@@ -236,12 +275,7 @@ impl SentScene {
         looks: &mut LookTable,
     ) -> u64 {
         let (change, left) = self.renew(picture, t, ttl, looks);
-        let since = self.shelf.clock.passed();
-        let left = left.into_iter().map(|(realm, told)| {
-            let charter = told.charter;
-            (realm, Owed { since, charter })
-        });
-        self.owed.extend(left);
+        self.go_away(left, false);
         change.carried
     }
 
@@ -268,12 +302,13 @@ impl SentScene {
         let (mut from, mut charters) = (Vec::new(), Vec::new());
         for (realm, _) in &sources.realms {
             let mut stated = look_sources(*realm, picture.authors, picture.ingests);
-            // ★ What the client was told of the realm: in the last picture, or before a whole level left the realm out (a
-            // review's finding). Example: the windows change under a pilot who lands, and one level comes without the
-            // planet. The planet is back half a second later, with its sky.
+            // ★ What the client was told of the realm: in the last picture, or before the realm left (a review's finding).
+            // Example: the windows change under a pilot who lands, and one level comes without the planet. The planet is back
+            // half a second later, with its sky.
             let told = before.get(realm).map(|told| &told.charter);
-            let told = told.or_else(|| self.owed.get(realm).map(|owed| &owed.charter));
-            let charter = stated.as_ref().and_then(|stated| stated.charter.clone());
+            let told = told.or_else(|| self.away.get(realm).map(|away| &away.charter));
+            // ★ What its parent says counts, also while the realm says nothing of itself (F8-16a).
+            let charter = stated_charter(*realm, picture.ingests);
             let charter = charter.or_else(|| told.cloned().flatten());
             if let Some(stated) = &mut stated {
                 stated.charter.clone_from(&charter);
@@ -290,7 +325,8 @@ impl SentScene {
                 (*realm, look_from(*realm, from.as_ref(), told, looks))
             })
             .collect();
-        let carried = self.shelf.carry(&mut rows, t, ttl);
+        let said: Vec<UniverseTick> = picture.said(t).collect();
+        let carried = self.shelf.carry(&mut rows, &said, t, ttl);
         let parents = sources.realms.iter().map(|(_, parent)| *parent);
         let made = rows.into_iter().zip(from).zip(charters).zip(parents);
         self.told = made
@@ -304,7 +340,7 @@ impl SentScene {
                 (realm, told)
             })
             .collect();
-        self.owed.retain(|realm, _| !self.told.contains_key(realm));
+        self.away.retain(|realm, _| !self.told.contains_key(realm));
         let known = |realm: &RealmId, now: &Told| {
             let then = before.get(realm);
             then.is_some_and(|then| (then.parent == now.parent) & (then.look == now.look))
@@ -483,11 +519,18 @@ fn look_from(
 /// shelf's clock, up to which the looks of the last making were live ([`LookShelf::stands`]).
 ///
 /// ★ THE SHELF'S CLOCK COUNTS THE PICTURES (F8-15e part (i), a second review's finding): one more with each picture of
-/// another tick, as the held strata's ([`crate::window::HeldStratum::held_for`]). So no look grows old while no picture is
+/// another tick. So no look grows old while no picture is
 /// made, and the clock never goes back where a picture does (F8-15c's review): a player steps into a realm whose computer
 /// stopped some ticks ago, and the new picture stands at that realm's newest tick. **Example.** The home planet left a
 /// picture at tick 101, and the picture went on to tick 200. The player then boards a hull whose newest tick is 105: the
 /// look of tick 100 is 101 pictures old there, not 5.
+///
+/// ★ AND A LOOK IS NO OLDER IN A PICTURE THAT HAS NO NEW WORD OF ITS REALM (F8-16a, ruling PH83; the step 1 plan's §3.124
+/// item 3b, rule 17; FOUND by a second review and by the stories): the computer that says where the realm is says its look
+/// too, so where that one is silent, or where nobody names the realm, the look goes on with the row. The other computers
+/// make the pictures of that time. **Example.** A ship flies from System 7 into the galaxy, and the galaxy's computer hangs
+/// for a second. A player in System 7 sees the ship fly on by its last word for that second. Before, the client was told
+/// after half of it that the ship has no look, and the ship went dark.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LookShelf {
     held: BTreeMap<RealmId, Shelved>,
@@ -497,8 +540,11 @@ pub struct LookShelf {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Shelved {
     look: Arc<Look>,
-    /// The picture that a window stated the look in, or in which it was known to stand.
+    /// The picture that a window stated the look in, or in which it was known to stand; later by one for each picture since
+    /// then that had no new word of the realm.
     seen: u64,
+    /// The tick of the word that the realm stood by when the picture was made last.
+    said: UniverseTick,
     /// Whether the last `carry` read it from a window.
     live: bool,
 }
@@ -510,26 +556,38 @@ impl LookShelf {
     }
 
     /// Refresh the shelf from every row that carries a live look in the picture of the tick `t`, fill each other row from a
-    /// shelved look no older than `ttl` pictures, and prune the rest. Returns how many rows were filled from the shelf.
+    /// shelved look no older than `ttl` pictures, and prune the rest. `said` names for each row the tick of the word that it
+    /// stands by. Returns how many rows were filled from the shelf.
     pub fn carry(
         &mut self,
         rows: &mut [(RealmId, Option<Arc<Look>>)],
+        said: &[UniverseTick],
         t: UniverseTick,
         ttl: u64,
     ) -> u64 {
-        for shelved in self.held.values_mut().filter(|s| s.live) {
-            (shelved.seen, shelved.live) = (self.clock.passed(), false);
-        }
+        let before = self.clock.passed();
         self.clock.passes(t);
         let now = self.clock.passed();
+        for ((realm, _), said) in rows.iter().zip(said) {
+            if let Some(shelved) = self.held.get_mut(realm) {
+                // (The look that stood in the last picture is one picture old in this one, whatever word came.)
+                let is_quiet = !shelved.live & (*said <= shelved.said);
+                shelved.seen += u64::from(is_quiet) * (now - before);
+                shelved.said = *said;
+            }
+        }
+        for shelved in self.held.values_mut().filter(|s| s.live) {
+            (shelved.seen, shelved.live) = (before, false);
+        }
         self.held.retain(|_, shelved| shelved.seen + ttl >= now);
         let mut carried = 0u64;
-        for (realm, look) in rows.iter_mut() {
+        for ((realm, look), said) in rows.iter_mut().zip(said) {
             match look {
                 Some(look) => {
                     let shelved = Shelved {
                         look: Arc::clone(look),
                         seen: now,
+                        said: *said,
                         live: true,
                     };
                     self.held.insert(*realm, shelved);
@@ -567,6 +625,17 @@ mod tests {
     const NEAR: RealmId = RealmId::System(7);
     const GALAXY: RealmId = RealmId::Galaxy(1);
     const HOLD: u64 = 21;
+
+    /// The picture of the tick `t` passes with these rows, each by a new word of its realm.
+    fn carries(
+        shelf: &mut LookShelf,
+        rows: &mut [(RealmId, Option<Arc<Look>>)],
+        t: UniverseTick,
+        ttl: u64,
+    ) -> u64 {
+        let said = vec![t; rows.len()];
+        shelf.carry(rows, &said, t, ttl)
+    }
 
     /// ★ G-PICTURE-PARTS (F8-15e part (e), a review's finding; ruling PH83; the step 1 plan's §3.123; written before its
     /// run): a row takes no more than its bound beside its look, and a name no more than its own, with each number in them
@@ -638,11 +707,13 @@ mod tests {
         assert!(SentScene::default().fits_one_word());
     }
 
-    /// A pilot in System 7 and what their gateway holds: the looks of the planets 1 to 3.
+    /// A pilot in System 7 and what their gateway holds: the looks of the planets 1 to 3. With the realms that no new word
+    /// names, each with the tick of its last one.
     struct Pilot {
         sent: SentScene,
         window: WindowIngest,
         looks: LookTable,
+        silent: BTreeMap<RealmId, UniverseTick>,
     }
 
     impl Pilot {
@@ -659,6 +730,7 @@ mod tests {
                 sent: SentScene::default(),
                 window,
                 looks,
+                silent: BTreeMap::new(),
             }
         }
 
@@ -672,6 +744,7 @@ mod tests {
         ) -> (Vec<RealmId>, Vec<RealmId>) {
             let at = UniverseTick(at);
             let space = FrameRef::SystemSpace { system_seed: 7 };
+            let said = |realm: RealmId| self.silent.get(&realm).copied().unwrap_or(at);
             let rows = planets.iter().map(|(planet, parent)| ComposedRow {
                 realm: RealmId::Planet(*planet),
                 frame: FrameRef::PlanetCentered {
@@ -680,11 +753,13 @@ mod tests {
                 pose: StampedPose::at_rest(space, vd_core::glam::DVec3::ZERO, at),
                 stratum: 0,
                 parent: Some(*parent),
+                said: said(RealmId::Planet(*planet)),
             });
             let shadow = ShadowScene {
                 fold: Some(Arc::new(Composed {
                     at,
                     rows: rows.collect(),
+                    chain_said: vec![said(NEAR)],
                     ..Composed::default()
                 })),
                 ..ShadowScene::default()
@@ -804,6 +879,68 @@ mod tests {
         assert_eq!(pilot.sees(104, false, &docked), moved);
     }
 
+    /// ★ G-LOOK-GOES-ON (F8-16a, rule 17, ruling PH83; the step 1 plan's §3.124; a second review's finding): the third planet
+    /// and the realm that the pilot stands in lose their looks in one tick, because the computer that says them is silent, and
+    /// the other computers make the pictures of more than two holds. Both keep their looks for all that time. Then the words
+    /// come again, and none of them says a look: each goes dark after one hold of them, and once. A realm that never had a
+    /// look has none. PREDICTED on the text before: FAILS one hold behind the last look (the client was told both with none).
+    /// ★ The same where the computer says three more words with no look before it falls silent (WRITTEN after a control that
+    /// had no red gate): these three count, and the silence behind them does not.
+    #[test]
+    fn g_look_goes_on_for_as_long_as_no_new_word_of_the_realm_comes() {
+        for words in [0, 3] {
+            a_look_goes_on_behind(words);
+        }
+    }
+
+    /// The case of the gate above in which the silent computer says `words` words with no look first.
+    fn a_look_goes_on_behind(words: u64) {
+        let mut pilot = Pilot::new();
+        let third = RealmId::Planet(3);
+        let stmt = BodyStmt::SelfLook { bag: vec![7] };
+        assert!(pilot.window.ingest_look(&mut pilot.looks, NEAR, &stmt, T));
+        let bags = |pilot: &Pilot| [NEAR, third].map(|realm| pilot.sent.bag_of(realm));
+        let with_a_stranger = [ALL[0], ALL[1], ALL[2], (9, NEAR)];
+        pilot.sees(100, true, &with_a_stranger);
+        assert_eq!(bags(&pilot), [vec![7], vec![3]]);
+        let mut quiet = WindowIngest::default();
+        for planet in [1u8, 2] {
+            let stmt = BodyStmt::SelfLook { bag: vec![planet] };
+            let realm = RealmId::Planet(u64::from(planet));
+            assert!(quiet.ingest_look(&mut pilot.looks, realm, &stmt, T));
+        }
+        quiet.ingest_membership(&[RealmId::Planet(1), RealmId::Planet(2)], &[]);
+        pilot.window = quiet;
+        let quiet_from = 100 + words;
+        for at in 101..=quiet_from {
+            let told = pilot.sees(at, false, &with_a_stranger);
+            assert_eq!(told, (vec![], vec![]), "{words}: {at}");
+        }
+        pilot.silent = [NEAR, third, RealmId::Planet(9)]
+            .map(|realm| (realm, UniverseTick(quiet_from)))
+            .into();
+        let last = quiet_from + 2 * HOLD + 5;
+        for at in quiet_from + 1..=last {
+            let told = pilot.sees(at, false, &with_a_stranger);
+            assert_eq!(told, (vec![], vec![]), "{words}: {at}");
+        }
+        pilot.silent.clear();
+        // (The first picture behind the last look counts, whatever word it has.)
+        let dark = last + HOLD + 1 - words.max(1);
+        for at in last + 1..dark {
+            let told = pilot.sees(at, false, &with_a_stranger);
+            assert_eq!(told, (vec![], vec![]), "{words}: {at}");
+        }
+        assert_eq!(bags(&pilot), [vec![7], vec![3]]);
+        let (told, gone) = pilot.sees(dark, false, &with_a_stranger);
+        assert_eq!(BTreeSet::from_iter(told), BTreeSet::from([NEAR, third]));
+        assert_eq!((gone, bags(&pilot)), (vec![], [vec![], vec![]]));
+        for at in dark + 1..=dark + 2 * HOLD {
+            let told = pilot.sees(at, false, &with_a_stranger);
+            assert_eq!(told, (vec![], vec![]), "{words}: {at}");
+        }
+    }
+
     /// A window that states the second planet as a body with ground, and what its star system says of it.
     fn window_of_a_body(looks: &mut LookTable, charter: Option<u32>, own: bool) -> WindowIngest {
         use crate::look::tests as bags;
@@ -874,13 +1011,62 @@ mod tests {
         }
         assert_eq!(pilot.sees(303 + HOLD, false, &body), (vec![planet], vec![]));
         assert_eq!(pilot.sent.aired(), [planet]);
-        // A planet that left the picture comes back as its windows state it.
+        // ★ A planet that left the picture and is back within the hold has its charter still (FOUND by a wide run of the
+        // stories; PREDICTED on the text before: FAILS, it came back bare). Example: a pilot flies into the planet's realm,
+        // and in that moment the star system's computer hangs. The old picture lets go of the star system with all that is in
+        // it, and in the same tick the new one begins with the planet. The planet's new window never heard of its charter.
         let later = 304 + HOLD;
         assert_eq!(pilot.sees(later, false, &body), quiet);
         assert_eq!(pilot.sees(later + 1, false, &[]), (vec![], vec![planet]));
         assert_eq!(pilot.sees(later + 2, false, &body), (vec![planet], vec![]));
+        assert_eq!(pilot.sent.aired(), [planet]);
+        // One that a level left out keeps it for as long behind the word that it left.
+        pilot.sees(later + 2, true, &[]);
+        for at in later + 3..=later + 2 + HOLD {
+            assert_eq!(pilot.sees(at, false, &[]), quiet, "tick {at}");
+        }
+        let gone = later + 3 + HOLD;
+        assert_eq!(pilot.sees(gone, false, &[]), (vec![], vec![planet]));
+        for at in gone + 1..gone + HOLD {
+            assert_eq!(pilot.sees(at, false, &[]), quiet, "tick {at}");
+        }
+        assert_eq!(
+            pilot.sees(gone + HOLD, false, &body),
+            (vec![planet], vec![])
+        );
+        assert_eq!(pilot.sent.aired(), [planet]);
+        // One that was away for longer comes back as its windows state it.
+        let last = gone + HOLD + 1;
+        assert_eq!(pilot.sees(last, false, &[]), (vec![], vec![planet]));
+        for at in last + 1..=last + 1 + HOLD {
+            assert_eq!(pilot.sees(at, false, &[]), quiet, "tick {at}");
+        }
+        let back = pilot.sees(last + 2 + HOLD, false, &body);
+        assert_eq!(back, (vec![planet], vec![]));
         let bare = crate::look::tests::planet_look(Some([5, 6]));
         assert_eq!(pilot.sent.bag_of(planet), bare);
+    }
+
+    /// ★ G-CHARTER-STAYS, A SILENT PLANET (F8-16a; FOUND by a wide run of the stories): the star system says what a planet
+    /// is while the planet itself says nothing. Then the planet leaves the picture, and it is back within the hold with its
+    /// own word alone. Required: it has the charter that the star system said last. PREDICTED on the text before: FAILS (the
+    /// gateway noted a charter only where the planet showed itself in that moment).
+    ///
+    /// **Example.** A planet's computer starts, and its star system says that the planet has air. Then the star system's
+    /// computer hangs, and a pilot lands: the pilot stood under a sky with no air until the star system spoke again.
+    #[test]
+    fn g_charter_stays_one_that_came_while_the_planet_was_silent() {
+        use vd_core::look::CHARTER_FLAG_HAS_AIR as AIR;
+        let mut pilot = Pilot::new();
+        let planet = RealmId::Planet(2);
+        let body = [(2, NEAR)];
+        pilot.window = window_of_a_body(&mut pilot.looks, Some(AIR), false);
+        pilot.sees(100, true, &body);
+        assert!(pilot.sent.aired().is_empty(), "nothing is drawn yet");
+        assert_eq!(pilot.sees(101, false, &[]), (vec![], vec![planet]));
+        pilot.window = window_of_a_body(&mut pilot.looks, None, true);
+        assert_eq!(pilot.sees(102, false, &body), (vec![planet], vec![]));
+        assert_eq!(pilot.sent.aired(), [planet]);
     }
 
     #[test]
@@ -894,13 +1080,13 @@ mod tests {
         assert!(shelf.is_empty());
         // Live looks at T: nothing to carry, both shelved.
         let mut rows = vec![(star, star_1.clone()), (planet, planet_2)];
-        assert_eq!(shelf.carry(&mut rows, T, 21), 0);
+        assert_eq!(carries(&mut shelf, &mut rows, T, 21), 0);
         assert_eq!(shelf.len(), 2);
         // The churn at T+1: the star's windows state no look — the shelf fills it; the planet
         // still speaks (a NEW look), which refreshes its shelf entry.
         let t1 = UniverseTick(T.0 + 1);
         let mut rows = vec![(star, None), (planet, planet_3.clone())];
-        assert_eq!(shelf.carry(&mut rows, t1, 21), 1);
+        assert_eq!(carries(&mut shelf, &mut rows, t1, 21), 1);
         assert_eq!(
             rows[0].1, star_1,
             "the star keeps its last look through the churn"
@@ -908,18 +1094,21 @@ mod tests {
         assert_eq!(rows[1].1, planet_3);
         // A row that left the drawn set is not in `rows`: never filled, only aged.
         let mut rows = vec![(planet, None)];
-        assert_eq!(shelf.carry(&mut rows, t1, 21), 1);
+        assert_eq!(carries(&mut shelf, &mut rows, t1, 21), 1);
         assert_eq!(rows[0].1, planet_3);
         // ★ CORRECTED by F8-15e part (i): an age is the number of the pictures since, so each tick makes one here (the test
         // jumped before). At T+21 the star's look (seen at T) is exactly at the cutoff: still carried…
         for tick in 2..=21 {
             let mut rows = vec![(star, None)];
-            assert_eq!(shelf.carry(&mut rows, UniverseTick(T.0 + tick), 21), 1);
+            assert_eq!(
+                carries(&mut shelf, &mut rows, UniverseTick(T.0 + tick), 21),
+                1
+            );
         }
         // …at T+22 it is pruned: the star goes dark on the shard's own clock, one hold later.
         let t22 = UniverseTick(T.0 + 22);
         let mut rows = vec![(star, None)];
-        assert_eq!(shelf.carry(&mut rows, t22, 21), 0);
+        assert_eq!(carries(&mut shelf, &mut rows, t22, 21), 0);
         assert_eq!(rows[0].1, None);
         assert_eq!(
             shelf.len(),
@@ -929,7 +1118,7 @@ mod tests {
         // A shelf near tick zero never underflows the cutoff.
         let mut shelf0 = LookShelf::default();
         let mut rows = vec![(star, star_1)];
-        assert_eq!(shelf0.carry(&mut rows, UniverseTick(1), 21), 0);
+        assert_eq!(carries(&mut shelf0, &mut rows, UniverseTick(1), 21), 0);
         assert_eq!(shelf0.len(), 1);
     }
 
@@ -943,10 +1132,10 @@ mod tests {
         let star = RealmId::Star(7);
         let look = Some(LookTable::default().share(star, &[1]));
         let mut shelf = LookShelf::default();
-        assert_eq!(shelf.carry(&mut [(star, look.clone())], T, HOLD), 0);
+        assert_eq!(carries(&mut shelf, &mut [(star, look.clone())], T, HOLD), 0);
         let mut shows = |at: u64| {
             let mut rows = [(star, None)];
-            let _ = shelf.carry(&mut rows, UniverseTick(at), HOLD);
+            let _ = carries(&mut shelf, &mut rows, UniverseTick(at), HOLD);
             rows[0].1.clone()
         };
         let back = T.0 + 10 * HOLD;
@@ -966,10 +1155,15 @@ mod tests {
         let look = Some(table.share(star, &[1]));
         let old = Some(table.share(planet, &[2]));
         let mut shelf = LookShelf::default();
-        shelf.carry(&mut [(star, look.clone()), (planet, old.clone())], T, 21);
+        carries(
+            &mut shelf,
+            &mut [(star, look.clone()), (planet, old.clone())],
+            T,
+            21,
+        );
         let mut carried = [(star, look.clone()), (planet, None)];
         let t1 = UniverseTick(T.0 + 1);
-        assert_eq!(shelf.carry(&mut carried, t1, 21), 1);
+        assert_eq!(carries(&mut shelf, &mut carried, t1, 21), 1);
         assert_eq!(carried[1].1, old);
         for quiet in 2..=100 {
             shelf.stands(UniverseTick(T.0 + quiet));
@@ -977,17 +1171,19 @@ mod tests {
         let at = |ticks: u64| UniverseTick(T.0 + 100 + ticks);
         for tick in 1..=21 {
             let mut rows = [(star, None), (planet, None)];
-            assert_eq!(shelf.carry(&mut rows, at(tick), 21), 1);
+            assert_eq!(carries(&mut shelf, &mut rows, at(tick), 21), 1);
             assert_eq!(rows, [(star, look.clone()), (planet, None)]);
         }
         let mut rows = [(star, None)];
-        assert_eq!(shelf.carry(&mut rows, at(22), 21), 0);
+        assert_eq!(carries(&mut shelf, &mut rows, at(22), 21), 0);
         assert_eq!(rows, [(star, None)]);
     }
 
     /// ★ THE SHELF'S CLOCK NEVER GOES BACK (F8-15c's review, point 4). PREDICTED: PASSES; it FAILS where a look's age
     /// is counted from the tick of the picture that asks for it. ★ CORRECTED by F8-15e part (i): the picture stands at each
-    /// tick, and one that asks at another tick than the last one is one picture more.
+    /// tick, and one that asks at another tick than the last one is one picture more. ★ AND CORRECTED by F8-16a (rule 17):
+    /// a picture that stands by an older word of the planet than the shelf knows (tick 0; the shelf knows the word of tick
+    /// 100) makes the planet's look no older. One that stands by a newer word (tick 105) does.
     #[test]
     fn a_look_that_aged_out_stays_out_of_a_picture_of_an_older_tick() {
         let (star, planet) = (RealmId::Star(7), RealmId::Planet(7));
@@ -998,9 +1194,19 @@ mod tests {
         );
         let shelf_at = |stands_to: u64| {
             let mut shelf = LookShelf::default();
-            shelf.carry(&mut [(star, look.clone()), (planet, old.clone())], T, 21);
+            carries(
+                &mut shelf,
+                &mut [(star, look.clone()), (planet, old.clone())],
+                T,
+                21,
+            );
             // The planet leaves the picture, which then stands.
-            shelf.carry(&mut [(star, look.clone())], UniverseTick(T.0 + 1), 21);
+            carries(
+                &mut shelf,
+                &mut [(star, look.clone())],
+                UniverseTick(T.0 + 1),
+                21,
+            );
             for tick in T.0 + 2..=stands_to {
                 shelf.stands(UniverseTick(tick));
             }
@@ -1009,7 +1215,7 @@ mod tests {
         let asked = [
             (110, [1, 1, 1]),
             (120, [1, 1, 1]),
-            (121, [0, 0, 1]),
+            (121, [1, 0, 1]),
             (122, [0, 0, 0]),
             (200, [0, 0, 0]),
         ];
@@ -1017,11 +1223,14 @@ mod tests {
             for (asks_at, carried) in [0, 105, stands_to].into_iter().zip(carried) {
                 let mut rows = [(planet, None)];
                 let mut shelf = shelf_at(stands_to);
-                assert_eq!(shelf.carry(&mut rows, UniverseTick(asks_at), 21), carried);
+                assert_eq!(
+                    carries(&mut shelf, &mut rows, UniverseTick(asks_at), 21),
+                    carried
+                );
                 // The star was live up to the last pass, whatever tick the next one asked at.
                 let mut shows = |tick: u64| {
                     let mut rows = [(star, None)];
-                    shelf.carry(&mut rows, UniverseTick(stands_to + tick), 21)
+                    carries(&mut shelf, &mut rows, UniverseTick(stands_to + tick), 21)
                 };
                 let passed = u64::from(asks_at != stands_to);
                 for tick in passed + 1..=21 {

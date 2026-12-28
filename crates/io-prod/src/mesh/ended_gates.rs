@@ -529,6 +529,9 @@ fn g_lost_link_a_link_that_only_the_other_one_dialed_counts_too() {
 /// and nothing in another lane or toward a computer that nobody spoke to. A message that no stream can carry leaves
 /// nothing behind. When the other computer comes, the lane is empty again.
 /// PREDICTED on the code before (the seam's default): FAILS (nothing waits).
+/// ★ G-CLOCK-WAITS 3 (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (a)): and so does the lane of the clock's words. Two of
+/// them, of nine bytes, count 146 bytes, and the smallest frame counts [`WAITING_FRAME_BYTES`](vd_sim::io::WAITING_FRAME_BYTES), so
+/// fewer than four frames wait where fewer than four times that many bytes do.
 ///
 /// **Example.** A player lands over a slow line. The gateway sees that 2.5 MiB of the ground still wait for the line,
 /// so it makes no more parts of a tile. When the player turns to another planet, that planet's ground comes next.
@@ -542,6 +545,7 @@ fn g_waiting_a_lane_says_how_much_waits_in_it() {
             (TWO, MsgClass::Bulk),
             (TWO, MsgClass::Control),
             (FOUR, MsgClass::Bulk),
+            (TWO, MsgClass::Membership),
         ]
         .map(|(node, class)| one.mesh.waiting(node, class))
     };
@@ -551,19 +555,23 @@ fn g_waiting_a_lane_says_how_much_waits_in_it() {
         assert!(sent.is_ok(), "(a message of {payload} bytes)");
     };
     (0..3).for_each(|_| give(&mut one, 1_000));
+    let clock = |one: &mut Computer| one.mesh.send(TWO, MsgClass::Membership, vec![7; 9].into());
+    assert!((0..2).all(|_| clock(&mut one).is_ok()));
     read.push(waits(&one));
     give(&mut one, vd_wire::framing::MAX_STREAM_FRAME_BYTES as usize);
     let _ = comes(|| one.control.stats().reliable_shed == 1);
     read.push(waits(&one));
     let _two = Computer::start(&trust, TWO, &doors, None);
-    let _ = comes(|| waits(&one)[0] == 0);
+    let _ = comes(|| waits(&one)[0] + waits(&one)[3] == 0);
     read.push(waits(&one));
+    let held = [3_192, 0, 0, 146];
     assert_eq!(
         read,
-        [[0, 0, 0], [3_192, 0, 0], [3_192, 0, 0], [0, 0, 0]],
-        "[G-WAITING] (the tiles' lane, another lane, a third computer) before, with three messages, after one that no \
-         stream can carry, and after the other computer came"
+        [[0; 4], held, held, [0; 4]],
+        "[G-WAITING] (the tiles' lane, another lane, a third computer, the clock's lane) before, with three messages and two words of \
+         the clock, after one that no stream can carry, and after the other computer came"
     );
+    assert_eq!(super::weight(0), vd_sim::io::WAITING_FRAME_BYTES);
 }
 
 /// ★ G-OLD-DOOR: A COMPUTER THAT MOVED AND SPEAKS FIRST IS ASKED FOR. This computer has a message for the other one and

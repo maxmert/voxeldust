@@ -5,7 +5,7 @@
 //!
 //! Does NOT own: where a player stands behind the words of a crossing (`chains.rs`).
 
-use super::chains::{asked_keys, hull, note, place};
+use super::chains::{asked_heads, asked_keys, hull, note, place};
 use super::*;
 use vd_core::worldgen::GALAXY;
 
@@ -61,6 +61,54 @@ fn a_weaker_word_never_moves_a_realm_that_a_stronger_one_placed() {
     parents.stored(&place(&far), now);
     parents.came(FAR, SYSTEM, now);
     assert_eq!(parents.chain(FAR).realms, far);
+}
+
+/// ★ G-NOTE-SINCE (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; FOUND by a wide run of the stories; written before the cure):
+/// THE BOOK KNOWS SINCE WHEN THE NOTES SAY THAT A HULL STANDS WHERE IT IS. The orchestrator says a place again behind its restart and as
+/// the answer to a question, and each such note names its own tick.
+/// - No note: nothing. A player's crossing alone says no tick.
+/// - The first note of a stay counts, and not one that says the same place again. PREDICTED on the text before: FAILS (it says tick 60).
+/// - Another place: the tick of that note. An older note changes nothing, and neither does one that comes back to an older place late.
+/// - ★ ADDED with G-NOTE-THEN: it knows the stays before, for a picture of a tick before. Of a tick before all of them it knows nothing, and it
+///   remembers four.
+///
+/// **Example.** A shuttle flies out of a carrier into the galaxy at tick 50. At tick 60 the orchestrator starts again and says where each
+/// ship is. The shuttle is in the galaxy since tick 50.
+#[test]
+fn g_note_since_the_first_note_of_a_stay_counts() {
+    let (hull, now) = (hull(1), TickId(10));
+    let mut parents = booted();
+    let at = |parents: &Parents, at: u64| {
+        let noted = parents.noted(hull, UniverseTick(at));
+        noted.map(|went| (went.into, went.since.0))
+    };
+    assert_eq!(at(&parents, 100), None);
+    parents.came(hull, SYSTEM, now);
+    assert_eq!(at(&parents, 100), None);
+    let says = |parents: &mut Parents, round: &[RealmId], tick: u64| {
+        let path = [&[RealmId::Universe, GALAXY], round, &[hull]].concat();
+        let _ = parents.moved(&place(&path), HULL_NODE, UniverseTick(tick), now);
+        at(parents, 100)
+    };
+    let inside = &[SYSTEM][..];
+    assert_eq!(says(&mut parents, inside, 40), Some((SYSTEM, 40)));
+    assert_eq!(says(&mut parents, &[], 50), Some((GALAXY, 50)));
+    assert_eq!(says(&mut parents, &[], 60), Some((GALAXY, 50)));
+    assert_eq!(says(&mut parents, inside, 55), Some((GALAXY, 50)));
+    assert_eq!(says(&mut parents, inside, 70), Some((SYSTEM, 70)));
+    let first = Some((SYSTEM, 40));
+    let then = [39, 40, 49].map(|tick| at(&parents, tick));
+    assert_eq!(
+        then,
+        [None, first, first],
+        "nobody said where it was before"
+    );
+    let second = Some((GALAXY, 50));
+    assert_eq!([50, 69].map(|tick| at(&parents, tick)), [second; 2]);
+    let _ = says(&mut parents, &[], 80);
+    let _ = says(&mut parents, inside, 90);
+    let then = [49, 50].map(|tick| at(&parents, tick));
+    assert_eq!(then, [None, second], "four stays are known");
 }
 
 /// ★ WHAT A CROSSING TEACHES: the way in names the realm that the player came from. The way out, a way that can be one
@@ -123,6 +171,87 @@ fn a_chain_ends_open_where_no_word_says_what_stands_round_it() {
     assert_eq!((ring.realms, ring.is_open), (vec![hull(2), hull(1)], true));
 }
 
+/// ★ G-WAY-BACK, THE BOOK (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 15; written before its run): the old
+/// ways up of a hull. A hull with a small ship in its bay flies from System 7 into the galaxy, on into System 8, and back
+/// into the galaxy. Each realm that it left is a way up for it and for the ship, but for the one that it stands in now. A way
+/// ends where the gateway says so, and by its age. Two words that contradict each other make no way.
+///
+/// **Example.** A pilot flies out of System 7 and turns back at once. While the gateway waits for the new word, the pilot's
+/// sky goes on by the word that is there.
+#[test]
+fn g_way_back_the_old_ways_up_go_with_the_ones_who_are_aboard() {
+    let (own, small, now) = (hull(1), hull(2), TickId(10));
+    let system_8 = RealmId::System(8);
+    let mut parents = booted();
+    parents.stored(&place(&[RealmId::Universe, GALAXY, system_8]), now);
+    let flies = |parents: &mut Parents, round: &[RealmId], at: u64| {
+        let path = [&[RealmId::Universe, GALAXY], round, &[own]].concat();
+        let (_, heard) = parents.moved(&place(&path), HULL_NODE, UniverseTick(at), TickId(at));
+        heard
+    };
+    let ways = |parents: &Parents, of: RealmId| -> Vec<Vec<RealmId>> {
+        let ways = parents.before(&parents.chain(of)).into_iter();
+        ways.map(|way| way.realms).collect()
+    };
+    assert_eq!(flies(&mut parents, &[SYSTEM], 50), Heard::Moves);
+    parents.came(small, own, now);
+    assert_eq!(
+        ways(&parents, own),
+        Vec::<Vec<RealmId>>::new(),
+        "it left nothing yet"
+    );
+    let through = |round: &[RealmId], aboard: &[RealmId]| {
+        [&[RealmId::Universe, GALAXY], round, aboard].concat()
+    };
+    // Out into the galaxy, and the same word again.
+    assert_eq!(flies(&mut parents, &[], 60), Heard::Moves);
+    assert_eq!(flies(&mut parents, &[], 60), Heard::Same);
+    assert_eq!(ways(&parents, own), [through(&[SYSTEM], &[own])]);
+    assert_eq!(ways(&parents, small), [through(&[SYSTEM], &[own, small])]);
+    assert!(
+        ways(&parents, SYSTEM).is_empty(),
+        "System 7 itself stands where it stood"
+    );
+    // On into System 8: two ways are left behind.
+    flies(&mut parents, &[system_8], 63);
+    let both = [through(&[], &[own]), through(&[SYSTEM], &[own])];
+    assert_eq!(
+        BTreeSet::from_iter(ways(&parents, own)),
+        BTreeSet::from(both)
+    );
+    // Back into the galaxy: that one is no old way any more.
+    flies(&mut parents, &[], 66);
+    let both = [through(&[system_8], &[own]), through(&[SYSTEM], &[own])];
+    assert_eq!(
+        BTreeSet::from_iter(ways(&parents, own)),
+        BTreeSet::from(both)
+    );
+    // The gateway says that the way through System 8 is over; then the other one is too old.
+    parents.end_the_old_ways(|_, realm, left| (realm, left) == (own, system_8));
+    assert_eq!(ways(&parents, own), [through(&[SYSTEM], &[own])]);
+    let (asks, all) = (
+        asks(),
+        BTreeSet::from([RealmId::Universe, GALAXY, own, small]),
+    );
+    let end = 60 + asks.place_life_ticks;
+    let nobody_holds = |_, _| false;
+    parents.let_go(&all, nobody_holds, TickId(end), &asks);
+    assert_eq!(ways(&parents, own).len(), 1);
+    parents.let_go(&all, nobody_holds, TickId(end + 1), &asks);
+    assert!(ways(&parents, own).is_empty());
+    parents.end_the_old_ways(|_, realm, left| panic!("no way is left: {realm:?} {left:?}"));
+    // The bay's door shuts on a wrong word: the hull stands in the small ship, and then the ship in the hull again.
+    let wrong = place(&[RealmId::Universe, GALAXY, small, own]);
+    let _ = parents.moved(&wrong, HULL_NODE, UniverseTick(70), TickId(end + 2));
+    let right = place(&[RealmId::Universe, GALAXY, own, small]);
+    let _ = parents.moved(&right, HULL_NODE, UniverseTick(71), TickId(end + 2));
+    assert!(
+        ways(&parents, own).is_empty(),
+        "the ship in the hull is no way up"
+    );
+    assert_eq!(ways(&parents, small), [through(&[], &[small])]);
+}
+
 /// ★ G-PARENT-LETS-GO: WHAT NOBODY NAMES LEAVES, after the life of a hand-over's rows (256 ticks at the default deadlines,
 /// ★ 1 280 where the cluster drives its hand-overs again each 40 ticks: a review's finding); the boot's own realms and
 /// what a chain names stay, also where a word says them again.
@@ -150,9 +279,10 @@ fn lets_go(asks: &AskTuning, life: u64) {
     }
     let named = BTreeSet::from([RealmId::Universe, GALAXY, SYSTEM, hull(7)]);
     let heads = BTreeMap::from([(hull(7), NodeId(2_007)), (hull(8), NodeId(3_000))]);
-    parents.let_go(&named, &heads, TickId(100 + life), asks);
+    let holds = |node, realm| heads.get(&realm) == Some(&node);
+    parents.let_go(&named, holds, TickId(100 + life), asks);
     assert_eq!(parents.len(), boot + 50, "a hand-over can still read them");
-    parents.let_go(&named, &heads, TickId(100 + life + 1), asks);
+    parents.let_go(&named, holds, TickId(100 + life + 1), asks);
     assert_eq!(parents.len(), boot + 1);
     let aboard = [RealmId::Universe, GALAXY, SYSTEM, hull(7)];
     assert_eq!(parents.chain(hull(7)).realms, aboard);
@@ -162,7 +292,7 @@ fn lets_go(asks: &AskTuning, life: u64) {
     // Nobody is anywhere for some hours: the world that the gateway booted with stands.
     let world = test_world().lowered();
     let mut parents = Parents::of_world(world.regions());
-    parents.let_go(&BTreeSet::new(), &heads, TickId(1_000_000), asks);
+    parents.let_go(&BTreeSet::new(), holds, TickId(1_000_000), asks);
     assert_eq!(parents.len(), world.regions().len());
     assert!(!parents.chain(SYSTEM).is_open);
     // A stored home in a hull that nobody boards says the boot's own realms again: the hull leaves, and they stay.
@@ -171,7 +301,7 @@ fn lets_go(asks: &AskTuning, life: u64) {
         TickId(1_000_000),
     );
     assert_eq!(parents.len(), world.regions().len() + 1);
-    parents.let_go(&BTreeSet::new(), &heads, TickId(2_000_000), asks);
+    parents.let_go(&BTreeSet::new(), holds, TickId(2_000_000), asks);
     assert_eq!(parents.len(), world.regions().len());
     assert!(!parents.chain(SYSTEM).is_open);
 }
@@ -347,7 +477,9 @@ fn g_parent_heals_a_lost_note_is_asked_for_again() {
 /// ★ G-PARENT-PAUSE (a review's finding; written before its run): A PAUSE FORGETS NOTHING ROUND A PLAYER. The last word
 /// about the pilot's hull is a minute old when all sessions of the gateway pause. The beats of the pause ask for nothing,
 /// and when the session goes on, its chain is whole, and the computers round the hull are known. PREDICTED on the text
-/// before: FAILS (the first beat of the pause let go of the hull, and the chain was the hull alone).
+/// before: FAILS (the first beat of the pause let go of the hull, and the chain was the hull alone). ★ F8-16a: the pilot
+/// also sees a planet from afar whose computer nobody named yet. A beat of a player who plays asks who holds the planet, the
+/// galaxy, System 7 and the universe, and where the hull stands; a beat of the pause asks for the session's own head alone.
 ///
 /// **Example.** The cable between the gateway and the orchestrator is out for five seconds. When it is back, the pilot
 /// still sees System 7 round the hull; before, the star and the planets were gone for some seconds.
@@ -358,23 +490,44 @@ fn g_parent_pause_a_paused_player_finds_the_realms_round_them_again() {
     let inside = [RealmId::Universe, GALAXY, SYSTEM, hull(1)];
     let _ = rig.tick(vec![note(&inside, SHARD, 100)]);
     let mut sessions = rig.world.resource_mut::<GatewaySessions>();
-    let _ = sessions.realm_heads.insert(hull(1), HULL_NODE);
-    let _ = sessions.realm_heads.insert(hull(2), GALAXY_NODE);
+    sessions.realm_heads.is_given(hull(1), HULL_NODE);
+    sessions.realm_heads.is_given(hull(2), GALAXY_NODE);
     let held = sessions.by_session.get_mut(&session).expect("a player");
     held.realm = Some(hull(1));
+    let planet = RealmId::Planet(10);
+    held.shadow = session_drawing(hull(1), &[planet]).shadow;
+    know_the_grounds(held, &BTreeMap::from([(planet, [1, 1])]));
+    let beat = window_keepalive_cadence(&config());
+    let asks = |rig: &mut Rig, beats: u64| {
+        set_tick(rig, beats * beat);
+        let sent = rig.tick(vec![]);
+        let asked = asked_heads(&sent).filter(|key| !matches!(key, DirectoryKey::Session(_)));
+        asked.collect::<BTreeSet<DirectoryKey>>()
+    };
+    let round = [RealmId::Universe, GALAXY, SYSTEM, planet].map(DirectoryKey::Realm);
+    let exterior = DirectoryKey::exterior_of(hull(1));
+    let round: BTreeSet<DirectoryKey> = round.into_iter().chain(exterior).collect();
+    assert_eq!(asks(&mut rig, 2), round);
+    let mut sessions = rig.world.resource_mut::<GatewaySessions>();
+    let held = sessions.by_session.get_mut(&session).expect("a player");
     let plays = held.phase.clone();
     let entity = EntityId(77);
     held.phase = SessionPhase::SelfFenced { entity };
-    let beat = window_keepalive_cadence(&config());
+    let open = |rig: &Rig| -> Vec<WindowId> {
+        let sessions = rig.world.resource::<GatewaySessions>();
+        sessions.windows.all().map(|(id, _)| id).collect()
+    };
+    let before = open(&rig);
+    assert_ne!(before, []);
     for n in 0..4 {
-        set_tick(&mut rig, (30 + n) * beat);
-        let sent = rig.tick(vec![]);
-        assert_eq!(asked_keys(&sent), [], "a paused player asks for nothing");
+        let asked = asks(&mut rig, 30 + n);
+        assert!(asked.is_empty(), "a paused player asks for {asked:?}");
+        assert_eq!(open(&rig), before, "the windows of a paused player stay");
     }
     let mut sessions = rig.world.resource_mut::<GatewaySessions>();
     let held = sessions.by_session.get_mut(&session).expect("a player");
     held.phase = plays;
-    let heads = [hull(1), hull(2)].map(|realm| sessions.realm_heads.contains_key(&realm));
+    let heads = [hull(1), hull(2)].map(|realm| sessions.realm_heads.of(realm).is_some());
     assert_eq!(heads, [true, false], "nobody stands in the second hull");
     assert_eq!(sessions.parents.served_by(SHARD), Some(SYSTEM));
     assert_eq!(chain_of(&rig, session), inside);
@@ -400,7 +553,7 @@ fn g_parent_crowd_a_thousand_passengers_of_one_hull_are_one_chain() {
             .insert(SessionId(0x1_0000 + n), passenger);
     }
     let _ = sessions.by_session.remove(&session);
-    let chains = sessions.chains();
+    let chains = sessions.chains(Session::has_a_picture);
     assert_eq!(chains.len(), 1);
     assert_eq!(
         chains[0].realms,

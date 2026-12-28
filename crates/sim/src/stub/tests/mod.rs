@@ -35,16 +35,31 @@ mod authority;
 /// ★ F8-13, ONE PASS AT THE RENEWAL BEAT (ruling PH83; the step 1 plan's §3.114): G-ONE-BEAT-PASS and the reading
 /// G-BEAT-COST.
 mod beat;
+/// ★ F8-16a: the two computers of a hand-over have the thing at one place at each tick, and the old picture shows it until
+/// the new one does (the step 1 plan's §3.124 part A).
+mod both_sides;
 /// ★ SLICE 2's PART 2g, THE ACCEPTANCE AT ONE SHARD (the step 1 plan's §3.75): G-INDEX, G-SAME-MESSAGES, G-BURST a and the
 /// timing readings c1, c2 and c4.
 mod burst;
 /// ★ F7-9b, THE BOOK'S INDEX BY THE THING (ruling PH76; the step 1 plan's §3.106): G-THING-INDEX a and b, and the
 /// readings G-THING-COST and G-BOOK-CHANGE-COST.
 mod by_thing;
+
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-10): a hand-over takes a thing only from a source that asks for it now.
+mod asked;
+mod asks_again;
+/// ★ F8-16c: a ship that flew into another realm hands things down into what stands in it (rule B-15; the step 1 plan's §3.125).
+mod carrier;
+mod charter;
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-4): a child says what it is until its parent took it.
+mod child_says;
 /// The CONTAINMENT re-home trigger section (banner 6655, running to 11217): the shell/box region forest fixtures, the ancestor chain a shard folds over its own roster, the child index proving it decides what a full scan decides without touching every child (SL9); then the deepest-container scan (rootless forest, dense crowd, first-class Station/Area and co-hosted realms, banner 9143), the shape- and motion-agnostic G-IDENTICAL fixtures, and the crossing lifecycle (banner 9817: D-38 discharge, ledger eviction, cell-carry shape, grant/abort demuxes, ttl re-drive, exhaustion backoff, demote terminal, dock/undock, boot validation).
 mod containment;
 /// ★ S1.9 PART 3: the copy at the seam follows the thing's own motion (the step 1 plan's §3.48 gates 4–7 and 9).
 mod copy;
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-9): a loose thing's hand-over ends only where its source holds no
+/// copy of it. G-CRATE-ENDS, the shard's part.
+mod crate_ends;
 /// The crossing lane itself: Slice 1d.
 mod crossing;
 /// ★ PH52: a thing at rest goes dormant after its dwell, with its row proven on the disk, and the boot reads the rows
@@ -53,8 +68,16 @@ mod crossing;
 mod dormant;
 /// The fine tiles' ship (B2): the provider's work every tick, the occupant's finished tiles in their parts, paced, each once.
 mod fine_ship;
+/// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-4): what a computer says about a loose thing before it read its realm's
+/// file (G-FOLLOWS 5).
+mod follows;
+/// ★ F8-16c, RULE B-16 (ruling PH83; the step 1 plan's §3.125): G-LATE-GRANT 1 to 4 and G-RELEASED-LEAVE 1 and 2, who logs out
+/// gives their record back.
+mod gives_back;
 /// ★ G-GROUND-WAITS (F8-15d): a body's step waits for the ground that is on its way from the realm's own store.
 mod ground_waits;
+/// ★ F8-16a: what ends a hand-over, and what a thing takes up again.
+mod hand_over_ends;
 /// The ownership hand-off machinery end to end (banner 3581): the dest-side OpenInputSlot adopt, the applied-steps idempotency journal, the ordered saga Demote/Promote/ReHome consumers including source==dest re-own and the retained-ghost collision, the source-ghost lifecycle (take-over proof, hold closure, band-exit Despawn), then the remaining saga-Promote no-op/defer arms, the deferred promote re-driven after the crossing lands, post-marker input at the resume watermark, the idle re-stamp and the slot's fence/watermark guards.
 mod handoff;
 mod interest;
@@ -65,12 +88,18 @@ mod late;
 /// ★ F8-8, A COPY WHOSE CROSSING LANDED FAR PAST ITS LINE (N4; ruling PH78; the step 1 plan's §3.108 item 4):
 /// G-LATE-LINE, G-LATE-UP, G-LATE-DOWN and G-LATE-REHOME.
 mod late_landing;
+/// ★ F8-16c, A LEASE IS AS OLD AS ITS RECORD SAYS (ruling PH83; the step 1 plan's §3.126, rule C-5): G-LATE-ANSWER and G-BEAT-ORDER.
+mod lease_age;
 /// ★ F8-13, THE LEASES THAT A REALM WAITS FOR (ruling PH83; the step 1 plan's §3.114): G-LEASE-CADENCE, G-CHILD-NO-WALK
 /// and the reading G-CHILD-LEASE-COST.
 mod lease_asks;
 /// ★ F8-5, N7's CURE AT ONE SHARD (ruling PH69; the step 1 plan's §3.99 item 6): G-LINEAGE-AT-LEASE,
 /// G-LINEAGE-PAID-BY-ME, G-LINEAGE-MISROUTE-READ and G-REACH-AT-APPLY; ★ F8-13 (§3.114): G-LINEAGE-CADENCE.
 mod lineage_lease;
+/// ★ F8-16a: a hand-over that takes long, the place of the thing.
+mod long_gap;
+/// ★ F8-16a, rule 18: each look counts once at a hand-over (G-LOOKS, at the shard).
+mod looks;
 /// ★ LOOSE THINGS UNDER THE LAW (S1.8): G-LOOSE-FALL, G-LOOSE-REST, G-LOOSE-SCALE, G-LOOSE-SEAM-GAP, G-LOOSE-LINE and G-IDENTICAL.
 mod loose;
 /// ★ F8-4, THE MINT OF A LIFE (ruling PH63; the step 1 plan's §3.93 item 4): G-MINT-LIFE, G-MINT-WRAP, G-MINT-RANGES
@@ -78,6 +107,9 @@ mod loose;
 mod mint;
 /// Occupant input integration and THE SPEED LAW (banner 2831) plus the client-session lane: walk/yaw/pitch-clamp, per-axis clamp and diagonal normalization, the governed ceiling and its ramp, the ceiling applied to a transient, the realm time multiplier; then input-discard reasons, the finite gate, action_bits inertness, session-fence upgrade and stale-fence detach, per-tick snapshot frames and budget partitioning, entity minting and the bounded InputLog.
 mod movement;
+/// ★ F8-16c's gates of the children that move (rule B-13).
+mod movers;
+mod one_time;
 /// ★ F8-3, THE PAUSE AT ONE SHARD (ruling PH62; the step 1 plan's §3.92 item 4): G-PAUSE-KEEPS to G-PAUSE-LATE and
 /// the reading G-PAUSE-COST.
 mod pause;
@@ -104,6 +136,11 @@ mod rest;
 /// ★ F8-13, WHAT A REALM SAYS AT ITS RESUME (ruling PH83; the step 1 plan's §3.114): G-CHILD-AT-RESUME,
 /// G-PICTURE-CHILDREN and G-PAUSED-COUNTS.
 mod resume;
+/// ★ F8-16c's timing readings of the scan and of a record that leaves (rules B-13 and B-15; the step 1 plan's §3.125).
+mod scan_cost;
+/// ★ F8-16b, THE SCAN'S LINE AND LEAD (ruling PH83; the step 1 plan's §3.124 part A2, rule 7): G-NOT-ASKED-BACK, G-LEAD
+/// and G-NOSE-TO-TAIL.
+mod scan_line;
 /// ★ F7-6, (rrrrr)'s cure at one shard (ruling PH71; the step 1 plan's §3.101 item 4): G-SILENT-ASKS and
 /// G-SESSION-HEAD-ENDS.
 mod silent;
@@ -123,6 +160,7 @@ mod transients;
 mod waiting;
 /// ★ THE WALKER'S BODY UNDER THE LAW (S1.6): G-LEGS, G-SUIT, the cases of the suit's rule and G-IDENTICAL.
 mod walker;
+mod walls;
 /// The Q2 window-relay lane and THE WINDOW LANE Slice A (banner 15096): sealed batches held verbatim with fail-closed admission, forwarded send-on-change and TTL-pruned, byte-identical across two hops, egress and union over-draw measured, the structural proof that production never opens a seal; the ship half (a shard sealing its own self-authored statements up to its resolved parent on resolve/change/cadence) and the read-only accessors; what a realm states about itself on a window (SL3 self-look) and the membership verdict's anti-flicker grace hold; then one frame per tick per open window, the pre-inverted hop row, self-look and point-of-light marker bodies, the send-on-change beat, the derived TTL, the Child-scope guards, the Q1 one-level fence and the membership verdict fold.
 mod window_lane;
 
@@ -145,7 +183,7 @@ use super::*;
 use crate::authority::Authority;
 use crate::capability::NodeKind;
 use crate::io::{Durability, Inbound, LifeDraw, MsgClass};
-use crate::runtime::{ClockSample, EndedPeers, InboundBox, NodeIdentity, OutboundBox};
+use crate::runtime::{ClockSample, EndedPeers, InboundBox, LeaseClock, NodeIdentity, OutboundBox};
 use bevy_ecs::prelude::{Schedule, World};
 use glam::I64Vec3;
 use std::collections::{BTreeMap, BTreeSet};
@@ -246,6 +284,7 @@ fn config() -> StubConfig {
         input_log_capacity: 1024,
         realm_recheck_interval: 0,
         lease_renew_interval_ticks: 0,
+        lease_ttl_ticks: 0,
         self_fence_grace_ticks: 0,
         max_self_fence_grace_ticks: 0,
         snapshot_datagram_budget: 1100,
@@ -344,6 +383,7 @@ impl Rig {
             // (`evaluate_realm_boundaries`/`emit_realm_frames`/`evaluate_realm_aoi`) actually run —
             // else they silently no-op and every author assertion goes false-green.
             synced: true,
+            ..ClockSample::default()
         });
         let mut schedule = crate::schedule::tick_schedule();
         // ★ D10: the rig's life (a rig that builds a shard again states a new one, `with_life`).
@@ -446,6 +486,14 @@ impl Rig {
                     .map(|flow| (to, class, flow, dur))
             })
             .collect()
+    }
+
+    /// ★ The clock follower's part of a tick (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5): the universe's word of the
+    /// tick that this rig's clock reads came. The age of a lease is read on it, where the config renews and a realm can pause.
+    fn hears_the_clock(&mut self) {
+        let clock = *self.world.resource::<ClockSample>();
+        let known = LeaseClock::known(clock.own_time(), clock.universe_tick);
+        *self.world.resource_mut::<LeaseClock>() = known;
     }
 
     fn grant_realm(&mut self) {
@@ -799,6 +847,7 @@ fn slice6_dot(entity: EntityId, frame: FrameRef, authority: Authority) -> Dot {
         last_stick: None,
         walk_stick: None,
         stick_at: vd_core::TickId(0),
+        stick_said: vd_core::UniverseTick(0),
         session_ask_at: vd_core::TickId(0),
         walker: Some(crate::stub::walker::Walker::login(&config())),
         entity,
@@ -817,10 +866,10 @@ fn slice6_dot(entity: EntityId, frame: FrameRef, authority: Authority) -> Dot {
         up: vd_core::glam::DVec3::Y,
         last_applied_seq: None,
         look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
+        prev_at: UniverseTick(0),
         prev_offset: LatticePos::ORIGIN,
         before_bytes: None,
         placed_by: None,
-        late_m: None,
     }
 }
 
@@ -1241,6 +1290,7 @@ fn insert_owned_dot(rig: &mut Rig, session: SessionId, entity: EntityId, offset:
             last_stick: None,
             walk_stick: None,
             stick_at: vd_core::TickId(0),
+            stick_said: vd_core::UniverseTick(0),
             session_ask_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity,
@@ -1262,10 +1312,10 @@ fn insert_owned_dot(rig: &mut Rig, session: SessionId, entity: EntityId, offset:
             up: vd_core::glam::DVec3::Y,
             last_applied_seq: None,
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
+            prev_at: UniverseTick(0),
             prev_offset: LatticePos::from_metres(offset, vd_core::pose::Tier::Fine),
             before_bytes: None,
             placed_by: None,
-            late_m: None,
         },
     );
 }
@@ -1723,6 +1773,7 @@ fn insert_owned_dot_framed(
             last_stick: None,
             walk_stick: None,
             stick_at: vd_core::TickId(0),
+            stick_said: vd_core::UniverseTick(0),
             session_ask_at: vd_core::TickId(0),
             walker: Some(crate::stub::walker::Walker::login(&config())),
             entity,
@@ -1741,10 +1792,10 @@ fn insert_owned_dot_framed(
             up: vd_core::glam::DVec3::Y,
             last_applied_seq: None,
             look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
+            prev_at: UniverseTick(0),
             prev_offset: LatticePos::from_metres(offset, vd_core::pose::Tier::Fine),
             before_bytes: None,
             placed_by: None,
-            late_m: None,
         },
     );
 }

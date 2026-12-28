@@ -15,7 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy_ecs::prelude::{Res, ResMut, Resource};
 use vd_sim::directory::{DirectoryCore, ExteriorChange, RevokeOutcome};
 use vd_sim::io::{EndedNode, Inbound, MsgClass, RealmSpawner, StoreRow};
-use vd_sim::rlm::{DemandLedger, LifecycleAction, RlmTuning, SweepFacts, gauge_pass, reconcile};
+use vd_sim::rlm::{
+    DemandLedger, Hold, LifecycleAction, RlmTuning, SweepFacts, gauge_pass, reconcile,
+};
 use vd_sim::runtime::InboundBox;
 use vd_wire::intershard::{ExteriorMoved, InterShardFlow, RealmDemand};
 use vd_wire::seams::directory::DirectoryKey;
@@ -164,6 +166,10 @@ pub struct RlmReconcilerRes {
     /// ★ F8-12: MONOTONE count of the waited realms, sweep by sweep, that no cell's path named (nothing made; the next
     /// sweep looks again). 0 on a healthy run.
     pub want_cells_unnamed: u64,
+    /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-6): MONOTONE count of the demands that began to be held,
+    /// because nobody heard the computer of the realm's parent when they would have ended by their age. 0 on a healthy run.
+    /// The orchestrator's memory only: the admin's view does not name it.
+    pub demands_held: u64,
     /// Which hand-offs have already been alarmed about, so a wedged one alarms once rather than every
     /// sweep forever. Pruned each sweep to the still-expiring set — bounded by the live saga count.
     arrivals_shield_expired_seen: std::collections::BTreeSet<vd_core::TransferId>,
@@ -244,6 +250,7 @@ impl RlmReconcilerRes {
             arrival_waits_gauge: 0,
             want_cells_made: 0,
             want_cells_unnamed: 0,
+            demands_held: 0,
             arrivals_shield_expired_seen: std::collections::BTreeSet::new(),
             live_seen,
             live_changed: true, // the clock's peers have none of it yet
@@ -858,6 +865,16 @@ impl RlmReconcilerRes {
         // number an operator can see rather than an absence nobody notices.
         self.arrival_shield_gauge = delta.arrival_shielded.len() as u64;
         self.arrival_shield_vetoes += self.arrival_shield_gauge;
+        let begins = |hold: &&Hold| matches!(hold, Hold::Begins(_));
+        let began = delta.holds.values().filter(begins).count() as u64;
+        self.demands_held += began;
+        if began > 0 {
+            tracing::warn!(
+                began,
+                "DEMANDS HELD: nobody hears the computers of their parents, so these realms run on until a parent is heard \
+                 again or its realm is taken back (F8-16c, rule B-6)"
+            );
+        }
         self.ledger.apply_delta(&delta);
         for path in &delta.retire {
             let _ = self.launches.fail_streak.remove(path); // ★ F8-14a: a streak goes with its row
@@ -1380,6 +1397,12 @@ pub fn revoke_holder_keys(
     (attempts, read)
 }
 
+/// Does a beat of the sweep lie in the ticks that this pass stands for (F8-16b; ruling PH83; the step 1 plan's §3.124 part
+/// A2, rule 1)? Behind a hang the universe goes on by several ticks at once, and a beat among them counts.
+fn sweep_is_due(now: UniverseTick, elapsed: u64, interval: u64) -> bool {
+    now.0.is_multiple_of(interval) | (now.0 / interval > now.0.saturating_sub(elapsed) / interval)
+}
+
 /// Slice 3e — the orchestrator's realm-lifecycle reconcile SWEEP, chained BETWEEN `drive_sagas_core` (the
 /// reaper + rehome-arm) and `commit_barrier` (the ONE fsync). Reads this tick's post-CAS directory heads +
 /// the D-3 liveness latch, runs the pure kernel decision, and executes it — staging any grant/revoke into
@@ -1433,7 +1456,7 @@ pub fn reconcile_realm_lifecycle(
         let _ = runtime.liveness.take_changed(now, horizon);
         return;
     }
-    if !now.0.is_multiple_of(interval) {
+    if !sweep_is_due(now, clock.elapsed, interval) {
         return; // scale cadence: sweep only every `interval` ticks.
     }
     let deaths = runtime.liveness.take_changed(now, horizon);
@@ -1705,6 +1728,7 @@ mod tests {
                         spawn_watermark: UniverseTick(4),
                         teardown_watermark: UniverseTick(7),
                         draining_since: None,
+                        held_until: None,
                         last_fence: Fence(9),
                     }
                 )],
@@ -3432,6 +3456,37 @@ mod tests {
             .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
         let mut w_on = lifecycle_world(on, 104);
         assert_eq!(run_lifecycle(&mut w_on), 1, "on-cadence tick ⇒ sweep");
+    }
+
+    /// ★ G-SWEEP-BEAT (F8-16b; ruling PH83; the step 1 plan's §3.124 part A2, rule 1): behind a hang the universe goes on by
+    /// several ticks at once, and a beat of the sweep that lies among them counts.
+    ///
+    /// **Example.** The orchestrator hangs for two ticks over tick 104, and a star system's shard asks for a planet. Before,
+    /// the sweep waited for tick 108.
+    #[test]
+    fn g_sweep_beat_a_clock_that_goes_on_by_several_ticks_misses_no_beat() {
+        let sweeps = [
+            (101, 1),
+            (104, 1),
+            (105, 1),
+            (105, 2),
+            (107, 3),
+            (107, 4),
+            (113, 9),
+        ]
+        .map(|(now, elapsed)| {
+            let t = RlmTuning {
+                reconcile_interval_ticks: 4,
+                ..RlmTuning::cloud(20)
+            };
+            let mut rlm = RlmReconcilerRes::new(t, spawner());
+            rlm.ledger
+                .record_demand(&sys(7), DemandVerb::SpinUp, UniverseTick(100), Fence(1));
+            let mut world = lifecycle_world(rlm, now);
+            world.resource_mut::<vd_sim::runtime::ClockSample>().elapsed = elapsed;
+            run_lifecycle(&mut world)
+        });
+        assert_eq!(sweeps, [0, 1, 0, 1, 0, 1, 1]);
     }
 
     #[test]

@@ -27,10 +27,7 @@ use std::error::Error;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::mesh::{
-    DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES, DEFAULT_IDLE_TIMEOUT, DEFAULT_REDIAL_BACKOFF_MAX,
-    DEFAULT_REDIAL_BACKOFF_MIN,
-};
+use crate::mesh::DEFAULT_IDLE_TIMEOUT;
 use crate::runtime::EnvConfig;
 use vd_sim::directory::{DirectoryTuning, validate_self_fence_cadence};
 use vd_sim::saga::LivenessTuning;
@@ -320,9 +317,7 @@ pub fn resolve_profile(env: &EnvConfig) -> Result<Profile, CloudProfileError> {
 /// In [`Profile::DevTest`] the fallback baseline is the INERT [`DirectoryTuning::default`] /
 /// [`LivenessTuning::default`] / node grace=0 / recheck=0 — behaviour-identical to before this slice. In
 /// [`Profile::Cloud`] the baseline is the DERIVED active set: [`DirectoryTuning::cloud`] +
-/// [`LivenessTuning::cloud`] (its window COMPUTED from the SAME [`DEFAULT_REDIAL_BACKOFF_MIN`] /
-/// [`DEFAULT_REDIAL_BACKOFF_MAX`] / [`DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES`] the mesh dials with — the
-/// R-4c cross-check) + node grace = the derived self-fence + node recheck = `tick_hz/2`. Any present `VD_*`
+/// [`LivenessTuning::cloud`] + node grace = the derived self-fence + node recheck = `tick_hz/2`. Any present `VD_*`
 /// env value OVERRIDES its baseline. EVERY resolved config is validated in BOTH profiles (an incoherent
 /// override fails loud); in cloud ONLY, an INERT resolution (a re-zeroed renew/reaper, or an inert node
 /// self-fence/recheck on a shard/gateway) is REJECTED — the crux of DEFERRED.md:984.
@@ -341,22 +336,14 @@ pub fn resolve_d3(
             // The orchestrator (the ONLY consumer of `liveness`) shipped a PROD-SAFE `n = 3` default before
             // this slice (CSCALE-1: a single recoverable blip toward a LIVE peer never confirms it dead) —
             // NOT `LivenessTuning::default()`'s kill-equivalent `n = 1`. Preserve it so DevTest / the process
-            // tier stay byte-identical (finding 5). `VD_LIVENESS_*` still override below.
-            LivenessTuning {
-                n_consecutive_unreachable: 3,
-                ..LivenessTuning::default()
-            },
+            // tier stay byte-identical (finding 5). `VD_LIVENESS_N` still overrides below.
+            LivenessTuning::cloud(),
             0u64,
             0u64,
         ),
         Profile::Cloud => (
             DirectoryTuning::cloud(tick_hz),
-            LivenessTuning::cloud(
-                tick_hz,
-                DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES,
-                DEFAULT_REDIAL_BACKOFF_MIN,
-                DEFAULT_REDIAL_BACKOFF_MAX,
-            ),
+            LivenessTuning::cloud(),
             DirectoryTuning::cloud(tick_hz).self_fence_grace_ticks,
             u64::from(tick_hz) / 2,
         ),
@@ -389,10 +376,6 @@ pub fn resolve_d3(
     let liveness = LivenessTuning {
         n_consecutive_unreachable: env
             .parse_or("VD_LIVENESS_N", base_live.n_consecutive_unreachable)?,
-        unreachable_window_ticks: env
-            .parse_or("VD_LIVENESS_WINDOW", base_live.unreachable_window_ticks)?,
-        retry_delay_ticks_hint: env
-            .parse_or("VD_LIVENESS_RETRY_HINT", base_live.retry_delay_ticks_hint)?,
     };
     // ★ AN ORCHESTRATOR HOLDS NO LEASE, SO IT HAS NO SELF-FENCE (F8-15a, ruling PH83; the step 1 plan's §3.118). The
     // grace key is the directory's for every role, and the node's own one for a shard and a gateway only. Before, a
@@ -414,12 +397,6 @@ pub fn resolve_d3(
     // Coherence — runs in BOTH profiles (dev inert passes vacuously; a cloud/override incoherence fails loud).
     directory.validate()?;
     liveness.validate()?;
-    liveness.validate_against(
-        DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES,
-        DEFAULT_REDIAL_BACKOFF_MIN,
-        DEFAULT_REDIAL_BACKOFF_MAX,
-        tick_hz,
-    )?;
     validate_self_fence_cadence(node_self_fence_grace, node_recheck)?;
 
     // Cloud ONLY: an inert resolution IS the split-brain hole (a cluster boots green with no protection) —
@@ -625,6 +602,22 @@ impl BootCounter {
         Ok(Some(counter))
     }
 
+    /// ★ F8-16c (rule B-7; the step 1 plan's §3.125): take the counter at `path` away, with what a crash in the middle of
+    /// [`write_durable`](Self::write_durable) left beside it. For the launcher: a shard's number never comes again, so nobody
+    /// counts its boots any more. A counter that is not there is what the caller wants.
+    ///
+    /// # Errors
+    /// The system does not delete one of the two files.
+    pub fn remove(path: &Path) -> std::io::Result<()> {
+        for name in [path.with_extension("tmp"), path.to_path_buf()] {
+            match std::fs::remove_file(&name) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Atomically + durably write `value`: build the 24-byte record, write it to a sibling `.tmp`, fsync the
     /// tmp file's DATA, `rename(tmp, path)` (atomic on POSIX within one filesystem), then fsync the containing
     /// DIRECTORY so the rename itself is durable. On return `path` holds `value` durably.
@@ -729,6 +722,22 @@ mod tests {
             "monotone despite a lower floor: {second} > {first}"
         );
         assert_eq!(second, first + 1);
+    }
+
+    /// ★ F8-16c (rule B-7): the counter goes with what a crash in the middle of its write left. A second time changes nothing, and
+    /// a name that is no file is told.
+    #[test]
+    fn a_counter_goes_with_its_leftover_tmp() {
+        let dir = std::env::temp_dir().join(format!("vd-boot-remove-{}", std::process::id()));
+        let path = dir.join("boot.counter");
+        let _ = BootCounter::increment_on_boot(&path, 1).expect("a boot");
+        std::fs::write(path.with_extension("tmp"), b"half a write").expect("stale tmp");
+        let removed = [BootCounter::remove(&path), BootCounter::remove(&path)].map(|r| r.is_ok());
+        let left = std::fs::read_dir(&dir).expect("its folder").count();
+        std::fs::create_dir(&path).expect("a folder with the counter's name");
+        let refused = BootCounter::remove(&path).is_err();
+        std::fs::remove_dir_all(&dir).expect("this test's own folder");
+        assert_eq!((removed, left, refused), ([true; 2], 0, true));
     }
 
     #[test]
@@ -1083,9 +1092,6 @@ mod tests {
         assert_eq!(orch.directory.self_fence_grace_ticks, 150);
         assert_eq!(orch.directory.max_self_fence_grace_ticks, 250); // 5*hz — the split-brain reassign budget
         assert_eq!(orch.directory.reaper_interval_ticks, 10);
-        // The window is the run-spread floor (n·hint = 75), NOT the old SKEW-inflated 120 (finding 1: the
-        // window is not the split-brain margin — that lives in max_self_fence_grace_ticks above).
-        assert_eq!(orch.liveness.unreachable_window_ticks, 75);
         assert_eq!(orch.liveness.n_consecutive_unreachable, 3);
         let shard = resolve_d3(&e, Profile::Cloud, NodeRole::Shard, 50).expect("shard cloud d3");
         assert_eq!(shard.node_self_fence_grace, 150);

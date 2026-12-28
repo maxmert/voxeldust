@@ -338,6 +338,7 @@ fn g_index_the_index_follows_each_start_and_end_of_a_hand_over() {
     );
 
     let mut rig = Rig::new();
+    rig.dest_has_its_realm();
     let owned = |rig: &mut Rig| {
         let runtime = rig.orch.world_mut().resource::<SagaRuntimeRes>();
         (runtime.owns(player), runtime.hand_overs_are_indexed())

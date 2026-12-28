@@ -11,17 +11,17 @@ use super::*;
 
 /// The ticks of the re-dials' notices toward a node that died at tick 0 (S0's H20: the re-dials at 1, 3, 7, 15, 31, 63,
 /// 127 and 227 ticks, then each 100 ticks; the notices from the third re-dial).
-const NOTICES: [u64; 7] = [7, 15, 31, 63, 127, 227, 327];
+pub(super) const NOTICES: [u64; 7] = [7, 15, 31, 63, 127, 227, 327];
 
 /// The last tick that a gate drives.
-const LAST: u64 = 400;
+pub(super) const LAST: u64 = 400;
 
 /// The first deadline past the reassign horizon of a death whose first notice came at tick 7: 7 + 40 + 100 = 147, and
 /// the deadlines fall each 8 ticks.
 const PAST_THE_HORIZON: u64 = 152;
 
 /// The rigs' directory (S0's H21): the shipped cloud set at 20 ticks a second, the reaper off.
-fn rig_directory() -> DirectoryCore {
+pub(super) fn rig_directory() -> DirectoryCore {
     DirectoryCore::new(DirectoryTuning {
         reaper_interval_ticks: 0,
         ..DirectoryTuning::cloud(20)
@@ -29,16 +29,14 @@ fn rig_directory() -> DirectoryCore {
 }
 
 /// The rigs' liveness (S0's H21): three notices within 30 ticks latch a death.
-fn rig_liveness() -> LivenessTuning {
+pub(super) fn rig_liveness() -> LivenessTuning {
     LivenessTuning {
         n_consecutive_unreachable: 3,
-        unreachable_window_ticks: 30,
-        retry_delay_ticks_hint: 10,
     }
 }
 
 /// A runtime with `liveness`, and the hand-over `state` stored at tick 0.
-fn runtime_with(state: SagaState, liveness: LivenessTuning) -> SagaRuntimeRes {
+pub(super) fn runtime_with(state: SagaState, liveness: LivenessTuning) -> SagaRuntimeRes {
     let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
     runtime.set_liveness_tuning(liveness);
     inject_saga(&mut runtime, state, UniverseTick(0));
@@ -265,7 +263,7 @@ fn keeps_at_source() -> SagaState {
 }
 
 /// ★ F8-10: the keep of the test's loose hand-over, as the orchestrator sends it to the source.
-fn keep() -> InterShardFlow {
+pub(super) fn keep() -> InterShardFlow {
     InterShardFlow::CrossingAborted(vd_wire::intershard::CrossingAborted {
         subject: subject(),
         transfer: XFER,
@@ -312,19 +310,32 @@ fn g_keep_runtime_v_a_dead_destination_never_abandons_a_thing_kept_at_its_source
 /// the reassign horizon (as the loss before the adopt), one counted loss, and no live hand-over; the keep goes at each
 /// deadline before it. On the scaffold it does not build (the phase is new).
 ///
+/// ★ RESTATED (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-9): the notices alone say only that nobody hears the
+/// source, and a source behind a broken cable holds the crate, so nothing is discarded and nothing is counted as lost. The
+/// loss comes where the source can hold no crate any more. Here another shard holds the ship's realm from tick 0 on, so no
+/// latch and no horizon is needed: the discard comes at the first deadline past the budget of 24 ticks, tick 32.
+///
 /// **Example.** The ship's shard dies while System 7 refuses its crate. The crate was in the ship's shard alone, so it
-/// is lost with the shard (P7), and the orchestrator counts the loss.
+/// is lost with the shard (P7). The orchestrator counts the loss when the cluster gives the ship's realm to another shard.
 #[test]
-fn g_keep_runtime_vi_a_dead_source_ends_the_keep_with_the_counted_loss() {
-    let mut runtime = runtime_with(keeps_at_source(), rig_liveness());
-    let mut dir = rig_directory();
-    let discards = drive(&mut runtime, &mut dir, SOURCE, None, |_, outbox| {
-        flows_to_node(outbox, DEST).contains(&discard())
+fn g_keep_runtime_vi_a_source_that_can_hold_no_copy_ends_the_keep_with_the_counted_loss() {
+    let ends = [None, Some(THIRD)].map(|holder| {
+        let mut runtime = runtime_with(keeps_at_source(), rig_liveness());
+        let mut dir = rig_directory();
+        if let Some(node) = holder {
+            let realm = DirectoryKey::Realm(FROM_REALM);
+            let _ = dir.grant(realm, AuthorityRef::Shard(node), Fence(1), UniverseTick(0));
+        }
+        let discards = drive(&mut runtime, &mut dir, SOURCE, None, |_, outbox| {
+            flows_to_node(outbox, DEST).contains(&discard())
+        });
+        (discards, runtime.batch_lost_source_crash(), runtime.live())
     });
     assert_eq!(
-        (discards, runtime.batch_lost_source_crash(), runtime.live()),
-        (vec![PAST_THE_HORIZON], 1, 0),
-        "(the ticks of a discard, the counted losses, the live hand-overs)"
+        ends,
+        [(vec![], 0, 1), (vec![32], 1, 0)],
+        "(the ticks of a discard, the counted losses, the live hand-overs): with the notices alone, and with the realm at \
+         another shard"
     );
 }
 

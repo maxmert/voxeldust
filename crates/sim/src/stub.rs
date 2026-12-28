@@ -33,6 +33,7 @@ mod aoi;
 pub mod artifact_ship;
 pub mod authored;
 mod beat;
+mod beside;
 pub mod built_store;
 mod config;
 mod containment;
@@ -48,14 +49,19 @@ mod frames;
 mod ghost;
 mod greeting;
 pub mod grid;
+mod handed;
 mod handoff;
 pub mod interest;
 mod kinds;
+// ★ F8-16b (rule 6): the inputs that wait for their steps.
+mod late_inputs;
 pub mod lease_asks;
 pub mod lineage;
 mod lives;
 pub mod loose;
 mod loose_book;
+/// ★ F8-16c (rule B-13): the children that move, found where their realm wrote them.
+mod movers;
 pub mod pause;
 mod placement;
 mod placing;
@@ -79,6 +85,7 @@ mod transient;
 /// ★ F7-9 (ruling PH75; the step 1 plan's §3.105): the copies that wait for the directory and the tombstones.
 mod waiting;
 pub mod walker;
+mod walls;
 pub mod weather;
 mod window;
 
@@ -95,6 +102,7 @@ pub use dot::*;
 pub(crate) use frames::*;
 pub use ghost::*;
 pub use greeting::*;
+pub use handed::{Handed, HandsOver, WentOn};
 pub use handoff::*;
 pub use loose_book::*;
 pub use placement::*;

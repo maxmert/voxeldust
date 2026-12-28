@@ -150,8 +150,8 @@ const _: () = assert!(
 /// How many steps of the redial series pass before the game hears the first time that a peer cannot be reached. A short
 /// cut costs no notice.
 pub const DEFAULT_CONFIRM_UNREACHABLE_AFTER_RETRIES: u32 = 3;
-/// The redial series starts with this step and doubles it up to [`DEFAULT_REDIAL_BACKOFF_MAX`]. ONE home, because the
-/// orchestrator's liveness window is checked against the same series at its boot (`LivenessTuning::validate_against`).
+/// The redial series starts with this step and doubles it up to [`DEFAULT_REDIAL_BACKOFF_MAX`]. ONE home: the rigs of the
+/// scenarios play the same series.
 pub const DEFAULT_REDIAL_BACKOFF_MIN: Duration = Duration::from_millis(50);
 /// See [`DEFAULT_REDIAL_BACKOFF_MIN`].
 pub const DEFAULT_REDIAL_BACKOFF_MAX: Duration = Duration::from_secs(5);
@@ -159,7 +159,7 @@ pub const DEFAULT_REDIAL_BACKOFF_MAX: Duration = Duration::from_secs(5);
 /// The peer-address auto-resolver cadence — the missing PRODUCTION caller of [`MeshControl::update_peer_addr`].
 /// A background task re-resolves each booked peer's DNS name this often and pushes a CHANGED address, so a
 /// rescheduled peer (new pod IP, SAME DNS name) is re-plumbed for INITIATED traffic. Deliberately a FEW HUNDRED
-/// ms — WELL under the cloud saga-liveness confirmed-dead window (`LivenessTuning::cloud` ~1.5 s @ 50 Hz) so the
+/// ms — WELL under the time in which the orchestrator confirms a silent peer dead (6.5 s in the cloud's set) so the
 /// re-plumb lands before a moved-but-recoverable peer is declared dead; NOT a multiple of the redial backoff
 /// (which is deliberately larger). It is a FIXED const (not operator-tunable), so this coherence holds BY
 /// CONSTRUCTION — there is NO boot cross-check (`vd-bins` `spawn_peer_resolver_if_configured` records "not a
@@ -219,7 +219,6 @@ pub struct MeshReliabilityTuning {
     /// (`MAX_STREAM_FRAME_BYTES` `total_len` + the 4-byte length prefix).
     pub retry_buffer_max_bytes: usize,
     /// The steps of the redial series before the first `NodeUnreachable` of a peer that is owed something. At least 1.
-    /// `LivenessTuning::validate_against` checks the orchestrator's window against it at the boot.
     pub confirm_unreachable_after_retries: u32,
 }
 
@@ -750,8 +749,9 @@ pub(crate) mod recv_test_hooks {
     }
 }
 
-/// The most that a frame adds to its payload on the wire: who sent it, its class, its three numbers and two lengths.
-const FRAME_OVERHEAD_BYTES: usize = 64;
+/// The most that a frame adds to its payload on the wire: who sent it, its class, its three numbers and two lengths. Each
+/// transport counts so much for a frame that waits ([`Transport::waiting`](vd_sim::io::Transport::waiting)).
+const FRAME_OVERHEAD_BYTES: usize = vd_sim::io::WAITING_FRAME_BYTES;
 
 /// ★ WHAT A FRAME WEIGHS in the window of its lane, in bytes: its payload, and the most that its frame adds on the
 /// wire. The lane's door counts the frame before it has a number, and the lane's task takes the same weight back, so

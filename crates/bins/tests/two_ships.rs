@@ -730,7 +730,7 @@ fn g_two_ships_two_hulls_two_depths_mutual_visibility_and_one_watched_crossing()
     eprintln!(
         "[two-ships] (c) the hulls' looks rode the Q2 PARENT RELAY: {} statements ingested, \
          {} undecodable, {} unvouched (pre-roster races, healed), {} stale, {} interior rows \
-         composed; fold refusals split (look_horizon slice 0): descent={} stamp_missing={} \
+         composed; levels gone on: {}, fold refusals split (look_horizon slice 0): stamp_missing={} \
          unrostered={}, skew_max={} ticks, depth_max={}; interior forward (slice 3): \
          unvouched={} filtered={}",
         gw.window_relays_ingested,
@@ -738,7 +738,7 @@ fn g_two_ships_two_hulls_two_depths_mutual_visibility_and_one_watched_crossing()
         gw.window_relay_unvouched,
         gw.window_relay_stale,
         gw.window_relay_rows_composed,
-        gw.window_relay_descent_refused,
+        gw.window_levels_gone_on,
         gw.window_relay_stamp_missing,
         gw.window_relay_unrostered,
         gw.window_relay_stamp_skew_ticks,

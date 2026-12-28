@@ -76,6 +76,18 @@ impl AuthoredMotion {
         AuthoredMotion::new(place, self.vel_mps, self.orient, self.spin_radps, self.tier)
     }
 
+    /// The same motion `by_m` metres farther on and `by_mps` faster (its facing and spin kept), on the grid (F8-16b).
+    #[must_use]
+    pub(crate) fn goes_on_by(self, by_m: DVec3, by_mps: DVec3) -> AuthoredMotion {
+        AuthoredMotion::new(
+            self.place.translated(by_m, self.tier),
+            self.vel_mps + by_mps,
+            self.orient,
+            self.spin_radps,
+            self.tier,
+        )
+    }
+
     /// A test's motion with another velocity (its place, facing and spin kept), on the grid.
     #[cfg(test)]
     #[must_use]
@@ -203,6 +215,12 @@ impl MovingChildren {
         self.book.moves(child)
     }
 
+    /// ★ WHETHER `child` FLIES ON ITS OCCUPANT'S STICK, as far as this realm heard (F8-16a; `stub::walls`): it said what it
+    /// is, and only a realm with engines and a built body says that ([`crate::stub::drive::emit_own_drive`]).
+    pub(crate) fn flies_on_a_stick(&self, child: RealmId) -> bool {
+        self.book.is_built(child)
+    }
+
     /// ★ IS THIS CHILD AT REST (S1.5; rulings PH-Q3, PH-Q11)? No pass steps it until an event wakes it.
     #[must_use]
     pub fn rests(&self, child: RealmId) -> bool {
@@ -246,6 +264,19 @@ impl MovingChildren {
     pub fn free(&mut self, child: RealmId) {
         if let Some(held) = self.book.held_mut(child) {
             held.frozen = false;
+        }
+    }
+
+    /// ★ THE REQUEST OF `child` ENDED WITH NO HAND-OVER (F8-16c, rule C-1; rulings PH55 and PH83; the step 1 plan's §3.126; D-PHYS-1
+    /// (uuuuuuuuuuuuu)): a child at rest is in the law again, so the next scan of the edges asks about it. It stands on its floor, and
+    /// where it belongs here it rests again after the rule's time. A child that is awake stays as it is.
+    ///
+    /// **Example.** A shuttle rests in the hangar of a carrier that stands on a planet, and the carrier's computer is down. The
+    /// planet's computer gave the shuttle's request up after 11 seconds. The shuttle wakes, and its next request brings it to the
+    /// carrier's new computer. Before, it rested on, nobody asked again, and the carrier took off without it.
+    pub(crate) fn wakes_to_ask(&mut self, child: RealmId) {
+        if self.book.rests(child) {
+            self.book.wake(child);
         }
     }
 
@@ -339,12 +370,6 @@ impl MovingChildren {
     #[must_use]
     pub fn has_paused(&self) -> bool {
         !self.book.4.is_empty()
-    }
-
-    /// ★ F8-3, THE FREEZE (the step 1 plan's §3.92 item 3 (e)): while the realm is paused no child steps, and the book's
-    /// clock follows the universe's, so no child catches up the paused time at the resume.
-    pub fn hold_at(&mut self, now: UniverseTick) {
-        self.book.hold_at(now);
     }
 
     /// ★ THE PHYSICS PASS'S BOOK (the integrator alone: what each child states it does and is, and the step). The law's

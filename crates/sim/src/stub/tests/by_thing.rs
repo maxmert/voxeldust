@@ -140,6 +140,42 @@ fn g_thing_index_b_random_changes_keep_the_index() {
     }
 }
 
+/// ★ THE RECORD OF A HAND-OVER LEAVES WITH ITS COPY (F8-16a; the step 1 plan's §3.124 item 4; written after a control
+/// showed that no gate held it): the book keeps the record of the crossing that landed on a copy until the promote takes
+/// it. Where the copy goes before that, or another copy takes its session, or the book is emptied, the record goes too.
+///
+/// **Example.** A player's record lands on System 7's shard, and the player logs out before the promote comes. Nothing of
+/// the hand-over stays there.
+#[test]
+fn g_gap_record_the_record_of_a_hand_over_leaves_with_its_copy() {
+    let (here, other) = (SessionId(5), SessionId(6));
+    let came = Handed {
+        pose: copy_of(thing(1)).pose,
+        spin: DVec3::ZERO,
+        to: config().realm,
+    };
+    let ends: [fn(&mut CopyBook, SessionId); 4] = [
+        |book, session| assert!(book.remove(&session).is_some()),
+        |book, session| assert!(book.insert(session, copy_of(thing(1))).is_some()),
+        |book, _| book.clear(),
+        |book, session| assert!(book.take_record(&session).is_some()),
+    ];
+    for end in ends {
+        let mut book = CopyBook::default();
+        for session in [here, other] {
+            let _ = book.insert(session, copy_of(thing(1)));
+            book.keep_record(session, came);
+        }
+        end(&mut book, here);
+        assert_indexed(&book, &[thing(1)], "the end of a copy");
+        assert_eq!(book.take_record(&here), None);
+    }
+    let mut book = CopyBook::default();
+    let _ = book.insert(here, copy_of(thing(1)));
+    book.keep_record(here, came);
+    assert_eq!(book.take_record(&here), Some(came));
+}
+
 /// A book of `copies` copies, each of its own thing, under the sessions 1 to `copies`.
 fn book_of(copies: u64) -> CopyBook {
     (1..=copies)

@@ -94,6 +94,8 @@ pub struct ShardNode<T: Transport> {
     schedule: Schedule,
     transport: T,
     tick: TickId,
+    /// How many periods passed since the last tick ([`ShardNode::periods_passed`]).
+    passed: u64,
 }
 
 /// Construct a node. Kinds carry VALIDATED capability profiles (`ShardProfile::build`
@@ -119,6 +121,7 @@ pub fn build_app<T: Transport>(cfg: NodeConfig, transport: T) -> ShardNode<T> {
         schedule,
         transport,
         tick: TickId(0),
+        passed: 1,
     }
 }
 
@@ -135,6 +138,17 @@ pub struct TickPrologue {
 }
 
 impl<T: Transport> ShardNode<T> {
+    /// ★ THE NEXT TICK COMES `passed` PERIODS BEHIND THE LAST ONE (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2): the
+    /// program that paces this node says so where a tick ran over its period or the computer hung. Nobody says it on schedule:
+    /// then it is one.
+    ///
+    /// **Example.** A planet's computer reads a slow disk for 300 ms at 20 ticks a second. The next tick is six periods behind
+    /// the last one, and the planet and each player on it go on by six. Before, that time was lost, and the planet's clock
+    /// stood until the orchestrator's next word.
+    pub fn periods_passed(&mut self, passed: u32) {
+        self.passed = u64::from(passed);
+    }
+
     /// The FIRST half of a tick (D-beta): advance the local tick, drain inbound, and run the schedule —
     /// which, on the orchestrator, includes the group-commit barrier that STAGES + submits this tick's
     /// durable batch. The outbox is NOT sent here; that is [`flush_outbox`](Self::flush_outbox), split out
@@ -143,7 +157,8 @@ impl<T: Transport> ShardNode<T> {
     /// returned [`TickPrologue`] carries the report fields fixed before the flush.
     pub fn run_schedule(&mut self) -> TickPrologue {
         self.tick = self.tick.next();
-        set_local_tick(&mut self.world, self.tick);
+        let passed = std::mem::replace(&mut self.passed, 1);
+        set_local_time(&mut self.world, self.tick, passed);
         let (drained, unreachable, shed) = drain_phase(&mut self.transport, &mut self.world);
         self.schedule.run(&mut self.world);
         TickPrologue {
@@ -255,8 +270,10 @@ fn order_lines(schedule: &Schedule) -> String {
 }
 
 /// Monomorphic per-tick clock refresh: systems read time only via `ClockSample`.
-fn set_local_tick(world: &mut World, tick: TickId) {
-    world.resource_mut::<ClockSample>().local_tick = tick;
+fn set_local_time(world: &mut World, tick: TickId, passed: u64) {
+    let mut sample = world.resource_mut::<ClockSample>();
+    (sample.local_tick, sample.passed) = (tick, passed);
+    sample.hung += passed.saturating_sub(1);
 }
 
 /// Monomorphic drain: pull everything delivered since last tick into the world. Counts the two
@@ -365,6 +382,8 @@ fn flush_phase(transport: &mut dyn Transport, world: &mut World) -> Flushed {
     outbox.count_bulk(&|peer| transport.waiting(peer, MsgClass::Bulk));
     // ★ F8-15e: and which clients are behind with their words.
     outbox.count_words(&|peer| transport.waiting(peer, MsgClass::Control));
+    // ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): and for whom the clock's words wait.
+    outbox.count_clock(&|peer| transport.waiting(peer, MsgClass::Membership));
     let unknown_peers = unknown.len();
     crate::peer_book::ask(transport, world, &unknown);
     Flushed {
@@ -595,6 +614,30 @@ mod tests {
         assert_eq!(report_a.unreachable, 0);
         assert_eq!(a.tick(), TickId(2));
         assert_eq!(a.node_id(), A);
+    }
+
+    /// ★ G-LEASE-AGES at the node (F8-16b): a computer's own time goes on by each period that passed, those of its hangs too,
+    /// and what it reads behind a hang can have come at the hang's beginning. Example: five periods passed behind the first
+    /// tick, so the second one is at the time 6, and a word that it reads can be of the time 2.
+    #[test]
+    fn a_nodes_own_time_counts_the_periods_of_its_hangs() {
+        let hub = MemHub::new();
+        let mut node = build_app(stub_cfg(A), hub.register(A, 8));
+        let read = [1, 5, 1, 3].map(|passed| {
+            node.periods_passed(passed);
+            let _ = node.step_tick();
+            let clock = node.world_mut().resource::<ClockSample>();
+            (
+                clock.local_tick.0,
+                clock.own_time().0,
+                clock.heard_since().0,
+            )
+        });
+        assert_eq!(
+            read,
+            [(1, 1, 1), (2, 6, 2), (3, 7, 7), (4, 10, 8)],
+            "(its tick, its own time, since when it can have heard)"
+        );
     }
 
     #[test]
@@ -1403,6 +1446,48 @@ mod tests {
         state.borrow_mut().waiting.clear();
         let _ = node.step_tick();
         assert_eq!(behind(&mut node), [false, false]);
+    }
+
+    /// ★ G-CLOCK-WAITS 4 at the node (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (a); written before its run): the flush
+    /// asks the transport what waits on the lane OF THE CLOCK'S WORDS, for each peer of the clock. Four of the smallest frames wait
+    /// there for X, a byte less for Y, and much waits for Y on another lane. Required: the next word goes to Y alone, and to both when
+    /// the lanes are empty again. PREDICTED before the rule: FAILS at the first flush: both are told.
+    #[test]
+    fn g_clock_waits_4_the_flush_asks_what_waits_of_the_clocks_words() {
+        use vd_wire::intershard::InterShardFlow;
+        use vd_wire::seams::directory::DirectoryOp;
+        const X: NodeId = NodeId(10);
+        const Y: NodeId = NodeId(11);
+        let (transport, state) = PerPeerLanes::with_caps(A, &[(X, 8), (Y, 8)]);
+        let mut node = build_app(stub_cfg(A), transport);
+        let four = vd_sim::runtime::CLOCK_WORDS_AHEAD * vd_sim::io::WAITING_FRAME_BYTES;
+        for (peer, class, bytes) in [
+            (X, MsgClass::Membership, four),
+            (Y, MsgClass::Membership, four - 1),
+            (Y, MsgClass::Control, four),
+        ] {
+            state.borrow_mut().waiting.insert((peer, class), bytes);
+        }
+        let word = InterShardFlow::Directory(DirectoryOp::ClockSync {
+            universe_tick: vd_core::UniverseTick(41),
+            epoch: vd_core::EpochId(7),
+        });
+        // One tick: it says the clock's word, and its flush counts. Who was told?
+        let says = |node: &mut ShardNode<PerPeerLanes>| {
+            let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
+            outbox.push_clock(&mut [X, Y].into_iter(), &word);
+            let told: Vec<NodeId> = outbox.0.iter().map(|(to, ..)| *to).collect();
+            let _ = node.step_tick();
+            told
+        };
+        let first = [says(&mut node), says(&mut node)];
+        state.borrow_mut().waiting.clear();
+        let then = [says(&mut node), says(&mut node)];
+        assert_eq!(
+            (first, then),
+            ([vec![X, Y], vec![Y]], [vec![Y], vec![X, Y]]),
+            "[G-CLOCK-WAITS 4] who is told the word of each tick, before and behind the moment in which the lanes are empty"
+        );
     }
 
     /// ★ G-BULK-STAYS (F8-15d, ruling PH83; written before its run): A TILE THAT WAITS IS NEVER THROWN AWAY, and it

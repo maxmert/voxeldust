@@ -519,6 +519,36 @@ pub(crate) fn is_crossing_origin(ctx: &SagaCtx) -> bool {
     (ctx.transfer.0 >> 120) == 0x39
 }
 
+/// Write one go-decision of a loose thing's hand-over (D-7): the count, the token in the RAM, and its record in the store with the
+/// tick's one commit (D-6). A hand-over has one token ([`SagaRuntimeRes::batch_goes`]). The same decision again (a re-driven go)
+/// writes the same values. ★ A hand-over that goes on with its realm's next computer decides once more, so its token names that
+/// computer and the realm's new fence from then on (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-4).
+///
+/// The count is the G-TIER observable (D-7c): a program that writes once for each thing of a batch raises it to the number of the
+/// things, although the token stays one. A boot sets it to the number of the live tokens.
+///
+/// **Example.** A crate is between System 7 and the galaxy when the galaxy goes to another computer. The orchestrator writes the
+/// crate's token again, with that computer.
+pub(crate) fn note_go(runtime: &mut SagaRuntimeRes, go: BatchGo) {
+    let BatchGo {
+        batch,
+        fence,
+        source,
+        dest,
+    } = go;
+    runtime.batch_go_writes += 1;
+    runtime.batch_goes.insert(batch, (fence, source, dest));
+    let token = GoTokenSnapshot {
+        batch,
+        fence,
+        source,
+        dest,
+    };
+    runtime
+        .pending_writes
+        .push((StoreKey::BatchGo(batch).bytes(), Some(encode(&token))));
+}
+
 /// Persist a quiescent saga: record rejections + the batched go-tokens, then GC (terminal) or write
 /// back the state.
 pub(crate) fn commit_result(
@@ -533,28 +563,9 @@ pub(crate) fn commit_result(
     runtime.rejected.extend(rejected);
     bound_rejection_ledger(runtime); // ROB-1: never let the un-drained ledger grow unbounded
     // D-7: record the batched go-tokens emitted this run (here, NOT in `run_to_quiescence` — which
-    // is denied the runtime handle so this write-back stays sound). `or_insert` is idempotent: a
-    // Slice-2a re-driven go-token re-records the SAME (batch → fence/source/dest), never a dup.
-    for bg in batch_gos {
-        // D-7c: count the WRITE (the G-TIER observable) BEFORE the idempotent `or_insert` — so a
-        // per-item-write regression inflates this to N even though `or_insert` keeps `len` at 1.
-        runtime.batch_go_writes += 1;
-        runtime
-            .batch_goes
-            .entry(bg.batch)
-            .or_insert((bg.fence, bg.source, bg.dest));
-        // D-6: STAGE the go-token durably (self-describing; one record per batch — preserves the
-        // G-TIER decouple, since rehydrate restores `batch_go_writes` from the live tokens' count, never
-        // re-driving the `+= 1`). Committed at the end-of-tick barrier with the saga snapshots.
-        let token = GoTokenSnapshot {
-            batch: bg.batch,
-            fence: bg.fence,
-            source: bg.source,
-            dest: bg.dest,
-        };
-        runtime
-            .pending_writes
-            .push((StoreKey::BatchGo(bg.batch).bytes(), Some(encode(&token))));
+    // is denied the runtime handle so this write-back stays sound).
+    for go in batch_gos {
+        note_go(runtime, go);
     }
     if tombstone {
         // Slice 3f-D (Mechanism Y): a CROSSING-ORIGIN (`0x39`) DURABLE saga that tombstoned ABORTED (a

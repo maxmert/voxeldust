@@ -11,6 +11,7 @@
 //! branchless (HR5: all branching, if any, stays in monomorphic callers).
 
 use glam::{DQuat, DVec3, EulerRot};
+use std::f64::consts::{PI, TAU};
 
 /// The authoritative look-pitch limit: avatars look up/down to just shy of the ±π/2
 /// gimbal pole. The small epsilon keeps `orient_from_yaw_pitch` non-degenerate (at
@@ -103,6 +104,59 @@ pub fn yaw_pitch_in_frame(up: DVec3, orient: DQuat) -> (f64, f64) {
     forward_to_yaw_pitch(frame_from_up(up).inverse() * (orient * DVec3::NEG_Z))
 }
 
+/// ★ How steep a look stays where its level turns ([`level_look`]): 80° over or under the horizon. There the picture rolls about
+/// the look by six times (`1 / cos 80°`) what the level turned, and closer to straight up or down by ever more.
+const STEEP_RAD: f64 = 4.0 * PI / 9.0;
+
+/// ★ THE LOOK OF A FACING ABOUT ANOTHER LEVEL (the physics track's F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule
+/// 18): the yaw and the pitch about `up` of a body that brings its right-hand side level, as at an edge between two realms.
+/// The server turns the body so, and the camera the eye. The look stays, and the picture rolls about it.
+///
+/// ★ BUT A LOOK CLOSE TO STRAIGHT UP OR DOWN SAYS NO HEADING: what is left of its level part turns round by up to 180° while the
+/// level turns by a hair. So past [`STEEP_RAD`] the heading is the right-hand side's, and it goes toward the look's by as much as
+/// it does at that angle. There the look gives way by what the level turned at most, and it stops at [`PITCH_LIMIT`].
+///
+/// **Example.** A pilot flies 500 m/s over the home planet and looks straight down at the coast. In two seconds the level turns
+/// by 0.01° under them. The coast stands still in the picture. By the look alone the whole picture would turn round.
+#[must_use]
+pub fn level_look(up: DVec3, facing: DQuat) -> (f64, f64) {
+    let level = frame_from_up(up).inverse();
+    let [right, look] = [DVec3::X, DVec3::NEG_Z].map(|axis| level * (facing * axis));
+    let (to, pitch) = forward_to_yaw_pitch(look);
+    if pitch.abs() <= STEEP_RAD {
+        return (to, pitch);
+    }
+    let heading = (-right.z).atan2(right.x);
+    // Where the look stays, its heading stands off the right-hand side's by `asin(tan pitch · tan tilt)`.
+    let tilt = right.y.abs().atan2(right.x.hypot(right.z));
+    let most = (STEEP_RAD.tan() * tilt.tan()).min(1.0).asin();
+    let turn = to - heading;
+    let yaw = heading + (turn - TAU * (turn / TAU).round()).clamp(-most, most);
+    let along = -(look.x * yaw.sin() + look.z * yaw.cos());
+    (yaw, clamp_pitch(look.y.atan2(along)))
+}
+
+/// ★ THE UP THAT A FACING ALLOWS NEAREST TO `toward` (the physics track's F8-16a, ruling PH83; the step 1 plan's §3.124
+/// item 3b, rule 18). A body looks up and down against its level and never rolls ([`orient_in_frame`]), so its right-hand
+/// side lies level, and its up is square to that side. Each pitch of the look up to [`PITCH_LIMIT`] gives one such up, and
+/// this is the one nearest to `toward`. It is the facing's own up (`facing · Y`, a level look) where `toward` says no way
+/// square to the right-hand side, and for a body that stands on its head there more than it lies.
+///
+/// **Example.** A player looks 40° down and steps aboard a ship whose deck lies level. The facing's own up leans 40° forward;
+/// this one is the deck's. And one who looks straight up at the ship's ceiling stands level on the deck too.
+#[must_use]
+pub fn up_beside(facing: DQuat, toward: DVec3) -> DVec3 {
+    let (own, ahead) = (facing * DVec3::Y, facing * DVec3::NEG_Z);
+    // The part of `toward` that is square to the right-hand side: over the look, and along it.
+    let (over, along) = (toward.dot(own), toward.dot(ahead));
+    let says_no_way = over.hypot(along) < PITCH_LIMIT.cos();
+    if says_no_way | (over < -along.abs()) {
+        return own;
+    }
+    let (sin, cos) = clamp_pitch(along.atan2(over)).sin_cos();
+    (own * cos + ahead * sin).normalize()
+}
+
 /// ★ THE SMALLEST TURN FROM ONE DIRECTION TO ANOTHER (the physics track's S1.9 part 2; the step 1 plan's §3.31 item 3):
 /// the quaternion `(from × to, 1 + from·to)`, normalized. Both directions are unit vectors. Unlike glam's
 /// `from_rotation_arc`, it has no floor: glam's turn is the identity under 3 × 10⁻⁸ rad, and in one tick a 15 m/s cruise
@@ -141,6 +195,37 @@ pub fn carry(from: DVec3, to: DVec3) -> DQuat {
 pub fn twist_between(from: DVec3, to: DVec3) -> f64 {
     let q = frame_from_up(to).inverse() * frame_from_up(from);
     2.0 * q.y.atan2(q.w)
+}
+
+/// ★ THE FACING AFTER A STEADY TURN: `orient` turned by `spin` (radians a second, in the axes of the frame that `orient`
+/// stands in) for `dt_s` seconds, or back where `dt_s` is less than nought. A nought turn gives the facing back unchanged,
+/// and builds no rotation about an axis that is none. A thing that nobody turns goes on so: the parent's step of a hull
+/// reads it, and so does the gateway for a hull whose computer is late (the physics track's F8-16a, ruling PH83; the step 1
+/// plan's §3.124 item 3b, rule 16).
+#[must_use]
+pub fn turned(orient: DQuat, spin: DVec3, dt_s: f64) -> DQuat {
+    let angle = spin.length() * dt_s;
+    if angle.abs() > 0.0 {
+        (DQuat::from_axis_angle(spin.normalize(), angle) * orient).normalize()
+    } else {
+        orient
+    }
+}
+
+/// ★ THE STEADY TURN THAT TAKES `from` TO `to` IN `dt_s` SECONDS, the short way round: with it, [`turned`] gives `to`. Where
+/// `to` is the older one, `dt_s` is less than nought, and the turn is the same. No turn where no time passed between the two.
+///
+/// **Example.** A ship faces 10.0° in one word of its computer and 12.5° in the next one, 0.05 s later: it turns by 50° a
+/// second, and one tick after the second word it faces 15.0°.
+#[must_use]
+pub fn spin_between(from: DQuat, to: DQuat, dt_s: f64) -> DVec3 {
+    let turn = to * from.inverse();
+    let short = if turn.w < 0.0 { -turn } else { turn };
+    if dt_s.abs() > 0.0 {
+        short.to_scaled_axis() / dt_s
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// The LOCAL-frame motion axes for an input `movement = [forward, strafe, vertical]`
@@ -247,6 +332,139 @@ mod tests {
             assert!((y2 - yaw).abs() < 1e-9, "{y2} {yaw}");
             assert!((p2 - pitch).abs() < 1e-9, "{p2} {pitch}");
         }
+    }
+
+    /// ★ G-LEVEL, THE LAW (F8-16a, the step 1 plan's §3.124 item 3b, rule 18), over 24 yaws, 11 pitches, 9 rolls and three
+    /// decks. Required, each within 10⁻¹² (at a pitch of 85°, 10⁻¹¹):
+    /// (1) a look with no roll gives the deck's up back;
+    /// (2) with a roll the up is square to the right-hand side, the facing is that up's own for some yaw and pitch, and no
+    /// other up of the facing is nearer to the deck's (searched in steps of 0.5° of pitch);
+    /// (3) a body on its side, and one that hangs head down, keep the facing's own up;
+    /// (4) a look straight up or down gives the deck's up back too, and where the look stands past the pole of the deck, by 10⁻⁶
+    /// rad to 44°, the up is as far off the deck as that, and the look stands at [`PITCH_LIMIT`] on it. (★ ADDED: a random
+    /// story had shown that the up flipped by 90° there.)
+    #[test]
+    fn g_level_a_facing_gives_the_up_that_it_allows_nearest_to_the_deck() {
+        let decks = [DVec3::Y, DVec3::Z, DVec3::new(1.0, -2.0, 0.5).normalize()];
+        let mut cases = 0;
+        for deck in decks {
+            for (yaw, pitch) in (0..24).flat_map(|yaw| (-5..=5).map(move |pitch| (yaw, pitch))) {
+                let (yaw, pitch) = (
+                    f64::from(yaw) * 0.25,
+                    f64::from(pitch) * 17.0_f64.to_radians(),
+                );
+                let looks = orient_in_frame(deck, yaw, pitch);
+                let off = (up_beside(looks, deck) - deck).length();
+                assert!(off <= 1.0e-12, "(1) {deck}, {yaw}, {pitch}: {off}");
+                for roll in [-1.2_f64, -0.8, -0.3, -0.01, 0.01, 0.3, 0.8, 1.2] {
+                    let rolled = looks * DQuat::from_rotation_z(roll);
+                    let up = up_beside(rolled, deck);
+                    assert!((rolled * DVec3::X).dot(up).abs() <= 1.0e-12);
+                    let (yaw, pitch) = yaw_pitch_in_frame(up, rolled);
+                    let again = orient_in_frame(up, yaw, pitch);
+                    let off = (again * DVec3::Y - rolled * DVec3::Y).length();
+                    assert!(off <= 1.0e-11, "(2) {deck}, {rolled}: {off}");
+                    let others = (-179..=179).map(|step| {
+                        let tilt = DQuat::from_rotation_x(f64::from(step) * 0.5_f64.to_radians());
+                        (rolled * tilt * DVec3::Y).dot(deck)
+                    });
+                    let nearest = others.fold(f64::NEG_INFINITY, f64::max);
+                    assert!(up.dot(deck) >= nearest - 1.0e-12, "(2) {deck}, {rolled}");
+                    cases += 1;
+                }
+            }
+            for lies in [std::f64::consts::FRAC_PI_2, std::f64::consts::PI] {
+                let body = orient_in_frame(deck, 0.4, 0.0) * DQuat::from_rotation_z(lies);
+                assert_eq!(up_beside(body, deck), body * DVec3::Y, "(3) {deck}, {lies}");
+            }
+            for (pole, past) in [-1.0, 1.0].into_iter().flat_map(|pole| {
+                let pasts = [0.0, 1.0e-6, 3.0e-3, 0.1, 44.0_f64.to_radians()];
+                pasts.map(move |past| (pole, past))
+            }) {
+                let looks = orient_in_frame(deck, 1.3, pole * PITCH_LIMIT);
+                let looks = looks * DQuat::from_rotation_x(pole * past);
+                let up = up_beside(looks, deck);
+                let off = up.cross(deck).length().atan2(up.dot(deck));
+                assert!(
+                    (off - past).abs() <= 1.0e-12,
+                    "(4) {deck}, {pole}, {past}: {off}"
+                );
+                let (_, pitch) = yaw_pitch_in_frame(up, looks);
+                assert!((pitch - pole * PITCH_LIMIT).abs() <= 1.0e-10, "(4) {pitch}");
+            }
+        }
+        assert_eq!(cases, 3 * 24 * 11 * 8);
+    }
+
+    /// ★ G-LEVEL, THE LOOK ABOUT ANOTHER LEVEL (F8-16a; the step 1 plan's §3.124 item 3b, rule 18). For three decks, eight
+    /// headings and eleven pitches up to the limit, the level turns by up to 3° toward each of four sides. Required of the
+    /// facing that [`level_look`]'s angles give about the new level:
+    /// (1) where the level did not turn it is the facing itself, within 10⁻¹²;
+    /// (2) a look up to 80° stays, within 10⁻¹², for a body that hangs head down there too;
+    /// (3) the whole picture turns by six times what the level turned at most, and by 10⁻⁹ rad, straight up and down too.
+    /// With the look's own heading everywhere (the rule before) (3) fails: the picture turns by up to 180°.
+    /// (4) ★ ADDED: at 80° the law goes over without a step. The look goes from 78° to 82° by 10⁻⁴ rad at a time, over a level
+    /// that turned by up to 3°, and the picture turns by ten times that at most in each. With the right-hand side's heading
+    /// alone past 80° it turns by up to 17° there.
+    #[test]
+    fn g_level_a_look_stays_and_a_steep_one_goes_with_the_level() {
+        let turned = |from: DQuat, to: DQuat| {
+            let turn = to * from.inverse();
+            2.0 * turn.xyz().length().atan2(turn.w.abs())
+        };
+        let mut worst = [0.0_f64; 3];
+        for deck in [DVec3::Y, DVec3::new(0.6, -0.3, 0.2), DVec3::NEG_Y] {
+            let deck = deck.normalize();
+            for (heading, step) in (0..8).flat_map(|k| (-5..=5).map(move |step| (k, step))) {
+                let pitch = clamp_pitch(f64::from(step) * PI / 10.0);
+                let faces = orient_in_frame(deck, f64::from(heading) * 0.77 - 3.0, pitch);
+                for (side, by) in (0..4).flat_map(|k| {
+                    [0.0, 1.0e-9, 1.0e-4, 1.0e-2, 0.05].map(move |by| (f64::from(k), by))
+                }) {
+                    let axis =
+                        frame_from_up(deck) * (DQuat::from_rotation_y(side * 1.4) * DVec3::X);
+                    let level = DQuat::from_axis_angle(axis, by) * deck;
+                    for (n, up) in [level, -level].into_iter().enumerate() {
+                        let (yaw, pitch) = level_look(up, faces);
+                        let stands = orient_in_frame(up, yaw, pitch);
+                        let looks = [faces, stands].map(|facing| facing * DVec3::NEG_Z);
+                        let moved = looks[0]
+                            .cross(looks[1])
+                            .length()
+                            .atan2(looks[0].dot(looks[1]));
+                        if looks[0].dot(up).abs() <= STEEP_RAD.sin() {
+                            worst[1] = worst[1].max(moved);
+                        }
+                        if n == 0 {
+                            worst[0] = worst[0].max(turned(faces, stands) - 1.0e9 * by);
+                            worst[2] = worst[2].max(turned(faces, stands) - 6.0 * by);
+                        }
+                    }
+                }
+            }
+        }
+        let bounds = [1.0e-12, 1.0e-12, 1.0e-9];
+        let holds = [0, 1, 2].map(|n| worst[n] <= bounds[n]);
+        assert_eq!(holds, [true; 3], "{worst:?} against {bounds:?}");
+        let mut most: f64 = 0.0;
+        for (pole, side) in [-1.0, 1.0]
+            .into_iter()
+            .flat_map(|pole| (0..4).map(move |side| (pole, f64::from(side))))
+        {
+            for by in [1.0e-3, 0.05] {
+                let axis = DQuat::from_rotation_y(side * 1.4) * DVec3::X;
+                let level = DQuat::from_axis_angle(axis, by) * DVec3::Y;
+                let stands = (0..=700).map(|step| {
+                    let pitch = pole * (78.0_f64.to_radians() + 1.0e-4 * f64::from(step));
+                    let (yaw, pitch) = level_look(level, orient_in_frame(DVec3::Y, 0.3, pitch));
+                    orient_in_frame(level, yaw, pitch)
+                });
+                let stands: Vec<DQuat> = stands.collect();
+                let steps = stands.windows(2).map(|two| turned(two[0], two[1]));
+                most = steps.fold(most, f64::max);
+            }
+        }
+        assert!(most <= 1.0e-3, "(4) {most}");
     }
 
     use super::*;
@@ -532,6 +750,26 @@ mod the_level_carried {
                 DVec3::new(r * a.cos(), r * a.sin(), z).normalize()
             })
             .collect()
+    }
+
+    /// ★ THE STEADY TURN AND ITS INVERSE (F8-16a, rule 16): the turn that is read between two facings takes the first one to
+    /// the second and as far again, forward and back; a quaternion and its negative are one facing; and where no time passed
+    /// there is no turn.
+    #[test]
+    fn a_steady_turn_is_read_between_two_facings_and_goes_on() {
+        let first = DQuat::from_axis_angle(DVec3::new(1.0, 2.0, -0.5).normalize(), 0.7);
+        let spin = DVec3::new(0.3, -0.8, 0.2);
+        let second = turned(first, spin, 0.05);
+        let read = spin_between(first, second, 0.05);
+        assert!((read - spin).length() < 1.0e-12, "{read}");
+        assert!((spin_between(first, -second, 0.05) - spin).length() < 1.0e-12);
+        assert!((spin_between(second, first, -0.05) - spin).length() < 1.0e-12);
+        let off = |a: DQuat, b: DQuat| a.angle_between(b);
+        assert!(off(turned(second, read, 0.05), turned(first, spin, 0.1)) < 1.0e-12);
+        assert!(off(turned(second, read, -0.05), first) < 1.0e-12);
+        assert_eq!(spin_between(first, second, 0.0), DVec3::ZERO);
+        assert_eq!(turned(first, DVec3::ZERO, 0.05), first);
+        assert_eq!(turned(first, spin, 0.0), first);
     }
 
     /// ★ G-CARRY-OPPOSITE (S1.8's rider (s); the step 1 plan §3.45 gate 9; its tolerance written there before the run).

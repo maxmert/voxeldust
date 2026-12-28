@@ -35,11 +35,11 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use vd_core::glam::{DQuat, DVec3};
+use vd_core::glam::DVec3;
 use vd_core::ground_place::{GroundTile, Places};
 use vd_core::pose::LatticePos;
 use vd_core::pose::RealmId;
-use vd_core::{EntityId, NodeId, TickId};
+use vd_core::{EntityId, NodeId, TickId, UniverseTick};
 use vd_sim::io::{Bytes, MsgClass};
 use vd_sim::runtime::{ClockSample, OutboundBox};
 use vd_terrain::fine::level::FineLevel;
@@ -48,7 +48,7 @@ use vd_wire::channels::{BulkMsg, ServerControlMsg, SnapshotDatagram};
 use vd_wire::session_flow::{ArtifactView, CopyStatement, GatewayToShard};
 
 use super::routing::push_to_shard;
-use super::{GatewayConfig, GatewaySessions, GatewayStats, Session, SessionPhase};
+use super::{GatewayConfig, GatewaySessions, GatewayStats, Session};
 use crate::look::Look;
 
 /// One of the artifact's own tiles: its face and its place there.
@@ -548,9 +548,9 @@ fn realm_of(part: &BulkMsg) -> Option<RealmId> {
 /// an empty copy, and the gateway asked the dead computer for the rest.
 fn is_asked(sessions: &GatewaySessions, realm: RealmId, from: NodeId, digest: [u64; 2]) -> bool {
     let want = sessions.artifact_wants.get(&realm);
-    let holder = sessions.realm_heads.get(&realm);
+    let holder = sessions.realm_heads.of(realm);
     want.is_some_and(|want| (want.digest == digest) & (want.shard == from))
-        & holder.is_none_or(|holder| *holder == from)
+        & holder.is_none_or(|holder| holder == from)
 }
 
 /// ★ ONE PART ARRIVES from a shard on the realm audience. A head begins a statement of the realm's ground: in the copy
@@ -668,21 +668,7 @@ pub(crate) fn cache_artifact_part(
 /// frame. She walks out onto the belt: her eye is now her avatar's position, which the planet's snapshot states. Both
 /// views go to the planet's shard the same way, and the same call names the same pieces from the same spot.
 pub(crate) fn session_view(session: &Session, realm: RealmId) -> Option<ArtifactView> {
-    let (eye_at_origin, centre, orient) = if session.shadow.origin == Some(realm) {
-        let (stated_in, at) = session.eye.at?;
-        if stated_in != realm {
-            return None; // the avatar was last read in another realm: a crossing's first beat
-        }
-        (DVec3::from_array(at), DVec3::ZERO, DQuat::IDENTITY)
-    } else {
-        let row = session.shadow.drawn_row(realm)?;
-        let centre = row
-            .pose
-            .pos
-            .delta_m(LatticePos::ORIGIN, row.pose.frame.tier());
-        (DVec3::ZERO, centre, row.pose.orient)
-    };
-    let eye = orient.inverse() * (eye_at_origin - centre);
+    let (eye, _) = session_eye(session, realm)?;
     let radial_m = eye.length();
     if !radial_m.is_finite() || radial_m <= 0.0 {
         return None;
@@ -694,6 +680,31 @@ pub(crate) fn session_view(session: &Session, realm: RealmId) -> Option<Artifact
     })
 }
 
+/// ★ WHERE A SESSION'S EYE STANDS IN A DRAWN REALM'S OWN FRAME, metres from its centre, and how it moves there, metres a
+/// second: in the realm that the session stands in, the avatar as that realm's snapshot states it; in every other one, the
+/// centre of the session's realm, as the picture places the two ([`super::window::ShadowScene::eye_in`]). None where the
+/// avatar was last read in another realm, in a crossing's first beat, and for a realm that the picture does not hold.
+fn session_eye(session: &Session, realm: RealmId) -> Option<(DVec3, DVec3)> {
+    if session.shadow.origin != Some(realm) {
+        return session.shadow.eye_in(realm);
+    }
+    let read = session.eye.at.filter(|(stated_in, _)| *stated_in == realm);
+    read.map(|(_, at)| (DVec3::from_array(at), DVec3::from_array(session.eye.vel)))
+}
+
+/// The avatar as one frame of its realm states it ([`avatar_at`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AvatarSeen {
+    /// The realm in whose frame it stands.
+    pub(crate) realm: RealmId,
+    /// Its metres from that realm's centre.
+    pub(crate) at: [f64; 3],
+    /// Its velocity there, metres a second.
+    pub(crate) vel: [f64; 3],
+    /// The tick that the row is of.
+    pub(crate) tick: UniverseTick,
+}
+
 /// ★ THE AVATAR IN A FRAME'S BODY (ruling B88): the realm whose frame it stands in, its metres from that realm's centre
 /// and ★ its velocity there (ruling B86 item 4; zero where the frame states none that is a number), read off the snapshot
 /// body the realm's shard sent this gateway for the session's client. The body is decoded at most once per frame
@@ -703,7 +714,7 @@ pub(crate) fn avatar_at(
     decoded: &mut Option<Option<SnapshotDatagram>>,
     body: &[u8],
     entity: EntityId,
-) -> Option<(RealmId, [f64; 3], [f64; 3])> {
+) -> Option<AvatarSeen> {
     let snapshot = decoded
         .get_or_insert_with(|| postcard::from_bytes::<SnapshotDatagram>(body).ok())
         .as_ref()?;
@@ -714,30 +725,24 @@ pub(crate) fn avatar_at(
     } else {
         DVec3::ZERO
     };
-    at.is_finite()
-        .then(|| (pose.frame.realm(), at.to_array(), vel.to_array()))
+    at.is_finite().then(|| AvatarSeen {
+        realm: pose.frame.realm(),
+        at: at.to_array(),
+        vel: vel.to_array(),
+        tick: pose.universe_tick,
+    })
 }
 
 /// ★ THE EYE'S VELOCITY IN A DRAWN REALM'S FRAME (ruling B86 item 4; SL7: the parent authors its children's velocity,
 /// so warming ahead needs nothing told to it), by the one formula of [`session_view`]: in the realm the session stands in,
-/// the avatar's own as that realm's snapshot states it; in every other realm, the session's realm's centre moving against
-/// that realm's row — the row's velocity in the picture's frame, reversed and turned into the realm's. Zero where nothing
-/// states it, and for a velocity that is not a number.
+/// the avatar's own as that realm's snapshot states it; in every other realm, the session's realm's centre as the realms
+/// round it place the two ([`session_eye`]). Zero where nothing states it, and for a velocity that is not a number.
 ///
-/// **Example.** A pilot's hull crosses the home belt at 8 km/s: the planet's row in the hull's picture moves at 8 km/s the
-/// other way, so the eye moves at 8 km/s over the planet, and its tiles are asked ahead along that line.
+/// **Example.** A pilot's hull crosses the home belt at 8 km/s: the eye moves at 8 km/s over the planet, and its tiles are
+/// asked ahead along that line, whether the hull turns or not.
 pub(crate) fn session_motion(session: &Session, realm: RealmId) -> DVec3 {
-    let vel = if session.shadow.origin == Some(realm) {
-        match session.eye.at {
-            Some((stated_in, _)) if stated_in == realm => DVec3::from_array(session.eye.vel),
-            _ => DVec3::ZERO,
-        }
-    } else {
-        session
-            .shadow
-            .drawn_row(realm)
-            .map_or(DVec3::ZERO, |row| row.pose.orient.inverse() * -row.pose.vel)
-    };
+    let eye = session_eye(session, realm);
+    let vel = eye.map_or(DVec3::ZERO, |(_, vel)| vel);
     if vel.is_finite() { vel } else { DVec3::ZERO }
 }
 
@@ -848,11 +853,7 @@ pub(crate) fn session_views(
 pub(crate) fn drawn_artifacts(sessions: &GatewaySessions) -> BTreeMap<RealmId, [u64; 2]> {
     let mut out = BTreeMap::new();
     for session in sessions.by_session.values() {
-        let has_a_picture = matches!(
-            session.phase,
-            SessionPhase::Active { .. } | SessionPhase::SelfFenced { .. }
-        );
-        if !has_a_picture {
+        if !session.has_a_picture() {
             continue;
         }
         let grounds = session.scene.grounds().iter();
@@ -886,7 +887,7 @@ pub(crate) fn ask_for_artifacts(
     let cadence = super::config::window_keepalive_cadence(config);
     let is_quiet = |at: TickId| clock.local_tick.0.saturating_sub(at.0) >= cadence;
     for (realm, digest) in drawn {
-        let holder = sessions.realm_heads.get(realm).copied();
+        let holder = sessions.realm_heads.of(*realm);
         let cache = sessions.artifacts.get(realm);
         let is_held = |cache: &GatewayArtifact| {
             let stalls = cache.arriving.as_ref().is_some_and(|a| is_quiet(a.at));

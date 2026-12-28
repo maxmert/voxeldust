@@ -4042,11 +4042,14 @@ pub(crate) fn sync_terrain(
     // buffer before the picture needs it, from delivered data alone (never a speed the client
     // derived, SL10 clause 7). The offset from the drawn eye to the lead eye is a difference of
     // two delivered poses at two cursors; the row's centre at the lead cursor is the lead scene's.
-    let lead_cursor = snap.lead_cursor(now_s);
-    let scene_lead = lead_cursor.map(|c| snap.scene_at(c));
+    //
+    // ★ BOTH EYES STAND IN THE PICTURE THAT IS DRAWN (F8-16a, ruling PH83; `RenderSnapshot::drawn_ahead`): where the next
+    // picture is held already, the lead is read from the drawn one all the same.
+    let ahead = snap.drawn_ahead(now_s);
+    let scene_lead = ahead.map(|drawn| drawn.scene());
     let own = snap.own_entity();
     let rendered_now = snap.rendered(now_s);
-    let rendered_lead = lead_cursor.map(|c| snap.rendered_at(c));
+    let rendered_lead = ahead.map(|drawn| drawn.figures());
     let own_now = own_world(&snap, own, &rendered_now);
     let own_lead = rendered_lead
         .as_ref()
@@ -4073,7 +4076,8 @@ pub(crate) fn sync_terrain(
     // the release loop below then drops every one of them. A frame whose eye is not a reading in
     // the picture's own frame recomputes NOTHING: the wanted set of the last agreeing frame
     // stands, the band stays whole, and the next agreeing frame moves it.
-    let picture_realm = snap.origin();
+    let picture = snap.drawn(now_s);
+    let picture_realm = picture.origin();
     terrain.picture_realm = picture_realm;
     let eye_at_home_now = eye_at_home(own, &rendered_now, picture_realm);
     let eye_at_home_lead = rendered_lead
@@ -4152,7 +4156,7 @@ pub(crate) fn sync_terrain(
     // ★ THE STAR THROUGH AN INCOMPLETE PICTURE (B360, 2026-12-05: under a heavy frame the scene arrives now and then without the
     // realm it is composed in or with no row at all, and the star's row with it — the ground lit by the work light, the captures
     // dark): such a picture says nothing of the star, so the last star stands; a complete picture without one has none.
-    let complete = !centres.is_empty() && snap.origin().is_none_or(|o| centres.contains_key(&o));
+    let complete = !centres.is_empty() && picture_realm.is_none_or(|o| centres.contains_key(&o));
     // (The stamp keeps the frame's OWN star: an instrument says what this picture holds — a capture refuses a picture without it.)
     let own_star = brightest;
     if brightest.is_some() {
@@ -4167,10 +4171,10 @@ pub(crate) fn sync_terrain(
             terrain.incomplete_logged_s = now_s;
             let held: Vec<String> = centres.keys().take(12).map(ToString::to_string).collect();
             tracing::warn!(
-                origin = ?snap.origin(),
+                origin = ?picture_realm,
                 rows = centres.len(),
-                raw_rows = snap.scene().len(),
-                epoch = snap.realm_view().epoch(),
+                raw_rows = picture.level().len(),
+                epoch = picture.epoch(),
                 frames = terrain.incomplete_frames,
                 complete,
                 held = ?held,
@@ -4280,7 +4284,7 @@ pub(crate) fn sync_terrain(
     // ★ THE CARD'S SHARE OF THIS FRAME (ruling F9 item 2), and the frame's own worst reading.
     let card = terrain.grant_card(frame_s, now_s);
     let work_throughput = work_started.elapsed();
-    let lead_s = lead_cursor.map_or(0.0, |_| snap.lead_seconds());
+    let lead_s = ahead.map_or(0.0, |_| snap.lead_seconds());
     let bound_on = terrain.config.ask_bound;
     let hysteresis = terrain.config.ask_bound_hysteresis;
     let bracket = terrain.config.ask_bound_bracket;
@@ -4667,7 +4671,7 @@ pub(crate) fn sync_terrain(
     // rest from scenes composed IN the planet's own frame without the planet's row): a scene with no row says nothing of any
     // realm, and the realm the picture is composed in (the eye's own) is never forgotten for its row's absence — a picture in a
     // realm's frame that lacks that realm's row is incomplete, not a realm that left.
-    let origin = snap.origin();
+    let origin = picture_realm;
     let gone: Vec<RealmId> = terrain
         .ladders
         .iter()
@@ -4713,7 +4717,7 @@ pub(crate) fn sync_terrain(
             pending,
             rows = centres.len(),
             still_a_parent,
-            origin = ?snap.origin(),
+            origin = ?picture_realm,
             forgets = terrain.ladders_forgotten,
             "the terrain forgets a realm's ladder: no row for it in this frame's scene"
         );
@@ -5266,7 +5270,7 @@ pub(crate) fn sync_terrain(
             wanted_after,
             rows: centres.len() as u64,
             lead_rows: scene_lead.as_ref().map_or(0, RealmScene::len) as u64,
-            origin: format!("{:?}", snap.origin()),
+            origin: format!("{picture_realm:?}"),
             own_frame: own_frame_now.clone(),
             own_lead_frame: own_frame_lead.clone(),
         };

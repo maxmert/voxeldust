@@ -1374,6 +1374,7 @@ fn g_nest_sweep_every_swept_seed_generates_a_world_that_nests() {
                 vd_core::geometry::ChildReach::Excursion(r) => {
                     r + child.shape.max_reach_from(DVec3::ZERO)
                 }
+                vd_core::geometry::ChildReach::Unbound => panic!("the generator bounds each body"),
             };
             worst_margin_m = worst_margin_m.min(parent.shape.inscribed_extent() - reach_m);
         }

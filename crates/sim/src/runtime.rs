@@ -6,7 +6,7 @@
 //! (`vd-connection-plane`) share one vocabulary without depending on `vd-node`
 //! (dependency law: bins → node → sim → wire → core).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use bevy_ecs::prelude::Resource;
 use vd_core::{EpochId, NodeId, TickId, UniverseTick};
@@ -72,6 +72,10 @@ pub enum LostWord {
 /// ★ The fifth field holds THE WORDS THAT GO BEHIND EACH OTHER WORD OF THE TICK (F8-15e, a review's finding; the step 1
 /// plan's §3.123 item 3 (h)): [`OutboundBox::push_behind`] adds to it, and the last system of the tick puts them at the
 /// end of the first field ([`OutboundBox::close_the_tick`]).
+///
+/// ★ The sixth field names THE PEERS OF THE CLOCK (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5): in the tick each peer
+/// that was told the clock's word or was to be told it ([`OutboundBox::push_clock`]), and behind the flush each of them for which
+/// [`CLOCK_WORDS_AHEAD`] words of the clock still wait ([`OutboundBox::count_clock`]).
 #[derive(Resource, Debug, Default)]
 pub struct OutboundBox(
     pub Vec<(NodeId, MsgClass, Bytes, crate::io::Durability)>,
@@ -79,6 +83,7 @@ pub struct OutboundBox(
     pub BTreeMap<NodeId, usize>,
     pub BTreeSet<NodeId>,
     pub Vec<(NodeId, MsgClass, Bytes, crate::io::Durability)>,
+    pub BTreeSet<NodeId>,
 );
 
 /// ★ HOW MUCH OF THE BULK LANE MAY WAIT FOR ONE PEER, in bytes (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3
@@ -100,6 +105,15 @@ pub const BULK_FRAME_FLOOR_BYTES: usize = 1024;
 /// 3 (e)): 64 KiB. The slowest line of ruling B86 item 8 (10 Mbit a second) carries them in a twentieth of a second, so
 /// a line that holds them for half a second is slower than any line that the game is made for.
 pub const WORDS_AHEAD_BYTES: usize = 64 * 1024;
+
+/// ★ HOW MANY WORDS OF THE UNIVERSE'S CLOCK WAIT FOR ONE PEER AT MOST (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (a)):
+/// four. The orchestrator says the clock's next word to a computer only where fewer of them waited at its last flush, and the lease
+/// clock of that computer ([`LeaseClock`]) reads each word by this same number. So both ends count with one constant, and the orchestrator
+/// takes a build that changes it first.
+///
+/// Two computers of one place acknowledge a word in less than a tick, so one waits. Four leaves room for a way of some ticks there and back.
+/// More of them would make each lease read older and each start longer, by one word for each.
+pub const CLOCK_WORDS_AHEAD: usize = 4;
 
 /// What a Bulk frame of `len` bytes counts for while it waits.
 #[must_use]
@@ -230,17 +244,29 @@ impl OutboundBox {
     /// was told a whole picture in this tick or was behind before it. `held` says what the transport holds of a peer's
     /// words, and the words that stay staged come on top. A client that has caught up is asked about no more.
     pub fn count_words(&mut self, held: &dyn Fn(NodeId) -> usize) {
-        let peers = std::mem::take(&mut self.3).into_iter();
+        let peers = std::mem::take(&mut self.3);
+        self.3 = self.behind(peers, MsgClass::Control, held, 0, WORDS_AHEAD_BYTES);
+    }
+
+    /// Each of `peers` for which `most` bytes or more wait on `class`: what the transport holds (`held`), and the frames that stay
+    /// staged on top, each with its payload and `frame` bytes.
+    fn behind(
+        &self,
+        peers: BTreeSet<NodeId>,
+        class: MsgClass,
+        held: &dyn Fn(NodeId) -> usize,
+        frame: usize,
+        most: usize,
+    ) -> BTreeSet<NodeId> {
+        let peers = peers.into_iter();
         let mut waits: BTreeMap<NodeId, usize> = peers.map(|peer| (peer, held(peer))).collect();
-        let words = self.0.iter();
-        for (to, _, bytes, _) in words.filter(|(_, class, ..)| *class == MsgClass::Control) {
+        for (to, _, bytes, _) in self.0.iter().filter(|(_, staged, ..)| *staged == class) {
             if let Some(waits) = waits.get_mut(to) {
-                *waits += bytes.len();
+                *waits += bytes.len() + frame;
             }
         }
-        let behind = waits.into_iter();
-        let behind = behind.filter(|(_, bytes)| *bytes >= WORDS_AHEAD_BYTES);
-        self.3 = behind.map(|(peer, _)| peer).collect();
+        let behind = waits.into_iter().filter(|(_, bytes)| *bytes >= most);
+        behind.map(|(peer, _)| peer).collect()
     }
 
     /// Encode one `InterShardFlow` and enqueue it to `to` on `class` — the ONE
@@ -291,6 +317,44 @@ impl OutboundBox {
         let bytes = encoded(class, flow, durability);
         let sends = peers.map(|to| (to, class, bytes.clone(), durability));
         self.0.extend(sends);
+    }
+
+    /// ★ SAY THE CLOCK'S NEXT WORD (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (a)): `flow` goes to each peer of `peers` that is
+    /// not behind with the clock's words ([`count_clock`](Self::count_clock)), in their order, encoded once for all of them.
+    ///
+    /// A word of the clock is worth nothing once the next one is said, so who is not told this one lacks nothing: behind the words that
+    /// wait it hears the newest one. And no backlog of old ones can come that a computer would take for the time of now.
+    ///
+    /// **Example.** The cable toward the planet's computer is out for ten seconds. Four words of the clock wait for it, and behind the
+    /// heal the fifth one is the word of that moment. Before, two hundred words came first.
+    pub fn push_clock(
+        &mut self,
+        peers: &mut dyn Iterator<Item = NodeId>,
+        flow: &vd_wire::intershard::InterShardFlow,
+    ) {
+        let behind = std::mem::take(&mut self.5);
+        let peers: Vec<NodeId> = peers.collect();
+        let mut told = peers.iter().copied().filter(|peer| !behind.contains(peer));
+        let durability = crate::io::Durability::Ephemeral;
+        self.push_flow_to(&mut told, MsgClass::Membership, flow, durability);
+        self.5 = peers.into_iter().collect();
+    }
+
+    /// ★ WHO IS BEHIND WITH THE CLOCK'S WORDS IS COUNTED AGAIN: the node's flush calls it after the tick's frames went out, for each
+    /// peer of the clock. A peer is behind where the frames of the clock's class that wait for it weigh as much as
+    /// [`CLOCK_WORDS_AHEAD`] of the smallest ones: `held` says what the transport holds, each frame with its
+    /// [`WAITING_FRAME_BYTES`](crate::io::WAITING_FRAME_BYTES), and the frames that stay staged come on top. A word of the clock weighs a
+    /// little more than the smallest frame, so never more than that many of them wait.
+    pub fn count_clock(&mut self, held: &dyn Fn(NodeId) -> usize) {
+        let frame = crate::io::WAITING_FRAME_BYTES;
+        let peers = std::mem::take(&mut self.5);
+        self.5 = self.behind(
+            peers,
+            MsgClass::Membership,
+            held,
+            frame,
+            CLOCK_WORDS_AHEAD * frame,
+        );
     }
 
     /// D-3 lease-liveness heartbeat: push one `LeaseRenew{key, fence}` per held key toward the
@@ -362,17 +426,160 @@ pub struct NodeIdentity {
 /// This node's current view of time, updated each tick by the node shell (local
 /// tick) and by clock-sync observation (analytic clock — the FollowerClock's
 /// monotonic clamp lives in `vd-node`; systems only read the sample).
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockSample {
     pub local_tick: TickId,
     pub universe_tick: UniverseTick,
     pub epoch: EpochId,
+    /// ★ How many of this computer's periods passed since its last tick (F8-16b, ruling PH83; the step 1 plan's §3.124 part
+    /// A2): one on schedule, and more where it hung.
+    pub passed: u64,
+    /// ★ By how many ticks the universe went on in this tick ([`ClockSample::universe_tick`]): one in a healthy cluster, none
+    /// where this computer's clock stands, and more behind a hang. Each thing takes so many steps of its law.
+    pub elapsed: u64,
+    /// ★ In how many of its periods this computer took no tick, since its program began: the sum of its hangs (F8-16b;
+    /// [`ClockSample::own_time`]).
+    pub hung: u64,
     /// Whether this shard has received its FIRST `ClockSync` (RLM Step 2, D-Finding-1). `universe_tick`
     /// defaults to 0 — a VALID synced tick — so a `!= 0` test is wrong; this bit is the authoritative
     /// "the clock is live" gate. Set by `observe_clock_syncs` = `clock.is_some()` (never resets once
     /// `Some`). The author paths (`emit_realm_frames`/`evaluate_realm_boundaries`/`evaluate_realm_aoi`)
     /// `.run_if(has_synced)`, so a fresh shard authors NOTHING pre-sync (determinism).
     pub synced: bool,
+}
+
+impl ClockSample {
+    /// ★ THIS COMPUTER'S OWN TIME, in its periods (F8-16b, ruling PH83; the step 1 plan's §3.124 part A2): its ticks, and the
+    /// periods that passed while it hung. It goes on whether anybody speaks to this computer or not. The age of a lease is
+    /// read on it.
+    ///
+    /// **Example.** A planet's computer hangs for ten seconds between its ticks 40 and 41. At the tick 41 its own time is
+    /// 240, so it knows that nobody has confirmed its lease for ten seconds.
+    #[must_use]
+    pub fn own_time(&self) -> TickId {
+        TickId(self.local_tick.0 + self.hung)
+    }
+
+    /// ★ The earliest moment of [`own_time`](Self::own_time) at which a word that this tick reads can have come. Behind a
+    /// hang it waited in the line, and nobody knows for how long.
+    #[must_use]
+    pub fn heard_since(&self) -> TickId {
+        let waited = self.passed.saturating_sub(1);
+        TickId(self.own_time().0.saturating_sub(waited))
+    }
+}
+
+/// ★ THE CLOCK THAT A LEASE IS READ ON (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5): where the universe is now, for the
+/// age of a lease. The directory says in each answer when it last heard the holder of a lease, as a tick of the universe. The holder
+/// reads the age of its lease from there, so an answer that waited in a line is as old as its wait.
+///
+/// **Why not the world's clock** ([`ClockSample::universe_tick`]). That one must never lead the universe, so it stands where no word
+/// comes. This one must never be behind the universe, because a holder that takes its lease for younger than it is holds a realm that
+/// another computer has. So it goes on by this computer's own periods, also where no word comes.
+///
+/// ★ CAUSE AND EFFECT HOLD IT. The orchestrator says the clock's next word to a computer only where fewer than [`CLOCK_WORDS_AHEAD`] of
+/// them wait for it ([`OutboundBox::push_clock`]), and a word waits until it is acknowledged. So each word was said BEHIND the coming of
+/// the fourth newer word before it. The universe was at the word's tick then, and since then it went on by no more than this computer's
+/// own time. That sum is the most that the universe can be at, whatever the line did to the words: how slow it is, how uneven, how
+/// often it breaks. At each newer word this clock
+/// - goes BACK to that sum where it is past it: the orchestrator stood for longer than its reserve holds, and lost time;
+/// - stays as it is between the word and the sum;
+/// - goes AHEAD to the sum where the word is ahead of it: the orchestrator started again, ahead of the time before it.
+///
+/// It knows nothing before its fifth word, and no answer about a lease counts until then. Where all is well it leads the universe by
+/// five ticks, or by the way of an acknowledgement and three ticks where that is longer. So a lease reads by that much too old, and never
+/// too young.
+///
+/// **What it does not cover.**
+/// - An orchestrator that starts again goes ahead by a window of its reserve at most (57 ticks at 20 a second). Until its first word comes,
+///   this clock is behind by that. The directory's horizon has the room ([`THETA_MAX`](crate::directory::THETA_MAX)).
+/// - A computer whose machine stood, and its own clock with it: the first new word says so ([`LeaseClock::stood`]).
+///
+/// **Example.** The cable of the planet's computer is out for ten seconds, and an answer that says "the planet is yours" waits in the
+/// line. It speaks of the tick 1 000. The world's clock of this computer went on for two seconds and stands at 1 047. This clock reads
+/// 1 205, so the answer is ten seconds old, and it holds nothing any more.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct LeaseClock {
+    /// (A moment of this computer's own time, where the universe was then). `None`: fewer than five newer words came.
+    now: Option<(TickId, UniverseTick)>,
+    /// The newest word. A word that is not newer says nothing.
+    newest: UniverseTick,
+    /// For each of the last [`CLOCK_WORDS_AHEAD`] newer words, the oldest first: the last moment of this computer's own time at which it had
+    /// not come yet, as far as this computer knows.
+    came: VecDeque<TickId>,
+}
+
+impl LeaseClock {
+    /// A clock that knows already that the universe is at `at` in the moment `own` of this computer's own time (a rig with no
+    /// orchestrator).
+    #[must_use]
+    pub fn known(own: TickId, at: UniverseTick) -> LeaseClock {
+        LeaseClock {
+            now: Some((own, at)),
+            ..LeaseClock::default()
+        }
+    }
+
+    /// The word `word` of the universe's clock came in the tick `clock` of this computer.
+    pub fn hears(&mut self, word: UniverseTick, clock: &ClockSample) {
+        if word <= self.newest {
+            return;
+        }
+        self.newest = word;
+        let own = clock.own_time();
+        let is_full = self.came.len() == CLOCK_WORDS_AHEAD;
+        let fourth = is_full.then(|| self.came.pop_front()).flatten();
+        let not_yet = clock.heard_since().0.saturating_sub(1);
+        self.came.push_back(TickId(not_yet));
+        let Some(fourth) = fourth else {
+            return;
+        };
+        let most = word.0.saturating_add(own.0.saturating_sub(fourth.0));
+        let alone = self.at(own).filter(|alone| *alone >= word);
+        let now = alone.map_or(most, |alone| alone.0.min(most));
+        self.now = Some((own, UniverseTick(now)));
+    }
+
+    /// Where the universe is at this computer's own time `own`. `None`: nobody can say it yet.
+    #[must_use]
+    pub fn at(&self, own: TickId) -> Option<UniverseTick> {
+        let (was, stood) = self.now?;
+        let since = own.0.saturating_sub(was.0);
+        Some(UniverseTick(stood.0.saturating_add(since)))
+    }
+
+    /// ★ FOR HOW LONG THE OWN TIME OF THIS COMPUTER STOOD, as far as the word `word` says (F8-16c, ruling PH83; the step 1 plan's §3.126,
+    /// rule C-5 (d); a reader's finding), in its periods. Its own time goes on by the clock of its machine, and that clock stands where
+    /// the machine is suspended. Then the universe goes on, and this computer does not know it. A word that is further ahead of this
+    /// clock than the orchestrator can go in a new start (`leap`, a window of its reserve) says it: the rest of that way is time that this
+    /// computer missed.
+    ///
+    /// A stand of up to `leap` periods stays unseen. Two new starts of the orchestrator with no word between them look like a stand too,
+    /// and that is on the safe side: the realm pauses, asks and goes on.
+    ///
+    /// **Example.** The machine of the planet's computer is suspended for a minute, and after thirteen seconds another computer runs the
+    /// planet. The machine wakes, and its own time says that a twentieth of a second passed. The first new word of the clock is 1 200
+    /// ticks ahead, so the computer knows that its lease is old, and it lets the planet go.
+    #[must_use]
+    pub fn stood(&self, word: UniverseTick, own: TickId, leap: u64) -> u64 {
+        let most = self.at(own).map(|at| at.0.saturating_add(leap));
+        most.map_or(0, |most| word.0.saturating_sub(most))
+    }
+}
+
+impl Default for ClockSample {
+    /// The first tick of a computer that heard nothing yet: one period passed, and one tick of the universe.
+    fn default() -> ClockSample {
+        ClockSample {
+            local_tick: TickId::default(),
+            universe_tick: UniverseTick::default(),
+            epoch: EpochId::default(),
+            passed: 1,
+            elapsed: 1,
+            hung: 0,
+            synced: false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -384,6 +591,125 @@ mod tests {
         assert_eq!(InboundBox::default().0, Vec::new());
         assert!(OutboundBox::default().0.is_empty());
         assert_eq!(ClockSample::default().local_tick, TickId(0));
+    }
+
+    /// ★ G-LEASE-READ 1, THE LEASE CLOCK (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (b); written before its run). Each
+    /// story is a row of ticks: this computer's own time, how many of its periods passed, the words of the universe's clock that came,
+    /// and where the lease clock says that the universe is. The universe is 900 ticks ahead of the own time. Each story begins in step:
+    /// the words of the ticks 1 000 to 1 004 come in the ticks 100 to 104. Required, exact:
+    /// - it knows nothing before the fifth word, and from there on it is ahead of the universe by up to five ticks;
+    /// - it goes on by this computer's own time, through a hang and a cut, and the words that waited take nothing back;
+    /// - a word was said behind the coming of the fourth newer word before it. So a word takes the clock back to the time since then, and
+    ///   behind time that the orchestrator lost the fifth word is exact again;
+    /// - a word that is ahead of it says that the orchestrator started again ahead, and it takes the clock ahead of the universe;
+    /// - an older word, and one that comes twice, say nothing.
+    ///
+    /// **Example.** The cable is out for a hundred periods, and four words wait in it. Behind the heal they come one by one. The clock
+    /// went on all the time, so each of those ticks reads right.
+    ///
+    /// PREDICTED before the rule of the causes: FAILS in each story: the first word is taken for now.
+    #[test]
+    fn g_lease_read_1_the_lease_clock_reads_by_cause_and_effect() {
+        type Tick<'a> = (u64, u64, &'a [u64], u64);
+        let in_step: [Tick<'_>; 5] = [
+            (100, 1, &[1_000], 0),
+            (101, 1, &[1_001], 0),
+            (102, 1, &[1_002], 0),
+            (103, 1, &[1_003], 0),
+            (104, 1, &[1_004], 1_009),
+        ];
+        let stories: [(&str, &[Tick<'_>]); 7] = [
+            (
+                "it stays in step",
+                &[(105, 1, &[1_005], 1_010), (106, 1, &[1_006], 1_011)],
+            ),
+            (
+                "this computer hangs for ten periods, and four words wait",
+                &[
+                    (114, 10, &[1_005, 1_006, 1_007, 1_008], 1_019),
+                    (115, 1, &[], 1_020),
+                    (116, 1, &[1_016], 1_021),
+                ],
+            ),
+            (
+                "a cut of a hundred periods, and behind it one word in each tick, two ticks late",
+                &[
+                    (205, 1, &[1_005], 1_110),
+                    (206, 1, &[1_006], 1_111),
+                    (207, 1, &[1_007], 1_112),
+                    (208, 1, &[1_008], 1_113),
+                    (209, 1, &[1_107], 1_112),
+                    (210, 1, &[1_108], 1_113),
+                ],
+            ),
+            (
+                "the orchestrator stood for a hundred periods and lost ninety of them",
+                &[
+                    (204, 1, &[1_014], 1_109),
+                    (205, 1, &[1_015], 1_110),
+                    (206, 1, &[1_016], 1_111),
+                    (207, 1, &[1_017], 1_112),
+                    (208, 1, &[1_018], 1_023),
+                    (209, 1, &[1_019], 1_024),
+                ],
+            ),
+            (
+                "it starts again at once, forty ticks ahead",
+                &[(105, 1, &[1_045], 1_050), (106, 1, &[1_046], 1_051)],
+            ),
+            (
+                "it was down for thirty periods before it",
+                &[
+                    (135, 1, &[1_061], 1_096),
+                    (136, 1, &[1_062], 1_097),
+                    (137, 1, &[1_063], 1_098),
+                    (138, 1, &[1_064], 1_099),
+                    (139, 1, &[1_065], 1_070),
+                ],
+            ),
+            (
+                "older words behind newer ones, and words that come twice",
+                &[
+                    (105, 1, &[], 1_010),
+                    (106, 1, &[1_006, 1_005], 1_011),
+                    (107, 1, &[1_006, 1_007], 1_012),
+                    (108, 1, &[1_008, 1_008], 1_013),
+                    (109, 1, &[1_009], 1_014),
+                ],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (name, ticks) in stories {
+            let mut clock = LeaseClock::default();
+            let ticks: Vec<Tick<'_>> = in_step.iter().chain(ticks).copied().collect();
+            let reads: Vec<(u64, u64)> = ticks
+                .iter()
+                .map(|&(own, passed, words, _)| {
+                    let sample = ClockSample {
+                        local_tick: TickId(own),
+                        passed,
+                        ..ClockSample::default()
+                    };
+                    for word in words {
+                        clock.hears(UniverseTick(*word), &sample);
+                    }
+                    (own, clock.at(TickId(own)).unwrap_or_default().0)
+                })
+                .collect();
+            let right: Vec<(u64, u64)> = ticks.iter().map(|&(own, _, _, at)| (own, at)).collect();
+            wrong.extend((reads != right).then_some((name, reads, right)));
+        }
+        assert_eq!(
+            wrong,
+            [],
+            "[G-LEASE-READ 1] each wrong story, what the clock read in each tick, and what is right (0: it knows nothing)"
+        );
+        let known = LeaseClock::known(TickId(6), UniverseTick(1_000));
+        assert_eq!(
+            [6, 9].map(|own| known.at(TickId(own))),
+            [1_000, 1_003].map(|at| Some(UniverseTick(at))),
+            "[G-LEASE-READ 1] a clock that knows, in its moment and three periods later"
+        );
     }
 
     #[test]
@@ -614,6 +940,111 @@ mod tests {
         outbox.push_picture(player, bytes(1));
         let full = flush(&mut outbox, WORDS_AHEAD_BYTES - 5_001);
         assert_eq!(full, (vec![player], [true, false]));
+    }
+
+    /// ★ G-CLOCK-WAITS 1, THE OUTBOX (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (a); written before its run): THE CLOCK'S
+    /// NEXT WORD GOES TO A PEER ONLY WHERE FEWER THAN FOUR OF THEM WAIT. The first part is a row of ticks: how many bytes of the clock's
+    /// class the transport holds for each of three peers at the flush, for whom it takes nothing, and who is told the word of the tick.
+    /// Required, exact:
+    /// - all three are told in the order in which they are given; a peer for which 256 bytes wait, four of the smallest frames, is not
+    ///   told, and one for which 255 wait is; who caught up is told again;
+    /// - the words that stay in the box count too: with four of them a peer is not told the next one;
+    /// - another word of the class counts and is never held back, and one of another class does not count;
+    /// - the flush asks about the peers of this tick, and not about one that left.
+    ///
+    /// **Example.** The cable toward the planet's computer is out for ten seconds. Four words of the clock wait for it. Before, two hundred
+    /// did, and behind the heal they came one behind the other.
+    ///
+    /// PREDICTED before the rule: FAILS at the second tick: each peer is told each word.
+    #[test]
+    fn g_clock_waits_1_a_peer_for_which_four_words_wait_is_not_told_the_next_one() {
+        let [slow, one, two] = [NodeId(9), NodeId(3), NodeId(5)];
+        let peers = [slow, one, two];
+        let mut outbox = OutboundBox::default();
+        let mut tick = |held: [usize; 3], stays: Option<NodeId>| {
+            let before = outbox.0.len();
+            outbox.push_clock(&mut peers.iter().copied(), &clock_message());
+            let told: Vec<u64> = outbox.0[before..].iter().map(|(to, ..)| to.0).collect();
+            outbox.0.retain(|(to, ..)| Some(*to) == stays);
+            let held: BTreeMap<NodeId, usize> = peers.into_iter().zip(held).collect();
+            outbox.count_clock(&|peer| held[&peer]);
+            told
+        };
+        let told = [
+            tick([0, 255, 256], None),
+            tick([0, 255, 256], None),
+            tick([0, 0, 255], None),
+            tick([0, 0, 0], Some(slow)),
+            tick([0, 0, 0], Some(slow)),
+            tick([0, 0, 0], Some(slow)),
+            tick([0, 0, 0], Some(slow)),
+            tick([0, 0, 0], Some(slow)),
+            tick([0, 0, 0], None),
+            tick([0, 0, 0], None),
+        ];
+        let (all, less) = (vec![9, 3, 5], vec![3, 5]);
+        let right = [
+            all.clone(),
+            vec![9, 3],
+            vec![9, 3],
+            all.clone(),
+            all.clone(),
+            all.clone(),
+            all.clone(),
+            less.clone(),
+            less,
+            all,
+        ];
+        assert_eq!(
+            told, right,
+            "[G-CLOCK-WAITS 1] who is told the word of each tick"
+        );
+        // Beside the clock's word another word of the class stays in the box, and a long one of another class.
+        let behind = |long: usize| {
+            let mut outbox = OutboundBox::default();
+            outbox.push_clock(&mut [one].into_iter(), &clock_message());
+            for (class, long) in [(MsgClass::Membership, long), (MsgClass::Saga, 9_000)] {
+                let word = crate::io::bytes(vec![7; long]);
+                outbox
+                    .0
+                    .push((one, class, word, crate::io::Durability::Ephemeral));
+            }
+            outbox.count_clock(&|_| 0);
+            let staged = outbox.0.len();
+            outbox.push_clock(&mut [one].into_iter(), &clock_message());
+            (staged, outbox.0.len() - staged)
+        };
+        let word = encoded(
+            MsgClass::Membership,
+            &clock_message(),
+            crate::io::Durability::Ephemeral,
+        );
+        let room = 2 * crate::io::WAITING_FRAME_BYTES - word.len();
+        assert_eq!(
+            [room - 1, room].map(behind),
+            [(3, 1), (3, 0)],
+            "[G-CLOCK-WAITS 1] (frames in the box, words of the clock in the next tick) with a byte less than four frames, and with four"
+        );
+        let mut outbox = OutboundBox::default();
+        let mut asked_about = |peers: &[NodeId]| {
+            outbox.push_clock(&mut peers.iter().copied(), &clock_message());
+            outbox.0.clear();
+            let asked = std::cell::RefCell::new(Vec::new());
+            outbox.count_clock(&|peer| {
+                asked.borrow_mut().push(peer);
+                9_000
+            });
+            asked.into_inner()
+        };
+        assert_eq!(
+            [
+                asked_about(&[one, two]),
+                asked_about(&[two]),
+                asked_about(&[])
+            ],
+            [vec![one, two], vec![two], vec![]],
+            "[G-CLOCK-WAITS 1] whom each flush asks about"
+        );
     }
 
     /// The clock's message of one tick.

@@ -15,6 +15,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use vd_connection_plane::gateway::GatewayStats;
 use vd_core::geometry::{AoiConfig, Boundary, ContainmentBand, ParentCentre, RealmRegion};
 use vd_core::glam::DVec3;
 use vd_core::ground_place::GroundTile;
@@ -63,6 +64,9 @@ const MOST_PLAYERS: usize = 8;
 /// that loses every third message, while the ground of a new place is asked for, and less than one in two hundred
 /// evenings.
 const STILL_S: u32 = 10;
+
+/// For how many seconds a ground may come at all: more than seven times the longest one that was measured.
+const MOST_S: u32 = 600;
 
 /// ★ PLACE `k` OF THE EVENING, by its direction from the planet's centre: the places lie along a spiral from one pole
 /// to the other, 46 degrees from each other at the least, so the ground round one player's feet is new to a player who
@@ -537,22 +541,36 @@ impl<G: Ground> Rig<G> {
         self.stands(client, dir);
     }
 
+    /// How many parts of a ground came to the gateway.
+    fn came_to_the_gateway(&mut self) -> u64 {
+        let stats = world_of(&mut self.topo, GATEWAY).resource::<GatewayStats>();
+        stats.artifact_parts_cached + stats.artifact_parts_unread
+    }
+
     /// ★ SOME SECONDS LATER EVERY CLIENT HAS THE WHOLE GROUND that its player's eye reads, and nothing came twice. The
-    /// rig waits for as long as more of it comes, and gives up where nothing came for [`STILL_S`] seconds. (Over a
-    /// cable that loses every third message the ground of two players is 1 394 messages and needs 83 seconds.)
+    /// rig waits for as long as more of it comes, to a client or to the gateway, and gives up where nothing came for
+    /// [`STILL_S`] seconds, or where the ground is not whole after [`MOST_S`]. (Over a cable that loses every third message
+    /// the ground of two players is 1 394 messages and needs 83 seconds.)
+    ///
+    /// ★ CORRECTED by F8-16 (FOUND by the rig's own run): it looked at the clients alone. A planet's computer that starts
+    /// again says the first player's ground first, which the gateway asks for again and which its client has already. Over
+    /// a cable that loses messages that takes ten seconds, and the second player's ground comes behind it: MEASURED, 11
+    /// seconds without one part at that client, and the whole ground after 31.
     pub fn arrives(&mut self, what: &str) {
         let whole = vec![Some(([0; 5], 0)); self.clients.len()];
-        let (mut ends, mut still) = (Vec::new(), 0);
-        while ends != whole {
+        let (mut last, mut still, mut waits) = ((Vec::new(), 0), 0, 0);
+        while last.0 != whole {
             self.runs(20);
-            let now = self.ends();
-            still = if now == ends { still + 1 } else { 0 };
-            let twice: usize = now.iter().flatten().map(|(_, twice)| twice).sum();
+            let now = (self.ends(), self.came_to_the_gateway());
+            still = if now == last { still + 1 } else { 0 };
+            waits += 1;
+            let twice: usize = now.0.iter().flatten().map(|(_, twice)| twice).sum();
             assert!(
-                (still < STILL_S) & (twice == 0),
-                "[the ground] {what}: lacks and doubles {now:?}"
+                (still < STILL_S) & (waits < MOST_S) & (twice == 0),
+                "[the ground] {what}: lacks and doubles {:?}",
+                now.0
             );
-            ends = now;
+            last = now;
         }
     }
 }

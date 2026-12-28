@@ -207,7 +207,7 @@ pub struct GatewayView {
     /// derivable (a session ended or crossed away).
     pub window_close_sent: u64,
     /// THE WINDOW LANE's keep-alive egress (Slice A): `WindowOpen` re-asserts on the derived
-    /// cadence (the shard's TTL is 2 beats + 1 of the same derivation).
+    /// cadence (the shard's TTL is one window of time, and 2 beats + 1 of the same derivation).
     pub window_keepalives_sent: u64,
     /// Slice B — a `WindowFrame` stamped behind its window's derived ring span: refused.
     pub window_level_refused: u64,
@@ -320,9 +320,9 @@ pub struct GatewayView {
     pub window_relay_stale: u64,
     /// Q2 relay (§2.6.5 step 4) — relayed live-child interior rows composed into folds.
     pub window_relay_rows_composed: u64,
-    /// C5 split (look_horizon.md slice 0) — the chain descent below a relaying stratum could
-    /// not be rebuilt at the fold's tick.
-    pub window_relay_descent_refused: u64,
+    /// ★ Levels that a picture needed and no computer had said yet, so that the last one before went on (the physics track's
+    /// F8-16a): how much the computers and their lines are late.
+    pub window_levels_gone_on: u64,
     /// C5 split — a relayed child with no ring level at-or-before the fold's tick: its oldest one stood in
     /// (G-RELAY-STAMP bounds it by the windows that opened).
     pub window_relay_stamp_missing: u64,
@@ -857,7 +857,7 @@ mod tests {
                 window_relay_unvouched: 66,
                 window_relay_stale: 67,
                 window_relay_rows_composed: 68,
-                window_relay_descent_refused: 82,
+                window_levels_gone_on: 82,
                 window_relay_stamp_missing: 83,
                 window_relay_unrostered: 84,
                 window_relay_stamp_skew_ticks: 85,

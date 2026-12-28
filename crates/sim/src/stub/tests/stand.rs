@@ -631,6 +631,8 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
         world.insert_resource(crate::stub::drive::RealmMedium::default());
         // ★ THE REALM'S PAUSE (F8-3; ruling PH62): the placement writer reads it. Not paused here.
         world.insert_resource(crate::stub::pause::RealmPause::default());
+        world.insert_resource(crate::stub::drive::RealmBodies::default());
+        world.insert_resource(crate::stub::containment::ExteriorScan::default());
         world.insert_resource(StubStats::default());
         world.insert_resource(crate::stub::stand::Standing::default());
         let held = DrivenChild {

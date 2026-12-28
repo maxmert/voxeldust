@@ -1,5 +1,6 @@
-//! ★ F8-8's GATES: A COPY WHOSE CROSSING LANDED FAR PAST ITS LINE GOES AT ITS FIRST WATCH (N4, D-PHYS-1 (aaaaaa);
-//! ruling PH78; the step 1 plan's §3.108 item 4, each prediction written before its run).
+//! ★ F8-8's GATES: THE COPY OF A THING THAT STANDS FAR PAST ITS LINE GOES AT ITS FIRST WATCH (N4, D-PHYS-1 (aaaaaa);
+//! ruling PH78; the step 1 plan's §3.108 item 4, each prediction written before its run). ★ RESTATED by F8-16a: the place
+//! of the first watch counts, and not the landing's (G-LATE-FLIGHT), so the registration keeps the seam and no number.
 //!
 //! The rig is the shard's own schedule at the rig's tick (0.05 s, no field, no ground), with one of the rig's forests:
 //! the DOCK forest (System 7, a 100 km shell ⊃ Planet 42, a 1 000 m shell at System 7's origin), the BOX forest (the
@@ -143,7 +144,7 @@ fn line_run(kind: NodeKind) -> Vec<Option<f64>> {
         .collect()
 }
 
-/// ★ G-LATE-LINE (§3.108 gate 1; its red run first): the landing states how far past its crossing line it stands. Up
+/// ★ G-LATE-LINE (§3.108 gate 1; its red run first): how far past its crossing line a pose stands. Up
 /// out of a child, the band's distance from the child's bound less the band's outset; down into the realm, its distance
 /// inside its own bound less the band's inset; at a box's corner, the band's own distance (the largest excess on one
 /// axis); no region of the seam's frame, or no frame to place it in: `None`. The same bits on a star system's shard and
@@ -152,7 +153,7 @@ fn line_run(kind: NodeKind) -> Vec<Option<f64>> {
 /// **Example.** A player's hand-over out of Planet 42 waits while System 7's shard is cut off, and the player walks on.
 /// The crossing lands 1 130 m from the planet's centre, where the band's line stands 1 100 m out: 30 m past the line.
 #[test]
-fn g_late_line_the_landing_states_how_far_past_its_line_it_stands() {
+fn g_late_line_a_pose_says_how_far_past_its_line_it_stands() {
     let run = line_run(system_kind());
     eprintln!("G-LATE-LINE READING: {run:?}");
     let want = [
@@ -183,12 +184,10 @@ fn g_late_line_the_landing_states_how_far_past_its_line_it_stands() {
 /// What one landing run read.
 #[derive(Debug, PartialEq)]
 struct LandingRun {
-    /// The dot's lateness from its landing to its promote, as bits.
-    dot_late: Option<u64>,
     /// Each copy flow to `FIRST` and its tick (0 is the promote's tick).
     flows: Vec<(u64, InterShardFlow)>,
-    /// The registration after the run: its lateness and its edge, as bits.
-    kept: Option<(Option<u64>, Option<u64>)>,
+    /// The registration after the run: its seam, and its edge as bits.
+    kept: Option<(Option<FrameRef>, Option<u64>)>,
     /// The reach that the walker states at the run's end, as bits.
     reach: Option<u64>,
     /// The counts: copies gone late, copies gone past their edge, watches of a copy whose dot stated no reach.
@@ -220,10 +219,10 @@ fn delete_at_2() -> InterShardFlow {
     })
 }
 
-/// What the rig reads after a run: the registration (its lateness and its edge, as bits), the reach (as bits) and the
-/// counts (copies gone late, copies gone past their edge, watches with no reach stated).
+/// What the rig reads after a run: the registration (its seam, and its edge as bits), the reach (as bits) and the counts
+/// (copies gone late, copies gone past their edge, watches with no reach stated).
 type AfterRun = (
-    Option<(Option<u64>, Option<u64>)>,
+    Option<(Option<FrameRef>, Option<u64>)>,
     Option<u64>,
     (u64, u64, u64),
 );
@@ -234,7 +233,7 @@ fn read_after(rig: &Rig) -> AfterRun {
         .world
         .resource::<GhostColliderRegistration>()
         .get(SUBJECT, FIRST)
-        .map(|n| (n.late_m.map(f64::to_bits), n.edge_m.map(f64::to_bits)));
+        .map(|n| (n.seam, n.edge_m.map(f64::to_bits)));
     let reach = rig.world.resource::<Dots>().0[&SESSION]
         .walker()
         .window_travel_m
@@ -258,9 +257,6 @@ fn landing_run(kind: NodeKind, forest: Forest, place: StampedPose) -> LandingRun
     let _ = rig.tick(vec![open_input_slot(SESSION, GATEWAY, 5)]);
     let _ = rig.tick(vec![adopted_head(Fence(2))]);
     let _ = rig.tick(vec![crossing_msg(TransferId(7), Fence(2), place)]);
-    let dot_late = rig.world.resource::<Dots>().0[&SESSION]
-        .late_m
-        .map(f64::to_bits);
     let sent = rig.tick(vec![promote_msg(Fence(2), FIRST)]);
     let mut flows = copy_flows(&sent, 0);
     for n in 1..=STILL {
@@ -268,7 +264,6 @@ fn landing_run(kind: NodeKind, forest: Forest, place: StampedPose) -> LandingRun
     }
     let (kept, reach, counts) = read_after(&rig);
     LandingRun {
-        dot_late,
         flows,
         kept,
         reach,
@@ -276,16 +271,10 @@ fn landing_run(kind: NodeKind, forest: Forest, place: StampedPose) -> LandingRun
     }
 }
 
-/// The checks of a LATE landing (30 m past the line): the dot held 30 m until its promote; the take-over proof goes to
-/// `FIRST` in the promote's tick, where the dot states no reach yet (one watch counted unstated: a zero gap); at the
-/// first watch, in the next tick, one delete at fence 2 goes to `FIRST`; then nothing; the registration ends; one copy
-/// gone late, none past its edge.
+/// The checks of a LATE landing (30 m past the line): the take-over proof goes to `FIRST` in the promote's tick, where the
+/// dot states no reach yet (one watch counted unstated: a zero gap); at the first watch, in the next tick, one delete at
+/// fence 2 goes to `FIRST`; then nothing; the registration ends; one copy gone late, none past its edge.
 fn assert_late(run: &LandingRun, label: &str) {
-    assert_eq!(
-        near_each(&[run.dot_late.map(f64::from_bits)], &[Some(30.0)]),
-        vec![true],
-        "{label}: the dot holds its landing's lateness until its promote: {run:?}"
-    );
     assert_eq!(
         run.flows,
         vec![(0, take_over()), (1, delete_at_2())],
@@ -298,32 +287,24 @@ fn assert_late(run: &LandingRun, label: &str) {
     );
 }
 
-/// The checks of an ON-TIME landing (0.5 m past the line): the dot held 0.5 m until its promote; only the take-over
-/// proof goes to `FIRST` in `STILL` ticks; the registration keeps 0.5 m, and its edge is the still walker's reach (a
-/// still walker stands at its anchor); one watch counted unstated (the promote's tick), nothing else.
-fn assert_on_time(run: &LandingRun, label: &str) {
-    assert_eq!(
-        near_each(&[run.dot_late.map(f64::from_bits)], &[Some(0.5)]),
-        vec![true],
-        "{label}: the dot holds its landing's lateness until its promote: {run:?}"
-    );
+/// The checks of an ON-TIME landing (0.5 m past the line) over the `seam`: only the take-over proof goes to `FIRST` in
+/// `STILL` ticks; the registration keeps the seam, and its edge is the still walker's reach (a still walker stands at its
+/// anchor); one watch counted unstated (the promote's tick), nothing else.
+fn assert_on_time(run: &LandingRun, seam: FrameRef, label: &str) {
     assert_eq!(
         run.flows,
         vec![(0, take_over())],
         "{label}: no delete in {STILL} ticks of a still walker"
     );
-    let kept_late = run.kept.and_then(|(late, _)| late).map(f64::from_bits);
     let edge = run.kept.and_then(|(_, edge)| edge).map(f64::from_bits);
     assert_eq!(
         (
-            near_each(
-                &[kept_late, edge],
-                &[Some(0.5), run.reach.map(f64::from_bits)]
-            ),
+            run.kept.and_then(|(seam, _)| seam),
+            near_each(&[edge], &[run.reach.map(f64::from_bits)]),
             run.counts
         ),
-        (vec![true, true], (0, 0, 1)),
-        "{label}: the registration keeps the lateness, and its edge is the still walker's reach: {run:?}"
+        (Some(seam), vec![true], (0, 0, 1)),
+        "{label}: the registration keeps the seam, and its edge is the still walker's reach: {run:?}"
     );
 }
 
@@ -349,7 +330,7 @@ fn g_late_up_a_copy_that_landed_far_past_its_line_goes_at_its_first_watch() {
         runs[0], runs[1], runs[2]
     );
     assert_late(&runs[0], "(a) late");
-    assert_on_time(&runs[1], "(b) on time");
+    assert_on_time(&runs[1], planet(), "(b) on time");
     assert_eq!(
         (runs[2].flows.clone(), runs[2].counts),
         (vec![(0, take_over())], (0, 0, 1)),
@@ -384,7 +365,7 @@ fn g_late_down_a_copy_that_landed_far_inside_its_line_goes_at_its_first_watch() 
         runs[0], runs[1]
     );
     assert_late(&runs[0], "(a) late");
-    assert_on_time(&runs[1], "(b) on time");
+    assert_on_time(&runs[1], system(), "(b) on time");
     assert_eq!(
         down(planet_kind()),
         runs,
@@ -392,7 +373,138 @@ fn g_late_down_a_copy_that_landed_far_inside_its_line_goes_at_its_first_watch() 
     );
 }
 
-// ── 4. G-LATE-REHOME: a re-home's copy ─────────────────────────────────────────────────────────────────────────────
+// ── 4. G-LATE-FLIGHT: a promote that waited, and the thing flew on ─────────────────────────────────────────────────
+
+/// What a run of G-LATE-FLIGHT reads: each copy flow to `FIRST` with its tick (0 is the promote's tick), and the counts
+/// (copies gone late, copies gone past their edge).
+type Flight = (Vec<(u64, InterShardFlow)>, (u64, u64));
+
+/// ★ ONE LANDING WHOSE PROMOTE WAITED 30 ticks behind its record (at `place` with its velocity), on `kind` in `forest`, read
+/// after `STILL` ticks more. The universe goes on by one tick in each step. Where `leaves`, the realm at the seam leaves
+/// this realm while the promote waits.
+fn waits_run(kind: NodeKind, forest: Forest, place: StampedPose, leaves: bool) -> Flight {
+    let waits = 30;
+    let mut rig = rig_in(kind, forest);
+    let _ = rig.tick(vec![open_input_slot(SESSION, GATEWAY, 5)]);
+    let _ = rig.tick(vec![adopted_head(Fence(2))]);
+    let _ = rig.tick(vec![crossing_msg(TransferId(7), Fence(2), place)]);
+    let mut flows = Vec::new();
+    let left = RealmRegions::new(vec![root_region(), own_region()]);
+    let mut left = leaves.then_some(left);
+    for n in 1..=waits + STILL {
+        rig.world.resource_mut::<ClockSample>().universe_tick = UniverseTick(STAMP.0 + n);
+        if let Some(regions) = left.take() {
+            *rig.world.resource_mut::<RealmRegions>() = regions;
+        }
+        let promote = (n == waits).then(|| promote_msg(Fence(2), FIRST));
+        let sent = rig.tick(promote.into_iter().collect());
+        flows.extend(copy_flows(&sent, n.saturating_sub(waits)));
+    }
+    let (_, _, (late, past_its_edge, _)) = read_after(&rig);
+    (flows, (late, past_its_edge))
+}
+
+/// ★ G-LATE-FLIGHT (F8-16a; the step 1 plan's §3.124; N4 again, FOUND by the sweep of random faults: planet seeds 0x4eed00062
+/// and 0x4eed00091): while the promote waits, the thing flies on for one window at most, at both computers. So its copy is
+/// judged by where the thing STANDS at the first watch, and not by where its record stood. Up out of a planet and down into
+/// a star system: a record 7.5 m past the line, inside the player's reach of 8.906 m, and a promote that comes 30 ticks
+/// later: the player stands 9.7 m past the line, so the copy goes at the first watch. A record 2 m past the line and the
+/// same wait: 4.2 m, and the copy stays. Where the planet left the star system meanwhile, nobody knows the line, and the copy
+/// stays. The same bits on two shard kinds (HR4).
+///
+/// **Example.** The planet's computer dies while a player floats down into the planet, and the new one is cut off for six
+/// seconds. The player flew on for 57 ticks and stands 11 m inside the seam. Before, the star system kept a copy of the player
+/// there for as long as the player stayed near that place.
+#[test]
+fn g_late_flight_a_copy_whose_thing_flew_on_past_its_reach_goes_at_its_first_watch() {
+    let flies = |frame: FrameRef, at: f64, by_mps: f64| StampedPose {
+        vel: on_x(by_mps),
+        ..pose_in(frame, on_x(at))
+    };
+    let runs = |kind| {
+        [
+            waits_run(kind, Forest::Dock, flies(planet(), 1_107.5, 2.0), false),
+            waits_run(kind, Forest::Dock, flies(planet(), 1_102.0, 2.0), false),
+            waits_run(kind, Forest::Escape, flies(system(), 942.5, -2.0), false),
+            waits_run(kind, Forest::Escape, flies(system(), 948.0, -2.0), false),
+            waits_run(kind, Forest::Dock, flies(planet(), 1_107.5, 2.0), true),
+        ]
+    };
+    let here = runs(system_kind());
+    eprintln!("G-LATE-FLIGHT READING: {here:?}");
+    let goes = (vec![(0, take_over()), (0, delete_at_2())], (1, 0));
+    let stays = (vec![(0, take_over())], (0, 0));
+    assert_eq!(
+        here,
+        [goes.clone(), stays.clone(), goes, stays.clone(), stays]
+    );
+    assert_eq!(
+        runs(planet_kind()),
+        here,
+        "a planet's shard gives the same bits (HR4)"
+    );
+}
+
+/// ★ G-LATE-FLIGHT AT A PLANET THAT FLIES (F8-16a), on two shard kinds: the seam is read where it is at the first watch. The
+/// planet of [`super::long_gap`] flies at 30 km/s and turns, and the promote comes 100 ticks behind the record: the planet
+/// is 150 km farther. Required: at the promote and 10 ticks behind it, the player stands as far past the planet's line as
+/// the planet's own frame says (within 1 mm), 9.7 m at the promote. The copy is not late: the player's reach there is
+/// 30 km, because the player flies with the planet. It goes at its edge, within two seconds.
+///
+/// **Example.** A player floats out of the third planet, and the cable to the star system's computer is cut for five
+/// seconds. Then the player stands 9.7 m past the planet's line, and not 150 km past it.
+#[test]
+fn g_late_flight_the_seam_is_read_where_it_is_now() {
+    use super::long_gap::{
+        F, PLANET_FRAME, PLANET_R_M, Thing, record_of, seen_from_the_planet, system_rig_with,
+        tick_to,
+    };
+    let line_m = PLANET_R_M + band().outset();
+    for kind in [system_kind(), planet_kind()] {
+        let mut rig = system_rig_with(kind, config());
+        let mut record = StampedPose::at_rest(PLANET_FRAME, on_x(line_m + 7.5), UniverseTick(F));
+        record.vel = on_x(2.0);
+        let _ = tick_to(&mut rig, F - 2, vec![open_input_slot(SESSION, GATEWAY, 5)]);
+        let _ = tick_to(&mut rig, F - 1, vec![adopted_head(Fence(2))]);
+        let _ = tick_to(
+            &mut rig,
+            F,
+            vec![record_of(Thing::Player, OWN_REALM, record)],
+        );
+        let (mut flows, mut read) = (Vec::new(), Vec::new());
+        for t in F + 1..=F + 140 {
+            let promote = (t == F + 100).then(|| promote_msg(Fence(2), FIRST));
+            let sent = tick_to(&mut rig, t, promote.into_iter().collect());
+            flows.extend(copy_flows(&sent, t.saturating_sub(F + 100)));
+            if (t == F + 100) | (t == F + 110) {
+                let world = &rig.world;
+                let pose = world.resource::<Dots>().0[&SESSION].pose;
+                let stands = crate::stub::stands_past_its_line_m(
+                    &pose,
+                    PLANET_FRAME,
+                    world.resource::<StubConfig>(),
+                    world.resource::<RealmRegions>(),
+                    &world.resource::<Placements>().0,
+                );
+                let truth = seen_from_the_planet(&pose, t).length() - line_m;
+                read.push((stands.expect("the planet is here"), truth));
+            }
+        }
+        eprintln!("G-LATE-FLIGHT, A PLANET THAT FLIES: {read:?}");
+        let off = |(stands, truth): &(f64, f64)| (stands - truth).abs();
+        assert!(read.iter().all(|read| off(read) < MM), "{kind:?}: {read:?}");
+        assert!((read[0].0 - 9.7).abs() < 0.1, "{kind:?}: {read:?}");
+        let (gone, counts) = (flows.last().cloned(), read_after(&rig).2);
+        assert_eq!(
+            (flows.len(), counts.0, counts.1),
+            (2, 0, 1),
+            "{kind:?}: {flows:?}"
+        );
+        assert_eq!(gone.map(|(_, flow)| flow), Some(delete_at_2()), "{kind:?}");
+    }
+}
+
+// ── 5. G-LATE-REHOME: a re-home's copy ─────────────────────────────────────────────────────────────────────────────
 
 /// A re-home of `SUBJECT` from `FIRST` at fence 2 to `place`, as the orchestrator sends it at its commit: the command
 /// with the thing's bytes, then the directory's head, which names this shard.

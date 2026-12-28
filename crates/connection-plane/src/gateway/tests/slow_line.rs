@@ -3,7 +3,9 @@
 //! is not told the whole picture again. And A PICTURE THAT ONE WORD DOES NOT HOLD (a review's finding): it goes in parts.
 
 use super::*;
+use vd_sim::io::Durability;
 use vd_sim::runtime::WORDS_AHEAD_BYTES;
+use vd_wire::channels::EventMsg;
 
 /// Two players in System 7.
 fn two_players() -> (Rig, SessionId, SessionId) {
@@ -89,6 +91,54 @@ fn g_word_long_the_session_of_a_client_that_missed_a_long_word_ends() {
         stats.sessions_closed_long_word,
     );
     assert_eq!(closed, (0, 1));
+}
+
+/// ★ G-CROWD-LEAVES (F8-16c, rule B-2; ruling PH83; the step 1 plan's §3.125; D-PHYS-1 (ffffffffffff); written before its code): five
+/// thousand people leave the realm of two players in one tick. Required: each word about it is a passing one, so where too
+/// much waits it goes and the words that count stay; a client that is behind with its words is told none of them; and the
+/// other one is told of each of them once, in the order in which they left.
+///
+/// PREDICTED on the text before: FAILS (each of the words counts, so the node drops the oldest past four thousand and the
+/// player is logged out).
+///
+/// **Example.** Five thousand people leave a station's hall in one tick. One of the two players who stay has a slow line. Before,
+/// that player read that the connection could not keep up with the game.
+#[test]
+fn g_crowd_leaves_the_words_of_who_left_are_passing_ones() {
+    let (mut rig, _, _) = two_players();
+    let crowd: Vec<EntityId> = (1_000..6_000).map(EntityId).collect();
+    let word = |entity: &EntityId| ShardToGateway::EntityRemoved {
+        realm_fence: Fence(1),
+        entity: *entity,
+        at: UniverseTick(60),
+    };
+    let leave = crowd.iter().map(word);
+    let leave = leave.map(|word| wire(SHARD, MsgClass::Control, &word));
+    // (The first player's client was told a whole picture, and its line has not carried the words yet.)
+    rig.world
+        .resource_mut::<OutboundBox>()
+        .push_picture(CLIENT, vd_sim::io::bytes(vec![1]));
+    rig.words_wait.insert(CLIENT, WORDS_AHEAD_BYTES);
+    let _ = rig.tick(vec![]);
+    assert!(rig.world.resource::<OutboundBox>().is_behind(CLIENT));
+    rig.world.resource_mut::<InboundBox>().0 = leave.collect();
+    rig.schedule.run(&mut rig.world);
+    let sent = std::mem::take(&mut rig.world.resource_mut::<OutboundBox>().0);
+    let told = |client: NodeId| -> Vec<(EntityId, Durability)> {
+        let words = sent.iter().filter(|(to, ..)| *to == client);
+        let left = words.filter_map(|(_, _, bytes, durability)| {
+            match postcard::from_bytes(bytes).expect("a word") {
+                ServerControlMsg::Event(EventMsg::EntityRemoved { entity, .. }) => {
+                    Some((entity, *durability))
+                }
+                _ => None,
+            }
+        });
+        left.collect()
+    };
+    let each = crowd.iter().map(|entity| (*entity, Durability::Passing));
+    assert_eq!(told(CLIENT2), each.collect::<Vec<_>>());
+    assert_eq!(told(CLIENT), [], "it is behind with its words");
 }
 
 /// What a client holds of its picture after the words that it heard: the realms, and the epoch that they stand in.
@@ -222,8 +272,16 @@ fn g_large_picture_each_word_of_a_large_picture_fits_a_frame() {
     assert_eq!(first.hears(&sent, CLIENT), (0, 0));
     assert_eq!(second.hears(&sent, CLIENT2), (0, 0));
     assert_eq!(rig.stats().scene_levels_withheld, 2);
-    // All ships but one leave: their names go in two words. The next beat says the small picture again.
-    let sent = at(&mut rig, beat + 1, vec![level(1_001, 1)]);
+    // All ships but one leave: their names go in two words, behind the ticks for which a ship that left goes on (F8-16a,
+    // rule 17). The next beat says the small picture again.
+    let overlap = window_tuning(&config()).overlap_ticks;
+    for n in 1..=overlap {
+        let sent = at(&mut rig, beat + n, vec![level(1_000 + n, 1)]);
+        assert_eq!(first.hears(&sent, CLIENT), (0, 0));
+        assert_eq!(second.hears(&sent, CLIENT2), (0, 0));
+    }
+    let n = overlap + 1;
+    let sent = at(&mut rig, beat + n, vec![level(1_000 + n, 1)]);
     assert_eq!(first.hears(&sent, CLIENT), (0, 2));
     assert_eq!(second.hears(&sent, CLIENT2), (0, 2));
     let left: BTreeSet<RealmId> = [RealmId::Ship(EntityId(1))].into();
@@ -261,7 +319,8 @@ fn g_word_lost_a_login_of_the_same_tick_stands() {
 /// ★ G-PICTURE-WAITS (F8-15e part (e); written before its run): AT THE BEAT THE WHOLE PICTURE GOES AGAIN ONLY TO A CLIENT
 /// THAT HAS TAKEN THE WORDS BEFORE IT. The first player's line holds 64 KiB of words, so that player is left out of the
 /// beat, and it is counted. What changes in the picture goes to both, as always. When the line is free, the next beat
-/// tells both again.
+/// tells both again. (System 7's computer speaks meanwhile. Where nobody speaks for so long, everybody can have paused, and
+/// the next picture is a whole one, F8-16a.)
 ///
 /// PREDICTED on the text before: FAILS at the second beat (both players are told the whole picture).
 ///
@@ -296,15 +355,16 @@ fn g_picture_waits_for_the_words_before_it() {
         rig.world.resource_mut::<ClockSample>().local_tick = TickId(tick);
         rig.tick(inbound)
     };
-    let _ = at(&mut rig, 1, vec![level(1_000, &[3])]);
-    let first = at(&mut rig, beat, vec![]);
+    let speaks = |rig: &mut Rig, tick: u64| at(rig, tick, vec![level(1_000 + tick, &[3])]);
+    let _ = speaks(&mut rig, 1);
+    let first = speaks(&mut rig, beat);
     assert_eq!(whole(&first), [1, 1]);
     // The line of the first player holds the words from here on.
     let _ = rig.words_wait.insert(CLIENT, WORDS_AHEAD_BYTES);
-    let _ = at(&mut rig, beat + 1, vec![]);
-    let _ = at(&mut rig, 2 * beat, vec![]);
-    let _ = at(&mut rig, 2 * beat + 1, vec![]);
-    let third = at(&mut rig, 3 * beat, vec![]);
+    let _ = speaks(&mut rig, beat + 1);
+    let _ = speaks(&mut rig, 2 * beat);
+    let _ = speaks(&mut rig, 2 * beat + 1);
+    let third = speaks(&mut rig, 3 * beat);
     assert_eq!(whole(&third), [0, 1]);
     let withheld = rig.stats().scene_levels_withheld;
     assert!(
@@ -312,7 +372,8 @@ fn g_picture_waits_for_the_words_before_it() {
         "each beat that left the player out is counted"
     );
     // A second planet comes into the picture: both hear it.
-    let next = at(&mut rig, 3 * beat + 1, vec![level(1_001, &[3, 4])]);
+    let comes = level(1_001 + 3 * beat, &[3, 4]);
+    let next = at(&mut rig, 3 * beat + 1, vec![comes]);
     assert_eq!((whole(&next), changes(&next)), ([0, 0], [1, 1]));
     rig.words_wait.clear();
     let _ = at(&mut rig, 3 * beat + 2, vec![]);
