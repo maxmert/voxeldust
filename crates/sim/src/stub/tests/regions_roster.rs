@@ -67,7 +67,6 @@ fn a_moving_child_adopted_at_runtime_is_in_no_lasting_index_and_moves_now() {
     regions.adopt_child(live(STATIC_FAR, DVec3::new(9_000.0, 0.0, 0.0), 100.0));
     assert!(!regions.unindexed_rows().contains(&MOVER));
     assert!(!regions.child_index().answers_for(MOVER));
-    assert!(!regions.aoi_index().answers_for(MOVER));
     // And it is one of the realm's moving children, driven or not.
     let mut driven = MovingChildren::default();
     assert!(
@@ -76,8 +75,9 @@ fn a_moving_child_adopted_at_runtime_is_in_no_lasting_index_and_moves_now() {
             .contains(&MOVER)
     );
     let named = |regions: &RealmRegions, driven: &MovingChildren| {
-        let moving = regions.moving_now(driven).map(|r| r.realm);
-        moving.collect::<Vec<_>>()
+        let own = regions.own().into_iter();
+        let moving = own.flat_map(|own| regions.moving_now(own, driven));
+        moving.map(|r| r.realm).collect::<Vec<_>>()
     };
     let by_time_alone = named(&regions, &driven);
     let book = &mut driven.integrator_mut().0;
@@ -123,6 +123,57 @@ fn a_lifted_child_is_found_where_it_stands() {
         [[true, false], [false, true], [false, true]],
         "(found at its berth, found 2 km over it), parked, lifted, and with the lift folded"
     );
+}
+
+/// ★ F8-17b, stage S4t (found by G-SENDER): each writer of a still child's place names the child once, and the next book has the child where it was written. So a
+/// realm that asks only the written ones how they stand tells every change. PREDICTED on the text before: FAILS for the planet at the turn: its row was written when
+/// another child came or was lifted, and until then the book showed the old attitude.
+///
+/// **Example.** A station stands at a port of the home planet, and the planet turns it by a quarter. In the next tick each pilot who has it in range sees it turned.
+#[test]
+fn a_still_child_stands_where_it_was_written_last_and_its_writer_names_it() {
+    let ship = RealmId::Ship(EntityId::pack(EntityKind::Ship, 1, 1, 0));
+    let quarter = DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2);
+    let tier = vd_core::pose::Tier::Fine;
+    let at = |x_m: f64| LatticePos::from_metres(DVec3::X * x_m, tier);
+    for child in [STATIC_FAR, ship] {
+        let mut regions =
+            RealmRegions::new(vec![root_region(), own_region()]).with_own_realm(OWN_REALM);
+        let mut stands = |write: &dyn Fn(&mut RealmRegions)| {
+            write(&mut regions);
+            let named = [regions.placed().clone(), regions.take_placed()];
+            assert_eq!(named, [BTreeSet::from([child]), BTreeSet::from([child])]);
+            assert_eq!(regions.placed(), &BTreeSet::new(), "taken once");
+            let driven = MovingChildren::default();
+            let book = regions.author_book_driven(OWN_REALM, 20.0, UniverseTick(5), &driven);
+            let row = regions.snap_for(OWN_REALM, &book, child);
+            let origin = LatticePos::ORIGIN;
+            row.map(|row| (row.pose.pos.delta_m(origin, tier), row.pose.orient))
+        };
+        let far = |x_m: f64| DVec3::X * x_m;
+        let lifted = DVec3::new(500.0, 30.0, 0.0);
+        assert_eq!(
+            [
+                stands(&|regions| regions.adopt_child(live(child, DVec3::X * 500.0, 100.0))),
+                stands(&|regions| regions.set_facing(child, quarter)),
+                stands(&|regions| regions.set_lift(child, DVec3::Y * 30.0)),
+                stands(&|regions| regions.fold_lift(child)),
+                stands(&|regions| regions.rest_at(child, at(700.0), DQuat::IDENTITY)),
+                stands(&|regions| regions.arrived_at(child, at(900.0), quarter)),
+                stands(&|regions| regions.release_child(child)),
+            ],
+            [
+                Some((far(500.0), DQuat::IDENTITY)),
+                Some((far(500.0), quarter)),
+                Some((lifted, quarter)),
+                Some((lifted, quarter)),
+                Some((far(700.0), DQuat::IDENTITY)),
+                Some((far(900.0), quarter)),
+                None,
+            ],
+            "{child:?}"
+        );
+    }
 }
 
 /// ★ F8-16c, rule B-15 (written after a control that had no red gate): the roster knows a frame by the very frame of its realm's row.
@@ -175,22 +226,23 @@ fn a_realm_is_seen_as_far_as_a_ship_at_its_edge() {
 }
 
 #[test]
-fn a_live_band_child_adopted_at_runtime_joins_the_range_index_and_the_radial_list() {
+fn a_child_adopted_or_released_at_runtime_is_told_anew_and_joins_the_radial_list() {
     let mut regions =
         RealmRegions::new(vec![root_region(), own_region()]).with_own_realm(OWN_REALM);
     regions.adopt_child(live(STATIC_FAR, DVec3::new(30_000.0, 0.0, 0.0), 100.0));
     regions.adopt_child(live(STATIC_SAME, DVec3::new(0.0, 30_000.0, 0.0), 100.0));
-    assert!(regions.aoi_index().answers_for(STATIC_FAR));
-    assert!(regions.aoi_index().answers_for(STATIC_SAME));
+    // (F8-17b, rule (l): the interest reads its rows of them again.)
+    let both = BTreeSet::from([STATIC_FAR, STATIC_SAME]);
+    assert!(regions.is_retold(STATIC_FAR));
+    assert_eq!(regions.take_retold(), both);
+    assert!(!regions.is_retold(STATIC_FAR), "it is told once");
     // Two children at ONE radial distance share a slot; releasing one keeps the other's entry, and
     // releasing the second empties the slot. Neither is the last row when it goes, so the moved row's
     // tables are re-pointed.
     regions.release_child(STATIC_FAR);
-    assert!(!regions.aoi_index().answers_for(STATIC_FAR));
-    assert!(regions.aoi_index().answers_for(STATIC_SAME));
     assert!(regions.direct_child(OWN_REALM, STATIC_SAME).is_some());
     regions.release_child(STATIC_SAME);
-    assert!(!regions.aoi_index().answers_for(STATIC_SAME));
+    assert_eq!(regions.take_retold(), both, "and so is one that left");
     assert_eq!(regions.direct_children(OWN_REALM).count(), 0);
 }
 
@@ -474,14 +526,6 @@ fn a_childs_planted_light_widens_its_band_to_its_light_reach_unless_the_parent_l
         band.spin_up_r_m() / AU_M
     );
     assert!(band.tear_down_r_m() > band.spin_up_r_m());
-    // The leaf followed the band: a point 40 AU out names the planet.
-    let far = LatticePos::from_metres(DVec3::new(3.0e10 + 40.0 * AU_M, 0.0, 0.0), Tier::Fine);
-    assert!(
-        regions
-            .aoi_index()
-            .candidates(far, Tier::Fine)
-            .contains(&STATIC_FAR)
-    );
     // A parent that draws its children's light leaves the band at the size reach.
     let galaxy_like = RealmRegions::new(vec![
         root_region(),
@@ -856,8 +900,8 @@ fn a_moving_childs_band_follows_its_stated_reach_and_its_leaf_still_never_joins_
         "the band followed the statement"
     );
     assert!(
-        !regions.aoi_index().answers_for(MOVER),
-        "and the mover is still asked, never looked up"
+        !regions.is_retold(MOVER),
+        "and it is still asked at each tick, never looked up"
     );
 }
 

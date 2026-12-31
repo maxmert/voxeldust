@@ -4,6 +4,7 @@
 //! The assertions are VERBATIM; only their module path changed. Every fixture they use still lives
 //! in the parent, which is what `use super::*` reaches.
 
+use super::range_spec::occupant_child_dist;
 use super::*;
 
 /// The three ingress refusals, driven end to end through the wire (never direct calls): a
@@ -1063,7 +1064,7 @@ fn an_expired_hold_evicts_the_bystanders_like_the_proof_that_never_came() {
         (stranger, HoldRole::Dest),
         Fence(2),
         TickId(1),
-        4,
+        hold_life(4),
     );
     rig.set_local_tick(20);
     let sent = rig.tick(vec![]);
@@ -1153,7 +1154,7 @@ fn the_living_up_lanes_dispatch_and_every_dead_scenery_lane_counts_undecodable()
          and none of them reached a store"
     );
     assert_eq!(
-        rig.world.resource::<RelayHeld>().0.len(),
+        rig.world.resource::<RelayHeld>().children().count(),
         1,
         "and the sealed batch is held"
     );
@@ -1615,7 +1616,7 @@ fn open_hold_is_inert_at_a_zero_ttl() {
     // that was never given a budget behaves exactly as it did before the ledger existed.
     let mut holds = HandoffHolds::default();
     assert_eq!(
-        open_hold(&mut holds, hold_key(7), Fence(2), TickId(10), 0),
+        open_hold(&mut holds, hold_key(7), Fence(2), TickId(10), hold_life(0)),
         HoldOutcome::Inert
     );
     assert!(holds.0.is_empty());
@@ -1626,14 +1627,14 @@ fn open_hold_supersedes_a_newer_fence_refuses_an_older_one_and_never_refreshes_t
     let mut holds = HandoffHolds::default();
     let k = hold_key(7);
     assert_eq!(
-        open_hold(&mut holds, k, Fence(2), TickId(10), 8),
+        open_hold(&mut holds, k, Fence(2), TickId(10), hold_life(8)),
         HoldOutcome::Opened
     );
 
     // A GENUINELY newer crossing replaces the hold outright — and re-anchors the budget, because it
     // is a different hand-off, not a continuation of the old one.
     assert_eq!(
-        open_hold(&mut holds, k, Fence(3), TickId(14), 8),
+        open_hold(&mut holds, k, Fence(3), TickId(14), hold_life(8)),
         HoldOutcome::Superseded
     );
     assert_eq!(holds.0[&k].opened_at, TickId(14));
@@ -1642,7 +1643,7 @@ fn open_hold_supersedes_a_newer_fence_refuses_an_older_one_and_never_refreshes_t
     // budget anchored where it was. Without this, a wedged hand-off would keep a realm alive forever by
     // heartbeat alone — the one failure the budget exists to make impossible.
     assert_eq!(
-        open_hold(&mut holds, k, Fence(3), TickId(17), 8),
+        open_hold(&mut holds, k, Fence(3), TickId(17), hold_life(8)),
         HoldOutcome::Refreshed
     );
     assert_eq!(holds.0[&k].opened_at, TickId(14));
@@ -1651,7 +1652,7 @@ fn open_hold_supersedes_a_newer_fence_refuses_an_older_one_and_never_refreshes_t
     // at-least-once mesh this is a real delivery, not a hypothetical, and honouring it would rewind
     // the ledger to a hand-off that has already been superseded.
     assert_eq!(
-        open_hold(&mut holds, k, Fence(2), TickId(19), 8),
+        open_hold(&mut holds, k, Fence(2), TickId(19), hold_life(8)),
         HoldOutcome::RefusedStale
     );
     assert_eq!(holds.0[&k].takeover_fence, Fence(3));
@@ -1665,7 +1666,7 @@ fn a_take_over_ends_the_hold_some_ticks_later_and_a_stale_one_ends_nothing() {
     // Nothing to end.
     assert!(!note_take_over(&mut holds, k, Fence(3), TickId(2)));
 
-    open_hold(&mut holds, k, Fence(3), TickId(1), 80);
+    open_hold(&mut holds, k, Fence(3), TickId(1), hold_life(80));
     // A REPLAYED take-over from the superseded crossing must not end the live hold.
     assert!(!note_take_over(&mut holds, k, Fence(2), TickId(2)));
     assert_eq!(holds.0[&k].taken_at, None);
@@ -1674,33 +1675,56 @@ fn a_take_over_ends_the_hold_some_ticks_later_and_a_stale_one_ends_nothing() {
     assert!(note_take_over(&mut holds, k, Fence(3), TickId(4)));
     assert_eq!(holds.0[&k].taken_at, Some(TickId(2)));
     let last = TickId(1 + COPY_TICKS);
-    assert_eq!(prune_holds(&mut holds, last, 80), Vec::new());
-    assert!(handing_over(&holds, k.0, last, 80));
+    assert_eq!(prune_holds(&mut holds, last, hold_life(80)), Vec::new());
+    assert!(handing_over(&holds, k.0, last, hold_life(80)));
     let end = TickId(2 + COPY_TICKS);
-    assert!(!handing_over(&holds, k.0, end, 80));
-    assert_eq!(prune_holds(&mut holds, end, 80), vec![(k, None)]);
+    assert!(!handing_over(&holds, k.0, end, hold_life(80)));
+    assert_eq!(prune_holds(&mut holds, end, hold_life(80)), vec![(k, None)]);
     assert!(holds.0.is_empty());
 
     // ★ A TAKE-OVER AT A NEWER FENCE ENDS IT TOO (F8-16a): the orchestrator landed the thing by a re-home, whose commit has a
     // fence of its own.
-    open_hold(&mut holds, k, Fence(3), TickId(20), 80);
+    open_hold(&mut holds, k, Fence(3), TickId(20), hold_life(80));
     assert!(note_take_over(&mut holds, k, Fence(4), TickId(21)));
     assert_eq!(
-        prune_holds(&mut holds, TickId(21 + COPY_TICKS), 80),
+        prune_holds(&mut holds, TickId(21 + COPY_TICKS), hold_life(80)),
         vec![(k, None)]
     );
 
     // ★ A DELETE OF THE COPY WAITS FOR THE HOLD'S END (F8-16a): it proves the take-over too, and the prune hands its fence
     // back. A delete of an older hand-over, and one with no open hold, are not the hold's.
     assert!(!note_delete(&mut holds, k.0, Fence(3), TickId(30)));
-    open_hold(&mut holds, k, Fence(3), TickId(30), 80);
+    open_hold(&mut holds, k, Fence(3), TickId(30), hold_life(80));
     assert!(!note_delete(&mut holds, k.0, Fence(2), TickId(31)));
     assert!(note_delete(&mut holds, k.0, Fence(3), TickId(31)));
     let last = TickId(30 + COPY_TICKS);
-    assert_eq!(prune_holds(&mut holds, last, 80), Vec::new());
+    assert_eq!(prune_holds(&mut holds, last, hold_life(80)), Vec::new());
     let end = TickId(31 + COPY_TICKS);
     let gone = vec![(k, Some(Fence(3)))];
-    assert_eq!(prune_holds(&mut holds, end, 80), gone);
+    assert_eq!(prune_holds(&mut holds, end, hold_life(80)), gone);
+}
+
+/// ★ G-COPY-TIME, the shard's part (F8-17b, ruling PH83; the step 1 plan's §3.128; D-PHYS-1 (bbbbbbbbbbbbb); written before its run): THE COPY GOES ON
+/// FOR A TIME AND NOT FOR A NUMBER OF TICKS. A shard that makes 20 ticks in a second says the copy of a player for three ticks behind the word of
+/// the take-over, and one that makes 50 says it for eight: 150 ms each.
+///
+/// PREDICTED on the text before: FAILS at 50 ticks a second (3 ticks, 60 ms).
+#[test]
+fn g_copy_time_a_copy_goes_on_for_150_ms_at_each_rate() {
+    let goes_on = |tick_dt_s: f64| {
+        let mut config = config();
+        config.tick_dt_s = tick_dt_s;
+        config.handoff_hold_ttl_ticks = 57;
+        let life = source_hold(&config);
+        let mut holds = HandoffHolds::default();
+        let k = hold_key(7);
+        open_hold(&mut holds, k, Fence(3), TickId(1), life);
+        assert!(note_take_over(&mut holds, k, Fence(3), TickId(10)));
+        (10..40)
+            .filter(|at| handing_over(&holds, k.0, TickId(*at), life))
+            .count()
+    };
+    assert_eq!([0.05, 0.02].map(goes_on), [3, 8]);
 }
 
 #[test]
@@ -1709,7 +1733,7 @@ fn close_hold_is_unconditional_and_reports_whether_there_was_one() {
     let mut holds = HandoffHolds::default();
     let k = hold_key(7);
     assert!(!close_hold(&mut holds, k));
-    open_hold(&mut holds, k, Fence(3), TickId(1), 8);
+    open_hold(&mut holds, k, Fence(3), TickId(1), hold_life(8));
     assert!(close_hold(&mut holds, k));
     assert!(holds.0.is_empty());
 }
@@ -1721,8 +1745,20 @@ fn both_ends_of_a_same_node_rehome_are_held_at_once() {
     // silently collapse the two and one end would be lost.
     let mut holds = HandoffHolds::default();
     let e = EntityId::pack(EntityKind::Player, 1, 7, 3);
-    open_hold(&mut holds, (e, HoldRole::Source), Fence(2), TickId(1), 8);
-    open_hold(&mut holds, (e, HoldRole::Dest), Fence(2), TickId(1), 8);
+    open_hold(
+        &mut holds,
+        (e, HoldRole::Source),
+        Fence(2),
+        TickId(1),
+        hold_life(8),
+    );
+    open_hold(
+        &mut holds,
+        (e, HoldRole::Dest),
+        Fence(2),
+        TickId(1),
+        hold_life(8),
+    );
     assert_eq!(holds.0.len(), 2);
     assert!(close_hold(&mut holds, (e, HoldRole::Source)));
     assert_eq!(
@@ -1739,22 +1775,34 @@ fn handing_over_reads_the_source_end_only_and_expires_with_the_budget() {
     let mut holds = HandoffHolds::default();
     let e = EntityId::pack(EntityKind::Player, 1, 7, 3);
     assert!(
-        !handing_over(&holds, e, TickId(5), 4),
+        !handing_over(&holds, e, TickId(5), hold_life(4)),
         "no hold, no hand-off"
     );
-    open_hold(&mut holds, (e, HoldRole::Dest), Fence(2), TickId(5), 4);
+    open_hold(
+        &mut holds,
+        (e, HoldRole::Dest),
+        Fence(2),
+        TickId(5),
+        hold_life(4),
+    );
     assert!(
-        !handing_over(&holds, e, TickId(5), 4),
+        !handing_over(&holds, e, TickId(5), hold_life(4)),
         "a DEST hold is the other end — this shard is not handing anything away"
     );
-    open_hold(&mut holds, (e, HoldRole::Source), Fence(2), TickId(5), 4);
-    assert!(handing_over(&holds, e, TickId(5), 4));
+    open_hold(
+        &mut holds,
+        (e, HoldRole::Source),
+        Fence(2),
+        TickId(5),
+        hold_life(4),
+    );
+    assert!(handing_over(&holds, e, TickId(5), hold_life(4)));
     assert!(
-        handing_over(&holds, e, TickId(8), 4),
+        handing_over(&holds, e, TickId(8), hold_life(4)),
         "age 3 of 4 is still live"
     );
     assert!(
-        !handing_over(&holds, e, TickId(9), 4),
+        !handing_over(&holds, e, TickId(9), hold_life(4)),
         "past the budget the hold stops answering even before the prune sweeps it"
     );
 }
@@ -1767,34 +1815,34 @@ fn hold_live_covers_both_edges_and_a_backwards_clock() {
         taken_at: None,
         deleted_at: None,
     };
-    assert!(hold_live(&h, TickId(10), 4), "age 0 is live");
+    assert!(hold_live(&h, TickId(10), hold_life(4)), "age 0 is live");
     assert!(
-        hold_live(&h, TickId(13), 4),
+        hold_live(&h, TickId(13), hold_life(4)),
         "age 3 against a budget of 4 is live"
     );
     assert!(
-        !hold_live(&h, TickId(14), 4),
+        !hold_live(&h, TickId(14), hold_life(4)),
         "age 4 is EXPIRED — the budget is exclusive"
     );
-    assert!(!hold_live(&h, TickId(99), 4));
+    assert!(!hold_live(&h, TickId(99), hold_life(4)));
     // A BACKWARDS clock reads as age zero rather than wrapping to a colossal age and expiring the
     // whole ledger at once.
-    assert!(hold_live(&h, TickId(1), 4));
+    assert!(hold_live(&h, TickId(1), hold_life(4)));
 }
 
 #[test]
 fn prune_drops_exactly_the_expired_holds_and_reports_how_many() {
     let mut holds = HandoffHolds::default();
-    open_hold(&mut holds, hold_key(1), Fence(2), TickId(0), 4);
-    open_hold(&mut holds, hold_key(2), Fence(2), TickId(6), 4);
+    open_hold(&mut holds, hold_key(1), Fence(2), TickId(0), hold_life(4));
+    open_hold(&mut holds, hold_key(2), Fence(2), TickId(6), hold_life(4));
     // The DROPPED KEYS come back (slice F: an expired Source hold is a leaver-vanish moment
     // the caller must fan the eviction for).
     let gone = vec![(hold_key(1), None)];
-    assert_eq!(prune_holds(&mut holds, TickId(8), 4), gone);
+    assert_eq!(prune_holds(&mut holds, TickId(8), hold_life(4)), gone);
     assert_eq!(holds.0.len(), 1);
     assert!(holds.0.contains_key(&hold_key(2)));
     // A second prune with nothing due reports nothing — the arm that proves it is not clearing.
-    assert_eq!(prune_holds(&mut holds, TickId(8), 4), Vec::new());
+    assert_eq!(prune_holds(&mut holds, TickId(8), hold_life(4)), Vec::new());
 }
 
 #[test]

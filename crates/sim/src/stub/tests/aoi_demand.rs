@@ -4,7 +4,9 @@
 //! The assertions are VERBATIM; only their module path changed. Every fixture they use still lives
 //! in the parent, which is what `use super::*` reaches.
 
+use super::range_spec::{AoiState, aoi_transition, occupant_child_dist, union_verb};
 use super::*;
+use crate::stub::ranges::Ranges;
 
 #[test]
 fn aoi_transition_covers_every_hysteresis_arm() {
@@ -243,6 +245,12 @@ fn a_ship_child_takes_part_in_every_coord_lane_exactly_like_a_planet() {
     );
 }
 
+/// Whether the realm wants `child` now. (★ F8-17b, rule (m): a wish is said once in a beat, so a test that asks WHETHER a child is wanted reads the
+/// lists. WHEN each word is said hold G-WISH 1 and 2, `tests/wishes.rs`.)
+fn is_wanted(rig: &Rig, child: RealmId) -> bool {
+    rig.world.resource::<Ranges>().wanted().contains(&child)
+}
+
 #[test]
 fn evaluate_realm_aoi_inert_without_authority() {
     // No realm lease ⇒ the authority `else` short-circuits ⇒ no demand (even with a live child + dot).
@@ -329,8 +337,9 @@ fn evaluate_realm_aoi_empty_self_report() {
 
 #[test]
 fn evaluate_realm_aoi_spinup_then_keepalive() {
-    // AOI-2: an occupant reaching the child emits exactly one SpinUp keyed on `child.path()`; the next
-    // tick (still in range) emits KeepAlive. The FULL demand is asserted (child, fence, verb, tick).
+    // AOI-2: an occupant reaching the child emits exactly one SpinUp keyed on `child.path()`; in the beat behind it
+    // (still in range) one KeepAlive goes. The FULL demand is asserted (child, fence, verb, tick). ★ CORRECTED by F8-17b (rule (m)): the
+    // wish is said again once in a beat; before, it went in the next tick and in each one behind it.
     let mut rig = Rig::new();
     rig.grant_realm();
     plant_aoi(
@@ -357,8 +366,12 @@ fn evaluate_realm_aoi_spinup_then_keepalive() {
             universe_tick: UniverseTick(100),
         }]
     );
+    let beat = (2..=11).flat_map(|local| {
+        rig.set_local_tick(local);
+        demands(&rig.tick(vec![]))
+    });
     assert_eq!(
-        demands(&rig.tick(vec![])),
+        beat.collect::<Vec<_>>(),
         vec![RealmDemand {
             child: want,
             parent_fence: Fence(1),
@@ -370,8 +383,9 @@ fn evaluate_realm_aoi_spinup_then_keepalive() {
 
 #[test]
 fn evaluate_realm_aoi_grace_then_drop() {
-    // An occupant LEAVES: while grace remains the child stays demanded (KeepAlive), then its key drops
+    // An occupant LEAVES: while grace remains the child stays demanded, then its key drops
     // and it stops being demanded — and NO parent TearDown is EVER emitted (M-1 locks REVISION-1 R2).
+    // ★ CORRECTED by F8-17b (rule (m)): the lists say whether it is wanted, and the wish's one word of the beat falls into the grace.
     let mut rig = Rig::new();
     rig.grant_realm();
     plant_aoi(
@@ -389,33 +403,31 @@ fn evaluate_realm_aoi_grace_then_drop() {
         DVec3::new(500.0, 0.0, 0.0),
     );
     let mut seen = Vec::new();
-    seen.extend(demands(&rig.tick(vec![]))); // SpinUp (grace armed to 2)
-    move_dot(&mut rig, TRIG_SESSION, DVec3::new(3000.0, 0.0, 0.0)); // OUT of the 2000 m tear-down
-    seen.extend(demands(&rig.tick(vec![]))); // KeepAlive (grace 2 → 1)
-    seen.extend(demands(&rig.tick(vec![]))); // KeepAlive (grace 1 → 0)
-    let after_grace = demands(&rig.tick(vec![])); // grace 0 ⇒ drop, silent
-    assert!(
-        after_grace.is_empty(),
-        "grace expired ⇒ the child stops being demanded"
+    let mut wanted = Vec::new();
+    for local in 8..=40 {
+        rig.set_local_tick(local);
+        let sent = demands(&rig.tick(vec![]));
+        seen.extend(sent.iter().map(|d| (local, d.verb)));
+        wanted.extend(is_wanted(&rig, OTHER_REALM).then_some(local));
+        move_dot(&mut rig, TRIG_SESSION, DVec3::new(3000.0, 0.0, 0.0)); // OUT of the 2000 m tear-down
+    }
+    assert_eq!(
+        wanted,
+        [8, 9, 10],
+        "in range at 8, and two ticks of grace behind it"
     );
     assert_eq!(
-        seen.iter().map(|d| d.verb).collect::<Vec<_>>(),
-        vec![
-            DemandVerb::SpinUp,
-            DemandVerb::KeepAlive,
-            DemandVerb::KeepAlive
-        ]
-    );
-    assert!(
-        !seen.iter().any(|d| d.verb == DemandVerb::TearDown),
-        "Step 2 never emits a parent TearDown"
+        seen,
+        [(8, DemandVerb::SpinUp), (10, DemandVerb::KeepAlive)],
+        "one word at its beat in the grace, none behind it, and never a parent's TearDown"
     );
 }
 
 /// One run of G-PAD-OWN on a shard of `kind`: an observer acquires the child at 500 m, then holds 1 003 m from it at
 /// `speed_mps` (tangential) for `ticks` ticks. The child's band is a small realm's band, baked at the rig's server
-/// speed: 1 000 m in, 1 000.2 m out. Returns the demand's verb each tick after the move.
-fn pad_run(kind: NodeKind, speed_mps: f64, ticks: usize) -> Vec<Option<DemandVerb>> {
+/// speed: 1 000 m in, 1 000.2 m out. Returns whether the child is wanted, each tick after the move (★ CORRECTED by F8-17b, rule (m): before, the
+/// verb of each tick's word).
+fn pad_run(kind: NodeKind, speed_mps: f64, ticks: usize) -> Vec<bool> {
     let band = vd_core::geometry::AoiConfig::for_velocity_safe(1000.0, 1.0, 1.0, 2.0, 0.05, 3, 0.0)
         .expect("a live band");
     let mut rig = Rig::with_config_and_kind(config(), kind);
@@ -463,9 +475,8 @@ fn pad_run(kind: NodeKind, speed_mps: f64, ticks: usize) -> Vec<Option<DemandVer
         .vel = DVec3::new(0.0, speed_mps, 0.0);
     (0..ticks)
         .map(|_| {
-            let sent = demands(&rig.tick(vec![]));
-            assert!(sent.len() <= 1, "one demand a child at most");
-            sent.first().map(|d| d.verb)
+            rig.tick(vec![]);
+            is_wanted(&rig, OTHER_REALM)
         })
         .collect()
 }
@@ -478,11 +489,11 @@ fn pad_run(kind: NodeKind, speed_mps: f64, ticks: usize) -> Vec<Option<DemandVer
 fn g_pad_own_a_fast_observer_keeps_its_child_past_the_baked_edge_and_a_still_one_releases_it() {
     assert_eq!(
         pad_run(NodeKind::StubShard, 50.0, 200),
-        vec![Some(DemandVerb::KeepAlive); 200],
+        vec![true; 200],
         "at 50 m/s the pad is 5 m: the child holds within 1 005 m"
     );
-    let mut still = vec![Some(DemandVerb::KeepAlive); 3];
-    still.extend(vec![None; 17]);
+    let mut still = vec![true; 3];
+    still.extend(vec![false; 17]);
     assert_eq!(
         pad_run(NodeKind::StubShard, 0.0, 20),
         still,
@@ -491,9 +502,9 @@ fn g_pad_own_a_fast_observer_keeps_its_child_past_the_baked_edge_and_a_still_one
 }
 
 /// ★ G-IDENTICAL for G-PAD-OWN (HR4; ADDED after the reviewer's word, written before its run, the step 1 plan §3.51):
-/// the same runs on a star system's shard and on a planet's shard give the same verbs, bit for bit.
+/// the same runs on a star system's shard and on a planet's shard give the same answers, tick for tick.
 #[test]
-fn g_identical_g_pad_own_gives_the_same_verbs_on_a_star_systems_shard_and_a_planets_shard() {
+fn g_identical_g_pad_own_gives_the_same_answers_on_a_star_systems_shard_and_a_planets_shard() {
     for (speed, ticks) in [(50.0, 200), (0.0, 20)] {
         assert_eq!(
             pad_run(system_kind(), speed, ticks),
@@ -604,8 +615,7 @@ fn evaluate_realm_aoi_demand_order_is_stable() {
 
 #[test]
 fn evaluate_realm_aoi_evicts_a_departed_child() {
-    // The AoI ledger is lazily evicted to the current roster: a child removed from the forest drops its
-    // membership entry (retain_live, keyed by RealmPath) — no leak.
+    // The lists follow the realm's table: a child that the table does not name any more is in no list — no leak.
     let mut rig = Rig::new();
     rig.grant_realm();
     plant_aoi(
@@ -622,14 +632,15 @@ fn evaluate_realm_aoi_evicts_a_departed_child() {
         player(7),
         DVec3::new(500.0, 0.0, 0.0),
     );
-    let _ = rig.tick(vec![]); // SpinUp ⇒ the child's AoI state is recorded
-    assert_eq!(rig.world.resource::<AoiMembership>().0.len(), 1);
-    // The child leaves the roster (region removed); its state is evicted next tick.
+    let _ = rig.tick(vec![]); // SpinUp ⇒ the child is in the player's list
+    assert_eq!(rig.world.resource::<Ranges>().pairs(), 1);
+    // The child leaves the roster (region removed); it is in no list in the next tick.
     plant_aoi(&mut rig, vec![root_region(), own_region()]);
     let _ = rig.tick(vec![]);
-    assert!(
-        rig.world.resource::<AoiMembership>().0.is_empty(),
-        "a departed child's AoI state is evicted"
+    assert_eq!(
+        rig.world.resource::<Ranges>().pairs(),
+        0,
+        "a departed child is in no list"
     );
 }
 
@@ -655,16 +666,11 @@ fn evaluate_realm_aoi_ships_a_membership_verdict_on_acquire_and_release() {
         player(7),
         DVec3::new(500.0, 0.0, 0.0),
     );
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(1),
-        scope: WindowScope::Occupants,
-        static_held: None,
-    };
     // Tick 1: ACQUIRE ⇒ exactly one verdict ADDING the entered child, to the window's opener.
-    let v = window_memberships(&rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]));
+    let v = window_memberships(&rig.tick(opens_inside(OWN_REALM)));
     assert_eq!(v.len(), 1, "one verdict on acquire");
     assert_eq!(v[0].0, GATEWAY, "routed to the window's opener");
-    assert_eq!(v[0].1, WindowId(1));
+    assert_eq!(v[0].1, WindowId(2), "the window of the players here");
     assert_eq!(v[0].2, vec![OTHER_REALM], "the entered child is added");
     assert!(v[0].3.is_empty(), "nothing removed on entry");
     // Tick 2: STILL in range (sustained) ⇒ NOTHING (only acquire/release change the verdict).
@@ -672,12 +678,12 @@ fn evaluate_realm_aoi_ships_a_membership_verdict_on_acquire_and_release() {
         window_memberships(&rig.tick(vec![])).is_empty(),
         "a sustained verdict states nothing"
     );
-    // Move OUT (grace 0 ⇒ immediate release) ⇒ exactly one verdict REMOVING the departed child.
+    // Move OUT (grace 0 ⇒ immediate release) ⇒ exactly one verdict REMOVING the departed child, and for this gateway it stands still no more (F8-17b,
+    // stage S4t).
     move_dot(&mut rig, TRIG_SESSION, DVec3::new(3000.0, 0.0, 0.0));
+    let gone = |window| (GATEWAY, WindowId(window), vec![], vec![OTHER_REALM]);
     let v = window_memberships(&rig.tick(vec![]));
-    assert_eq!(v.len(), 1, "one verdict on release");
-    assert!(v[0].2.is_empty(), "nothing added on exit");
-    assert_eq!(v[0].3, vec![OTHER_REALM], "the departed child is removed");
+    assert_eq!(v, [gone(2), gone(1)], "the departed child is removed");
 }
 
 /// A TOMBSTONED-lane frame (the deleted per-occupant `OccupantInterest`) arriving on the
@@ -1407,63 +1413,6 @@ fn the_interest_emission_rises_on_entry_beats_and_falls_to_zero_at_the_band() {
 /// rejected alternative, measured live. The SL7 sibling-warming STAYS: the same proxy
 /// still produces interest to a SIBLING inside its band.
 #[test]
-fn a_standing_observer_asks_the_index_once_and_a_replanted_forest_asks_again() {
-    // THE FOLD'S MEMORY (owner, 2026-09-03): an occupied child that never moves in its parent asks
-    // the index once; every later tick re-uses the answer. A replanted roster is a new question.
-    let mut rig = Rig::new();
-    rig.grant_realm();
-    let band = vd_core::geometry::AoiConfig::for_velocity_safe(400.0, 1.0, 1.0, 2.0, 0.05, 0, 0.5)
-        .expect("a live interior band");
-    let plant = |rig: &mut Rig| {
-        let child = RealmRegion {
-            aoi: band,
-            ..aoi_child(OTHER_REALM, OWN_REALM, 100.0, 0)
-        };
-        let sibling = RealmRegion {
-            aoi: band,
-            ..region(
-                RealmId::Planet(43),
-                Some(OWN_REALM),
-                DVec3::new(200.0, 0.0, 0.0),
-                100.0,
-            )
-        };
-        plant_aoi(rig, vec![root_region(), own_region(), child, sibling]);
-    };
-    plant(&mut rig);
-    rig.world.resource_mut::<ChildLiveness>().0.insert(
-        OTHER_REALM,
-        ChildLiveEntry {
-            home: NodeId(70),
-            fence: Fence(1),
-            at: UniverseTick(1),
-            last_seen: vd_core::TickId(9),
-        },
-    );
-    let counts = |rig: &Rig| {
-        let s = rig.world.resource::<StubStats>();
-        (s.aoi_queries_run, s.aoi_queries_reused)
-    };
-    rig.set_local_tick(10);
-    let _ = rig.tick(vec![]);
-    assert_eq!(counts(&rig), (1, 0), "the first tick asks");
-    rig.set_local_tick(11);
-    let _ = rig.tick(vec![]);
-    rig.set_local_tick(12);
-    let _ = rig.tick(vec![]);
-    assert_eq!(
-        counts(&rig),
-        (1, 2),
-        "a standing observer re-uses its answer"
-    );
-    // A replanted forest is a different roster: the memo is stale and the index is asked again.
-    plant(&mut rig);
-    rig.set_local_tick(13);
-    let _ = rig.tick(vec![]);
-    assert_eq!(counts(&rig), (2, 2), "a new roster is asked");
-}
-
-#[test]
 fn a_childs_own_proxy_never_flags_it_interested_but_still_warms_its_sibling() {
     let mut rig = Rig::new();
     rig.grant_realm();
@@ -1581,15 +1530,12 @@ fn an_occupied_child_bit_warms_the_sibling_before_the_empty_gate() {
         Some(&DemandVerb::SpinUp),
         "the occupied child keeps itself demanded (dist 0, reach its own extent)"
     );
-    // ...and the child observer carries its OWN per-child hysteresis latch on the sibling.
-    // ★ S10: the latch is keyed by the sibling's own id now, not by its lineage path — the path was
-    // a heap list allocated per lookup for a question about identity.
+    // ...and the child observer has the sibling in its OWN list.
+    let list = rig.world.resource::<Ranges>();
+    let list = list.list_of(ObserverId::Child(RealmId::Planet(42)));
     assert!(
-        rig.world
-            .resource::<AoiMembership>()
-            .0
-            .contains_key(&(ObserverId::Child(RealmId::Planet(42)), RealmId::Planet(43))),
-        "the child observer has its own latch"
+        list.contains(&RealmId::Planet(43)),
+        "the child observer has a list of its own"
     );
     // A FAR sibling (10 km against a 1000 m band + 1000 m reach) is NOT warmed.
     let mut far_rig = parent_with_two_planet_children(DVec3::new(10_000.0, 0.0, 0.0));
@@ -1730,23 +1676,17 @@ fn work_in_hand_withholds_the_empty_report_and_never_beats_the_bit() {
 
 #[test]
 fn a_child_observer_never_lands_in_an_occupants_verdict_but_a_dot_does() {
-    // The `Occupants` verdict is folded ONLY over DOT observers — an occupied CHILD runs the
+    // The list of the players who stand here is folded ONLY over DOT observers — an occupied CHILD runs the
     // same band math (it warms its siblings, SL7) but the opener holds no client for it, so it
-    // contributes nothing here. Its own band rides a `Child`-scope window instead.
+    // contributes nothing here. Its own band rides the window round that child instead.
     let sibling = DVec3::new(10_000.0, 0.0, 0.0);
     let mut rig = parent_with_two_planet_children(sibling);
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(1),
-        scope: WindowScope::Occupants,
-        static_held: None,
-    };
-    // A live bit in range of itself ⇒ the Occupants verdict stays EMPTY (never a render route).
+    // A live bit in range of itself ⇒ the list of the players here stays EMPTY (never a render route).
     inject_bit(&mut rig, RealmId::Planet(42));
-    let opened = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
-    assert!(
-        window_memberships(&opened)
-            .iter()
-            .all(|(_, _, added, _)| added.is_empty()),
+    let opened = rig.tick(opens_inside(OWN_REALM));
+    assert_eq!(
+        window_memberships(&opened),
+        [],
         "an occupied-child observer never enters an Occupants verdict"
     );
     // But a real local DOT with Planet(42) in its band gets it added.
@@ -1769,28 +1709,26 @@ fn a_child_bit_survives_a_lost_heartbeat_then_expires() {
     let near = DVec3::new(500.0, 0.0, 0.0);
     let mut rig = parent_with_two_planet_children(near);
     inject_bit(&mut rig, RealmId::Planet(42));
-    let sib_verb = |sent: &[(NodeId, MsgClass, Vec<u8>)]| -> Option<DemandVerb> {
-        demands(sent)
-            .iter()
-            .find(|d| d.child.lowered() == RealmId::Planet(43))
-            .map(|d| d.verb)
-    };
+    // (★ CORRECTED by F8-17b, rule (m): the lists say whether the sibling is wanted.)
+    let sibling = RealmId::Planet(43);
     // Tick 1 (local_tick 1): the sibling spins up off the occupied child.
-    assert_eq!(sib_verb(&rig.tick(vec![])), Some(DemandVerb::SpinUp));
+    let first = demands(&rig.tick(vec![]));
+    let starts = |d: &RealmDemand| (d.child.lowered() == sibling) & (d.verb == DemandVerb::SpinUp);
+    assert_eq!(first.iter().filter(|d| starts(d)).count(), 1);
     // A LOST heartbeat: advance one tick WITHOUT refreshing the bit. It is still alive (age 1 ≤
-    // TTL) ⇒ the sibling STAYS demanded (KeepAlive) — no blink.
+    // TTL) ⇒ the sibling STAYS demanded — no blink.
     rig.set_local_tick(2);
-    assert_eq!(
-        sib_verb(&rig.tick(vec![])),
-        Some(DemandVerb::KeepAlive),
+    rig.tick(vec![]);
+    assert!(
+        is_wanted(&rig, sibling),
         "one lost heartbeat never blinks the warmed sibling"
     );
     // After the TTL lapses ⇒ the bit is pruned ⇒ it no longer warms the sibling.
     let ttl = retain_ttl_ticks(&config());
     rig.set_local_tick(2 + ttl + 5);
-    assert_eq!(
-        sib_verb(&rig.tick(vec![])),
-        None,
+    rig.tick(vec![]);
+    assert!(
+        !is_wanted(&rig, sibling),
         "after the TTL the pruned bit stops warming the sibling"
     );
     assert!(
@@ -1802,7 +1740,7 @@ fn a_child_bit_survives_a_lost_heartbeat_then_expires() {
 #[test]
 fn evaluate_realm_aoi_two_observers_latch_independently_and_union() {
     // VU S0: each observer carries its OWN acquire/grace latch; the child-level demand is their UNION.
-    // A hands the child off to B (A leaves as B arrives) WITHOUT a thrash — the child stays KeepAlive
+    // A hands the child off to B (A leaves as B arrives) WITHOUT a thrash — the child stays wanted
     // across the swap (never a re-SpinUp, never a drop), and both latches are tracked independently.
     let mut rig = Rig::new();
     rig.grant_realm();
@@ -1827,25 +1765,25 @@ fn evaluate_realm_aoi_two_observers_latch_independently_and_union() {
         vec![DemandVerb::SpinUp]
     );
     assert_eq!(
-        rig.world.resource::<AoiMembership>().0.len(),
+        rig.world.resource::<Ranges>().pairs(),
         1,
-        "only the in-range observer holds a latch"
+        "only the in-range observer has the child in its list"
     );
-    // A leaves (into grace) as B arrives: the child stays demanded via the union — ONE KeepAlive, no
+    // A leaves (into grace) as B arrives: the child stays demanded via the union — no
     // re-SpinUp, no drop — and NOW both observers hold a latch (A grace-holding, B acquired).
+    // (★ CORRECTED by F8-17b, rule (m): the lists say that it is wanted; its next word goes at its turn of the beat.)
     move_dot(&mut rig, a, DVec3::new(3000.0, 0.0, 0.0));
     move_dot(&mut rig, b, DVec3::new(500.0, 0.0, 0.0));
     assert_eq!(
-        demands(&rig.tick(vec![]))
-            .iter()
-            .map(|d| d.verb)
-            .collect::<Vec<_>>(),
-        vec![DemandVerb::KeepAlive]
+        demands(&rig.tick(vec![])),
+        [],
+        "no start is asked for again"
     );
+    assert!(is_wanted(&rig, OTHER_REALM));
     assert_eq!(
-        rig.world.resource::<AoiMembership>().0.len(),
+        rig.world.resource::<Ranges>().pairs(),
         2,
-        "both observers hold independent latches (A in grace, B acquired)"
+        "both observers have the child in a list of their own (A in grace, B acquired)"
     );
 }
 
@@ -2014,7 +1952,7 @@ fn aoi_recheck_cadence_uses_the_armed_recheck_else_a_tick_derived_demand_cadence
     };
     assert_eq!(aoi_recheck_cadence(&disarmed), 10);
     // DISARMED at a very slow tick (hz < 2 ⇒ hz/2 rounds to 0) clamps to 1, never a 0-divisor in
-    // `due_this_tick`.
+    // `due_within`.
     let slow = StubConfig {
         realm_recheck_interval: 0,
         tick_dt_s: 1.0,

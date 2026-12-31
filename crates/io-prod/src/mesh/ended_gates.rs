@@ -93,7 +93,7 @@ impl Computer {
             .enable_all()
             .build()
             .expect("a runtime");
-        let mut cfg = MeshConfig::new(id, doors[&id], doors.clone(), 64, 0, 0);
+        let mut cfg = MeshConfig::new(id, doors[&id], doors.clone(), 0, 0);
         cfg.redial_backoff_min = LONGEST_STEP / 10;
         cfg.redial_backoff_max = LONGEST_STEP;
         cfg.idle_timeout = IDLE;

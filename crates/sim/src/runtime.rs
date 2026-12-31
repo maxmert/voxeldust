@@ -38,7 +38,7 @@ pub struct LostWords(pub BTreeMap<NodeId, LostWord>);
 /// How a word was lost ([`LostWords`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LostWord {
-    /// So many frames waited for the peer that the flush dropped a reliable one ([`OutboundStagingCap`]).
+    /// So much waited for the peer that the flush dropped a reliable word ([`OutboundStagingCap`]).
     LineTooSlow,
     /// The word was longer than any frame, so the transport refused it for good ([`crate::io::ShedReason::Unframable`]).
     TooLong,
@@ -96,9 +96,8 @@ pub struct OutboundBox(
 /// adds what the line carried since the last one, about 0.6 MB, and never more than 2.5 MiB wait.
 pub const BULK_AHEAD_BYTES: usize = 80 * 32 * 1024;
 
-/// ★ What the smallest Bulk frame counts for while it waits. [`OutboundStagingCap`] counts frames and not bytes, and a
-/// part of a tile can be some hundred bytes long. With this floor at most 2 560 frames of tiles wait for one peer, and
-/// the cap holds 4 096.
+/// ★ What the smallest Bulk frame counts for while it waits. A part of a tile can be some hundred bytes long. With this
+/// floor at most 2 560 frames of tiles wait for one peer.
 pub const BULK_FRAME_FLOOR_BYTES: usize = 1024;
 
 /// ★ FROM HOW MANY WAITING BYTES ON A PEER IS BEHIND WITH ITS WORDS (F8-15e, ruling PH83; the step 1 plan's §3.123 item
@@ -121,11 +120,16 @@ pub fn bulk_weight(len: usize) -> usize {
     len.max(BULK_FRAME_FLOOR_BYTES)
 }
 
-/// The most frames for ONE PEER that a node carries over from tick to tick (per peer since 2026-09-05), while a lane of
-/// that peer takes no more. Past it the flush drops that peer's oldest droppable frames first: a newer snapshot or
-/// input takes the place of an older one. A RELIABLE frame goes only where no droppable one is left, and that loss has
-/// its own `error!` line and its own count. This is the reliability-aware rule of [`crate::io::BoundedInbox`] applied
-/// to what goes out: a loud sign of overload, never a silent growth.
+/// The most that a node carries over from tick to tick for ONE PEER (per peer since 2026-09-05), while a lane of that peer
+/// takes no more. Past it the flush drops that peer's oldest droppable frames first: a newer snapshot or input takes the
+/// place of an older one. A RELIABLE frame goes only where no droppable one is left, and that loss has its own `error!`
+/// line and its own count. This is the reliability-aware rule of [`crate::io::BoundedInbox`] applied to what goes out: a
+/// loud sign of overload, never a silent growth.
+///
+/// ★ F8-17c (ruling PH86; the step 1 plan's §3.129): IT COUNTS BYTES, as the lanes do ([`crate::io::waiting_weight`]). It was
+/// a number of frames before, 4 096. The game says the words of one tick all in one moment, so a number of frames is a
+/// bound on what one tick may say. Ten thousand questions of one tick that found a full lane lost six thousand of them, on
+/// a cluster where nothing was wrong.
 ///
 /// ★ F8-15a: the ground's tiles never bring a peer here, because their producers ask for room
 /// ([`OutboundBox::bulk_room`]). So a peer that reaches the cap takes none of the game's own words for a long time: it
@@ -136,22 +140,27 @@ pub fn bulk_weight(len: usize) -> usize {
 /// counted: the realm's shard and the gateway send each tile once, so a tile that was dropped would lack for ever. What
 /// waits there has its own bound, in bytes, at its producer.
 ///
-/// **Example.** A gateway's computer takes nothing for some seconds. Eighty parts of the home planet's ground wait for
-/// it, and then four thousand words of the game. The oldest views go. No part of the ground does.
+/// **Example.** A gateway's computer takes nothing for a long time. Eighty parts of the home planet's ground wait for it,
+/// and then four megabytes of words of the game. The oldest views go. No part of the ground does.
 ///
 /// Operational param with ONE home (this `Default`, never an inline literal at the
 /// flush site — HR "no magic numbers"); it folds into `TransportTuning` when that
 /// struct reaches the node tier (P1, alongside the existing `wire::framing` /
 /// `io-prod` tuning notes). Tests/bins override by inserting a different value.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OutboundStagingCap(pub usize);
+pub struct OutboundStagingCap {
+    /// Bytes, each frame with the weight of its keeping ([`crate::io::waiting_weight`]).
+    pub bytes: usize,
+}
 
 impl Default for OutboundStagingCap {
     fn default() -> Self {
-        // ~several ticks of full-peer-set fan-out: generous enough never to trip in
-        // healthy operation (transient tick-skew drains within a tick or two), small
-        // enough to bound worst-case staging memory at a few hundred KiB of frames.
-        OutboundStagingCap(4096)
+        // As much as one lane of the mesh holds. A lane takes what one tick says, so on a healthy cluster nothing waits
+        // here. In an outage thirty thousand of the smallest words wait, and the flush walks them in a quarter of a
+        // millisecond (MEASURED).
+        OutboundStagingCap {
+            bytes: 4 * 1024 * 1024,
+        }
     }
 }
 
@@ -281,10 +290,11 @@ impl OutboundBox {
         class: MsgClass,
         flow: &vd_wire::intershard::InterShardFlow,
     ) {
-        // The DEFAULT: Ephemeral (every re-driven flow — the common case). A producer-less one-shot uses
+        // The DEFAULT: Ephemeral (every re-driven flow — the common case), and Passing for the few that their sender says
+        // again at its next beat ([`lasts`]). A producer-less one-shot uses
         // [`push_flow_durable`](Self::push_flow_durable) with `Retained`; that exception is enforced by the
         // `durability_class` conformance test, so the 99% of pushes stay a clean 3-arg call (DRY).
-        self.push_flow_durable(to, class, flow, crate::io::Durability::Ephemeral);
+        self.push_flow_durable(to, class, flow, lasts(flow));
     }
 
     /// [`push_flow`](Self::push_flow) with an explicit [`Durability`](crate::io::Durability) — the producer-
@@ -378,6 +388,25 @@ impl OutboundBox {
     }
 }
 
+/// ★ WHAT THE NEXT ONE OF ITS KIND REPLACES, read off the flow (F8-17c, ruling PH86; the step 1 plan's §3.129): a question
+/// to the directory, a renewal and a wish. Whoever says one says it again at the next beat, whatever became of this one. So
+/// where too much waits for one computer, the node's staging throws the oldest of these away first
+/// ([`OutboundStagingCap`]), and the words of the hand-overs stay.
+///
+/// **Example.** A hundred pilots fly beside a port with ten thousand parked ships. Twice a second the computer of their star
+/// system asks the orchestrator who serves each ship. The cable toward the orchestrator is cut for three seconds while a
+/// player goes aboard. The older questions go. The word of the hand-over stays, and it is there when the cable is whole.
+fn lasts(flow: &vd_wire::intershard::InterShardFlow) -> crate::io::Durability {
+    use vd_wire::intershard::InterShardFlow as Flow;
+    use vd_wire::seams::directory::DirectoryOp as Op;
+    match flow {
+        Flow::Directory(Op::HeadRead { .. } | Op::LeaseRenew { .. }) | Flow::RealmDemand(_) => {
+            crate::io::Durability::Passing
+        }
+        _ => crate::io::Durability::Ephemeral,
+    }
+}
+
 /// The one encoding of a flow, with the two checks that stand at each push (F8-14c: the two pushes share it).
 fn encoded(
     class: MsgClass,
@@ -466,6 +495,35 @@ impl ClockSample {
     pub fn heard_since(&self) -> TickId {
         let waited = self.passed.saturating_sub(1);
         TickId(self.own_time().0.saturating_sub(waited))
+    }
+
+    /// ★ WHETHER A BEAT COMES IN THIS TICK (F8-17b, rule (m); ruling PH83; the step 1 plan's §3.128): each `beat` periods of this computer's OWN TIME
+    /// ([`own_time`](Self::own_time)) have one. A tick that covers several periods has the beats of all of them, once. A beat of nought never comes: its
+    /// cadence is switched off. (The time in which the whole machine was suspended is told behind the tick that covers it, so its beats come in no tick. The next one comes within one beat.)
+    ///
+    /// **Why not a number of its ticks.** What a computer says once in a beat counts for some beats at another one, and that one counts the time that passes
+    /// there. A computer that is too slow takes one tick in ten periods. By its ticks it said each such word once in a hundred periods: its lease ran out in
+    /// between, and the orchestrator stopped the realms that it had asked for.
+    ///
+    /// **Example.** A thousand pilots fight in System 7, and each tick of its computer takes as long as ten. It renews its lease in each of its ticks, so once in
+    /// half a second, as always.
+    #[must_use]
+    pub fn beats(&self, beat: u64) -> bool {
+        self.turns(beat, 0)
+    }
+
+    /// ★ The same for one of many that have each a turn of their own in the beat, by the number `turn`, so that they do not all speak in one tick (F8-17b).
+    #[must_use]
+    pub fn turns(&self, beat: u64, turn: u64) -> bool {
+        let at = self.own_time().0.wrapping_add(turn);
+        crate::directory::due_within(beat, at, self.passed)
+    }
+
+    /// ★ The same for a beat that began to count at the moment `since` of this computer's own time: none at that moment itself (F8-17b).
+    #[must_use]
+    pub fn beats_since(&self, beat: u64, since: TickId) -> bool {
+        let gone = self.own_time().0.saturating_sub(since.0);
+        (gone != 0) & crate::directory::due_within(beat, gone, self.passed)
     }
 }
 
@@ -593,6 +651,47 @@ mod tests {
         assert_eq!(ClockSample::default().local_tick, TickId(0));
     }
 
+    /// ★ G-BEAT 1 (F8-17b, rule (m); ruling PH83; the step 1 plan's §3.128; written before the function): a computer whose ticks cover 1 to 40 periods each, by a
+    /// drawn number, for two thousand ticks. Required for beats of 1, 4, 10 and 25 periods and for each of five turns: a beat comes in a tick exactly where one of
+    /// the tick's own periods is the beat's, and so for a beat that began to count in the hundredth tick. So none is lost, however slow the computer is, and none
+    /// comes twice. A beat of nought never comes.
+    ///
+    /// **Example.** The planet's computer hangs for two seconds and a half. Its first tick behind that covers fifty periods, and the renewal of its lease goes in it.
+    #[test]
+    fn g_beat_1_each_beat_of_own_time_comes_in_the_tick_that_covers_it() {
+        let mut dice = vd_core::rng::SplitMix64::new(0x17B);
+        let mut clock = ClockSample::default();
+        let mut since = TickId(u64::MAX);
+        let mut came = [0_u32; 2];
+        for n in 0..2_000 {
+            let before = clock.own_time().0;
+            clock.passed = dice.range_u64(1, 41);
+            clock.local_tick.0 += 1;
+            clock.hung += clock.passed - 1;
+            let own = clock.own_time();
+            assert_eq!(own.0, before + clock.passed, "the fixture");
+            for beat in [1, 4, 10, 25] {
+                for turn in [0, 1, 3, 7, 24] {
+                    let is_it = |period: u64| (period + turn).is_multiple_of(beat);
+                    let plainly = (before + 1..=own.0).any(is_it);
+                    assert_eq!(clock.turns(beat, turn), plainly, "tick {n}: {beat}, {turn}");
+                    came[usize::from(plainly)] += 1;
+                }
+                assert_eq!(clock.beats(beat), clock.turns(beat, 0), "tick {n}: {beat}");
+                let is_it = |period: u64| (period - since.0).is_multiple_of(beat);
+                let mut periods = (before + 1..=own.0).filter(|period| *period > since.0);
+                let plainly = periods.any(is_it);
+                assert_eq!(clock.beats_since(beat, since), plainly, "tick {n}: {beat}");
+            }
+            assert!(!clock.beats(0), "a beat of nought never comes");
+            if n == 100 {
+                since = own;
+                assert!(!clock.beats_since(4, since), "none at the moment itself");
+            }
+        }
+        assert!(came.iter().all(|ticks| *ticks > 1_000), "{came:?}");
+    }
+
     /// ★ G-LEASE-READ 1, THE LEASE CLOCK (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (b); written before its run). Each
     /// story is a row of ticks: this computer's own time, how many of its periods passed, the words of the universe's clock that came,
     /// and where the lease clock says that the universe is. The universe is 900 ticks ahead of the own time. Each story begins in step:
@@ -716,8 +815,7 @@ mod tests {
     fn staging_cap_default_is_the_one_documented_value() {
         // The cap lives ONLY here (no inline literal at the flush site); a positive,
         // generous ceiling that never trips in healthy operation but bounds the backlog.
-        assert_eq!(OutboundStagingCap::default(), OutboundStagingCap(4096));
-        assert!(OutboundStagingCap::default().0 > 0);
+        assert_eq!(OutboundStagingCap::default().bytes, 4_194_304);
     }
 
     #[test]
@@ -888,10 +986,8 @@ mod tests {
         // Past the number there is no room, and no less than none.
         outbox.push_bulk(player, tile(BULK_AHEAD_BYTES + 1));
         assert_eq!(outbox.bulk_room(player), 0);
-        // The frames that a full lane leaves staged stand under the cap of one peer, also where each is a few bytes
-        // long.
-        let most = (BULK_AHEAD_BYTES + BULK_FRAME_FLOOR_BYTES) / bulk_weight(1);
-        assert!(most < OutboundStagingCap::default().0, "{most} frames");
+        // So few frames of tiles wait for one peer, also where each is a few bytes long.
+        assert_eq!(BULK_AHEAD_BYTES / bulk_weight(1), 2_560);
     }
 
     /// ★ G-BEHIND (F8-15e, ruling PH83; the step 1 plan's §3.123 item 4 (e); written before its run): A CLIENT IS BEHIND

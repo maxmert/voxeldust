@@ -88,7 +88,7 @@ fn g_leavers_each_level_knows_who_left_with_it() {
         (14, &[1, 2]),
         (15, &[]),
     ]);
-    let left = |words: &Words, until: u64| read(words.left_until(UniverseTick(until)));
+    let left = |words: &Words, until: u64| read(words.left_until(UniverseTick(until), Whom::Each));
     let (second, third) = ((ship(2), 11, Some(10)), (ship(3), 13, Some(12)));
     let last = [(ship(1), 14, Some(13)), (ship(2), 14, Some(13))];
     assert_eq!(left(&words, 11), []);
@@ -131,7 +131,7 @@ fn g_leavers_each_level_knows_who_left_with_it() {
     // late, 20 and 19.
     let mut third = ring(&[(18, &[1, 2]), (20, &[1, 2]), (21, &[1, 2]), (22, &[1])]);
     let before = |words: &Words| {
-        let mut left = words.left_until(UniverseTick(22));
+        let mut left = words.left_until(UniverseTick(22), Whom::Each);
         let gone = left.next().expect("the second ship left");
         gone.before
             .map(|row| row.map(|row| row.pose.universe_tick.0))
@@ -168,7 +168,7 @@ fn g_parts_a_level_that_comes_in_parts_is_one_level() {
         ..level
     };
     let mut words = ring(&[(20, &[1, 2]), (21, &[1]), (22, &[1])]);
-    let left = |words: &Words| read(words.left_until(UniverseTick(22)));
+    let left = |words: &Words| read(words.left_until(UniverseTick(22), Whom::Each));
     assert_eq!(left(&words), [(ship(2), 20, None)]);
     assert_eq!(words.merge(hops(stood(21, 21, &[2]), 1.0)), None);
     assert_eq!(left(&words), [(ship(2), 21, Some(20))]);
@@ -183,37 +183,20 @@ fn g_parts_a_level_that_comes_in_parts_is_one_level() {
     assert_eq!(words.merge(apart.clone()), Some(apart));
 }
 
-/// ★ G-NEAREST-WORD (F8-16a, rule 16; written before its run): System 7 says the ticks 96 to 100 and then 112. The word that
-/// speaks for a tick is the one before it, until the next one is nearer and no more than the reach away; before the first
-/// word the first one does.
+/// The word of an inside that is read for a tick is the newest one that is not after it, else the oldest one. (Which word of the author's own speaks for a
+/// tick: G-NEAREST-WORD, `window/view.rs`.)
 #[test]
-fn g_nearest_word_the_next_one_speaks_where_it_is_nearer() {
+fn the_word_of_an_inside_is_the_last_one_before_the_tick() {
     let mut said: Vec<(u64, &[u64])> = (96..=100).map(|at| (at, &[1][..])).collect();
     said.push((112, &[1]));
     let words = ring(&said);
-    let speaks = |at: u64, reach: u64| {
-        let level = words.nearest(UniverseTick(at), reach);
-        level.map(|level| level.at.0)
-    };
     let ticks = [90, 96, 98, 100, 105, 106, 107, 109, 112, 120];
-    let near = [96, 96, 98, 100, 100, 100, 112, 112, 112, 112].map(Some);
-    assert_eq!(ticks.map(|at| speaks(at, 5)), near);
-    let far = [96, 96, 98, 100, 100, 100, 100, 112, 112, 112].map(Some);
-    assert_eq!(ticks.map(|at| speaks(at, 3)), far);
-    let alike = [105, 106, 107].map(|at| speaks(at, 6));
-    assert_eq!(
-        alike,
-        [100, 100, 112].map(Some),
-        "of two that are alike near the older one"
-    );
     let known = ticks.map(|at| words.at_or_before(UniverseTick(at)).map(|level| level.at.0));
     assert_eq!(
         known,
         [96, 96, 98, 100, 100, 100, 100, 100, 112, 112].map(Some)
     );
-    let none = Words::default();
-    assert_eq!(none.nearest(UniverseTick(5), 5), None);
-    assert_eq!(none.at_or_before(UniverseTick(5)), None);
+    assert_eq!(Words::default().at_or_before(UniverseTick(5)), None);
 }
 
 /// ★ G-NEAR-TURN (F8-16a, rule 16; FOUND by the story of the outages; written before its run): a level says no turn, so the
@@ -227,7 +210,11 @@ fn g_nearest_word_the_next_one_speaks_where_it_is_nearer() {
 fn g_near_turn_a_turn_is_read_off_the_nearest_word() {
     let mut own = ring(&[(99, &[1, 3]), (100, &[1, 2, 3])]);
     own.hear(stood(112, 101, &[1, 2, 3]));
-    let history = |relayed| History { own: &own, relayed };
+    let history = |relayed| History {
+        own: &own,
+        relayed,
+        others: &[],
+    };
     let (at, to) = (UniverseTick(100), UniverseTick(103));
     let level = own.level_at(at).expect("the ring holds the tick");
     let goes = |relayed, k: u64| {
@@ -257,6 +244,7 @@ fn g_near_turn_a_turn_is_read_off_the_nearest_word() {
     let words = History {
         own: &once,
         relayed: None,
+        others: &[],
     };
     let gone = level.gone_on(words.beside(at), to, HOLD, HZ);
     assert!((ticks_off(&gone.rows[0], 1) - 3.0).abs() < 1.0e-6);
@@ -291,6 +279,7 @@ fn g_near_turn_behind_a_pause_the_words_before_it_tell_the_turn() {
         let beside = History {
             own: words,
             relayed,
+            others: &[],
         }
         .beside(at);
         let gone = level.gone_on(beside, to, HOLD, HZ);
@@ -335,7 +324,11 @@ fn g_near_turn_the_note_keeps_the_word_that_the_ring_let_go() {
     let level = ring.level_at(at).expect("the ring holds the tick");
     let histories = [(&ring, None), (&nothing, Some(&ring))];
     for (own, relayed) in histories {
-        let history = History { own, relayed };
+        let history = History {
+            own,
+            relayed,
+            others: &[],
+        };
         let gone = level.gone_on(history.beside(at), UniverseTick(101), HOLD, HZ);
         let off = [1, 2].map(|k| off(&gone.rows[k as usize - 1], k, 101));
         assert!(
@@ -364,6 +357,7 @@ fn g_hop_goes_on_with_the_hull() {
     let alone = History {
         own: &words,
         relayed: None,
+        others: &[],
     };
     let gone = level.gone_on(alone.beside(level.at), UniverseTick(103), HOLD, HZ);
     let hop = gone.hop.expect("the hop goes on");
@@ -382,6 +376,94 @@ fn g_hop_goes_on_with_the_hull() {
     assert!((faces.inverse() * hop.placement.orientation).xyz().length() < 1.0e-12);
 }
 
+/// ★ G-LAST-BY-NAME (F8-17b, stage S6, rule (q), ruling PH83; the step 1 plan's §3.128; written before its run): OF THOSE WHO ARE NAMED THE RINGS SAY WHAT THEY SAY OF ALL. System 7's own window
+/// opened at tick 10 with the ships 1 to 4, which leave one by one, and one of them twice; the galaxy relayed System 7's ticks 7 and 8. For each choice of the ships 0 to 5, for each tick, with
+/// the relayed ring and without it: the last words of the chosen ones, in the same order.
+#[test]
+fn g_last_by_name_of_those_who_are_named_the_rings_say_what_they_say_of_all() {
+    let own = ring(&[
+        (10, &[1, 2, 3, 4]),
+        (11, &[1, 3, 4]),
+        (12, &[1, 2]),
+        (13, &[2]),
+        (14, &[]),
+    ]);
+    let galaxy = ring(&[(7, &[1, 2, 3, 4, 5]), (8, &[1, 4, 5])]);
+    let mut most = 0;
+    for bits in 0..64_u64 {
+        let named = (0..6).filter(|k| (bits >> k) & 1 == 1).map(ship);
+        let named: Vec<RealmId> = named.collect();
+        for (until, relayed) in (7..=15).flat_map(|at| [(at, None), (at, Some(&galaxy))]) {
+            let history = History {
+                own: &own,
+                relayed,
+                others: &[],
+            };
+            let [mut all, these] = [Whom::Each, Whom::These(&named)]
+                .map(|whom| read(history.leavers(UniverseTick(until), whom)));
+            all.retain(|(realm, ..)| named.contains(realm));
+            assert_eq!(these, all, "of {named:?} up to tick {until}");
+            most = most.max(these.len());
+        }
+    }
+    assert_eq!(
+        most,
+        5 + 2 + 3,
+        "the notes of both rings, and the relayed word"
+    );
+}
+
+/// ★ G-ONE-HISTORY 2 (F8-17b, ruling PH86; the step 1 plan's §3.128; written before its run): THE WORDS OF THREE COMPUTERS ABOUT ONE HANGAR ARE ONE HISTORY. A carrier was in the galaxy up to
+/// tick 8, in System 7 with the ticks 10 and 11, and over a planet from tick 14 on, and each of the three computers relayed who is in the hangar.
+/// - The ship 2 left with tick 8: the galaxy's note says so.
+/// - The ship 3 is in the galaxy's last word and in none behind it, so it left with tick 10, the next one that anybody has, and not with the planet's first one.
+/// - The ships 1 and 4 are named by both older computers: each word says until when.
+/// - The turn of a ship is read off the nearest word that anybody has.
+/// - Where the carrier was in the galaxy again with tick 12, System 7's word of tick 10 is over with that one.
+///
+/// **Example.** A shuttle takes off from a carrier beside System 7, and the carrier dives into System 7 and down to a planet. A player on the planet sees the shuttle fly on.
+#[test]
+fn g_one_history_2_of_three_computers_each_word_counts() {
+    let mut galaxy = ring(&[(7, &[1, 2, 3, 4]), (8, &[1, 3, 4])]);
+    let own = ring(&[(14, &[1, 5])]);
+    let left = |others: &[&Words]| {
+        let history = History {
+            own: &own,
+            relayed: None,
+            others,
+        };
+        let left = history.leavers(UniverseTick(14), Whom::Each);
+        let left = left.map(|left| (left.last.realm, left.at.0, left.out.0));
+        left.collect::<Vec<_>>()
+    };
+    let ends = |k: u64, at: u64, out: u64| (ship(k), at, out);
+    let system = ring(&[(10, &[1, 4]), (11, &[1, 4, 5])]);
+    let by_system = [1, 4, 5].map(|k| ends(k, 11, 14));
+    let by_galaxy = [1, 3, 4].map(|k| ends(k, 8, 10));
+    let told: Vec<_> = [ends(2, 7, 8)].into_iter().chain(by_system).collect();
+    let told: Vec<_> = told.into_iter().chain(by_galaxy).collect();
+    assert_eq!(left(&[&system, &galaxy]), told);
+    let others = [&system, &galaxy];
+    let history = History {
+        own: &own,
+        relayed: None,
+        others: &others,
+    };
+    let read_off = [(14, 1), (11, 4), (10, 4), (8, 3), (14, 6)].map(|(at, k)| {
+        let beside = history.beside(UniverseTick(at));
+        let row = beside.of(ship(k));
+        row.map(|row| row.pose.universe_tick.0)
+    });
+    assert_eq!(read_off, [Some(11), Some(10), Some(11), Some(7), None]);
+    // The carrier cut through System 7.
+    galaxy.hear(stood(12, 12, &[1]));
+    let system = ring(&[(10, &[1, 4])]);
+    let gone = [ends(2, 7, 8), ends(3, 8, 12), ends(4, 8, 12)];
+    let there = [ends(1, 10, 12), ends(4, 10, 12), ends(1, 12, 14)];
+    let told: Vec<_> = gone.into_iter().chain(there).collect();
+    assert_eq!(left(&[&system, &galaxy]), told);
+}
+
 /// ★ G-ONE-HISTORY (F8-16a, rules 16 and 17; FOUND by the wide run of the stories; written before its run). A walker steps
 /// out onto the third planet, and the window on System 7 round the planet opens at tick 10. The second ship leaves System 7
 /// in that tick. The window's own ring knows nothing of it, and the galaxy relayed System 7's ticks 8 and 9: so the ship's
@@ -394,8 +476,12 @@ fn g_one_history_a_new_window_knows_what_the_galaxy_relayed() {
     let own = ring(&[(10, &[1]), (11, &[1])]);
     let mut relayed = ring(&[(8, &[1, 2]), (9, &[1, 2])]);
     let left = |relayed: Option<&Words>, until: u64| {
-        let history = History { own: &own, relayed };
-        read(history.leavers(UniverseTick(until)))
+        let history = History {
+            own: &own,
+            relayed,
+            others: &[],
+        };
+        read(history.leavers(UniverseTick(until), Whom::Each))
     };
     assert_eq!(left(None, 11), [], "the window alone knows nobody who left");
     let named = [(ship(1), 9, None), (ship(2), 9, None)];
@@ -403,6 +489,7 @@ fn g_one_history_a_new_window_knows_what_the_galaxy_relayed() {
     let history = History {
         own: &own,
         relayed: Some(&relayed),
+        others: &[],
     };
     let beside = history.beside(UniverseTick(9));
     let read_off = beside.of(ship(2)).map(|row| row.pose.universe_tick.0);
@@ -418,16 +505,19 @@ fn g_one_history_a_new_window_knows_what_the_galaxy_relayed() {
     let history = History {
         own: &late,
         relayed: Some(&nine),
+        others: &[],
     };
-    let out = history.leavers(UniverseTick(12)).map(|left| left.out.0);
+    let out = history.leavers(UniverseTick(12), Whom::Each);
+    let out = out.map(|left| left.out.0);
     assert_eq!(out.collect::<Vec<_>>(), [12, 12]);
     // A window with no level yet knows as little: who is there is the galaxy's word alone.
     let nothing = Words::default();
     let history = History {
         own: &nothing,
         relayed: Some(&relayed),
+        others: &[],
     };
-    assert_eq!(read(history.leavers(UniverseTick(9))), []);
+    assert_eq!(read(history.leavers(UniverseTick(9), Whom::Each)), []);
     // The galaxy hangs since tick 9, and System 7's own window was open then. The second ship left with tick 10.
     let old = ring(&[(8, &[1, 2]), (9, &[1, 2])]);
     let mut open = ring(&[(9, &[1, 2]), (10, &[1]), (11, &[1]), (12, &[1]), (13, &[1])]);
@@ -435,8 +525,9 @@ fn g_one_history_a_new_window_knows_what_the_galaxy_relayed() {
         let history = History {
             own,
             relayed: Some(&old),
+            others: &[],
         };
-        read(history.leavers(UniverseTick(13)))
+        read(history.leavers(UniverseTick(13), Whom::Each))
     };
     open.trim(UniverseTick(12));
     assert_eq!(open.first().map(|level| level.at.0), Some(11));
@@ -455,7 +546,10 @@ fn g_nobody_spoke_a_silence_of_everybody_is_longer_than_one_hold() {
     let at = UniverseTick;
     let hears = |ticks: &[u64]| {
         let mut spoken = Spoken::default();
-        ticks.iter().for_each(|tick| spoken.hear(at(*tick), 5));
+        let tuning = WindowTuning::derive(2, 20);
+        ticks
+            .iter()
+            .for_each(|tick| spoken.hear(at(*tick), &tuning));
         spoken
     };
     let since = |spoken: &Spoken, now: u64| {
@@ -501,6 +595,39 @@ fn g_nobody_spoke_a_silence_of_everybody_is_longer_than_one_hold() {
     assert_eq!(then_short, Some((10, 20)), "a short one is none");
 }
 
+/// ★ G-NOBODY-SPOKE 2 (F8-17b, ruling PH86; the step 1 plan's §3.128; written with the cure that G-STANDS-OFF 2 asks for): in how many ticks nobody spoke, however short each silence was. The
+/// gateway hears the ticks 10, 11, 14, 15 and 19, some of them from two computers and 14 late, so nobody spoke in the ticks 12, 13, 16, 17 and 18.
+/// - Between two ticks these count alone. The ticks before the first word count as said, and the ones behind the last word as silent.
+/// - Eleven ticks are remembered here, one more than a silence can have: a word from before the oldest one of them is as old as the clock says. An older tick that comes late then changes nothing.
+#[test]
+fn g_nobody_spoke_2_each_tick_in_which_nobody_spoke_counts() {
+    let tuning = WindowTuning::derive(2, 20);
+    let hears = |ticks: &[u64]| {
+        let mut spoken = Spoken::default();
+        let ticks = ticks.iter().map(|tick| UniverseTick(*tick));
+        ticks.for_each(|tick| spoken.hear(tick, &tuning));
+        spoken
+    };
+    let silent = |spoken: &Spoken, between: &[(u64, u64)]| {
+        let silent = between
+            .iter()
+            .map(|(word, at)| spoken.silent_ticks(UniverseTick(*word), UniverseTick(*at)));
+        silent.collect::<Vec<_>>()
+    };
+    let spoken = hears(&[10, 10, 11, 15, 14, 14, 15, 19]);
+    let between = [(10, 19), (12, 19), (13, 17), (15, 15), (19, 15)];
+    assert_eq!(silent(&spoken, &between), [5, 4, 2, 0, 0]);
+    let outside = [(5, 11), (5, 19), (0, 9), (19, 25), (17, 25)];
+    assert_eq!(silent(&spoken, &outside), [0, 5, 0, 6, 7]);
+    assert_eq!(silent(&Spoken::default(), &[(5, 11)]), [0]);
+    let busy: Vec<u64> = [8].into_iter().chain(13..=22).collect();
+    assert_eq!(silent(&hears(&busy), &[(5, 22), (8, 22)]), [4, 4]);
+    for more in [&[23][..], &[23, 9]] {
+        let busy: Vec<u64> = busy.iter().chain(more).copied().collect();
+        assert_eq!(silent(&hears(&busy), &[(5, 23), (13, 23)]), [0, 0]);
+    }
+}
+
 /// ★ G-CLOCK-STANDS (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 16; FOUND by a review), the table of a silence
 /// in which the clock stands: each word comes in a tick of the gateway's own, and more than five of them between the word of
 /// tick 12 and the next one are a silence, whatever the clock says.
@@ -516,7 +643,7 @@ fn g_clock_stands_the_gateway_counts_a_silence_by_its_own_ticks_too() {
         let mut spoken = Spoken::default();
         for (now, tick) in said {
             spoken.is_now(*now);
-            spoken.hear(UniverseTick(*tick), 5);
+            spoken.hear(UniverseTick(*tick), &WindowTuning::derive(2, 20));
         }
         spoken
     };
@@ -539,4 +666,41 @@ fn g_clock_stands_the_gateway_counts_a_silence_by_its_own_ticks_too() {
     }
     let short = hears(&[(1, 11), (2, 12), (8, 13)]);
     assert_eq!(silent_for(&short, 13), [false; 4]);
+}
+
+/// ★ G-FIRST-LIST, THE RING (F8-17b, rule (o); ruling PH83; the step 1 plan's §3.128; written before its run): the words of a ring begin with a tick.
+/// 1. The ship 2 leaves with the level of tick 12, and the ship 3 with the one of tick 13. The words begin with tick 12: the older levels go, and nobody left with the
+///    first one. That the ship 3 left with the next one is known still.
+/// 2. ★ The first tick that was ever heard stays the first one where it is no older than the new beginning, also where the ring let go of its level since.
+/// 3. Where no level is left, the ring is as one that heard nothing: the next level is its first one.
+///
+/// PREDICTED on the text before: FAILS at 1. (the note of tick 12 stays) and at 2. (the oldest level that is held is taken for the first one).
+#[test]
+fn g_first_list_the_words_of_a_ring_begin_with_a_tick() {
+    let said: [(u64, &[u64]); 4] = [
+        (10, &[1, 2, 3]),
+        (11, &[1, 2, 3]),
+        (12, &[1, 3]),
+        (13, &[1]),
+    ];
+    let begins = |mut words: Words, from: u64| {
+        words.begins_with(UniverseTick(from));
+        let ticks: Vec<u64> = words.ticks().map(|at| at.0).collect();
+        let left: Vec<RealmId> = words.left_lately().collect();
+        (ticks, left, words.began().map(|at| at.0))
+    };
+    let first = begins(ring(&said), 12);
+    let mut trimmed = ring(&said);
+    trimmed.keep(2);
+    let second = begins(trimmed, 0);
+    let is_so = [
+        (vec![12, 13], vec![ship(3)], Some(12)),
+        (vec![12, 13], vec![ship(2), ship(3)], Some(10)),
+    ];
+    assert_eq!([first, second], is_so);
+    // 3.
+    let mut later = ring(&said);
+    later.begins_with(UniverseTick(14));
+    later.hear(stood(15, 15, &[1]));
+    assert_eq!(later, ring(&[(15, &[1])]));
 }

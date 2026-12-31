@@ -273,7 +273,7 @@ pub(crate) fn on_saga_demote(
                     (entity, HoldRole::Source),
                     cmd.new_owner_fence,
                     clock.local_tick,
-                    crate::stub::source_hold_ticks(config),
+                    crate::stub::source_hold(config),
                 );
             }
         }

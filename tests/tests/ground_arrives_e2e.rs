@@ -521,8 +521,9 @@ struct Held {
     climates: u32,
 }
 
-/// How many words the gateway's node holds for a computer that takes none. (The game's holds 4 096, for a crowd.)
-const WORDS: usize = 40;
+/// For how many views the gateway's node has room, for a computer that takes none. (The game's has room for 4 MiB, thirty
+/// thousand of them.)
+const VIEWS: usize = 40;
 
 /// ★ ONE EVENING: three players on a planet whose computer has a beat of its own, and forty things that happen one
 /// after the other. In the end every cable is whole and everybody stands still, and each player has the whole ground.
@@ -538,7 +539,7 @@ fn evening(seed: u64) -> Held {
     let beat = [5, 10, 20][rng.range_u64(0, 3) as usize];
     let lands = SplitMix64::new(!seed).range_u64(0, 60);
     let mut rig = Rig::beside(seed, Stated::new(lands >= 40), beat);
-    rig.holds_words(WORDS);
+    rig.has_room_for(VIEWS);
     // (Few places, so that the players come back to them.)
     let all: Vec<DVec3> = places().collect();
     let at = rng.range_u64(0, all.len() as u64) as usize;
@@ -598,7 +599,7 @@ fn evening(seed: u64) -> Held {
             38..=39 => {
                 rig.link(LinkPolicy::default());
                 rig.gateway_starts();
-                rig.holds_words(WORDS);
+                rig.has_room_for(VIEWS);
                 for _ in 0..3 {
                     rig.joins(somewhere(&mut rng));
                 }
@@ -614,7 +615,7 @@ fn evening(seed: u64) -> Held {
         *counts += 1;
         for _ in 0..rng.range_u64(1, 90) {
             rig.runs(1);
-            held.thrown += u32::from(rig.words_wait() >= WORDS);
+            held.thrown += u32::from(rig.threw_away() > 0);
         }
         if rng.chance(0.4) {
             rig.link(LinkPolicy::default());

@@ -273,7 +273,7 @@ pub(crate) fn request_pending_grants(
             }
             // ★ F7-2 (ruling PH64; the step 1 plan's §3.94 item 3 (a)): at each recheck, each paused thing of a
             // released realm whose answer has not come asks again (the list is empty in the steady state).
-            if crate::directory::due_this_tick(config.realm_recheck_interval, clock.local_tick.0) {
+            if clock.beats(config.realm_recheck_interval) {
                 let reads = crate::stub::pause::release_reads(&pause);
                 stats.release_heads_asked += reads.len() as u64;
                 for op in reads {
@@ -290,13 +290,10 @@ pub(crate) fn request_pending_grants(
             // realm's head, so the answer speaks of the renewal of this beat. Before, it spoke of the last beat's, half a second
             // older.
             // D-3 lease-renewal heartbeat: keep the Realm + every granted, non-departing Entity lease
-            // alive on the holder's own LOCAL cadence (the orchestrator's reaper revokes a lapsed lease).
+            // alive at the beat of the holder's own time (the orchestrator's reaper revokes a lapsed lease).
             // INERT when `lease_renew_interval_ticks == 0` (pre-D-3 default). A departing dot is excluded
             // (its lease is about to be revoked by the logout `LeaseRevoke`, not renewed).
-            if crate::directory::due_this_tick(
-                config.lease_renew_interval_ticks,
-                clock.local_tick.0,
-            ) {
+            if clock.beats(config.lease_renew_interval_ticks) {
                 // The primary realm + every CO-HOSTED child realm this shard actually holds + every
                 // granted non-departing Entity. The co-host chain is EMPTY for a single-realm shard
                 // (`cohosted.0` is never populated), so the renewal set is byte-identical there.
@@ -346,7 +343,7 @@ pub(crate) fn request_pending_grants(
             // Periodically re-read the realm head: the reply reveals a lost lease so
             // the shard self-fences (the loss-reaction is otherwise unreachable). It is ALSO the
             // round-trip that re-arms `RealmConfirmedAt` for the proactive self-fence (D-3 Slice 5).
-            if crate::directory::due_this_tick(config.realm_recheck_interval, clock.local_tick.0) {
+            if clock.beats(config.realm_recheck_interval) {
                 let op = DirectoryOp::HeadRead {
                     key: DirectoryKey::Realm(config.realm),
                 };
@@ -460,10 +457,11 @@ fn pending_grant_op(dot: &Dot, node: NodeId) -> Option<DirectoryOp> {
 /// (`stub::pause`). Before F8-3 it dropped its loose things here (a counted loss, N8). Example: the orchestrator stops for
 /// 3 s; System 7 pauses, and the crate that floats in System 7 is still there when the orchestrator comes back.
 ///
-/// ★ BEHIND A HANG THE NEXT TICK RENEWS THE LEASE AND READS IT (F8-16c, ruling PH83; the step 1 plan's §3.126, rule C-5 (f); a reader's
-/// finding): the line was not cut, the computer stood, so its own words get through, and the first answer speaks of a renewal of now.
-/// A realm whose line is cut asks by a read alone. **Example.** The planet's computer writes a big file for four seconds, and three
-/// ticks behind its first one the planet lives again. Before, the first answer spoke of the renewal before the file, and it took six.
+/// ★ BEHIND A HANG THE FIRST TICK HAS RENEWED THE LEASE AND READ IT ALREADY (F8-17b, rule (m); the step 1 plan's §3.128; it takes the
+/// place of F8-16c's rule C-5 (f), where the next tick said the two words once more): a hang that is longer than the grace covers a beat of
+/// this computer's own time, and the beat's words go before this pass. The line was not cut, so they get through, and the first answer speaks
+/// of a renewal of now. A realm whose line is cut asks by a read alone. **Example.** The planet's computer writes a big file for four seconds,
+/// and two ticks behind its first one the planet lives again.
 #[allow(clippy::too_many_arguments)] // a Bevy system: all params are injected resources
 pub(crate) fn self_fence_lapsed_realm(
     config: Res<StubConfig>,
@@ -488,12 +486,6 @@ pub(crate) fn self_fence_lapsed_realm(
         confirmed.0,
     ) {
         stats.realm_self_fenced_lapsed += 1;
-        if let Some(fence) = authority.0.filter(|_| clock.passed > 1) {
-            let left = Some(NextAsk::RenewAndRead(fence));
-            exterior
-                .1
-                .asks_next(DirectoryKey::Realm(config.realm), left);
-        }
         crate::stub::pause::pause_realm(
             clock.local_tick,
             &mut authority,
@@ -1541,7 +1533,7 @@ pub(crate) fn on_directory_reply(
                     clock.local_tick,
                     false,
                     in_flight,
-                    (&mut *holds, crate::stub::source_hold_ticks(config)),
+                    (&mut *holds, crate::stub::source_hold(config)),
                     pause,
                     &mut dots.0,
                     &mut dots.1.tombs,
@@ -1564,7 +1556,7 @@ pub(crate) fn on_directory_reply(
                 clock.local_tick,
                 true,
                 in_flight,
-                (&mut *holds, crate::stub::source_hold_ticks(config)),
+                (&mut *holds, crate::stub::source_hold(config)),
                 pause,
                 &mut dots.0,
                 &mut dots.1.tombs,
@@ -1616,7 +1608,7 @@ pub(crate) fn on_directory_reply(
                     clock.local_tick,
                     progress.awaits_its_order(entity, in_flight, config.crossing_redrive_budget),
                     in_flight,
-                    (&mut *holds, crate::stub::source_hold_ticks(config)),
+                    (&mut *holds, crate::stub::source_hold(config)),
                     dots,
                     stats,
                 );
@@ -1747,6 +1739,5 @@ pub(crate) fn head_reads_due(
     regions: &RealmRegions,
     clock: &ClockSample,
 ) -> bool {
-    regions.aoi_live()
-        & crate::directory::due_this_tick(aoi_recheck_cadence(config), clock.local_tick.0)
+    regions.aoi_live() & clock.beats(aoi_recheck_cadence(config))
 }

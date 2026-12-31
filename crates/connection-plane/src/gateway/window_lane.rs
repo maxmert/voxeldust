@@ -18,9 +18,8 @@ use super::{
 use crate::look::LookTable;
 use crate::scene::{Picture, change_in_parts, in_parts};
 use crate::window::{self, Turn};
-use crate::words::{Beyond, Stay};
+use crate::words::{Beyond, Last};
 use bevy_ecs::prelude::{Res, ResMut};
-use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,6 +60,15 @@ struct Wanted {
 }
 
 impl Wanted {
+    /// ★ ALL THAT ONE WHO STANDS IN `realm` READS OF IT on the computer `shard` (F8-17b, rule (n)): what the realm says to everybody, and the window of
+    /// those who stand in it. The second one waits for the realm's name.
+    fn want_to_stand(&mut self, shard: NodeId, realm: Option<RealmId>) {
+        self.want(shard, WindowScope::Occupants, realm);
+        realm
+            .into_iter()
+            .for_each(|realm| self.want(shard, WindowScope::Child(realm), Some(realm)));
+    }
+
     /// Windows are SHARED per (shard, scope) across sessions (§2.6.2): the first session that names a place opens it, and
     /// the first one that knows its realm names it.
     fn want(&mut self, shard: NodeId, scope: WindowScope, author: Option<RealmId>) {
@@ -83,14 +91,15 @@ impl Wanted {
 
 /// THE WINDOW DERIVATION, Slice B's session/stream-only FULL chain (`docs/design/window_lane.md`
 /// §2.6.2 — the Slice-A seed-forest parent lookup is DELETED): per Active session,
-/// - an [`WindowScope::Occupants`] window for the realm of every ACTIVE subscription (the realm the
+/// - the two windows of one who stands in it ([`Wanted::want_to_stand`]) for the realm of every ACTIVE subscription (the realm the
 ///   sub's own frame names — and during a crossing hand-off BOTH ends, the §2.7 "hold both
 ///   chains through the overlap" posture riding the existing dual-sub pattern for free), ★ on the computer that serves the
 ///   realm now (F8-16a): where the subscription's own one died and another one took the realm over, on that one. So a
-///   realm has one such window, and nobody reads a dead computer's,
-/// - ★ the same window on each computer that the player comes to, from the prepare of the hand-over on, and on the one
+///   realm has one such pair, and nobody reads a dead computer's,
+/// - ★ the same two on each computer that the player comes to, from the prepare of the hand-over on, and on the one
 ///   whose picture is still drawn (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rules 10 and 11), and
-/// - a [`WindowScope::Child`] window per adjacent pair of each chain (parent P ⊃ child C), opened on
+/// - per adjacent pair of each chain (parent P ⊃ child C) a [`WindowScope::Child`] window for the lookers in C, and ★ the [`WindowScope::Occupants`] window
+///   on which P speaks to everybody (F8-17b, rule (n); one for all children of P), both opened on
 ///   the node [`GatewaySessions::realm_heads`] names for P — the gateway's one book ([`super::Parents`]) says
 ///   WHICH realms, the gateway's routing state + the directory's
 ///   `Realm` heads say WHERE. A parent whose node is not resolved yet simply gets no window (the
@@ -115,16 +124,15 @@ fn desired_windows(sessions: &GatewaySessions, chains: &[Chain]) -> Wanted {
             // A frame always names its realm since S9 — the skip this used to need could not fire.
             let realm = record.frame.realm();
             let node = sessions.realm_heads.of(realm).unwrap_or(*node);
-            out.want(node, WindowScope::Occupants, Some(realm));
+            out.want_to_stand(node, Some(realm));
         }
         let drawn = session.still_draws();
         let drawn = drawn.and_then(|realm| Some((realm, sessions.realm_heads.of(realm)?)));
         if let Some((realm, node)) = drawn {
-            out.want(node, WindowScope::Occupants, Some(realm));
+            out.want_to_stand(node, Some(realm));
         }
         for node in session.comes_to() {
-            let realm = sessions.parents.served_by(node);
-            out.want(node, WindowScope::Occupants, realm);
+            out.want_to_stand(node, sessions.parents.served_by(node));
             out.coming.entry(node).or_default().insert(*id);
         }
     }
@@ -133,6 +141,7 @@ fn desired_windows(sessions: &GatewaySessions, chains: &[Chain]) -> Wanted {
         let Some(parent_node) = sessions.realm_heads.of(parent) else {
             continue; // no resolved head yet — the cadence poll keeps asking
         };
+        out.want(parent_node, WindowScope::Occupants, Some(parent));
         out.want(parent_node, WindowScope::Child(child), Some(parent));
     }
     out
@@ -170,7 +179,7 @@ fn learn_the_ways(sessions: &mut GatewaySessions, now: TickId) {
 
 /// ★ WHICH OLD WAYS UP ARE OVER (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 15; [`Parents::before`]):
 /// - the one whose new way shows the realm: each window of it up to the outermost realm speaks for itself, and the one round
-///   the realm that moved said its levels behind the old way's last word ([`window::WindowIngest::is_settled`]);
+///   the realm that moved said its levels behind the old way's last word ([`window::View::is_settled`]);
 /// - and the one that shows nothing: the realm that was left never said a level of the realm that moved, as where the first
 ///   word about its parent was wrong.
 ///
@@ -189,11 +198,11 @@ pub(super) fn end_the_old_ways(sessions: &mut GatewaySessions, tuning: &window::
         windows.round(node, child)
     };
     parents.end_the_old_ways(|parents, realm, left| {
-        let last = round(left, realm).and_then(|held| held.ingest.newest());
+        let last = round(left, realm).and_then(window::View::newest);
         let is_settled = |pair: &[RealmId]| {
             let since = last.filter(|_| pair[1] == realm);
-            let held = round(pair[0], pair[1]);
-            held.is_some_and(|held| held.ingest.is_settled(since, tuning))
+            let view = round(pair[0], pair[1]);
+            view.is_some_and(|view| view.is_settled(since, tuning))
         };
         let new_way = parents.chain(realm);
         last.is_none() || new_way.realms.windows(2).all(is_settled)
@@ -412,8 +421,7 @@ pub(crate) fn drive_windows(
             known.for_each(|realm| sessions.windows.names(wanted.shard, *realm));
             continue;
         }
-        let id = WindowId(sessions.next_window + 1); // ids start at 1 — 0 is never issued
-        sessions.next_window += 1;
+        let id = sessions.mint_window();
         push_to_shard(
             &mut outbox,
             wanted.shard,
@@ -439,7 +447,7 @@ pub(crate) fn drive_windows(
     // "ONCE" is enforced by the client's own statement, not by a memory here: a session that has
     // confirmed this generation is skipped, and a session that crosses to another star system is still
     // holding the same sky, so nothing crosses again. That is the whole saving.
-    if vd_sim::directory::due_this_tick(window_keepalive_cadence(&config), clock.local_tick.0) {
+    if clock.beats(window_keepalive_cadence(&config)) {
         emit_sky(&config, sessions, &mut stats, &mut outbox);
         // The digest of each ground that a picture names, for the prune of the heads and for the serve below.
         let drawn_artifacts = super::artifact::drawn_artifacts(sessions);
@@ -457,8 +465,9 @@ pub(crate) fn drive_windows(
                     scope: held.scope(),
                     // ★ THE COUNTER THE KEEP-ALIVE COMPARES (S11). Stating what we hold is what stops
                     // the shard re-sending the whole static roster twice a second, for ever — 28.4 MB/s
-                    // per window at the S12 census, on the reliable lane.
-                    static_held: held.ingest.static_digest(),
+                    // per window at the S12 census, on the reliable lane. ★ And whom each looker has in range
+                    // (F8-17b, stage S4t): a thousand pilots in one star system had a million names a beat.
+                    static_held: held.ingest.list_digest(held.scope()),
                 },
             );
             stats.window_keepalives_sent += 1;
@@ -472,6 +481,8 @@ pub(crate) fn drive_windows(
         let asking = sessions.chains(Session::plays);
         let round = asking.iter().flat_map(|chain| chain.realms.windows(2));
         let mut parents: BTreeSet<RealmId> = round.map(|pair| pair[0]).collect();
+        // ★ And the realm of each player whom nobody named in the last beat: another computer can have taken it over (F8-17b, `seek.rs`).
+        parents.extend(super::seek::realms_of_the_unseen(sessions));
         // ★ THE FAR-VIEW SHIP: the realms whose artifact a picture names and whose head this
         // gateway has not resolved are polled on the same beat, and some of the others again.
         if !asking.is_empty() {
@@ -534,7 +545,7 @@ fn ask_for_places(
     sessions.parents.let_go(&chained, holds, now, asks);
     let mut keys = sessions.parents.turn(&asked, asks);
     let open = sessions.parents.open_turn(asking, asks);
-    let beat = now.0 / window_keepalive_cadence(config);
+    let beat = clock.own_time().0 / window_keepalive_cadence(config);
     keys.extend(players_in(sessions, &open, beat));
     keys
 }
@@ -608,8 +619,7 @@ pub(crate) fn compose_scenes_pass(
     outbox: &mut OutboundBox,
 ) {
     let tuning = window_tuning(config);
-    let restate_due =
-        vd_sim::directory::due_this_tick(window_keepalive_cadence(config), clock.local_tick.0);
+    let restate_due = clock.beats(window_keepalive_cadence(config));
     // THE ROSTER-DRIVEN PRUNE (`docs/design/window_lane.md` §2.8's departure mirror, Slice D),
     // before anything is composed from these stores: a realm that stopped stating its own look —
     // it tore down, or its parent's relay holder TTL-expired it — loses that look after the
@@ -639,16 +649,18 @@ pub(crate) fn compose_scenes_pass(
         ..
     } = sessions;
     let windows = &*windows;
-    // (A window whose computer nobody named yet is a part of no chain.)
-    let named = windows
-        .all()
-        .filter_map(|(id, held)| held.author().map(|author| (id, held, author)));
-    let rows: Vec<window::CatalogRow> = named
-        .map(|(id, held, author)| window::CatalogRow {
+    // The steps of the ways up are the windows of the lookers. (Each of them has its author from the first.)
+    let lookers = windows.all();
+    let lookers = lookers.filter_map(|(id, held)| {
+        let round = child_of(held.scope()).zip(held.author());
+        round.map(|(child, author)| (id, child, author))
+    });
+    let rows: Vec<window::CatalogRow> = lookers
+        .map(|(id, child, author)| window::CatalogRow {
             window: id,
-            scope: held.scope(),
+            child,
             author,
-            confirmed: held.ingest.confirmed(&tuning),
+            confirmed: windows.view(id).confirmed(&tuning),
         })
         .collect();
     let there = by_session.values().filter(|session| session.plays());
@@ -741,11 +753,9 @@ impl Before {
         before
     }
 
-    /// Whether one of the pictures from which the next one in `origin`, of the tick `at`, goes on had `realm`, by no newer word than the last one of
-    /// `stay` ([`window::Composed::had`]). The realm in which a player was is there in that player's old picture: it is round the player.
-    fn had(&self, (origin, at): (RealmId, UniverseTick), realm: RealmId, stay: Stay) -> bool {
-        let mut pictures = self.0.get(&origin).into_iter().flatten();
-        pictures.any(|(drawn_in, picture)| (*drawn_in == realm) || picture.had(realm, stay, at))
+    /// The pictures from which the next one in `origin` goes on.
+    fn of_the_next_in(&self, origin: RealmId) -> Last<'_> {
+        Last(Some(self.0.get(&origin).map_or(&[], Vec::as_slice)))
     }
 }
 
@@ -831,10 +841,10 @@ impl<'a> Pass<'a> {
         }
         let fold = t.map(|t| self.fold(drawn, standing, t, says.stats));
         let before = shadow.last_t;
-        let own = standing.ingests.first();
+        let own = standing.views.first().copied();
         let (lacks, spoken) = (&standing.lacks, &self.windows.spoken);
         shadow.own_levels = own.map_or(0, |own| own.levels_between(before, t));
-        let last = own.and_then(|own| own.newest());
+        let last = own.and_then(window::View::newest);
         let hold = self.tuning.hold_ttl_ticks;
         shadow.own_is_silent = last.is_some_and(|last| spoken.is_ahead_of(last, hold));
         let report = shadow.go_on(&standing.authors, fold, &self.tuning, lacks, spoken);
@@ -865,7 +875,7 @@ impl<'a> Pass<'a> {
         let shadow = &session.shadow;
         let limit = shadow.origin.and(arrived.or(shadow.last_t));
         let is_whole = standing.is_whole_beside(shadow);
-        let meets = window::meeting_tick(&standing.ingests, limit, &self.tuning);
+        let meets = window::meeting_tick(&standing.views, limit, &self.tuning);
         let meets = meets.filter(|_| is_whole);
         let from = arrived.zip(meets).map(|(arrived, at)| arrived.max(at));
         let coming = window::Coming {
@@ -901,11 +911,10 @@ impl<'a> Pass<'a> {
     ) -> Arc<window::Composed> {
         let (origin, config) = (frame.realm(), self.config);
         let went = |realm: RealmId, at: UniverseTick| self.parents.noted(realm, at);
-        let before = |realm: RealmId, stay: Stay| self.before.had((origin, t), realm, stay);
         let beyond = Beyond {
             spoken: &self.windows.spoken,
             went: &went,
-            before: &before,
+            last: self.before.of_the_next_in(origin),
         };
         let compose = || {
             compose_fresh(
@@ -913,7 +922,7 @@ impl<'a> Pass<'a> {
                 frame,
                 t,
                 &standing.authors,
-                &standing.ingests,
+                &standing.views,
                 standing.prefix,
                 config.sky_frame,
                 beyond,
@@ -1126,7 +1135,7 @@ impl<'a> Pass<'a> {
 }
 
 /// ★ TELL `client` THE WHOLE PICTURE in the realm `at.0` and its epoch `at.1`. Where one word does not hold it (F8-15e, a
-/// review's finding; [`crate::scene::PICTURE_PART_BYTES`]), the first part is the level that turns the picture, and each
+/// review's finding; [`vd_wire::framing::LIST_WORD_BYTES`]), the first part is the level that turns the picture, and each
 /// other part joins it in the same tick, as a change of the same epoch.
 fn push_level(outbox: &mut OutboundBox, client: NodeId, at: (RealmId, u64), rows: Vec<SceneRow>) {
     let mut parts = in_parts(rows).into_iter();
@@ -1166,14 +1175,14 @@ fn push_changes(
 struct Standing<'a> {
     /// The authors of the chain, leaf first. None where no window is open on the realm itself.
     authors: Vec<RealmId>,
-    /// The window of each author, and what it heard.
+    /// The window of each author, and the author's realm as the looker of that window reads it.
     windows: Vec<WindowId>,
-    ingests: Vec<&'a window::WindowIngest>,
+    views: Vec<window::View<'a>>,
     /// Whether the chain was cut where it came to one realm twice ([`window::Chain::cycled`]).
     cycled: bool,
     /// How many windows of the chain, leaf first, make the picture, and the newest tick that they say together
     /// ([`window::fresh_prefix`]). None while the realm's own window did not say all of its opening
-    /// ([`window::WindowIngest::confirmed`]).
+    /// ([`window::View::confirmed`]).
     prefix: usize,
     newest: Option<vd_core::UniverseTick>,
     /// ★ Whether the windows show the whole chain that the book names (F8-15e, [`super::Parents::chain`]), and whether
@@ -1195,15 +1204,15 @@ impl<'a> Standing<'a> {
         tuning: &window::WindowTuning,
         says: bool,
     ) -> Standing<'a> {
-        let ingest = |window: WindowId| &windows[&window].ingest;
-        let own = catalog.own_of(origin).map(ingest);
+        let own = catalog.own_of(origin).map(|window| windows.view(window));
         // ★ OF TWO WAYS UP THE PICTURE TAKES THE ONE THAT SHOWS MORE OF IT (F8-16a, rule 15), of two that show it alike the
         // one whose words stand nearer to the newest one of the player's own realm, and then the one that the book names. So a
         // hull that crossed keeps its old way until each window of the new one speaks, and it takes the word of the computer
         // that has the hull as soon as there is one.
         let rank = |child: RealmId, way: &[window::ChainHop]| {
             let off = |hop: &window::ChainHop| {
-                ingest(hop.window).stands_off(own?, &windows.spoken, tuning)
+                let view = windows.view(hop.window);
+                view.stands_off(own?, &windows.spoken, tuning)
             };
             let parts = way.iter().map_while(|hop| Some((hop.author, off(hop)?)));
             let top = parts.clone().last().map_or(child, |(author, _)| author);
@@ -1214,10 +1223,10 @@ impl<'a> Standing<'a> {
             )
         };
         let chain = window::derive_chain(origin, catalog, &rank);
-        let ingests = chain.hops.iter().map(|hop| ingest(hop.window));
-        let ingests: Vec<&window::WindowIngest> = ingests.collect();
+        let views = chain.hops.iter().map(|hop| windows.view(hop.window));
+        let views: Vec<window::View<'_>> = views.collect();
         let own = own.filter(|own| own.confirmed(tuning));
-        let prefix = own.map(|_| window::fresh_prefix(&ingests, &windows.spoken, tuning));
+        let prefix = own.map(|_| window::fresh_prefix(&views, &windows.spoken, tuning));
         let (prefix, newest) = prefix.unwrap_or_default();
         // What stands round the outermost realm of the windows, one more of the chain or nothing at all.
         let top = chain.hops.last().map(|hop| parents.chain(hop.author));
@@ -1233,7 +1242,7 @@ impl<'a> Standing<'a> {
         let standing = Standing {
             authors,
             windows: chain.hops.iter().map(|hop| hop.window).collect(),
-            ingests,
+            views,
             cycled: chain.cycled,
             prefix,
             newest,
@@ -1241,7 +1250,7 @@ impl<'a> Standing<'a> {
             hop_pending: !above.is_empty() | lacks.is_open,
             lacks,
         };
-        if says & (prefix < standing.ingests.len()) {
+        if says & (prefix < standing.views.len()) {
             standing.say_where_it_stops();
         }
         standing
@@ -1262,7 +1271,7 @@ impl<'a> Standing<'a> {
 
     /// The newest tick that the realm's own window heard.
     fn newest_of_its_own(&self) -> Option<UniverseTick> {
-        self.ingests.first().and_then(|own| own.newest())
+        self.views.first().and_then(|own| own.newest())
     }
 
     /// The picture that a session draws of these windows, with the poses of `shadow`.
@@ -1271,7 +1280,7 @@ impl<'a> Standing<'a> {
             origin,
             authors: &self.authors,
             windows: &self.windows,
-            ingests: &self.ingests,
+            views: &self.views,
             shadow,
         }
     }
@@ -1279,17 +1288,17 @@ impl<'a> Standing<'a> {
     /// ★ SAY WHERE THE CHAIN STOPS (2026-09-02), once a beat: a chain whose fresh prefix is shorter than its length
     /// folds no sky, and every refusal counter reads zero.
     fn say_where_it_stops(&self) {
-        let hops = self.authors.iter().zip(&self.ingests);
+        let hops = self.authors.iter().zip(&self.views);
         let stamps: Vec<(RealmId, Option<u64>, Option<u64>, usize)> = hops
-            .map(|(author, ingest)| {
-                let ticks: Vec<u64> = ingest.ticks().map(|t| t.0).collect();
-                let (first, last) = (ticks.first().copied(), ticks.last().copied());
+            .map(|(author, view)| {
+                let ticks: Vec<u64> = view.ticks().map(|t| t.0).collect();
+                let (first, last) = (ticks.last().copied(), ticks.first().copied());
                 (*author, first, last, ticks.len())
             })
             .collect();
         tracing::warn!(
             prefix = self.prefix,
-            hops = self.ingests.len(),
+            hops = self.views.len(),
             ?stamps,
             "the chain's fresh prefix stops short — per hop: (author, oldest, newest, count)"
         );
@@ -1297,8 +1306,8 @@ impl<'a> Standing<'a> {
 
     /// How far the newest level of a hop stands from the origin's, at most: [`u64::MAX`] for a hop with none.
     fn stamp_gap(&self) -> u64 {
-        let newest = |ingest: &&window::WindowIngest| ingest.newest().map(|t| t.0);
-        let mut hops = self.ingests.iter().map(newest);
+        let newest = |view: &window::View<'_>| view.newest().map(|t| t.0);
+        let mut hops = self.views.iter().map(newest);
         let Some(own) = hops.next().flatten() else {
             return 0;
         };
@@ -1396,7 +1405,7 @@ pub(crate) fn fold_divergence(shared: &window::Composed, per_session: &window::C
     u64::from(per_session != shared)
 }
 
-/// One fresh fold: what each window of the chain says for the tick `t` ([`window::WindowIngest::level_for`]), and the
+/// One fresh fold: what each realm of the chain says for the tick `t` ([`window::View::level_for`]), and the
 /// composer over it. Monomorphic straight-line (HR5) — the branching lives in `window::compose`.
 #[allow(clippy::too_many_arguments)]
 fn compose_fresh(
@@ -1404,26 +1413,25 @@ fn compose_fresh(
     origin_frame: FrameRef,
     t: UniverseTick,
     authors: &[RealmId],
-    ingests: &[&window::WindowIngest],
+    views: &[window::View<'_>],
     prefix: usize,
     sky_frame: Option<FrameRef>,
     beyond: Beyond<'_>,
     tuning: &window::WindowTuning,
 ) -> window::Composed {
-    let fresh = &ingests[..prefix];
+    let fresh = &views[..prefix];
     // (The window above relays the same author's words, one hop later.)
     let above = fresh.iter().skip(1).zip(authors);
     let above = above.map(|(above, author)| above.inside_of(*author));
     let above = above.chain(std::iter::repeat(None));
-    let levels = fresh.iter().zip(above).map(|(ingest, relayed)| {
-        let level = ingest.level_for(t, relayed, tuning);
+    let levels = fresh.iter().zip(above).map(|(view, relayed)| {
+        let level = view.level_for(t, relayed, tuning);
         level.expect("a picture's tick is one that each window of its prefix can say")
     });
-    let levels: Vec<Cow<'_, window::WindowLevel>> = levels.collect();
-    let rosters = ingests.iter().zip(&levels);
-    let rosters: Vec<window::Roster<'_>> = rosters
-        .map(|(ingest, level)| ingest.roster_of(level))
-        .collect();
+    let levels: Vec<window::Level<'_>> = levels.collect();
+    let rosters = fresh.iter().zip(&levels);
+    let rosters = rosters.map(|(view, level)| view.roster_of(level, tuning));
+    let rosters: Vec<window::Roster<'_>> = rosters.collect();
     let mut fold = window::compose_in(
         origin,
         origin_frame,
@@ -1431,7 +1439,7 @@ fn compose_fresh(
         authors,
         &rosters,
         prefix,
-        ingests,
+        views,
         sky_frame,
         beyond,
         tuning,
@@ -1731,6 +1739,9 @@ impl WindowRow {
 /// A row that passes is INGESTED into the window's composer state (`window_rows_ingested` —
 /// Slice B retired Slice A's deliberate unconsumed counter). Still SHADOW: no client sees any of
 /// it; the composed emissions ride `compose_scenes`.
+///
+/// ★ WHICH WORD COMES ON WHICH WINDOW THE SHARD DECIDES (F8-17b, `window_book.rs`), and each half of a picture is read of its own window: so a list on
+/// the window for everybody, or a row on a looker's window, changes no picture.
 pub(crate) fn on_window_row(
     from: NodeId,
     window_id: WindowId,
@@ -1774,7 +1785,8 @@ pub(crate) fn on_window_row(
                 window::Ingested::Applied => {
                     stats.window_rows_ingested += 1;
                     drain_parked(held, looks, &tuning, stats);
-                    windows.spoken.hear(at, tuning.hold_ttl_ticks);
+                    windows.spoken.hear(at, &tuning);
+                    windows.passes_inside(window_id, at, &tuning);
                 }
                 window::Ingested::Partial => stats.window_parts_held += 1,
                 window::Ingested::BehindRing => stats.window_level_refused += 1,
@@ -1836,15 +1848,20 @@ pub(crate) fn on_window_row(
             admit_body(held, looks, window_id, subject, stmt, authored_at, stats);
         }
         WindowRow::Membership { added, removed } => {
-            held.ingest.ingest_membership(&added, &removed);
+            match held.scope() {
+                // ★ On the window for everybody the names are of those who stand still no more (F8-17b, stage S4t).
+                WindowScope::Occupants => held.ingest.ingest_gone(&removed),
+                WindowScope::Child(_) => held.ingest.ingest_membership(&added, &removed),
+            }
             stats.window_rows_ingested += 1;
         }
         WindowRow::StaticRows { rows, authored_at } => {
-            held.ingest.ingest_static_rows(rows, authored_at);
+            let tuning = window_tuning(config);
+            held.ingest.ingest_static_rows(rows, authored_at, &tuning);
             stats.window_rows_ingested += 1;
             // A roster landing can un-park a statement that was waiting for one: the static lane is the
             // only roster a realm with no moving children ever states.
-            drain_parked(held, looks, &window_tuning(config), stats);
+            drain_parked(held, looks, &tuning, stats);
         }
     }
 }

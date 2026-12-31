@@ -569,10 +569,12 @@ fn run_until_reap_or(rig: &mut Rig, ticks: u32) -> bool {
 }
 
 /// The window in which an unshielded destination is reclaimed: the drain plus the teardown cooldown,
-/// with room for the empty report to be confirmed. Derived from the same tuning the orchestrator runs.
+/// with room for the empty report to come. Derived from the same tuning the orchestrator runs. ★ CORRECTED by F8-17b
+/// (rule (m); the step 1 plan's §3.128): the room is one beat, because a realm says once in a beat that it is empty. Before,
+/// it was the grace of such a word. That is how long a word counts, and no wait: the first word counts in its own tick.
 fn reclaim_window_ticks() -> u32 {
     let t = RlmTuning::cloud(20);
-    (t.teardown_drain_ticks + t.teardown_cooldown_ticks + t.empty_grace_ticks + 5) as u32
+    (t.teardown_drain_ticks + t.teardown_cooldown_ticks + t.look_again_ticks() + 5) as u32
 }
 
 #[test]

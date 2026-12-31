@@ -524,7 +524,7 @@ image-smoke: image-build
         -e VD_NODE_ID=1 -e VD_BIND=0.0.0.0:9000 -e VD_ADMIN_ADDR=0.0.0.0:9100 \
         -e VD_TRUST_DIR=/trust -e VD_STORE_PATH=/tmp/vd.redb -e VD_STORE_EPHEMERAL_OK=1 \
         -e VD_EPOCH=1 -e VD_LEASE_TTL=10000 \
-        -e VD_OUTBOUND_CAP=256 -e VD_TICK_HZ=50 -e VD_PROCESS_INCARNATION=1 \
+        -e VD_TICK_HZ=50 -e VD_PROCESS_INCARNATION=1 \
         -e VD_PEERS= -e VD_CLOCK_PEERS= \
         -v "$trust":/trust:ro -p 9100:9100 {{server_image}} vd-orchestrator
     echo "waiting for /metrics ..."
@@ -554,7 +554,7 @@ image-drain-smoke: image-build
         -e VD_NODE_ID=1 -e VD_BIND=0.0.0.0:9000 -e VD_ADMIN_ADDR=0.0.0.0:9100 \
         -e VD_TRUST_DIR=/trust -e VD_STORE_PATH=/tmp/vd.redb -e VD_STORE_EPHEMERAL_OK=1 \
         -e VD_EPOCH=1 -e VD_LEASE_TTL=10000 \
-        -e VD_OUTBOUND_CAP=256 -e VD_TICK_HZ=50 -e VD_PROCESS_INCARNATION=1 \
+        -e VD_TICK_HZ=50 -e VD_PROCESS_INCARNATION=1 \
         -e VD_PEERS= -e VD_CLOCK_PEERS= \
         -v "$trust":/trust:ro -p 9101:9100 {{server_image}} vd-orchestrator
     echo "waiting for /metrics (readiness before the stop) ..."

@@ -896,14 +896,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     mean_ms = pace_total.as_secs_f64() * 1e3 / pace_ticks.max(1) as f64,
                     ticks = pace_ticks,
                     // THE FOLD'S OWN NUMBERS, so a slow tick names its walk instead of being argued.
-                    aoi_candidates = st.aoi_candidates_visited,
+                    aoi_rows = st.aoi_rows_read,
+                    aoi_pairs = st.aoi_pairs_judged,
+                    aoi_waiting = st.aoi_lookers_waiting,
                     aoi_membership = st.aoi_membership_rows,
                     aoi_liveness = st.aoi_liveness_rows,
                     aoi_latch = st.aoi_latch_rows,
                     windows = st.aoi_windows_open,
                     observers = st.aoi_observers,
-                    queries_run = st.aoi_queries_run,
-                    queries_reused = st.aoi_queries_reused,
                     window_frames = st.window_frames_sent,
                     "tick pace"
                 );

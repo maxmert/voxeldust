@@ -68,7 +68,8 @@ impl<'a> Movers<'a> {
     ) {
         let (regions, driven) = (self.regions, self.driven);
         let balls = self.balls.get_or_insert_with(|| {
-            let moving = regions.moving_now(driven);
+            let own = regions.own().into_iter();
+            let moving = own.flat_map(|own| regions.moving_now(own, driven));
             moving.map(|r| (r.realm, r.frame, ball_m(r))).collect()
         });
         if balls.is_empty() {

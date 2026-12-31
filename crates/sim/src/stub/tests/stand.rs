@@ -894,3 +894,44 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
         "no level: {leaning:e} against {expected:e} m/s"
     );
 }
+
+/// ★ G-BEAT 3 (F8-17b, rule (m); the step 1 plan's §3.128; written before its run): the realm names the ground under a parked ship with somebody in it once in each
+/// beat of its computer's own time, also where one tick of the computer covers 3 or 10 periods.
+///
+/// PREDICTED on the text before: FAILS at 3 periods (once in 30).
+///
+/// **Example.** A pilot sits in their parked ship on a planet whose computer is too slow. The ground around the ship is at hand when they take off.
+#[test]
+fn g_beat_3_the_ground_under_a_crewed_ship_is_named_once_in_a_beat_of_time() {
+    for slow in [1, 3, 10] {
+        let sphere = Arc::new(Sphere::default());
+        let mut world = world_over(&sphere);
+        tick(&mut world, 1);
+        rest(&mut world, HULL);
+        let bit = crate::stub::aoi::ChildLiveEntry {
+            home: SHARD,
+            fence: Fence(1),
+            at: UniverseTick(1),
+            last_seen: vd_core::TickId(0),
+        };
+        world.resource_mut::<ChildLiveness>().0.insert(HULL, bit);
+        let mut named = Vec::new();
+        for n in 0..300 / slow {
+            let mut clock = world.resource_mut::<ClockSample>();
+            clock.local_tick = vd_core::TickId(1 + n);
+            // (The first tick of a program covers one period.)
+            (clock.passed, clock.hung) = (if n == 0 { 1 } else { slow }, n * (slow - 1));
+            let own = clock.own_time().0;
+            sphere.trodden.lock().expect("the ground's lock").clear();
+            tick(&mut world, 2 + n * slow);
+            let trodden = sphere.trodden.lock().expect("the ground's lock").len();
+            named.extend((trodden > 0).then_some(own));
+        }
+        let beat = aoi_recheck_cadence(&config());
+        let ticks = (0..300 / slow).map(|n| 1 + n * slow);
+        let has_a_beat =
+            |own: &u64| (own.saturating_sub(slow) + 1..=*own).any(|p| p.is_multiple_of(beat));
+        let required: Vec<u64> = ticks.filter(has_a_beat).collect();
+        assert_eq!(named, required, "[G-BEAT 3] a tick covers {slow} periods");
+    }
+}

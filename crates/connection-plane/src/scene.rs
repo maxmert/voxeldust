@@ -43,27 +43,13 @@ use std::sync::Arc;
 use vd_core::ids::UniverseTick;
 use vd_core::pose::{FrameRef, RealmId, StampedPose};
 use vd_wire::channels::SceneRow;
-use vd_wire::framing::MAX_STREAM_FRAME_BYTES;
+use vd_wire::framing::{LIST_WORD_BYTES, NAMES_A_WORD, REALM_ROW_BYTES};
 use vd_wire::session_flow::WindowId;
 
 use crate::look::{Look, LookTable, composed_bag};
 use crate::window::{
-    LookSources, PictureClock, ShadowScene, WindowIngest, look_sources, scene_bag, stated_charter,
+    PictureClock, ShadowScene, Statement, View, newest_word, scene_bag, stated_charter, stated_look,
 };
-
-/// ★ HOW MANY BYTES OF ROWS ONE WORD OF A PICTURE HOLDS (F8-15e, a review's finding; ruling PH83; the step 1 plan's
-/// §3.123 item 3 (e)): a quarter of the longest frame that a stream carries. A longer frame never leaves the gateway, and
-/// no law bounds the number of children in a player's range (SL9), so a picture with more rows goes in parts.
-///
-/// **Example.** Six thousand ships are parked round the home planet, and a pilot lands there. The rows of the new picture
-/// take more than 1 MiB. Before, the word that turns the picture never left the gateway, and the pilot saw the old
-/// picture for good.
-pub const PICTURE_PART_BYTES: usize = MAX_STREAM_FRAME_BYTES as usize / 4;
-
-/// The most bytes that a row takes beside its look, and that the name of a realm takes alone, with each number in them at
-/// its longest.
-const ROW_BYTES: usize = 256;
-const NAME_BYTES: usize = 32;
 
 /// `rows` in their order, in parts that one word holds each.
 #[must_use]
@@ -71,10 +57,10 @@ pub fn in_parts(rows: Vec<SceneRow>) -> Vec<Vec<SceneRow>> {
     let mut parts: Vec<Vec<SceneRow>> = Vec::new();
     let mut room = 0;
     for row in rows {
-        let bytes = ROW_BYTES + row.bag.len();
+        let bytes = REALM_ROW_BYTES + row.bag.len();
         if bytes > room {
             parts.push(Vec::new());
-            room = PICTURE_PART_BYTES;
+            room = LIST_WORD_BYTES;
         }
         room = room.saturating_sub(bytes);
         parts.last_mut().expect("a part has room").push(row);
@@ -90,7 +76,7 @@ pub fn change_in_parts(
     removed: &[RealmId],
 ) -> Vec<(Vec<SceneRow>, Vec<RealmId>)> {
     let mut parts = in_parts(added).into_iter();
-    let mut names = removed.chunks(PICTURE_PART_BYTES / NAME_BYTES);
+    let mut names = removed.chunks(NAMES_A_WORD);
     let words = std::iter::from_fn(|| {
         let (rows, gone) = (parts.next(), names.next());
         let says = rows.is_some() | gone.is_some();
@@ -106,16 +92,16 @@ pub struct Picture<'a> {
     pub origin: RealmId,
     /// The authors of the chain, leaf first.
     pub authors: &'a [RealmId],
-    /// The windows of the chain, one for each author.
+    /// The windows of the chain, one for each author, and the author's realm as the looker of each one reads it.
     pub windows: &'a [WindowId],
-    pub ingests: &'a [&'a WindowIngest],
+    pub views: &'a [View<'a>],
     pub shadow: &'a ShadowScene,
 }
 
 impl Picture<'_> {
-    /// Each window of the chain with the number of its last change of looks.
-    fn revisions(&self) -> impl Iterator<Item = (WindowId, u64)> + '_ {
-        let revs = self.ingests.iter().map(|i| i.looks_rev());
+    /// Each window of the chain with the numbers of its last change of looks ([`View::looks_rev`]).
+    fn revisions(&self) -> impl Iterator<Item = (WindowId, (u64, u64))> + '_ {
+        let revs = self.views.iter().map(|view| view.looks_rev());
         self.windows.iter().copied().zip(revs)
     }
 
@@ -148,9 +134,55 @@ impl Picture<'_> {
 /// What the looks of a picture were made from. The same sources make the same looks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Sources {
-    windows: Vec<(WindowId, u64)>,
+    windows: Vec<(WindowId, (u64, u64))>,
     /// Each realm of the picture with the one that it stands in.
     realms: Vec<(RealmId, Option<RealmId>)>,
+}
+
+/// ★ THE NEWEST THAT ANY WINDOW SAID OF A REALM WHILE IT STOOD IN THE PICTURE: what it says of itself, and what its parent says of it. An older word
+/// changes nothing (F8-17b, ruling PH83; the step 1 plan's §3.128, F49): when the player changes the realm, other windows speak, and their words can be
+/// some ticks behind those of the windows that closed.
+///
+/// **Example.** The home planet's first solve ends, so the planet states its ground. In that moment a pilot steps out of a ship, and the words about the
+/// planet come on another line now, three ticks behind. Before, the ground went away for these three ticks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Known {
+    own: Option<Statement>,
+    charter: Option<Statement>,
+}
+
+impl Known {
+    /// What is known of `realm` in `picture`, where the client was `told` this of it before.
+    fn of(realm: RealmId, picture: &Picture<'_>, told: Option<&Known>) -> Known {
+        let own = stated_look(realm, picture.authors, picture.views);
+        let charter = stated_charter(realm, picture.views);
+        let own = own
+            .into_iter()
+            .chain(told.and_then(|told| told.own.as_ref()));
+        let charter = charter.into_iter();
+        let charter = charter.chain(told.and_then(|told| told.charter.as_ref()));
+        Known {
+            own: newest_word(own).cloned(),
+            charter: newest_word(charter).cloned(),
+        }
+    }
+
+    /// The two bags that the look is made from.
+    fn bags(&self) -> Option<Bags> {
+        let charter = self.charter.as_ref();
+        self.own.as_ref().map(|(_, own)| Bags {
+            own: Arc::clone(own),
+            charter: charter.map(|(_, charter)| Arc::clone(charter)),
+        })
+    }
+}
+
+/// The two bags that a realm's look is made from: its own look, and the charter that its parent stated about it. (Not when they were said: the same
+/// words come again at each beat, and the same bags make the same look.)
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Bags {
+    own: Arc<Look>,
+    charter: Option<Arc<Look>>,
 }
 
 /// One realm as the client was told it.
@@ -159,9 +191,8 @@ struct Told {
     /// The realm that it stands in.
     parent: Option<RealmId>,
     /// The bags that `look` was made from; none where no window states the realm's look now.
-    from: Option<LookSources>,
-    /// The newest charter that any window stated while the realm stood in the picture.
-    charter: Option<Arc<Look>>,
+    from: Option<Bags>,
+    known: Known,
     /// What the client draws; none for a realm that is tracked and not drawn.
     look: Option<Arc<Look>>,
 }
@@ -219,8 +250,8 @@ struct Away {
     since: u64,
     /// Whether the client was told that it left. Where a whole level left the realm out, it is still to be told.
     is_told: bool,
-    /// The charter that the client was told, for the realm's way back ([`Told::charter`]).
-    charter: Option<Arc<Look>>,
+    /// What the client was told of it, for the realm's way back.
+    known: Known,
 }
 
 impl SentScene {
@@ -255,11 +286,11 @@ impl SentScene {
     fn go_away(&mut self, left: BTreeMap<RealmId, Told>, is_told: bool) {
         let since = self.shelf.clock.passed();
         self.away.extend(left.into_iter().map(|(realm, told)| {
-            let charter = told.charter;
+            let known = told.known;
             let away = Away {
                 since,
                 is_told,
-                charter,
+                known,
             };
             (realm, away)
         }));
@@ -299,22 +330,18 @@ impl SentScene {
             realms: picture.realms().collect(),
         };
         let before = std::mem::take(&mut self.told);
-        let (mut from, mut charters) = (Vec::new(), Vec::new());
+        let (mut from, mut all_known) = (Vec::new(), Vec::new());
         for (realm, _) in &sources.realms {
-            let mut stated = look_sources(*realm, picture.authors, picture.ingests);
             // ★ What the client was told of the realm: in the last picture, or before the realm left (a review's finding).
             // Example: the windows change under a pilot who lands, and one level comes without the planet. The planet is back
             // half a second later, with its sky.
-            let told = before.get(realm).map(|told| &told.charter);
-            let told = told.or_else(|| self.away.get(realm).map(|away| &away.charter));
+            let told = before.get(realm).map(|told| &told.known);
+            let told = told.or_else(|| self.away.get(realm).map(|away| &away.known));
             // ★ What its parent says counts, also while the realm says nothing of itself (F8-16a).
-            let charter = stated_charter(*realm, picture.ingests);
-            let charter = charter.or_else(|| told.cloned().flatten());
-            if let Some(stated) = &mut stated {
-                stated.charter.clone_from(&charter);
-            }
-            from.push(stated);
-            charters.push(charter);
+            let known = Known::of(*realm, picture, told);
+            let stated = stated_look(*realm, picture.authors, picture.views);
+            from.push(stated.and_then(|_| known.bags()));
+            all_known.push(known);
         }
         let mut rows: Vec<(RealmId, Option<Arc<Look>>)> = sources
             .realms
@@ -328,13 +355,13 @@ impl SentScene {
         let said: Vec<UniverseTick> = picture.said(t).collect();
         let carried = self.shelf.carry(&mut rows, &said, t, ttl);
         let parents = sources.realms.iter().map(|(_, parent)| *parent);
-        let made = rows.into_iter().zip(from).zip(charters).zip(parents);
+        let made = rows.into_iter().zip(from).zip(all_known).zip(parents);
         self.told = made
-            .map(|((((realm, look), from), charter), parent)| {
+            .map(|((((realm, look), from), known), parent)| {
                 let told = Told {
                     parent,
                     from,
-                    charter,
+                    known,
                     look,
                 };
                 (realm, told)
@@ -392,16 +419,21 @@ impl SentScene {
         (self.grounds, self.aired) = (grounds, aired);
     }
 
-    /// ★ THE SPECIFICATION, for the debug builds: the looks made again from the windows, with the charters that stand,
-    /// are the ones that the client was told. Read only where no look came from the shelf.
+    /// ★ THE SPECIFICATION, for the debug builds: the looks made again from the windows, with what the client knows of a later tick and with
+    /// the charters that stand, are the ones that the client was told. Read only where no look came from the shelf.
     fn is_as_made(&self, picture: &Picture<'_>) -> bool {
         let made: BTreeMap<RealmId, (Option<RealmId>, Vec<u8>)> = picture
             .realms()
             .map(|(realm, parent)| {
-                let bag = scene_bag(realm, picture.authors, picture.ingests);
-                let charter = self.told.get(&realm).and_then(|told| told.charter.as_ref());
+                let bag = scene_bag(realm, picture.authors, picture.views);
+                let known = self.told.get(&realm).map(|told| &told.known);
+                let stated = stated_look(realm, picture.authors, picture.views);
+                let own = known.and_then(|known| known.own.as_ref());
+                let own = own.filter(|own| stated.is_some_and(|stated| stated.0 < own.0));
+                let bag = own.map_or(bag, |(_, own)| own.bag().to_vec());
+                let charter = known.and_then(|known| known.charter.as_ref());
                 let charter = charter.filter(|_| !bag.is_empty());
-                let bag = composed_bag(&bag, charter.map(|charter| charter.bag()));
+                let bag = composed_bag(&bag, charter.map(|(_, charter)| charter.bag()));
                 (realm, (parent, bag))
             })
             .collect();
@@ -450,12 +482,12 @@ impl SentScene {
             .collect()
     }
 
-    /// Whether one word holds the whole picture that the client was told ([`PICTURE_PART_BYTES`]).
+    /// Whether one word holds the whole picture that the client was told ([`LIST_WORD_BYTES`]).
     #[must_use]
     pub fn fits_one_word(&self) -> bool {
         let looks = self.told.values().filter_map(|told| told.look.as_ref());
         let looks: usize = looks.map(|look| look.bag().len()).sum();
-        self.told.len() * ROW_BYTES + looks <= PICTURE_PART_BYTES
+        self.told.len() * REALM_ROW_BYTES + looks <= LIST_WORD_BYTES
     }
 
     /// The realms whose solved ground the client knows, in the picture's order: the realm that the session stands in
@@ -485,7 +517,7 @@ impl SentScene {
 /// bags.
 fn look_from(
     realm: RealmId,
-    from: Option<&LookSources>,
+    from: Option<&Bags>,
     told: Option<&Told>,
     looks: &mut LookTable,
 ) -> Option<Arc<Look>> {
@@ -617,7 +649,9 @@ impl LookShelf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::WindowIngest;
     use crate::window::{Composed, ComposedRow};
+    use vd_wire::framing::{REALM_NAME_BYTES, ROWS_A_WORD};
     use vd_wire::session_flow::BodyStmt;
 
     const T: UniverseTick = UniverseTick(100);
@@ -657,24 +691,24 @@ mod tests {
             realm: hull(u128::MAX),
             parent: Some(hull(u128::MAX)),
             pose,
-            bag: vec![7; PICTURE_PART_BYTES],
+            bag: vec![7; LIST_WORD_BYTES],
         };
-        assert!(bytes(&longest) <= ROW_BYTES + PICTURE_PART_BYTES);
+        assert!(bytes(&longest) <= REALM_ROW_BYTES + LIST_WORD_BYTES);
         let name = postcard::to_allocvec(&hull(u128::MAX)).expect("encodes");
-        assert!(name.len() <= NAME_BYTES);
+        assert!(name.len() <= REALM_NAME_BYTES);
         let row = |n: u128, look: usize| SceneRow {
             realm: hull(n),
             parent: None,
             pose,
             bag: vec![7; look],
         };
-        let most = PICTURE_PART_BYTES / ROW_BYTES;
+        let most = ROWS_A_WORD;
         let rows: Vec<SceneRow> = (0..2 * most as u128 + 5).map(|n| row(n, 0)).collect();
         let parts = in_parts(rows.clone());
         let long: Vec<usize> = parts.iter().map(Vec::len).collect();
         assert_eq!(long, [most, most, 5]);
         assert_eq!(parts.concat(), rows);
-        let large = [row(1, 0), row(2, PICTURE_PART_BYTES), row(3, 0), row(4, 0)];
+        let large = [row(1, 0), row(2, LIST_WORD_BYTES), row(3, 0), row(4, 0)];
         let long: Vec<usize> = in_parts(large.to_vec()).iter().map(Vec::len).collect();
         assert_eq!(long, [1, 1, 2]);
         assert!(in_parts(Vec::new()).is_empty());
@@ -682,7 +716,7 @@ mod tests {
         let names: Vec<RealmId> = (0..20_000).map(hull).collect();
         let words = change_in_parts(rows[..most + 1].to_vec(), &names);
         let long: Vec<(usize, usize)> = words.iter().map(|(r, n)| (r.len(), n.len())).collect();
-        let at_once = PICTURE_PART_BYTES / NAME_BYTES;
+        let at_once = NAMES_A_WORD;
         let rest = names.len() - 2 * at_once;
         assert_eq!(long, [(most, at_once), (1, at_once), (0, rest)]);
         let said: Vec<RealmId> = words.into_iter().flat_map(|(_, names)| names).collect();
@@ -694,7 +728,7 @@ mod tests {
     /// was told fits one word up to the bytes of a part, with the looks in it.
     #[test]
     fn g_picture_parts_a_picture_fits_one_word_up_to_the_bytes_of_a_part() {
-        let most = (PICTURE_PART_BYTES / ROW_BYTES) as u64;
+        let most = (ROWS_A_WORD) as u64;
         let fits = |planets: u64| {
             let mut pilot = Pilot::new();
             let rows: Vec<(u64, RealmId)> = (1..=planets).map(|n| (n, NEAR)).collect();
@@ -702,7 +736,7 @@ mod tests {
             pilot.sent.fits_one_word()
         };
         // The star system stands in the picture too, and three planets have a look of one byte.
-        let looks = u64::from(PICTURE_PART_BYTES % ROW_BYTES < 3);
+        let looks = u64::from(LIST_WORD_BYTES % REALM_ROW_BYTES < 3);
         assert_eq!([most - 1 - looks, most - looks].map(fits), [true, false]);
         assert!(SentScene::default().fits_one_word());
     }
@@ -712,6 +746,8 @@ mod tests {
     struct Pilot {
         sent: SentScene,
         window: WindowIngest,
+        /// The number of that window: one that opens in its place has another one.
+        number: u64,
         looks: LookTable,
         silent: BTreeMap<RealmId, UniverseTick>,
     }
@@ -729,6 +765,7 @@ mod tests {
             Pilot {
                 sent: SentScene::default(),
                 window,
+                number: 1,
                 looks,
                 silent: BTreeMap::new(),
             }
@@ -767,8 +804,8 @@ mod tests {
             let picture = Picture {
                 origin: NEAR,
                 authors: &[NEAR, GALAXY],
-                windows: &[WindowId(1)],
-                ingests: &[&self.window],
+                windows: &[WindowId(self.number)],
+                views: &[self.window.view()],
                 shadow: &shadow,
             };
             if is_level {
@@ -941,8 +978,13 @@ mod tests {
         }
     }
 
-    /// A window that states the second planet as a body with ground, and what its star system says of it.
-    fn window_of_a_body(looks: &mut LookTable, charter: Option<u32>, own: bool) -> WindowIngest {
+    /// A window that states at the tick `at` the second planet as a body with ground, and what its star system says of it.
+    fn window_of_a_body(
+        looks: &mut LookTable,
+        charter: Option<u32>,
+        own: bool,
+        at: UniverseTick,
+    ) -> WindowIngest {
         use crate::look::tests as bags;
         let (mut window, planet) = (WindowIngest::default(), RealmId::Planet(2));
         let bag = bags::planet_look(Some([5, 6]));
@@ -950,7 +992,7 @@ mod tests {
         let charter = charter.map(bags::charter);
         let charter = charter.map(|bag| BodyStmt::Charter { bag });
         for stmt in own.into_iter().chain(charter) {
-            assert!(window.ingest_look(looks, planet, &stmt, T));
+            assert!(window.ingest_look(looks, planet, &stmt, at));
         }
         window.ingest_membership(&[planet], &[]);
         window
@@ -969,7 +1011,7 @@ mod tests {
         let body = [(2, NEAR)];
         let quiet = (vec![], vec![]);
         let hears = |pilot: &mut Pilot, charter: Option<u32>, own: bool| {
-            pilot.window = window_of_a_body(&mut pilot.looks, charter, own);
+            pilot.window = window_of_a_body(&mut pilot.looks, charter, own, T);
         };
         hears(&mut pilot, Some(AIR), true);
         pilot.sees(100, true, &body);
@@ -1000,8 +1042,10 @@ mod tests {
         assert_eq!(pilot.sees(303, false, &body), (vec![planet], vec![]));
         assert!(pilot.sent.aired().is_empty());
         // ★ A whole level leaves the planet out, and it is back within the hold (a review's finding; FAILS on the text
-        // before: the charter went with the planet).
-        hears(&mut pilot, Some(AIR), true);
+        // before: the charter went with the planet). (★ CORRECTED by F8-17b: the star system says at a later tick that the planet has air again; an
+        // older word changes nothing, G-NEWEST-LOOK 2.)
+        let later = UniverseTick(304);
+        pilot.window = window_of_a_body(&mut pilot.looks, Some(AIR), true, later);
         pilot.sees(303, true, &body);
         assert_eq!(pilot.sent.aired(), [planet]);
         pilot.sees(303, true, &[]);
@@ -1047,6 +1091,76 @@ mod tests {
         assert_eq!(pilot.sent.bag_of(planet), bare);
     }
 
+    /// ★ G-NEWEST-LOOK 2 (F8-17b, ruling PH83; the step 1 plan's §3.128, F49; written before the cure; FOUND by the stories' claim that no look goes
+    /// back): A CLIENT THAT KEEPS A REALM IS TOLD NO OLDER LOOK OF IT THAN BEFORE. When a player changes the realm, other windows speak, and their
+    /// words can be some ticks behind those of the windows that closed. PREDICTED on the text before: FAILS (the planet had its older ground again).
+    /// - The new windows hold an older word of the planet, and of what its star system says of it: nothing is told, by a change or by a whole
+    ///   level. The same word as the client has, then: nothing. A newer one: it is told.
+    /// - A planet that left the picture and is back within the hold has the newest look that the client was told.
+    /// - One that was away for longer comes back as its windows state it: the client kept nothing of it.
+    ///
+    /// **Example.** The home planet's first solve ends, so the planet states its ground from tick 100 on. In that moment a pilot steps out of a
+    /// ship, and the words about the planet come on another line now, three ticks behind. Before, the ground went away for these three ticks.
+    #[test]
+    fn g_newest_look_a_new_way_that_is_behind_tells_no_older_look() {
+        use crate::look::tests as bags;
+        use vd_core::look::CHARTER_FLAG_HAS_AIR as AIR;
+        let planet = RealmId::Planet(2);
+        let (body, quiet, told) = ([(2, NEAR)], (vec![], vec![]), (vec![planet], vec![]));
+        // A new window, in which both spoke at the tick `at`: the planet of its ground, and the star system of the planet's air.
+        let opens = |pilot: &mut Pilot, at: u64, ground: u64, air: u32| {
+            let mut window = WindowIngest::default();
+            let look = bags::planet_look(Some([5, ground]));
+            let charter = bags::charter(air);
+            let words = [
+                BodyStmt::SelfLook { bag: look },
+                BodyStmt::Charter { bag: charter },
+            ];
+            for word in words {
+                assert!(window.ingest_look(&mut pilot.looks, planet, &word, UniverseTick(at)));
+            }
+            window.ingest_membership(&[planet], &[]);
+            (pilot.window, pilot.number) = (window, pilot.number + 1);
+        };
+        let has = |pilot: &Pilot| {
+            let grounds = pilot.sent.grounds().iter();
+            let grounds: Vec<u64> = grounds.map(|ground| ground.digest[1]).collect();
+            (grounds, pilot.sent.aired().len())
+        };
+        let mut pilot = Pilot::new();
+        opens(&mut pilot, 100, 7, AIR);
+        pilot.sees(100, true, &body);
+        assert_eq!(has(&pilot), (vec![7], 1));
+        opens(&mut pilot, 97, 6, 0);
+        assert_eq!(
+            (pilot.sees(101, false, &body), has(&pilot)),
+            (quiet.clone(), (vec![7], 1))
+        );
+        pilot.sees(102, true, &body);
+        assert_eq!(has(&pilot), (vec![7], 1), "a whole level");
+        opens(&mut pilot, 100, 7, AIR);
+        assert_eq!(pilot.sees(103, false, &body), quiet);
+        opens(&mut pilot, 101, 8, 0);
+        assert_eq!(
+            (pilot.sees(104, false, &body), has(&pilot)),
+            (told.clone(), (vec![8], 0))
+        );
+
+        let left = (vec![], vec![planet]);
+        assert_eq!(pilot.sees(105, false, &[]), left);
+        opens(&mut pilot, 99, 6, AIR);
+        assert_eq!(
+            (pilot.sees(106, false, &body), has(&pilot)),
+            (told.clone(), (vec![8], 0))
+        );
+        assert_eq!(pilot.sees(107, false, &[]), left);
+        for at in 108..=108 + HOLD {
+            assert_eq!(pilot.sees(at, false, &[]), quiet, "tick {at}");
+        }
+        let back = pilot.sees(109 + HOLD, false, &body);
+        assert_eq!((back, has(&pilot)), (told, (vec![6], 1)));
+    }
+
     /// ★ G-CHARTER-STAYS, A SILENT PLANET (F8-16a; FOUND by a wide run of the stories): the star system says what a planet
     /// is while the planet itself says nothing. Then the planet leaves the picture, and it is back within the hold with its
     /// own word alone. Required: it has the charter that the star system said last. PREDICTED on the text before: FAILS (the
@@ -1060,11 +1174,11 @@ mod tests {
         let mut pilot = Pilot::new();
         let planet = RealmId::Planet(2);
         let body = [(2, NEAR)];
-        pilot.window = window_of_a_body(&mut pilot.looks, Some(AIR), false);
+        pilot.window = window_of_a_body(&mut pilot.looks, Some(AIR), false, T);
         pilot.sees(100, true, &body);
         assert!(pilot.sent.aired().is_empty(), "nothing is drawn yet");
         assert_eq!(pilot.sees(101, false, &[]), (vec![], vec![planet]));
-        pilot.window = window_of_a_body(&mut pilot.looks, None, true);
+        pilot.window = window_of_a_body(&mut pilot.looks, None, true, T);
         assert_eq!(pilot.sees(102, false, &body), (vec![planet], vec![]));
         assert_eq!(pilot.sent.aired(), [planet]);
     }

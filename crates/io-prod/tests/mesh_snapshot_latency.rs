@@ -146,10 +146,8 @@ fn spawn_node(
     id: NodeId,
     addr: SocketAddr,
     book: &BTreeMap<NodeId, SocketAddr>,
-    inbound_capacity: usize,
 ) -> (MeshTransport, MeshControl) {
-    let mut cfg = MeshConfig::new(id, addr, book.clone(), 256, 1, 0);
-    cfg.inbound_capacity = inbound_capacity;
+    let cfg = MeshConfig::new(id, addr, book.clone(), 1, 0);
     spawn_mesh(handle, trust, &cfg, None).expect("mesh node")
 }
 
@@ -210,12 +208,11 @@ fn snapshot_datagram_p99_stays_timely_under_a_bulk_reliable_burst() {
     let recv_addr = reserve();
     let empty_book: BTreeMap<NodeId, SocketAddr> = BTreeMap::new();
     let (mut receiver, _recv_ctl) =
-        spawn_node(rt.handle(), &trust, RECEIVER, recv_addr, &empty_book, 65536);
+        spawn_node(rt.handle(), &trust, RECEIVER, recv_addr, &empty_book);
 
     // ONE sender, booking ONLY the receiver → ONE connection carries BOTH classes.
     let sender_book: BTreeMap<NodeId, SocketAddr> = [(RECEIVER, recv_addr)].into();
-    let (mut sender, sender_ctl) =
-        spawn_node(rt.handle(), &trust, SENDER, reserve(), &sender_book, 1024);
+    let (mut sender, sender_ctl) = spawn_node(rt.handle(), &trust, SENDER, reserve(), &sender_book);
 
     let tick = shape.tick();
     let mut sent: BTreeMap<u64, Instant> = BTreeMap::new();

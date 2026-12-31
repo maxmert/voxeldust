@@ -431,7 +431,6 @@ fn p1_parity_real_binaries_over_quic() {
                     id,
                     bind,
                     client_book.clone(),
-                    64,
                     0,
                     vd_bins::world_generation(),
                 )

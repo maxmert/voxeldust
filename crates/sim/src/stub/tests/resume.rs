@@ -32,22 +32,9 @@ fn two_kinds() -> [(NodeKind, &'static str); 2] {
     ]
 }
 
-/// The window that the gateway opens on the realm for the players inside it.
-fn window_open() -> Inbound {
-    window_opens(WindowId(1))
-}
-
-/// The gateway's word that opens the window `window`, or keeps it alive.
+/// The gateway's word that opens the window `window` for everybody, or keeps it alive.
 pub(super) fn window_opens(window: WindowId) -> Inbound {
-    wire_msg(
-        GATEWAY,
-        MsgClass::Control,
-        &GatewayToShard::WindowOpen {
-            window,
-            scope: WindowScope::Occupants,
-            static_held: None,
-        },
-    )
+    opens(GATEWAY, window.0, WindowScope::Occupants)
 }
 
 // ── G-CHILD-AT-RESUME ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -184,11 +171,11 @@ fn parked_realm() -> RealmId {
 const PICTURE_BACK_AT: u64 = LAPSE_AT + 25;
 
 /// The window that the gateway opened before the pause and stated no more.
-const OLD_WINDOW: WindowId = WindowId(2);
+const OLD_WINDOW: WindowId = WindowId(3);
 
-/// The children that each lane stated in one tick: the window's frame, its static roster, and the relay to the parent
-/// (`None`: the lane said nothing in that tick).
-type Lanes = [Option<Vec<RealmId>>; 3];
+/// The children that each lane stated in one tick: the window's frame, its static roster, the relay to the parent
+/// (`None`: the lane said nothing in that tick), and whether the opening of the players' window ended (nobody, or `None`).
+type Lanes = [Option<Vec<RealmId>>; 4];
 
 /// The realms of `levels`, in order; `None` where the lane sent no level.
 fn stated(levels: Vec<Vec<RealmSnap>>) -> Option<Vec<RealmId>> {
@@ -209,6 +196,7 @@ fn lanes_of(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Lanes {
             vd_wire::session_flow::RelayedStatement::Body { .. } => None,
         })
         .collect();
+    let (still, ends) = still_and_ends(sent, &[WindowId(1), OLD_WINDOW]);
     [
         stated(
             window_frames(sent)
@@ -216,13 +204,9 @@ fn lanes_of(sent: &[(NodeId, MsgClass, Vec<u8>)]) -> Lanes {
                 .map(|(_, _, _, _, rows)| rows)
                 .collect(),
         ),
-        stated(
-            window_static_rows(sent)
-                .into_iter()
-                .map(|(_, _, rows)| rows)
-                .collect(),
-        ),
+        stated(still.into_iter().map(|(_, _, rows)| rows).collect()),
         stated(relayed),
+        stated(ends.into_iter().map(|_| vec![]).collect()),
     ]
 }
 
@@ -232,7 +216,7 @@ type PictureReading = ([Lanes; 3], u64, (u64, u64));
 
 /// One run of G-PICTURE-CHILDREN on a shard of the kind `kind`: the realm holds a city that never moves, a ship that
 /// flies and a ship that rests. The gateway opens [`OLD_WINDOW`] before the pause and does not state it again. The
-/// realm pauses, and it resumes at [`PICTURE_BACK_AT`], where the gateway opens a new window. The two ships' heads come
+/// realm pauses, and it resumes at [`PICTURE_BACK_AT`], where the gateway opens its two windows here. The two ships' heads come
 /// one tick later and name `answer` (`None`: no head comes).
 fn picture_children_run(kind: NodeKind, answer: Option<(NodeId, Fence)>) -> PictureReading {
     let mut rig = holding_rig(kind);
@@ -265,7 +249,7 @@ fn picture_children_run(kind: NodeKind, answer: Option<(NodeId, Fence)>) -> Pict
     let at_resume = tick_at(
         &mut rig,
         PICTURE_BACK_AT,
-        vec![realm_head(SHARD, Fence(1)), window_open()],
+        [vec![realm_head(SHARD, Fence(1))], opens_inside(OWN_REALM)].concat(),
     );
     let stats = rig.world.resource::<StubStats>();
     let windows = (stats.window_ttl_expired, stats.windows_open);
@@ -283,36 +267,36 @@ fn picture_children_run(kind: NodeKind, answer: Option<(NodeId, Fence)>) -> Pict
     )
 }
 
-/// ★ G-PICTURE-CHILDREN (§3.114 gate 5; written before its run, CORRECTED after its first run and by F8-15e part (i)): at
-/// the resume's tick R no lane speaks, and the window that ran out in the pause is gone.
-/// - (i) At R+1 both ships' heads name this shard: the frame states both ships, the relay both and the city, and the
-///   static roster the city; the lanes waited one tick.
+/// ★ G-PICTURE-CHILDREN (§3.114 gate 5; written before its run, CORRECTED after its first run and by F8-15e part (i); RESTATED by F8-17b, rule (n):
+/// the end of the players' opening is a word of its own): at the resume's tick R no lane speaks, and the window that ran out in the pause is gone.
+/// - (i) At R+1 both ships' heads name this shard: the frame states the ship that flies, the relay both ships and the city, and the
+///   static roster the city and the parked ship; the lanes waited one tick.
 /// - (ii) At R+1 both heads name another shard at a newer fence: the frame speaks and states no ship, the relay and the
 ///   static roster state the city alone.
 /// - (iii) No head comes: the lanes say nothing at R and R+1, and at R+2, one cadence after the resume, they state both
-///   ships where they stand.
+///   ships where they are.
 ///
 /// On two shard kinds (HR4). Predicted on the scaffold: FAILS in each case (the frame and the relay state both ships at
-/// R). CORRECTED: a ship is never a row of the static roster, also at rest, so the roster holds nothing false. ★ IT WAITS
-/// ALL THE SAME (F8-15e part (i), the second reader's finding; ruling PH83; the step 1 plan's §3.123): who stands still is
-/// the LAST word of a window's opening, and the gateway makes a picture of a window that said it. Before, it came at R,
-/// before what the children say of their inside and before the first level. PREDICTED on the text before: FAILS at R (the
-/// roster stated the city).
+/// R). ★ THE ROSTER WAITS TOO (F8-15e part (i), the second reader's finding; ruling PH83; the step 1 plan's §3.123), and so does the end of the opening: the gateway
+/// makes a picture of a window whose opening ended. Before, it came at R, before what the children say of their inside and before the first level.
+/// PREDICTED on the text before: FAILS at R (the roster stated the city). ★ RESTATED by F8-17b, rule (o): a ship at rest stands still as a city does, so it
+/// is a row of the roster and of no frame. (Before, a ship was a row of each frame, also at rest.)
 ///
 /// **Example.** The orchestrator brought a ship home to System 7 while the galaxy's computer was cut off. At the heal
 /// the galaxy's first window frame holds each ship that is in the galaxy, and not the ship that went home.
 #[test]
 fn g_picture_children_the_lanes_wait_for_the_paused_childrens_own_heads() {
     let city = vec![OTHER_REALM];
-    let mut ships = vec![hull(), parked_realm()];
-    ships.sort();
-    let mut every = [ships.clone(), city.clone()].concat();
+    let flies = vec![hull()];
+    let stand = vec![OTHER_REALM, parked_realm()];
+    let mut every = [flies.clone(), stand.clone()].concat();
     every.sort();
-    let silent: Lanes = [None, None, None];
-    let whole: Lanes = [Some(ships), Some(city.clone()), Some(every)];
-    let no_ship: Lanes = [Some(vec![]), Some(city.clone()), Some(city)];
-    // One window ran out in the pause, and the new one is open.
-    let windows = (1, 1);
+    let silent: Lanes = [None, None, None, None];
+    let ends = Some(vec![]);
+    let whole: Lanes = [Some(flies), Some(stand), Some(every), ends.clone()];
+    let no_ship: Lanes = [Some(vec![]), Some(city.clone()), Some(city), ends];
+    // One window ran out in the pause, and the two new ones are open.
+    let windows = (1, 2);
     for (kind, name) in two_kinds() {
         let (stays, held, open) = picture_children_run(kind, Some((SHARD, Fence(1))));
         assert_eq!(
@@ -377,14 +361,14 @@ fn beside_a_child(kind: NodeKind, player: bool) -> Rig {
     rig
 }
 
-/// One run of G-PAUSED-COUNTS on a shard of the kind `kind`: [`beside_a_child`]. The gateway opens its window at tick 2
-/// and states it again at tick 6, the realm pauses at tick 7 and resumes two ticks later, and the player's own head
+/// One run of G-PAUSED-COUNTS on a shard of the kind `kind`: [`beside_a_child`]. The gateway opens its windows at tick 2
+/// and states them again at tick 6, the realm pauses at tick 7 and resumes two ticks later, and the player's own head
 /// comes at the tick after. What the realm said at the window's opening, at the resume and at the tick after it.
 fn counts_run(kind: NodeKind, player: bool) -> [Said; 3] {
     let mut rig = beside_a_child(kind, player);
-    let opened = tick_at(&mut rig, GRANT_AT + 1, vec![window_open()]);
+    let opened = tick_at(&mut rig, GRANT_AT + 1, opens_inside(OWN_REALM));
     ticks(&mut rig, GRANT_AT + 2, LAPSE_AT - 2);
-    let _ = tick_at(&mut rig, LAPSE_AT - 1, vec![window_open()]);
+    let _ = tick_at(&mut rig, LAPSE_AT - 1, opens_inside(OWN_REALM));
     ticks(&mut rig, LAPSE_AT, COUNTS_BACK_AT - 1);
     assert!(
         rig.world.resource::<RealmPause>().is_paused(),

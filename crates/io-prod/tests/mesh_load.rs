@@ -30,8 +30,7 @@ use vd_sim::io::{Inbound, MsgClass, Transport};
 const RECEIVER: NodeId = NodeId(1);
 
 /// The ONE config home for the load shape (HR5 no-magic-numbers): every knob here, justified, never
-/// an inline literal at a use site. The receiver inbox capacity and the progress deadline are DERIVED
-/// from the shape, not bare constants.
+/// an inline literal at a use site. The progress deadline is DERIVED from the shape, not a bare constant.
 struct LoadShape {
     /// N sender peers fanning into the one receiver. `VD_MESH_LOAD_NODES` or the 16 floor.
     senders: usize,
@@ -67,12 +66,6 @@ impl LoadShape {
         self.senders * self.frames_per_sender
     }
 
-    /// The receiver inbox sized to the FULL reliable backlog + margin (finding 1-CRITICAL): the senders never wait
-    /// for the receiver's game, so the time read here is the transport's own.
-    fn receiver_inbox_capacity(&self) -> usize {
-        self.total_frames() + 256
-    }
-
     /// The generous progress ceiling — the only wall-clock bound. Scales with N.
     fn deadline(&self) -> Duration {
         self.deadline_base + self.per_sender_budget * self.senders as u32
@@ -95,21 +88,17 @@ fn reserve() -> SocketAddr {
         .expect("addr")
 }
 
-/// Spawn one mesh node. `inbound_capacity` overrides the derived default (the receiver sizes it to the
-/// full backlog; senders keep the default). `book` is the node's dial book (empty for the receiver — it
-/// dials nobody, only accepts + acks on the accepted connection).
+/// Spawn one mesh node. `book` is the node's dial book (empty for the receiver — it dials nobody, only accepts + acks on
+/// the accepted connection). The receiver's room for words holds the whole backlog of a hundred senders in bytes, so the
+/// senders never wait for the receiver's game, and the time read here is the transport's own.
 fn spawn_node(
     handle: &tokio::runtime::Handle,
     trust: &ClusterTrust,
     id: NodeId,
     addr: SocketAddr,
     book: &BTreeMap<NodeId, SocketAddr>,
-    inbound_capacity: Option<usize>,
 ) -> (MeshTransport, MeshControl) {
-    let mut cfg = MeshConfig::new(id, addr, book.clone(), 256, 1, 0);
-    if let Some(cap) = inbound_capacity {
-        cfg.inbound_capacity = cap;
-    }
+    let cfg = MeshConfig::new(id, addr, book.clone(), 1, 0);
     spawn_mesh(handle, trust, &cfg, None).expect("mesh node")
 }
 
@@ -166,14 +155,8 @@ fn n_peer_fan_in_sustained_reliable_is_loss_free_and_acks_keep_pace() {
     // backlog. It dials nobody — an empty book.
     let recv_addr = reserve();
     let empty_book: BTreeMap<NodeId, SocketAddr> = BTreeMap::new();
-    let (mut receiver, recv_ctl) = spawn_node(
-        rt.handle(),
-        &trust,
-        RECEIVER,
-        recv_addr,
-        &empty_book,
-        Some(shape.receiver_inbox_capacity()),
-    );
+    let (mut receiver, recv_ctl) =
+        spawn_node(rt.handle(), &trust, RECEIVER, recv_addr, &empty_book);
 
     // N senders, each with a book of ONLY the receiver (fan-in). Held on the test thread.
     let sender_book: BTreeMap<NodeId, SocketAddr> = [(RECEIVER, recv_addr)].into();
@@ -181,7 +164,7 @@ fn n_peer_fan_in_sustained_reliable_is_loss_free_and_acks_keep_pace() {
     let mut sender_ctls: Vec<MeshControl> = Vec::with_capacity(shape.senders);
     for i in 0..shape.senders {
         let id = NodeId((i + 2) as u64); // 2..=N+1 (RECEIVER is 1)
-        let (tx, ctl) = spawn_node(rt.handle(), &trust, id, reserve(), &sender_book, None);
+        let (tx, ctl) = spawn_node(rt.handle(), &trust, id, reserve(), &sender_book);
         senders.push(tx);
         sender_ctls.push(ctl);
     }
@@ -289,8 +272,8 @@ fn l5_a_rescheduled_peer_at_a_new_address_is_reachable() {
     let (a_id, b_id) = (NodeId(1), NodeId(2));
     let a_book: BTreeMap<NodeId, SocketAddr> = [(b_id, addr_b_stale)].into();
     let b_book: BTreeMap<NodeId, SocketAddr> = [(a_id, addr_a)].into();
-    let (mut a, ca) = spawn_node(rt.handle(), &trust, a_id, addr_a, &a_book, None);
-    let (mut b, _cb) = spawn_node(rt.handle(), &trust, b_id, addr_b_real, &b_book, None);
+    let (mut a, ca) = spawn_node(rt.handle(), &trust, a_id, addr_a, &a_book);
+    let (mut b, _cb) = spawn_node(rt.handle(), &trust, b_id, addr_b_real, &b_book);
 
     // The provisioning push: the orchestrator tells A where B actually lives now (correcting the stale book).
     ca.update_peer_addr(b_id, addr_b_real);
@@ -353,8 +336,8 @@ fn autopush_rig(
     let addr_a = reserve();
     let a_book: BTreeMap<NodeId, SocketAddr> = [(b_id, b_book_addr)].into();
     let b_book: BTreeMap<NodeId, SocketAddr> = [(a_id, addr_a)].into();
-    let (a, ca) = spawn_node(handle, trust, a_id, addr_a, &a_book, None);
-    let (b, _cb) = spawn_node(handle, trust, b_id, addr_b_real, &b_book, None);
+    let (a, ca) = spawn_node(handle, trust, a_id, addr_a, &a_book);
+    let (b, _cb) = spawn_node(handle, trust, b_id, addr_b_real, &b_book);
     let ca = Arc::new(ca);
     let resolver = Arc::new(CellResolver { cell });
     let shutdown = Arc::new(AtomicBool::new(false));

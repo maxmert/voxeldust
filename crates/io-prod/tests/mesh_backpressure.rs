@@ -12,37 +12,51 @@
 //! two nodes talked past the hole for the life of the process: ONE drop, then a contiguity-gap warning
 //! roughly four hundred times every eight seconds, forever. No player could enter the world.
 //!
-//! ★ WHY `mesh_load` CANNOT CATCH THIS. That gate sizes the receiver's inbox to the FULL backlog. That is the
+//! ★ WHY `mesh_load` CANNOT CATCH THIS. In that gate the receiver's room holds the FULL backlog. That is the
 //! right call for a throughput gate and it is exactly why the real
-//! case is invisible there: production cannot pre-size a queue to the traffic it has not seen yet.
-//! So this gate uses the DEFAULT capacity and stalls the drain on purpose.
+//! case is invisible there: production cannot pre-size a room to the traffic it has not seen yet.
+//! So this gate fills the DEFAULT room and stalls the drain on purpose.
 //!
-//! THE CURE UNDER TEST: the reliable reader now RESERVES a slot before it reads, and waits when the
-//! queue is full. Not reading is how QUIC's flow control is applied — the sender stalls on its own
+//! THE CURE UNDER TEST: the reliable reader takes ROOM for a frame before it takes the frame, and waits when the
+//! room is full. Not reading is how QUIC's flow control is applied — the sender stalls on its own
 //! stream window and the frame stays inside the transport, which is where an undeliverable frame
 //! belongs. Nothing is dropped, so nothing needs re-requesting.
+//!
+//! ★ THE WAIT ITSELF IS A CLAIM (F8-17c, ruling PH86; the step 1 plan's §3.129; FOUND by an outside reader): the queue
+//! behind the room has no bound of its own, so without the wait no frame would be lost either, and a long hang of the
+//! game would fill the memory of its computer. So this gate reads how much waits at the sender while nobody drains.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 use vd_core::NodeId;
-use vd_io_prod::mesh::{MeshConfig, MeshControl, MeshTransport, spawn_mesh};
+use vd_io_prod::mesh::{
+    DEFAULT_INBOX_MAX_BYTES, DEFAULT_RETRY_BUFFER_MAX_BYTES, MeshConfig, MeshControl,
+    MeshTransport, spawn_mesh,
+};
 use vd_io_prod::trust::ClusterTrust;
-use vd_sim::io::{Inbound, MsgClass, Transport};
+use vd_sim::io::{Inbound, MsgClass, Transport, WAITING_FRAME_BYTES};
 
 const SENDER: NodeId = NodeId(1);
 const RECEIVER: NodeId = NodeId(2);
 
-/// How many reliable frames the sender pushes. Chosen against three real limits, not picked:
-/// - ABOVE the default inbox (256 outbound x 8 = 2048), so today's build must overflow and drop;
-/// - the payload takes the total ABOVE quinn's ~1.25 MB default stream window, so the sender's own
-///   `write_all` genuinely stalls and flow control is really exercised rather than assumed;
-/// - BELOW the 4 MiB window of the sender's lane, so the SENDER never waits for it and the only thing under test
-///   is the receiver's behaviour.
-const FRAMES: u64 = 4_000;
-/// 512 B of payload puts the framed total near 2 MB — past the stream window, inside the lane's window.
-const PAYLOAD_BYTES: usize = 512;
+/// How many reliable frames the sender pushes, and how long each one is. Chosen against real limits, not picked
+/// (★ RESTATED by F8-17c, whose rooms count bytes and no places):
+/// - ABOVE the receiver's room for words with quinn's 1.25 MB stream window beside it, so the sender's own `write_all`
+///   genuinely stalls and flow control is really exercised rather than assumed;
+/// - BELOW that room with the 4 MiB window of the sender's lane beside it, so the push below ends while nobody drains.
+const FRAMES: u64 = 3_000;
+const PAYLOAD_BYTES: usize = 6_436;
+/// What quinn lets one stream carry before its other end reads.
+const STREAM_WINDOW_BYTES: usize = 1_250_000;
+/// What the sender says in all, and the room of the receiver.
+const PUSHED: usize = FRAMES as usize * (PAYLOAD_BYTES + WAITING_FRAME_BYTES);
+const ROOM: usize = DEFAULT_INBOX_MAX_BYTES as usize;
+const _: () = {
+    assert!(PUSHED > ROOM + STREAM_WINDOW_BYTES);
+    assert!(PUSHED < ROOM + DEFAULT_RETRY_BUFFER_MAX_BYTES);
+};
 /// How long the receiver refuses to drain. This is the gateway's boot fold, modelled.
 const STALL: Duration = Duration::from_secs(10);
 
@@ -61,7 +75,7 @@ fn reserve() -> SocketAddr {
         .expect("addr")
 }
 
-/// Spawn one node at the DEFAULT inbound capacity — the whole point of this gate.
+/// Spawn one node with the DEFAULT rooms — the whole point of this gate.
 fn spawn_node(
     handle: &tokio::runtime::Handle,
     trust: &ClusterTrust,
@@ -69,7 +83,7 @@ fn spawn_node(
     addr: SocketAddr,
     book: &BTreeMap<NodeId, SocketAddr>,
 ) -> (MeshTransport, MeshControl) {
-    let cfg = MeshConfig::new(id, addr, book.clone(), 256, 1, 0);
+    let cfg = MeshConfig::new(id, addr, book.clone(), 1, 0);
     spawn_mesh(handle, trust, &cfg, None).expect("mesh node")
 }
 
@@ -107,6 +121,12 @@ fn a_receiver_that_stalls_loses_no_reliable_frame_and_reports_no_gap() {
 
     // ★ NOBODY DRAINS. This is the gateway's fifty-second boot fold, modelled.
     std::thread::sleep(STALL);
+    // ★ WHAT DOES NOT FIT INTO THE RECEIVER'S ROOM WAITS AT THE SENDER.
+    let waits = sender.waiting(RECEIVER, MsgClass::Saga);
+    assert!(
+        waits >= PUSHED - ROOM,
+        "{waits} bytes wait at the sender, and {PUSHED} went toward a room of {ROOM}"
+    );
 
     // Now start reading, and keep reading until everything has arrived.
     let mut seen: BTreeSet<u64> = BTreeSet::new();
@@ -131,7 +151,7 @@ fn a_receiver_that_stalls_loses_no_reliable_frame_and_reports_no_gap() {
 
     // ★ THE VERDICT, in two statements that fail for different reasons.
     //
-    // (1) NOTHING WAS LOST. Before the cure this is where it failed: the queue holds 2048 and 4000
+    // (1) NOTHING WAS LOST. Before the cure this is where it failed: the queue held 2048 frames and 4000
     //     were sent into a receiver that read none of them.
     assert_eq!(
         seen.len(),

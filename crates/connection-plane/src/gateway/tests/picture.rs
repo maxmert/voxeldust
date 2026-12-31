@@ -65,7 +65,7 @@ fn g_wait_age_a_statement_that_no_roster_names_goes_after_the_life_of_a_look() {
     let beat = window_keepalive_cadence(&cfg);
     let life = window_tuning(&cfg).look_ttl_ticks;
     let mut sessions = GatewaySessions::default();
-    sessions.windows.open(WindowId(1), near_window());
+    opens_whole(&mut sessions.windows, WindowId(1), near_window());
     let mut stats = GatewayStats::default();
     let states = |sessions: &mut GatewaySessions, stats: &mut GatewayStats, realm, at| {
         let row = WindowRow::Body {
@@ -73,21 +73,21 @@ fn g_wait_age_a_statement_that_no_roster_names_goes_after_the_life_of_a_look() {
             stmt: BodyStmt::Charter { bag: vec![1] },
             authored_at: UniverseTick(at),
         };
-        on_window_row(SHARD, WindowId(1), row, &cfg, sessions, stats);
+        hears_whole(SHARD, WindowId(1), row, &cfg, sessions, stats);
     };
     let level = |sessions: &mut GatewaySessions, stats: &mut GatewayStats, at| {
         let level = WindowRow::part(UniverseTick(at), None, vec![hull(at)], 0, 1);
-        on_window_row(SHARD, WindowId(1), level, &cfg, sessions, stats);
+        hears_whole(SHARD, WindowId(1), level, &cfg, sessions, stats);
     };
     let waiting = |sessions: &GatewaySessions| -> Vec<RealmId> {
-        let held = &sessions.windows[&WindowId(1)].waiting;
+        let held = &sessions.windows[&for_all(&sessions.windows, WindowId(1))].waiting;
         held.keys().copied().collect()
     };
     let (gone, again, relayed) = (RealmId::Station(1), RealmId::Station(2), THIRD);
     // Before the first level nothing has an age.
     states(&mut sessions, &mut stats, gone, 100);
     let (fence, statements) = (Fence(1), Vec::new());
-    on_window_relayed(
+    relays_whole(
         SHARD,
         WindowId(1),
         relayed,
@@ -171,7 +171,7 @@ fn g_last_relay_a_window_that_opened_behind_it_needs_no_name() {
     assert_eq!(before.says(other, 101), (false, 2));
     before.level(101, vec![planet(101)]);
     assert_eq!([HULL, other].map(|of| before.holds(of)), [Some(100), None]);
-    let waits = &before.sessions.windows[&WindowId(1)].waiting;
+    let waits = &before.sessions.windows[&for_all(&before.sessions.windows, WindowId(1))].waiting;
     assert_eq!(waits.keys().copied().collect::<Vec<_>>(), [other]);
 }
 
@@ -184,7 +184,7 @@ struct Relays {
 impl Relays {
     fn new() -> Relays {
         let mut sessions = GatewaySessions::default();
-        sessions.windows.open(WindowId(1), near_window());
+        opens_whole(&mut sessions.windows, WindowId(1), near_window());
         Relays {
             sessions,
             stats: GatewayStats::default(),
@@ -195,7 +195,7 @@ impl Relays {
     fn level(&mut self, at: u64, rows: Vec<RealmSnap>) {
         let level = WindowRow::part(UniverseTick(at), None, rows, 0, 1);
         let (sessions, stats) = (&mut self.sessions, &mut self.stats);
-        on_window_row(SHARD, WindowId(1), level, &config(), sessions, stats);
+        hears_whole(SHARD, WindowId(1), level, &config(), sessions, stats);
     }
 
     /// What the hull `of` says at the tick `at` of the crate in it comes, as System 7 forwards it: whether the window holds that, and how
@@ -209,7 +209,7 @@ impl Relays {
         let statements = seal_relay_statements(&[said]);
         let (window, fence, cfg) = (WindowId(1), Fence(1), config());
         let (sessions, stats) = (&mut self.sessions, &mut self.stats);
-        on_window_relayed(
+        relays_whole(
             SHARD,
             window,
             of,
@@ -228,7 +228,9 @@ impl Relays {
 
     /// The tick of the newest word that the window holds of the inside of the hull `of`.
     fn holds(&self, of: RealmId) -> Option<u64> {
-        let inside = self.sessions.windows[&WindowId(1)].ingest.inside_of(of);
+        let inside = self.sessions.windows[&for_all(&self.sessions.windows, WindowId(1))]
+            .ingest
+            .inside_of(of);
         let newest = inside.and_then(|words| words.newest());
         newest.map(|level| level.at.0)
     }
@@ -247,12 +249,12 @@ fn g_wait_age_a_statement_waits_for_the_name_while_its_computer_hangs() {
     let life = window_tuning(&cfg).look_ttl_ticks;
     let crate_ = RealmId::Station(1);
     let mut sessions = GatewaySessions::default();
-    sessions.windows.open(WindowId(1), near_window());
+    opens_whole(&mut sessions.windows, WindowId(1), near_window());
     let mut stats = GatewayStats::default();
     let mut waits = |now: u64, speaks: bool, states: bool| {
         if speaks {
             let level = WindowRow::part(UniverseTick(now), None, vec![hull(now)], 0, 1);
-            on_window_row(SHARD, WindowId(1), level, &cfg, &mut sessions, &mut stats);
+            hears_whole(SHARD, WindowId(1), level, &cfg, &mut sessions, &mut stats);
         }
         if states {
             let row = WindowRow::Body {
@@ -260,10 +262,10 @@ fn g_wait_age_a_statement_waits_for_the_name_while_its_computer_hangs() {
                 stmt: BodyStmt::Charter { bag: vec![1] },
                 authored_at: UniverseTick(now),
             };
-            on_window_row(SHARD, WindowId(1), row, &cfg, &mut sessions, &mut stats);
+            hears_whole(SHARD, WindowId(1), row, &cfg, &mut sessions, &mut stats);
         }
         pass(&mut sessions, &mut stats, now);
-        let held = &sessions.windows[&WindowId(1)].waiting;
+        let held = &sessions.windows[&for_all(&sessions.windows, WindowId(1))].waiting;
         (held.contains_key(&crate_), stats.window_waits_ended)
     };
     let back = 100 + 10 * life;
@@ -298,7 +300,7 @@ fn g_silent_realm_a_player_keeps_the_picture_until_the_next_one_is_here() {
     let (mut sessions, session, _) = one_active_session();
     sessions.parents.stand(&[NEAR]);
     let mut stats = GatewayStats::default();
-    sessions.windows.open(WindowId(1), near_window());
+    opens_whole(&mut sessions.windows, WindowId(1), near_window());
     // A computer's words at one window in one tick: its level and its still children.
     let hears =
         |sessions: &mut GatewaySessions, stats: &mut GatewayStats, (from, id), at, hop, rows| {
@@ -308,7 +310,7 @@ fn g_silent_realm_a_player_keeps_the_picture_until_the_next_one_is_here() {
                 authored_at: at,
             };
             for word in [WindowRow::part(at, hop, rows, 0, 1), still] {
-                on_window_row(from, WindowId(id), word, &cfg, sessions, stats);
+                hears_whole(from, WindowId(id), word, &cfg, sessions, stats);
             }
         };
     let near_hears = |sessions: &mut GatewaySessions, stats: &mut GatewayStats, at| {
@@ -335,9 +337,9 @@ fn g_silent_realm_a_player_keeps_the_picture_until_the_next_one_is_here() {
     // own too.
     sessions.parents.stand(&[NEAR, HULL]);
     let aboard = GatewayWindow::new(DEST, WindowScope::Occupants, HULL);
-    sessions.windows.open(WindowId(2), aboard);
+    opens_whole(&mut sessions.windows, WindowId(2), aboard);
     let round = GatewayWindow::new(SHARD, WindowScope::Child(HULL), NEAR);
-    sessions.windows.open(WindowId(3), round);
+    opens_whole(&mut sessions.windows, WindowId(3), round);
     let (frame, mut outbox) = (hull(100).frame, OutboundBox::default());
     let _ = sessions.open_sub(session, DEST, frame, Fence(5), &mut outbox);
     let player = sessions.by_session.get_mut(&session);
@@ -384,14 +386,14 @@ impl Flight {
     /// The gateway opens the window `id`.
     fn opens(&mut self, id: u64, node: NodeId, scope: WindowScope, author: RealmId) {
         let window = GatewayWindow::new(node, scope, author);
-        self.sessions.windows.open(WindowId(id), window);
+        opens_whole(&mut self.sessions.windows, WindowId(id), window);
     }
 
     /// The window `id` hears `word` from its computer.
     fn hears(&mut self, id: u64, word: WindowRow) {
         let id = WindowId(id);
         let from = self.sessions.windows[&id].shard();
-        on_window_row(
+        hears_whole(
             from,
             id,
             word,
@@ -414,6 +416,16 @@ impl Flight {
         self.hears(id, WindowRow::StaticRows { rows, authored_at });
     }
 
+    /// The window `id` hears in tick `at` that its computer said all of its opening: a word for the lookers alone (F8-17b), which says nothing of who stands
+    /// still there.
+    fn ends_opening(&mut self, id: u64, at: u64) {
+        let (id, authored_at) = (WindowId(id), UniverseTick(at));
+        let (from, rows) = (self.sessions.windows[&id].shard(), Vec::new());
+        let word = WindowRow::StaticRows { rows, authored_at };
+        let (sessions, stats) = (&mut self.sessions, &mut self.stats);
+        on_window_row(from, id, word, &config(), sessions, stats);
+    }
+
     /// The galaxy's window `id` hears what goes with its opening, in the shard's order: what System 7 says of its planet,
     /// that both star systems are in range, and last that they stand still.
     fn galaxy_opens(&mut self, id: u64, at: u64) {
@@ -421,7 +433,7 @@ impl Flight {
             at: UniverseTick(at),
             rows: vec![planet(at)],
         };
-        on_window_relayed(
+        relays_whole(
             GALAXY_NODE,
             WindowId(id),
             NEAR,
@@ -449,7 +461,7 @@ impl Flight {
         let at = UniverseTick(at);
         let inside = RelayedStatement::Level { at, rows };
         let id = WindowId(id);
-        on_window_relayed(
+        relays_whole(
             self.sessions.windows[&id].shard(),
             id,
             of,
@@ -470,7 +482,7 @@ impl Flight {
             authored_at: UniverseTick(105),
         };
         let id = WindowId(id);
-        on_window_relayed(
+        relays_whole(
             self.sessions.windows[&id].shard(),
             id,
             of,
@@ -753,9 +765,9 @@ fn g_login_aboard_a_hull_that_nobody_named_the_hull_comes_first() {
 }
 
 /// ★ G-WHO-STAYS (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17; written before its run): FROM WHICH PICTURES THE NEXT ONE GOES ON. A hull
-/// leaves System 7's words with tick 106, and nobody says more of it (but in 5). By its last word it flies on for three ticks for whoever had
-/// it, and for nobody else.
-/// 1. A player in System 7 sees it up to tick 108.
+/// leaves System 7's words with tick 106, and nobody says more of it (but in 5). By its last word it flies on for whoever had it, and for nobody else: for as many
+/// ticks as a new picture waits for an old one ([`crate::window::WindowTuning::overlap_ticks`]: 150 ms, so eight at 50 ticks a second).
+/// 1. A player in System 7 sees it in these pictures.
 /// 2. Who logs in there in tick 106, alone, does not see it.
 /// 3. The players of one realm share their picture. So who logs in beside the first player sees it too.
 /// 4. Who comes in from the galaxy in tick 106 sees it, because the picture in the galaxy had it.
@@ -764,7 +776,7 @@ fn g_login_aboard_a_hull_that_nobody_named_the_hull_comes_first() {
 ///    after a control showed that this case held nothing: its first picture in System 7 was of tick 105, which names the hull.)
 /// 6. ★ NOBODY WHO COMES IN TAKES IT FROM THE OTHERS (F44; FOUND while this gate was written, and by three random stories). A second player
 ///    comes in from System 8 in tick 107. System 8's computer had named the hull in tick 106, and nobody tells System 7's players of that yet.
-///    The first player sees it up to tick 108.
+///    The first player sees it as in 1.
 ///
 /// PREDICTED: PASSES but for 6. On the text before, of all these pictures the one with the newest word of the hull decided. So the hull is out from
 /// tick 107 on.
@@ -779,20 +791,24 @@ fn g_who_stays_a_last_word_keeps_a_hull_for_whoever_had_it() {
         flight.level(1, at, None, part(at));
         flight.level(2, at, Some(NEAR), Vec::new());
     };
-    // Whether the player has the hull in each picture of the ticks 106 to 109, all of System 7. `moves` is what happens before it.
+    // Whether the player has the hull in each picture from tick 106 up to the first one in which it is out for everybody, all of System 7. `moves` is what
+    // happens before it.
+    let out = 106 + window_tuning(&config()).overlap_ticks;
     let stays = |mut flight: Flight, moves: &dyn Fn(&mut Flight, u64)| {
-        [106, 107, 108, 109].map(|at| {
+        let seen = (106..=out).map(|at| {
             says(&mut flight, at);
             moves(&mut flight, at);
             assert_eq!(flight.sees().0, NEAR, "tick {at}");
             flight.has(HULL)
-        })
+        });
+        seen.collect::<Vec<bool>>()
     };
     let steps_into_near = |flight: &mut Flight, at: u64| {
         flight.stands(SHARD, SYS7, &[GALAXY, NEAR]);
         arrives(&mut flight.sessions, flight.session, NEAR, at);
     };
-    let (sees_it, sees_nothing) = ([true, true, true, false], [false; 4]);
+    let sees_it: Vec<bool> = (106..=out).map(|at| at < out).collect();
+    let sees_nothing = vec![false; sees_it.len()];
     let one = stays(Flight::on_foot(), &|_, _| {});
     assert_eq!(one, sees_it, "1. a player in System 7");
     let mut alone = Flight::over_near();
@@ -892,6 +908,97 @@ fn g_who_stays_a_last_word_keeps_a_hull_for_whoever_had_it() {
     assert_eq!(six, sees_it, "6. a guest from System 8");
 }
 
+/// ★ G-OPENING-ENDS (F8-17b, ruling PH83; the step 1 plan's §3.128, rule (n)): A NEW LOOKER WAITS FOR THE END OF THEIR OWN OPENING, ALSO WHERE THE REALM SPEAKS TO THIS
+/// GATEWAY SINCE LONG. A pilot walks aboard a hull in System 7 with tick 103. System 7's words for everybody are here since tick 100, with a freighter that is parked out
+/// of the hull's range. What belongs to the new looker comes on their own window: the hull's place at each tick, the list with tick 105, and behind it the end.
+/// Until then the pilot keeps the picture of System 7. PREDICTED: PASSES (a control that reads the end of the shared words' opening fails here: the picture of tick 103
+/// would show the freighter, because no list says that it is out of range).
+#[test]
+fn g_opening_ends_a_new_looker_waits_for_their_own_list() {
+    let mut flight = Flight::over_near();
+    let parked = RealmId::Planet(9);
+    let freighter = |at: u64| row(parked, planet(at).frame, planet(at).pose.frame, at);
+    flight.still(1, 100, vec![freighter(100)]);
+    flight.stands(SHARD, SYS7, &[GALAXY, NEAR]);
+    let mut seen = Vec::new();
+    for at in 100..=107_u64 {
+        if at == 103 {
+            flight.stands(DEST, HULL_SPACE, &[GALAXY, NEAR, HULL]);
+            flight.opens(3, DEST, WindowScope::Occupants, HULL);
+            flight.opens(4, SHARD, WindowScope::Child(HULL), NEAR);
+            flight.still(3, at, Vec::new());
+            arrives(&mut flight.sessions, flight.session, HULL, at);
+        }
+        flight.level(1, at, None, vec![planet(at), hull(at)]);
+        flight.level(2, at, Some(NEAR), Vec::new());
+        if at >= 103 {
+            flight.level(3, at, None, Vec::new());
+            flight.level(4, at, Some(HULL), vec![planet(at), hull(at)]);
+        }
+        if at == 105 {
+            let list = WindowRow::Membership {
+                added: vec![THIRD],
+                removed: Vec::new(),
+            };
+            flight.hears(4, list);
+            flight.ends_opening(4, at);
+        }
+        let origin = flight.sees().0;
+        seen.push((at, origin, flight.has(parked)));
+    }
+    let before = (100..=104).map(|at| (at, NEAR, true));
+    let aboard = (105..=107).map(|at| (at, HULL, false));
+    assert_eq!(seen, before.chain(aboard).collect::<Vec<_>>());
+}
+
+/// ★ G-RIM (F8-17b, ruling PH83; the step 1 plan's §3.128, rule (n); written before the cure; FOUND by the comparison of the two gateways' pictures): A SHIP
+/// THAT IS PARKED AT THE RIM OF A PLAYER'S RANGE LEAVES THE PICTURE THE SAME WAY WHOEVER ELSE LOOKS. System 7 says once to all who stands still there,
+/// and the player's own list says who of them is in range. PREDICTED on the text before: 1 PASSES, 2 and 3 FAIL (the ship left with the list).
+/// 1. Nobody else has the ship in range, so System 7's next word about all who stand still names it no more. It is in the pictures of as many ticks more as a new picture
+///    waits for an old one ([`crate::window::WindowTuning::overlap_ticks`]: 150 ms).
+/// 2. Another player here has it in range, so System 7 names it on. The same.
+/// 3. The player's list comes one tick before that word. No picture between the two is without the ship.
+///
+/// **Example.** Two pilots fly past a parked freighter, one of them farther out. The freighter leaves the range of that one, and it goes out of the
+/// picture as if the other pilot was not there.
+#[test]
+fn g_rim_a_parked_ship_leaves_a_range_the_same_way_whoever_else_looks() {
+    // The ship is out of range with tick 106; `ends` is the tick from which System 7 names it no more. Is it in the pictures of the next ticks?
+    let last = 105 + window_tuning(&config()).overlap_ticks;
+    let leaves = |ends: Option<u64>| {
+        let mut flight = Flight::over_near();
+        flight.still(1, 100, vec![hull(100)]);
+        flight.stands(SHARD, SYS7, &[GALAXY, NEAR]);
+        let list = |came: &[RealmId], left: &[RealmId]| WindowRow::Membership {
+            added: came.to_vec(),
+            removed: left.to_vec(),
+        };
+        flight.hears(1, list(&[HULL], &[]));
+        (100..=last + 2)
+            .map(|at| {
+                if at == 106 {
+                    flight.hears(1, list(&[], &[HULL]));
+                }
+                if ends == Some(at) {
+                    flight.still(1, at, Vec::new());
+                }
+                flight.level(1, at, None, vec![planet(at)]);
+                flight.level(2, at, Some(NEAR), Vec::new());
+                assert_eq!(flight.sees().0, NEAR, "tick {at}");
+                flight.has(HULL)
+            })
+            .collect::<Vec<bool>>()
+    };
+    let is_there = |until: u64| -> Vec<bool> { (100..=last + 2).map(|at| at <= until).collect() };
+    assert_eq!(leaves(Some(106)), is_there(last), "1. nobody else looks");
+    assert_eq!(leaves(None), is_there(last), "2. somebody else looks");
+    assert_eq!(
+        leaves(Some(107)),
+        is_there(last + 1),
+        "3. the list comes first"
+    );
+}
+
 /// ★ G-WHO-STAYS 2 (F8-16c, ruling PH83; the step 1 plan's §3.126, rule 17, F45; FOUND by a story of the second cast; written before its run): A NEW
 /// PICTURE CAN BE OF AN EARLIER TICK THAN THE ONE BEFORE. A hull flies out of System 7 into the galaxy. System 7 names it up to tick 105, and the
 /// galaxy's computer from tick 107 on. A player in the galaxy has it in the picture of tick 107 by the galaxy's word. Then the player flies into
@@ -945,7 +1052,8 @@ fn g_who_stays_in_a_picture_of_the_tick_before() {
 /// the old way up of a hull is over. A pilot's hull flies from System 7 into the galaxy, and the galaxy's window round the
 /// hull opens with the note.
 /// 1. While that window is silent, the way through System 7 stays, however long that takes.
-/// 2. It stays until the galaxy's window said more levels than a new picture waits for an old one, and all of its opening.
+/// 2. It stays until the galaxy's window said more levels than a new picture waits for an old one, and all of its opening. ★ Here its first list is of one tick
+///    behind its first level, and a level from before that list does not count (F8-17b, rule (o); CORRECTED with it: one tick later than before).
 /// 3. Then the hull turns back at once. The window on System 7 round the hull is still open, with its levels of the time
 ///    before. They are no word of the new time: the way through the galaxy stays until System 7 said as many new ones. And
 ///    of the two ways the picture takes the one with the newer words: the galaxy's, until System 7 names the hull again.
@@ -981,7 +1089,8 @@ fn g_way_back_an_old_way_is_over_when_the_new_one_shows_the_hull() {
     assert_eq!(ways(&flight), std::slice::from_ref(&near_way));
     // 1. and 2.
     let speaks = 116;
-    let whole = speaks + tuning.overlap_ticks;
+    let opens = speaks + 1;
+    let whole = opens + tuning.overlap_ticks;
     for at in 106..=whole {
         flight.level(1, at, None, Vec::new());
         let round = row(HULL, HULL_SPACE, GALAXY_SPACE, at);
@@ -989,7 +1098,7 @@ fn g_way_back_an_old_way_is_over_when_the_new_one_shows_the_hull() {
         if at >= speaks {
             flight.level(4, at, Some(HULL), vec![round]);
         }
-        if at == speaks + 1 {
+        if at == opens {
             flight.galaxy_opens(4, at);
         }
         if at % 25 == 0 {
@@ -1140,7 +1249,7 @@ fn g_back_a_player_who_comes_back_sees_the_realm_go_on() {
     let hold = window_tuning(&config()).hold_ttl_ticks;
     let mut flight = Flight::on_foot();
     flight.opens(3, GALAXY_NODE, WindowScope::Occupants, GALAXY);
-    flight.still(3, 105, Vec::new());
+    flight.ends_opening(3, 105);
     let mut at = 105;
     let mut speaks = |flight: &mut Flight| {
         at += 1;
@@ -1178,7 +1287,7 @@ fn g_back_a_player_who_comes_back_sees_the_realm_go_on() {
 fn g_picture_stands_where_the_copy_ends_behind_the_release() {
     let mut flight = Flight::on_foot();
     flight.opens(3, GALAXY_NODE, WindowScope::Occupants, GALAXY);
-    flight.still(3, 105, Vec::new());
+    flight.ends_opening(3, 105);
     flight.stands(GALAXY_NODE, GALAXY_SPACE, &[GALAXY]);
     let own = EntityId(77);
     let sessions = &mut flight.sessions;
@@ -1271,7 +1380,8 @@ fn g_still_a_hull_that_hangs_while_it_is_handed_over_keeps_its_picture() {
 /// the planet's look at each beat. When the hull's computer speaks again, the picture goes on by the new way, whole at once.
 ///
 /// (Five frames in a row of the galaxy's other window got lost behind the crossing. So the picture stands one tick before the
-/// hull's last word, and the end of the old way let it go on by that tick.)
+/// hull's last word, and the end of the old way let it go on by that tick. ★ With an overlap of eight ticks that window lets go of its last word before the gap while
+/// the old way still holds. The word behind the gap is nearer to the hull's last one then, so the picture goes on by that tick, and nothing leaves it.)
 ///
 /// RED on the text before: at the galaxy's fourth level the picture was the hull alone, for as long as its computer hung.
 ///
@@ -1314,7 +1424,11 @@ fn g_still_nothing_leaves_the_picture_of_a_hull_that_hangs() {
     flight.level(1, 107, None, Vec::new());
     let speaks = 107 + tuning.hold_ttl_ticks + 1;
     let over = speaks + tuning.overlap_ticks;
-    let old = (Some(106), vec![HULL, NEAR, GALAXY]);
+    let is_let_go = 112 + tuning.ring_span_ticks + 1;
+    let old = |at: u64| {
+        let stands = if at < is_let_go { 106 } else { 107 };
+        (Some(stands), vec![HULL, NEAR, GALAXY])
+    };
     for at in 107..=over {
         if at > 111 {
             flight.level(3, at, Some(NEAR), round(at));
@@ -1329,11 +1443,11 @@ fn g_still_nothing_leaves_the_picture_of_a_hull_that_hangs() {
         if at == over {
             // (The windows of a way that is over close in the same tick.)
             for id in 2..=3 {
-                flight.sessions.windows.close(WindowId(id));
+                closes_whole(&mut flight.sessions.windows, WindowId(id));
             }
         }
         assert_eq!(flight.sees(), (HULL, vec![]), "tick {at}");
-        assert_eq!(shown(&flight), old, "tick {at}");
+        assert_eq!(shown(&flight), old(at), "tick {at}");
     }
     let told: Vec<Vec<u8>> = (0..beat).flat_map(|_| flight.bags_of(THIRD)).collect();
     assert_eq!(told, [bag], "a beat tells the whole picture again");
@@ -1516,7 +1630,7 @@ fn g_still_a_pilot_who_was_paused_sees_everybody_again() {
         assert_eq!(words, [], "a paused player is told nothing");
     }
     for id in 1..=3 {
-        flight.sessions.windows.close(WindowId(id));
+        closes_whole(&mut flight.sessions.windows, WindowId(id));
     }
     for now in 1_000..1_000 + 4 * beat {
         let words = said(&mut flight.sessions, &mut flight.stats, now).0;
@@ -1586,8 +1700,9 @@ fn g_age_the_realm_of_a_player_keeps_its_look_when_its_computer_hung() {
     assert!(told > 0, "a beat tells the whole picture");
 }
 
-/// ★ G-OPENING, A COMPUTER THAT NEVER SAYS WHO STANDS STILL (F8-15e part (h)): the wait has an end, one hold after the
-/// first level. PREDICTED: PASSES on the text of e18 too.
+/// ★ G-OPENING, A COMPUTER THAT NEVER ENDS AN OPENING (F8-15e part (h)): the wait has an end, one hold after the
+/// first level. PREDICTED: PASSES on the text of e18 too. (★ RESTATED by F8-17b, rule (n): the galaxy said long ago to everybody who stands still in it, so the two star
+/// systems are in the picture. No list came for the player, so what is in System 7 is not.)
 #[test]
 fn g_opening_a_player_waits_one_hold_at_most_for_the_last_word() {
     let mut flight = Flight::on_foot();
@@ -1604,7 +1719,7 @@ fn g_opening_a_player_waits_one_hold_at_most_for_the_last_word() {
         if at < 106 + hold {
             assert_eq!((origin, lacks), (NEAR, vec![]), "tick {at}");
         } else {
-            assert_eq!((origin, lacks), (GALAXY, vec![NEAR, FAR, THIRD]));
+            assert_eq!((origin, lacks), (GALAXY, vec![THIRD]));
         }
     }
 }
@@ -1761,9 +1876,9 @@ fn a_row_that_is_too_far_to_count_stands_in_the_gateways_counts() {
     for (id, window, hop, rows) in windows {
         let (id, from) = (WindowId(id), window.shard());
         let window = heard(window, window::WindowIngest::default());
-        sessions.windows.open(id, window);
+        opens_whole(&mut sessions.windows, id, window);
         let level = WindowRow::part(UniverseTick(100), hop, rows, 0, 1);
-        on_window_row(from, id, level, &cfg, &mut sessions, &mut stats);
+        hears_whole(from, id, level, &cfg, &mut sessions, &mut stats);
     }
     let levels = pass(&mut sessions, &mut stats, 1);
     let realms: Vec<RealmId> = levels[0].2.iter().map(|row| row.realm).collect();

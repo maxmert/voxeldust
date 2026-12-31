@@ -13,7 +13,6 @@ use super::long_gap::{
 };
 use super::one_time::asks;
 use super::*;
-use crate::stub::COPY_TICKS;
 use crate::stub::authored::{AuthoredMotion, MovingChildren};
 use crate::stub::drive::{BodyFacts, OwnBody, RealmField, RealmLevel};
 use crate::stub::stand::{Ground, GroundSource, Patch, STAND_CLEARANCE_M};

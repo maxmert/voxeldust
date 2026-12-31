@@ -16,7 +16,7 @@
 //! Absence from ONE datagram says nothing: snapshots ride UNRELIABLE datagrams, so an entity merely
 //! ABSENT from one frame is indistinguishable from packet loss — evicting on it would delete live
 //! entities. ★ But a computer names each figure in the player's reach at each tick. So a figure that the pictures of its
-//! realm leave out for five seconds is not there ([`LEFT_OUT_S`]): it left the player's reach, or the word that it left was
+//! realm leave out for five seconds is not there ([`left_out_ticks`]): it left the player's reach, or the word that it left was
 //! lost with the line between two computers.
 //! The other signals that bound the view to its live set:
 //!   * per-ENTITY teardown — [`DeliveredView::remove_entity`], driven by the reliable
@@ -34,7 +34,9 @@ use std::collections::BTreeMap;
 use glam::{DQuat, DVec3};
 use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose};
 use vd_core::{EntityId, UniverseTick};
-use vd_wire::channels::{FrameOrder, SnapshotDatagram, SnapshotVerdict, SubId, classify_snapshot};
+use vd_wire::channels::{
+    FrameOrder, SnapshotDatagram, SnapshotVerdict, SubId, classify_snapshot, left_out_ticks,
+};
 
 use crate::interp::{EntityTrack, RenderPose, census};
 use crate::tick_to_f64;
@@ -53,18 +55,6 @@ pub const RENDERED_SUB: SubId = SubId(0);
 /// the ACTUAL rate (not the compiled default) keeps the wall-clock meaning when the cluster runs
 /// faster or slower than 20 Hz.
 const RESURRECT_GUARD_S: f64 = 1.5;
-
-/// ★ FOR HOW LONG THE PICTURES OF ITS REALM LEAVE A FIGURE OUT BEFORE IT IS NOT THERE (F8-16c, ruling PH83; the step 1 plan's
-/// §3.125, rule B-1), in SECONDS of pictures at the wire-taught tick rate: the time after which the game's network takes a
-/// silent computer for gone. It counts pictures and not time, so a computer that says nothing loses nobody.
-///
-/// It is the only way in which a figure that left the player's REACH goes: it is about one pixel large there, and no word
-/// says it. And it is the net under the word that a figure left the REALM ([`DeliveredView::remove_entity`]).
-///
-/// **Example.** A friend logs out while the cable between System 7's computer and the gateway is cut for ten minutes, so the word
-/// of it is lost. The cable comes back, and five seconds later the friend's figure is gone. Before, it stood there for as long
-/// as the player stayed in System 7.
-const LEFT_OUT_S: f64 = 5.0;
 
 /// One figure in one realm.
 #[derive(Clone, Copy, Debug)]
@@ -264,9 +254,16 @@ impl DeliveredView {
             .unwrap_or(crate::tuning::ClientInterpTuning::DEFAULT.tick_hz)
     }
 
-    /// [`LEFT_OUT_S`] in pictures, at the wire-taught rate.
+    /// ★ HOW MANY PICTURES OF ITS REALM LEAVE A FIGURE OUT BEFORE IT IS NOT THERE (F8-16c, rulings PH83 and PH86; the step 1 plan's §3.125, rule B-1): five seconds of them, at the
+    /// wire-taught rate ([`left_out_ticks`]). It counts pictures and not time, so a computer that says nothing loses nobody.
+    ///
+    /// It is the only way in which a figure that left the player's REACH goes: it is about one pixel large there, and no word says it. And it is the net under the word that a figure left
+    /// the REALM ([`DeliveredView::remove_entity`]).
+    ///
+    /// **Example.** A friend logs out while the cable between System 7's computer and the gateway is cut for ten minutes, so the word of it is lost. The cable comes back, and five
+    /// seconds later the friend's figure is gone. Before, it stood there for as long as the player stayed in System 7.
     fn left_out_pictures(&self) -> u64 {
-        (LEFT_OUT_S * self.tick_hz()).ceil() as u64
+        left_out_ticks(self.tick_hz().round() as u32)
     }
 
     /// [`RESURRECT_GUARD_S`] in ticks, at the wire-taught rate.

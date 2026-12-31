@@ -64,6 +64,8 @@ mod copy;
 mod crate_ends;
 /// The crossing lane itself: Slice 1d.
 mod crossing;
+/// ★ F8-16c's timing readings of the scan and of a record that leaves (rules B-13 and B-15; the step 1 plan's §3.125).
+mod crowd_cost;
 /// ★ PH52: a thing at rest goes dormant after its dwell, with its row proven on the disk, and the boot reads the rows
 /// back (the step 1 plan's §3.83 item 11: G-DORMANT-DWELL, -PROOF, -RESTORE, -RESTORE-DWELL, -WAKE, -NO-STORE,
 /// -UNREADABLE, -COUNT and G-PLAYER-STAYS).
@@ -82,6 +84,8 @@ mod ground_waits;
 mod hand_over_ends;
 /// The ownership hand-off machinery end to end (banner 3581): the dest-side OpenInputSlot adopt, the applied-steps idempotency journal, the ordered saga Demote/Promote/ReHome consumers including source==dest re-own and the retained-ghost collision, the source-ghost lifecycle (take-over proof, hold closure, band-exit Despawn), then the remaining saga-Promote no-op/defer arms, the deferred promote re-driven after the crossing lands, post-marker input at the resume watermark, the idle re-stamp and the slot's fence/watermark guards.
 mod handoff;
+/// ★ F8-17b, stage S4t: what a gateway holds of a realm's lists, by the words alone, and when a realm says a whole list.
+mod held_lists;
 mod interest;
 /// ★ PH33's GATES: a thing crosses as its own bytes, no shard builds a thing, the re-home restores it, a kind with no row is refused.
 mod kinds;
@@ -95,9 +99,13 @@ mod lease_age;
 /// ★ F8-13, THE LEASES THAT A REALM WAITS FOR (ruling PH83; the step 1 plan's §3.114): G-LEASE-CADENCE, G-CHILD-NO-WALK
 /// and the reading G-CHILD-LEASE-COST.
 mod lease_asks;
+/// F8-17b, stage S5: who is in a level.
+mod levels;
 /// ★ F8-5, N7's CURE AT ONE SHARD (ruling PH69; the step 1 plan's §3.99 item 6): G-LINEAGE-AT-LEASE,
 /// G-LINEAGE-PAID-BY-ME, G-LINEAGE-MISROUTE-READ and G-REACH-AT-APPLY; ★ F8-13 (§3.114): G-LINEAGE-CADENCE.
 mod lineage_lease;
+/// ★ F8-17b, stage S4t (ruling PH83; the step 1 plan's §3.128): G-SAID-ONCE, G-WHOLE, G-TRUTH-READ-AGAIN and G-WORD-FITS, each word of a list is said once.
+mod list_words;
 /// ★ F8-16a: a hand-over that takes long, the place of the thing.
 mod long_gap;
 /// ★ F8-16a, rule 18: each look counts once at a hand-over (G-LOOKS, at the shard).
@@ -112,6 +120,10 @@ mod movement;
 /// ★ F8-16c's gates of the children that move (rule B-13).
 mod movers;
 mod one_time;
+/// ★ F8-17b, rule (n): the book of the windows, and G-OPENING-ENDS at it.
+mod open_windows;
+/// ★ F8-17b's gates of rule (m): a beat is a beat of the computer's own time.
+mod own_time;
 /// ★ F8-17a's gates of rule (i): a parked ship at rest holds no ground.
 mod parked_rest;
 /// ★ F8-3, THE PAUSE AT ONE SHARD (ruling PH62; the step 1 plan's §3.92 item 4): G-PAUSE-KEEPS to G-PAUSE-LATE and
@@ -131,6 +143,10 @@ mod presence;
 /// ★ F7-1 (ruling PH60; the step 1 plan's §3.90): a shard acknowledges a promote only where its step is done there, and
 /// answers every other promote "no copy" (G-PROMOTE-HELD, G-PROMOTE-NO-COPY, G-PROMOTE-THEN-HELD, G-ENVELOPE-REFUSED).
 mod promote_answer;
+/// ★ F8-17b (ruling PH83; the step 1 plan's §3.128, rule (l)): who has whom in range, by the word of the older pass (G-RANGE-SAME).
+mod range_spec;
+/// ★ F8-17b (rule (l)): over the pace the lookers have turns (G-RANGE-TURNS, G-RANGE-NEAR, G-RANGE-NEW, G-RANGE-LEFT).
+mod range_turns;
 /// ★ F8-10, A BATCH THAT ITS DESTINATION CANNOT PLACE ((hhhhhhh); ruling PH79; the step 1 plan's §3.109 item 4):
 /// G-REFUSE-DEST, G-REFUSE-RULES and G-KEEP-SOURCE.
 mod refused_batch;
@@ -140,11 +156,12 @@ mod rest;
 /// ★ F8-13, WHAT A REALM SAYS AT ITS RESUME (ruling PH83; the step 1 plan's §3.114): G-CHILD-AT-RESUME,
 /// G-PICTURE-CHILDREN and G-PAUSED-COUNTS.
 mod resume;
-/// ★ F8-16c's timing readings of the scan and of a record that leaves (rules B-13 and B-15; the step 1 plan's §3.125).
 mod scan_cost;
 /// ★ F8-16b, THE SCAN'S LINE AND LEAD (ruling PH83; the step 1 plan's §3.124 part A2, rule 7): G-NOT-ASKED-BACK, G-LEAD
 /// and G-NOSE-TO-TAIL.
 mod scan_line;
+/// ★ F8-17b, rule (n) (ruling PH83; the step 1 plan's §3.128): G-SENDER, what a gateway hears of a realm.
+mod sender;
 /// ★ F7-6, (rrrrr)'s cure at one shard (ruling PH71; the step 1 plan's §3.101 item 4): G-SILENT-ASKS and
 /// G-SESSION-HEAD-ENDS.
 mod silent;
@@ -167,6 +184,7 @@ mod walker;
 mod walls;
 /// The Q2 window-relay lane and THE WINDOW LANE Slice A (banner 15096): sealed batches held verbatim with fail-closed admission, forwarded send-on-change and TTL-pruned, byte-identical across two hops, egress and union over-draw measured, the structural proof that production never opens a seal; the ship half (a shard sealing its own self-authored statements up to its resolved parent on resolve/change/cadence) and the read-only accessors; what a realm states about itself on a window (SL3 self-look) and the membership verdict's anti-flicker grace hold; then one frame per tick per open window, the pre-inverted hop row, self-look and point-of-light marker bodies, the send-on-change beat, the derived TTL, the Child-scope guards, the Q1 one-level fence and the membership verdict fold.
 mod window_lane;
+mod wishes;
 
 /// Flatten a lattice position to metres at FINE (every fixture frame here is FINE) — the one
 /// test-side reduction, so no assert reads `.offset()` as if it were a position (the habit the
@@ -251,6 +269,17 @@ const WAIT_TICKS: u32 = 256;
 
 /// ★ Slice 2's part 2d: the local tick when the step of such a gate comes.
 const COMES_AT: u64 = 10;
+
+/// For how many ticks of these rigs, which make 20 in a second, both realms show a thing past the word of the take-over.
+const COPY_TICKS: u64 = vd_wire::channels::copy_ticks(20);
+
+/// A hold that lives `ticks` ticks in all, and [`COPY_TICKS`] behind the word of the take-over.
+const fn hold_life(ticks: u32) -> HoldLife {
+    HoldLife {
+        ticks,
+        copy: COPY_TICKS,
+    }
+}
 
 /// HR5 — install a TRACE-level SINK subscriber once per test binary, so every tracing macro's
 /// lazy field closure EVALUATES on the paths the tests drive. Without a subscriber, tracing
@@ -470,6 +499,22 @@ impl Rig {
         assert!(
             crate::stub::exterior::rows_follow_leases(self.world.resource::<ExteriorAuthority>()),
             "a berth row does not state its child's lease"
+        );
+        // ★ F8-17b (ruling PH83; the step 1 plan's §3.128, rule (n)): and the book of the windows counts what they name, and each of them was told the
+        // list of its lookers.
+        let own = self.world.resource::<StubConfig>().realm;
+        let windows = self.world.resource::<OpenWindows>();
+        let ranges = self.world.resource::<crate::stub::ranges::Ranges>();
+        assert_eq!(windows.is_wrong(ranges, own), None);
+        // ★ Stage S4t: and each gateway was told of each still child where it stands.
+        let regions = self.world.resource::<RealmRegions>();
+        let placements = self.world.resource::<Placements>();
+        let driven = self
+            .world
+            .resource::<crate::stub::authored::MovingChildren>();
+        assert!(
+            crate::stub::is_still_as_told(windows, regions, placements, driven, own),
+            "a gateway was told another place of a still child"
         );
     }
 
@@ -2375,7 +2420,7 @@ fn window_frame_place(bytes: &[u8]) -> Option<(UniverseTick, u32, u32, Vec<Realm
     }
 }
 
-/// Every `WindowStaticRows` in the outbox (slice S10) — the reliable lane's static roster.
+/// Every `WindowStaticRows` in the outbox (slice S10), as it was said: who stands still, and the ends of the lists ([`still_and_ends`]).
 fn window_static_rows(
     sent: &[(NodeId, MsgClass, Vec<u8>)],
 ) -> Vec<(NodeId, WindowId, Vec<vd_wire::channels::RealmSnap>)> {
@@ -2409,8 +2454,18 @@ fn window_bodies(
         .collect()
 }
 
-/// Every `ShardToGateway::WindowMembership` in the outbox, decoded.
+/// Each word of names of a list that names somebody: who came into the range of a window's lookers and who left it; or, on a window for everybody, who stands
+/// still no more. (★ F8-17b, stage S4t: one that names nobody says that a whole list begins, and [`words_of_names`] has it too.)
 fn window_memberships(
+    sent: &[(NodeId, MsgClass, Vec<u8>)],
+) -> Vec<(NodeId, WindowId, Vec<RealmId>, Vec<RealmId>)> {
+    let words = words_of_names(sent).into_iter();
+    let words = words.filter(|(_, _, came, left)| !came.is_empty() | !left.is_empty());
+    words.collect()
+}
+
+/// Every `ShardToGateway::WindowMembership` in the outbox, decoded, as it was said.
+fn words_of_names(
     sent: &[(NodeId, MsgClass, Vec<u8>)],
 ) -> Vec<(NodeId, WindowId, Vec<RealmId>, Vec<RealmId>)> {
     sent.iter()
@@ -2425,6 +2480,49 @@ fn window_memberships(
             },
         )
         .collect()
+}
+
+/// `gateway` opens the window `window` with the scope `scope`, or says it again, and holds no list of still children.
+fn opens(gateway: NodeId, window: u64, scope: WindowScope) -> Inbound {
+    wire_msg(
+        gateway,
+        MsgClass::Control,
+        &GatewayToShard::WindowOpen {
+            window: WindowId(window),
+            scope,
+            static_held: None,
+        },
+    )
+}
+
+/// ★ The two windows of a gateway whose players stand in `own`, the realm of this shard (F8-17b, rule (n)): on the window 1 the realm speaks to
+/// everybody, and the window 2 is for the players who stand there.
+fn opens_inside(own: RealmId) -> Vec<Inbound> {
+    vec![
+        opens(GATEWAY, 1, WindowScope::Occupants),
+        opens(GATEWAY, 2, WindowScope::Child(own)),
+    ]
+}
+
+/// Who stands still since now or elsewhere, by the words on the windows for everybody, and the ends of the whole lists on the windows of lookers, apart (F8-17b,
+/// rule (n) and stage S4t). (Rows that name nobody end the list of a window for everybody, or say the tick of a name before them. They are left out here.)
+#[allow(clippy::type_complexity)]
+fn still_and_ends(
+    sent: &[(NodeId, MsgClass, Vec<u8>)],
+    everybodys: &[WindowId],
+) -> (
+    Vec<(NodeId, WindowId, Vec<RealmSnap>)>,
+    Vec<(NodeId, WindowId)>,
+) {
+    let (still, ends): (Vec<_>, Vec<_>) = window_static_rows(sent)
+        .into_iter()
+        .partition(|(_, window, _)| everybodys.contains(window));
+    let still = still.into_iter().filter(|(_, _, rows)| !rows.is_empty());
+    let ends = ends.into_iter().map(|(to, window, rows)| {
+        assert_eq!(rows, vec![], "the end of a list of lookers names nobody");
+        (to, window)
+    });
+    (still.collect(), ends.collect())
 }
 
 /// Where the window fixtures place the armed child — off-axis and non-zero on every
@@ -2457,8 +2555,9 @@ fn window_rig() -> Rig {
 }
 
 /// Drive ONE window-emission tick for a shard of `kind` hosting `own_realm` with an armed
-/// `child` at [`WINDOW_CHILD_CENTER`], one in-band occupant, the SAME marker bag, and BOTH
-/// window scopes open — returning (frames, bodies, memberships). The HR4 fixture runs this on
+/// `child` at [`WINDOW_CHILD_CENTER`], one in-band occupant, the SAME marker bag, and ALL
+/// windows of a gateway open: 1 for everybody, 2 for the lookers in the child, 3 for the ones who stand
+/// here — returning (frames, bodies, memberships, lists of still children). The HR4 fixture runs this on
 /// two shard kinds (G-IDENTICAL).
 #[allow(clippy::type_complexity)]
 fn drive_window_emit(
@@ -2510,24 +2609,9 @@ fn drive_window_emit(
         DVec3::new(500.0, 0.0, 0.0),
     );
     let sent = rig.tick(vec![
-        wire_msg(
-            GATEWAY,
-            MsgClass::Control,
-            &GatewayToShard::WindowOpen {
-                window: WindowId(1),
-                scope: WindowScope::Occupants,
-                static_held: None,
-            },
-        ),
-        wire_msg(
-            GATEWAY,
-            MsgClass::Control,
-            &GatewayToShard::WindowOpen {
-                window: WindowId(2),
-                scope: WindowScope::Child(child_realm),
-                static_held: None,
-            },
-        ),
+        opens(GATEWAY, 1, WindowScope::Occupants),
+        opens(GATEWAY, 2, WindowScope::Child(child_realm)),
+        opens(GATEWAY, 3, WindowScope::Child(own_realm)),
     ]);
     (
         window_frames(&sent),

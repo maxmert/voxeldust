@@ -264,6 +264,11 @@ pub trait SteppableNode {
     fn berth_rows_follow_leases(&mut self) -> bool {
         true
     }
+    /// ★ What is wrong in the lists of who has whom in range of the node's realm (F8-17b; ruling PH83; the step 1 plan's
+    /// §3.128, rule (l)) (default: nothing; the node hosts no realm).
+    fn what_is_wrong_in_range(&mut self) -> Option<&'static str> {
+        None
+    }
     /// ★ How many decisions of the node's realm manager only its audit changed (F8-9b; ruling PH83; the step 1 plan's
     /// §3.113 item 3 (d)): each one shows an event that did not reach the realm manager (default: the node has none).
     fn realm_corrections(&mut self) -> u64 {
@@ -318,6 +323,9 @@ impl<T: vd_sim::io::Transport + 'static> SteppableNode for vd_node::ShardNode<T>
     }
     fn berth_rows_follow_leases(&mut self) -> bool {
         berth_rows_of_follow_leases(self.world_mut())
+    }
+    fn what_is_wrong_in_range(&mut self) -> Option<&'static str> {
+        what_is_wrong_in_range_of(self.world_mut())
     }
     fn realm_corrections(&mut self) -> u64 {
         realm_corrections_of(self.world_mut())
@@ -401,6 +409,27 @@ fn berth_rows_of_follow_leases(world: &bevy_ecs::prelude::World) -> bool {
     world
         .get_resource::<vd_sim::stub::ExteriorAuthority>()
         .is_none_or(vd_sim::stub::exterior::rows_follow_leases)
+}
+
+/// ★ What is wrong in the lists of who has whom in range in one world's realm ([`vd_sim::stub::ranges::Ranges::is_wrong`], F8-17b), or in the
+/// book of the windows that are told them ([`vd_sim::stub::OpenWindows::is_wrong`]), or in what each gateway was told of who stands still
+/// ([`vd_sim::stub::is_still_as_told`], stage S4t); nothing in a world that hosts no realm (the orchestrator, a gateway).
+fn what_is_wrong_in_range_of(world: &bevy_ecs::prelude::World) -> Option<&'static str> {
+    world
+        .get_resource::<vd_sim::stub::ranges::Ranges>()
+        .and_then(|ranges| {
+            let own = world.resource::<vd_sim::stub::StubConfig>().realm;
+            let windows = world.resource::<vd_sim::stub::OpenWindows>();
+            let regions = world.resource::<vd_sim::stub::RealmRegions>();
+            let lists = ranges.is_wrong(own, regions);
+            let placements = world.resource::<vd_sim::stub::Placements>();
+            let driven = world.resource::<vd_sim::stub::authored::MovingChildren>();
+            let is_told =
+                || vd_sim::stub::is_still_as_told(windows, regions, placements, driven, own);
+            lists.or_else(|| windows.is_wrong(ranges, own)).or_else(|| {
+                (!is_told()).then_some("a gateway was told another place of a still child")
+            })
+        })
 }
 
 /// ★ Whether one world's index of its directory by holder is exact
@@ -616,7 +645,9 @@ pub enum TraceEvent {
         drained: u64,
         sent: u64,
         backpressured: u64,
-        /// The RELIABLE subset of this node's staging-cap shed this tick — a lost
+        /// Each frame that the staging of this node threw away this tick, because too much waited for one peer.
+        shed: u64,
+        /// The RELIABLE subset of `shed` — a lost
         /// transfer/control/membership frame (vs benign latest-wins snapshot shedding).
         /// MUST stay 0 on a healthy run; [`Topology::verify_no_reliable_shed`] gates it.
         reliable_shed: u64,
@@ -874,6 +905,7 @@ impl Topology {
             let holders_are_indexed = node.holders_are_indexed();
             let child_leases_are_asked_for = node.child_leases_are_asked_for();
             let berth_rows_follow_leases = node.berth_rows_follow_leases();
+            let wrong_in_range = node.what_is_wrong_in_range();
             let realm_corrections = node.realm_corrections();
             let realms_have_one_row = node.realms_have_one_row();
             // The node SURVIVED its step: ack everything it drained (at-least-once
@@ -922,6 +954,12 @@ impl Topology {
                 berth_rows_follow_leases,
                 "a berth row does not state its child's lease at {id} at {tick}"
             );
+            // ★ F8-17b (ruling PH83; the step 1 plan's §3.128, rule (l)): no looker and no child that comes, goes or
+            // moves over, in any scenario, leaves a count behind that the lists of who has whom in range do not say.
+            assert_eq!(
+                wrong_in_range, None,
+                "who has whom in range is wrong at {id} at {tick}"
+            );
             // ★ F8-9b (ruling PH83; the step 1 plan's §3.113 item 3 (d)): each change that a realm's decision reads, in
             // any scenario, reaches the orchestrator's realm manager as an event, so its audit never finds one.
             assert_eq!(
@@ -941,6 +979,7 @@ impl Topology {
                 drained: report.drained as u64,
                 sent: report.sent as u64,
                 backpressured: report.backpressured as u64,
+                shed: report.staging_shed as u64,
                 reliable_shed: report.reliable_shed as u64,
                 unreachable: report.unreachable as u64,
             });
@@ -1451,6 +1490,28 @@ mod tests {
     /// ★ G-ROW-OWN-WRITES' CONTROL (F8-13, ADDED after the review of its code; the step 1 plan's §3.114 item 9 (a)): a
     /// shard whose last written berth row states another fence than its child's lease after a step stops the topology at
     /// that tick. The row's own gates are in vd-sim (G-ROW-FOLLOWS, G-ROW-OWN-WRITES).
+    #[test]
+    #[should_panic(expected = "who has whom in range is wrong at")]
+    fn a_shard_whose_lists_are_wrong_stops_the_topology() {
+        struct Wrong;
+        impl SteppableNode for Wrong {
+            fn node_id(&self) -> NodeId {
+                A
+            }
+            fn step(&mut self) -> TickReport {
+                TickReport::default()
+            }
+            fn what_is_wrong_in_range(&mut self) -> Option<&'static str> {
+                Some("a list")
+            }
+        }
+        let fabric = FaultFabric::new(9, 2);
+        let _ = fabric.register(A);
+        let mut topo = Topology::new(fabric, StaggerPlan::lockstep());
+        topo.add_node(Box::new(Wrong));
+        topo.step();
+    }
+
     #[test]
     #[should_panic(expected = "a berth row does not state its child's lease at")]
     fn a_shard_whose_berth_row_is_behind_its_lease_stops_the_topology() {
@@ -2424,7 +2485,9 @@ mod tests {
             },
             fabric.register(A),
         );
-        flood.world_mut().insert_resource(OutboundStagingCap(1)); // tiny cap ⇒ shed over 1
+        flood
+            .world_mut()
+            .insert_resource(OutboundStagingCap { bytes: 1 }); // each frame that stays is shed
         flood
             .schedule_mut()
             .add_systems(move |mut outbox: ResMut<OutboundBox>| {

@@ -353,6 +353,9 @@ pub struct GatewayStats {
     /// ★ Origin swaps where the new picture begins behind the old one's last tick (F8-16a): the player's copy in the old
     /// realm had ended ([`crate::window::ShadowScene::is_left`]), or the old realm's computer had stopped. The client's
     /// picture stands for that time and then goes on where the world is.
+    ///
+    /// ★ A LIMIT, on a healthy line whose levels come late: who goes aboard a ship in the moment in which that ship flies over an edge. The computer behind the edge hears of the new windows only behind the
+    /// orchestrator's note of the ship, so the old picture stands for two ticks or so.
     pub window_origin_swap_apart: u64,
     /// Full levels restated on the keep-alive beat at the current epoch (2026-09-04): the
     /// recovery a client that refused a level needs, and the baseline reset for the next delta.
@@ -378,6 +381,10 @@ pub struct GatewayStats {
     /// ★ A WORD TOWARD A CLIENT WAS LONGER THAN ANY FRAME (F8-15e): a defect of the game, and never of the client's line.
     /// The session ended, and the client was told why.
     pub sessions_closed_long_word: u64,
+    /// ★ How often the gateway asked the directory who has a player: the realm of the player named no player for five seconds, or the player's computer ended (F8-17b, `gateway::seek`).
+    pub players_sought: u64,
+    /// ★ NOBODY HAD THE PLAYER (F8-17b, `gateway::seek`): the session ended, and the client was told why.
+    pub sessions_closed_no_body: u64,
     /// ★ The whole picture was not said again at a beat, because the client has not taken the words before it, or because
     /// one word does not hold it (F8-15e).
     pub scene_levels_withheld: u64,
@@ -426,7 +433,7 @@ pub struct GatewayStats {
     /// ★ Rows of children that left one computer's words and were in no other one's yet (F8-16a, rule 17).
     pub window_rows_kept: u64,
     /// C5 split: a relayed child with NO ring level at-or-before the fold's tick: its oldest one stood in
-    /// ([`super::super::window::WindowIngest::relay_level_at`]; G-RELAY-STAMP bounds it by the windows that opened).
+    /// ([`super::super::window::View::relayed_of`]; G-RELAY-STAMP bounds it by the windows that opened).
     pub window_relay_stamp_missing: u64,
     /// C5 split: a member child missing from the stratum author's own level at the fold's tick
     /// (a roster race) — healed by the author's next level.

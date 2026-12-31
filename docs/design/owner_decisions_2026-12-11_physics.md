@@ -5631,6 +5631,68 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
   it: twenty-four findings, all of them true, each one cured, gated or stated before any commit. The worst ones were the
   track's own: twice a text that passed all of its gates let the ground of some players stop for good.
 
+### PH83's build: F8-17b's first part, a star system full of pilots (2026-12-29; NOT A RULING; COMMITTED AND PUSHED on PH87's word)
+
+- The track's build under PH83's PROCEED and PH86's condition ("extremely robust and scalable"). The step 1 plan's
+  §3.128. The track's decisions under PH30, PH35, PH47, PH55, PH61, PH83 and PH86. It stands on F8-17a. No new arm,
+  field, row or minor. What some words MEAN changes, so the whole cluster and every client start again once, and an old
+  and a new program refuse each other.
+- ★ THE COMPUTER OF ONE STAR SYSTEM HOLDS A THOUSAND PILOTS WHO SEE EACH OTHER, and the line to their gateways holds
+  them with F8-17c (below). Before, one tick of it took over a second with them. Now it takes 8.3 ms with all thousand
+  in range of each other. ONE GATEWAY makes the pictures of a thousand pilots in wings of twenty in some 20 ms (some 460
+  before rule (q)). Where all pilots of one gateway see each other it holds some 250 to 300, and there rule (q) costs up
+  to two thirds more (300 pilots 35 ms against 22): the pass that makes shared rows once is registered.
+- ★ A COMPUTER THAT IS TOO SLOW KEEPS ITS PLAYERS. What a computer says twice a second it says by the time that passes,
+  and no more by its ticks. Before, a realm that took one tick in ten lost its lease and paused again and again, and so
+  did all players of a slow gateway.
+- ★ A REALM SPEAKS ONCE TO EACH GATEWAY, and the gateway holds one history of a realm's words for all of its players. So
+  a realm's computer does not say the same thousand ships to a thousand windows.
+- ★ EACH WORD OF A LIST IS SAID ONCE. The gateway says a short number of what it holds twice a second. Where the number
+  is wrong, the whole list comes again. So a lost word heals by itself within some four seconds, and no list is too long
+  for the line.
+- ★ WHO STANDS IS SAID ONCE. A port with a thousand parked ships costs nothing at each tick.
+- ★ A PLAYER HEARS OF THE SHIPS IN THEIR OWN RANGE, and not of all ships that any player of the same gateway sees (R9 of
+  the reach ruling, now for ships that fly too).
+- ★ A PLAYER WHOM NO COMPUTER HAS READS SO. Where the computer of a realm crashes, a player who stood there on foot has
+  no body until P7. Before, they looked at an empty sky for good. Now the gateway asks the directory, the session ends,
+  and the player reads "the place where you stood has stopped; log in again to come back".
+- ★ THE OVERLAP OF TWO COMPUTERS AT A DOOR IS A TIME, 150 ms at each rate. At 50 ticks a second it was 60 ms, and the
+  sky stepped at a hand-over over a slow line.
+- ONE NEW USE OF A FIELD THAT IS THERE (the number that a gateway says at its keep-alive, `static_held`, goes now also
+  with the window of a ship's lookers: 9 bytes for each such window, twice a second (the owner approved the field on
+  2026-08-27 for the children that stand still; asked for this use with this commit)).
+- STATED CHOICES: a crowd that is over the pace of the interest (some 700 ships in one place) is looked at in turns, so
+  a ship that flies in can be named some ticks late; and where a ship ends or leaves while a line is cut, the picture
+  keeps it for as long as the older rules say.
+- WHAT DOES NOT CHANGE: who is in range (the bands of the reach ruling), rule 16 (how long a silent computer's part goes
+  on), rule 17 (for how long a last word counts), SL3, SL7, the client's picture but for one step at a quick way back.
+- THE CONTROLS: 460, each RED on the final text.
+
+### PH83's build: F8-17c, the line between two computers holds a tick (2026-12-29; NOT A RULING; COMMITTED AND PUSHED on PH87's word)
+
+- The track's build under PH83's PROCEED and PH86's condition ("extremely robust and scalable"). The step 1 plan's
+  §3.129. The track's decisions under PH30, PH35, PH47, PH55, PH61, PH83 and PH86. It stands on F8-17b's first part. No
+  new arm, field, row, minor or dependency.
+- ★ A QUEUE IS BOUNDED BY THE BYTES THAT WAIT IN IT, NEVER BY THE NUMBER OF WORDS, and each queue on the way holds one
+  tick of the computer that says the most: a star system with a full gateway, 4 096 players. Before, some 220 pilots of
+  one gateway were the most that the line carried.
+- ★ IN AN OUTAGE THE QUESTIONS GO BEFORE THE WORDS OF A HAND-OVER. A question, a renewal and a wish are said again at
+  the next beat, so they go first where too much waits.
+- ★ THE CLIENTS HAVE ROOMS OF THEIR OWN AT A GATEWAY. No number of broken clients takes a word of a star system or the
+  newest input of a player away, and one client costs its gateway at most 64 words and 64 datagrams in one tick.
+- ★ A LINE THAT IS TOO SLOW GIVES FEWER PICTURES AND NOT OLDER ONES. A tick's pictures go together or not at all. While
+  a word or the ground waits for too long, the pictures have half of the line. So neither one stops for the other, and
+  no player who flies into a port sees everything stand (the owner's word of 2026-09-04).
+- ★ THE GAME'S OWN THREAD NEVER WAITS FOR THE NETWORK: the task of each link decides about its line, and it ends a link
+  too.
+- THE SETTING `VD_OUTBOUND_CAP` IS GONE from the programs, the config map and the justfile. An older launcher that still
+  sets it does no harm.
+- OWED AT THE CLUSTER SESSION: on Linux the machines' setting `net.core.rmem_max` must allow 4 MiB, else a busy moment
+  loses a part of a crowd's places. The node says in its log what it got.
+- WHAT DOES NOT CHANGE: what is said, by whom, and in which order a class goes; which words live on the disk (PH35); the
+  redelivery behind a cut; the picture itself.
+- THE CONTROLS: 68, each RED.
+
 ## PH87. THE WHOLE REPAIR LIST COMES BEFORE THE PHYSICS; TWO COMMITS OF THE REPAIRS (2026-12-31)
 
 - The owner asked: *"This session is working around 3 weeks now. When it will finish with the plan?"* The track answered

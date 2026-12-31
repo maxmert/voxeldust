@@ -4,7 +4,49 @@
 //! The assertions are VERBATIM; only their module path changed. Every fixture they use still lives
 //! in the parent, which is what `use super::*` reaches.
 
+use super::held_lists::HeldLists;
 use super::*;
+use vd_wire::held::{ListDigest, ListEntry};
+
+/// The gateway of `place` opens a window for everybody at the tick of `clock`, or says it again, and holds no list. Whether it is a new one.
+fn opens_for_everybody(
+    windows: &mut OpenWindows,
+    place: (NodeId, WindowId),
+    clock: &ClockSample,
+) -> bool {
+    let now = (clock.local_tick, window_life_ticks(&config()));
+    windows.open(place, WindowScope::Occupants, None, now)
+}
+
+/// One forward of what the children say, at the tick of `clock`, by a realm that holds itself at `fence` and judges no range, so each child counts.
+fn forward(
+    clock: &ClockSample,
+    fence: Fence,
+    held: &mut RelayHeld,
+    windows: &mut OpenWindows,
+    (stats, outbox): (&mut StubStats, &mut OutboundBox),
+) {
+    let mut says = crate::stub::window::Says {
+        realm_fence: fence,
+        now: clock.universe_tick,
+        is_judged: false,
+        stats,
+        outbox,
+    };
+    emit_window_relays(&mut says, held, windows);
+    windows.spoke();
+}
+
+/// `child` says `own` of itself at the local tick `seen`, at its own fence `fence`, and nothing of what stands in it.
+fn says_of_itself(held: &mut RelayHeld, child: RealmId, seen: TickId, fence: Fence, own: &[u8]) {
+    let word = RelayHeldEntry {
+        seen,
+        fence,
+        own: own.to_vec(),
+        interior: Vec::new(),
+    };
+    held.hear(child, word);
+}
 
 /// Slice C1, the Q2-relay receive (the tombstoned shape lane's successor — owner-approved
 /// 2026-08-16, owner_decisions_2026-08-15.md addendum + window_lane.md §5 RULINGS): a live
@@ -56,14 +98,17 @@ fn on_window_relay_holds_the_sealed_batch_verbatim_and_admits_fail_closed() {
         &mut stats,
     );
     assert_eq!(stats.window_relays_received, 1);
-    let entry = &held.0[&story.planet];
-    assert_eq!(entry.own, seal, "held VERBATIM — byte-equal, unopened");
+    let held_word = RelayHeldEntry {
+        seen: clock.local_tick,
+        fence: Fence(3),
+        own: seal.clone(),
+        interior: Vec::new(),
+    };
     assert_eq!(
-        entry.digest,
-        relay_entry_digest(Fence(3), &seal, &[]),
-        "the §5.4 baseline digest is computed once, at receive"
+        held.word_of(story.planet),
+        Some(&held_word),
+        "held VERBATIM — byte-equal, unopened — and the child's own fence rides intact"
     );
-    assert_eq!(entry.fence, Fence(3), "the child's own fence rides intact");
     // LAST-WINS REPLACE: a same-or-newer fence's batch replaces the held one whole.
     let newer = vd_wire::session_flow::seal_relay_statements(&[
         vd_wire::session_flow::RelayedStatement::Level {
@@ -85,7 +130,8 @@ fn on_window_relay_holds_the_sealed_batch_verbatim_and_admits_fail_closed() {
         &mut held,
         &mut stats,
     );
-    assert_eq!(held.0[&story.planet].own, newer, "replaced, not merged");
+    let own = |held: &RelayHeld| held.statements_for(story.planet);
+    assert_eq!(own(&held), Some(newer), "replaced, not merged");
     // STALE FENCE: a deposed incarnation (fence below the held one) is refused counted.
     on_window_relay(
         vd_wire::intershard::WindowRelay {
@@ -102,11 +148,8 @@ fn on_window_relay_holds_the_sealed_batch_verbatim_and_admits_fail_closed() {
         &mut stats,
     );
     assert_eq!(stats.window_relay_stale, 1);
-    assert_eq!(
-        held.0[&story.planet].fence,
-        Fence(4),
-        "the zombie replaced nothing"
-    );
+    let fence = |held: &RelayHeld| held.word_of(story.planet).map(|word| word.fence);
+    assert_eq!(fence(&held), Some(Fence(4)), "the zombie replaced nothing");
     // UNATTESTED: a sender the head does not name is refused fail-closed, counted.
     on_window_relay(
         vd_wire::intershard::WindowRelay {
@@ -123,11 +166,7 @@ fn on_window_relay_holds_the_sealed_batch_verbatim_and_admits_fail_closed() {
         &mut stats,
     );
     assert_eq!(stats.window_relay_unattested, 1);
-    assert_eq!(
-        held.0[&story.planet].fence,
-        Fence(4),
-        "nothing new believed"
-    );
+    assert_eq!(fence(&held), Some(Fence(4)), "nothing new believed");
     // MIS-ROUTE: a sender whose parent link is not this realm drops counted, stores nothing.
     let foreign = vd_core::realm_coord::RealmCoord::from_path(RealmPath::from_levels(vec![
         RealmLevel::new(RealmKindTag::System, 999),
@@ -149,16 +188,20 @@ fn on_window_relay_holds_the_sealed_batch_verbatim_and_admits_fail_closed() {
         &mut stats,
     );
     assert_eq!(stats.window_relay_misrouted, 1);
-    assert_eq!(held.0.len(), 1);
+    assert_eq!(held.children().collect::<Vec<_>>(), [story.planet]);
 }
 
-/// Slice C1, the Q2-relay forward: a held batch reaches every open window ONCE (send-on-change
-/// per (window, child) — a fresh window is served everything currently held), the forwarded
-/// bytes are the held bytes VERBATIM with the child's fence intact, a held entry outliving the
-/// derived retain TTL is pruned (and its per-window baseline cleared so a re-held child
-/// re-ships), and zero windows forward nothing while the prune still runs.
+/// ★ G-ONCE at the forward (Slice C1, the Q2-relay forward; RESTATED by F8-17b, rule (n); ruling PH83; the step 1 plan's §3.128): each word that a child says
+/// of itself goes on ONCE to each window for everybody, also where it says the same as before, and never without a new word of the child. A window that
+/// opens is told the word that is held. The forwarded bytes are the held bytes VERBATIM with the child's fence intact, and with no window nothing goes on
+/// while the holder lives on. A word that its child did not say again within the derived time is let go of.
+///
+/// (Before, the forward compared: the same word was said again only where a gateway said its window again. Then a gateway with a thousand windows heard each
+/// word a thousand times in each beat.)
+///
+/// **Example.** A city says twice a second who is in it. The gateway hears each of these words once, and so it knows that the city's computer still speaks.
 #[test]
-fn emit_window_relays_forwards_verbatim_send_on_change_and_prunes_by_the_ttl() {
+fn emit_window_relays_forwards_each_word_once_verbatim_and_a_new_window_hears_what_is_held() {
     let cfg = config();
     let clock = ClockSample {
         local_tick: vd_core::TickId(10),
@@ -180,114 +223,69 @@ fn emit_window_relays_forwards_verbatim_send_on_change_and_prunes_by_the_ttl() {
             authored_at: UniverseTick(9),
         },
     ]);
-    held.0.insert(
-        OTHER_REALM,
-        RelayHeldEntry {
-            seen: clock.local_tick,
-            fence: Fence(3),
-            own: seal.clone(),
-            interior: Vec::new(),
-            digest: relay_entry_digest(Fence(3), &seal, &[]),
-        },
-    );
-    // ZERO WINDOWS: nothing forwards, nothing panics, the holder survives (still fresh).
-    emit_window_relays(
-        &cfg,
-        &clock,
-        Fence(1),
-        &mut held,
-        &mut windows,
-        &mut stats,
-        &mut outbox,
-    );
-    assert_eq!(stats.window_relays_forwarded, 0);
-    assert_eq!(held.0.len(), 1);
-    // ONE WINDOW: the held batch forwards once, VERBATIM, then send-on-change holds its tongue.
-    windows.0.insert(
-        (GATEWAY, WindowId(1)),
-        OpenWindow::opened(WindowScope::Occupants, clock.local_tick),
-    );
-    emit_window_relays(
-        &cfg,
-        &clock,
-        Fence(1),
-        &mut held,
-        &mut windows,
-        &mut stats,
-        &mut outbox,
-    );
-    assert_eq!(stats.window_relays_forwarded, 1);
+    says_of_itself(&mut held, OTHER_REALM, clock.local_tick, Fence(3), &seal);
+    let mut go = |held: &mut RelayHeld, windows: &mut OpenWindows| {
+        let before = stats.window_relays_forwarded;
+        forward(&clock, Fence(1), held, windows, (&mut stats, &mut outbox));
+        let sent = std::mem::take(&mut outbox.0);
+        let sent: Vec<_> = sent
+            .into_iter()
+            .map(|(to, _, bytes, _)| (to, bytes.to_vec()))
+            .collect();
+        assert_eq!(stats.window_relays_forwarded - before, sent.len() as u64);
+        sent
+    };
+    // ZERO WINDOWS: nothing forwards, nothing panics, the holder survives.
+    assert_eq!(go(&mut held, &mut windows), []);
+    assert_eq!(held.children().collect::<Vec<_>>(), [OTHER_REALM]);
     // ONE constructed-expected equality (HR5: no decode-match with an unreachable
     // wildcard): the forwarded bytes ARE the envelope below — the forwarder's OWN fence,
     // the child's fence INTACT, the sealed statements byte-for-byte, unopened.
-    let expected = postcard::to_allocvec(&ShardToGateway::WindowRelayed {
-        realm_fence: Fence(1),
-        window: WindowId(1),
-        child: OTHER_REALM,
-        child_fence: Fence(3),
-        statements: seal.clone(),
-        interior: Vec::new(),
-    })
-    .expect("encodes");
-    assert_eq!(outbox.0.len(), 1);
-    let (to, _, bytes, _) = &outbox.0[0];
-    assert_eq!(*to, GATEWAY);
-    assert_eq!(
-        &bytes[..],
-        &expected[..],
-        "forwarded verbatim: own envelope fence, intact child fence, unopened seal"
-    );
-    emit_window_relays(
-        &cfg,
-        &clock,
-        Fence(1),
-        &mut held,
-        &mut windows,
-        &mut stats,
-        &mut outbox,
-    );
-    assert_eq!(
-        stats.window_relays_forwarded, 1,
-        "unchanged — send-on-change holds its tongue"
-    );
-    // TTL: an entry past the derived retain TTL is pruned; the baseline clears with it, so a
-    // re-held child re-ships to the same window.
-    let later = ClockSample {
-        local_tick: vd_core::TickId(10 + relay_ttl_ticks(&cfg) + 1),
-        ..clock
-    };
-    emit_window_relays(
-        &cfg,
-        &later,
-        Fence(1),
-        &mut held,
-        &mut windows,
-        &mut stats,
-        &mut outbox,
-    );
-    assert!(held.0.is_empty(), "pruned by the derived TTL");
-    held.0.insert(
-        OTHER_REALM,
-        RelayHeldEntry {
-            seen: later.local_tick,
-            fence: Fence(3),
-            own: seal.clone(),
+    let told = |window: u64| {
+        let word = ShardToGateway::WindowRelayed {
+            realm_fence: Fence(1),
+            window: WindowId(window),
+            child: OTHER_REALM,
+            child_fence: Fence(3),
+            statements: seal.clone(),
             interior: Vec::new(),
-            digest: relay_entry_digest(Fence(3), &seal, &[]),
-        },
-    );
-    emit_window_relays(
-        &cfg,
-        &later,
-        Fence(1),
-        &mut held,
-        &mut windows,
-        &mut stats,
-        &mut outbox,
-    );
+        };
+        (GATEWAY, postcard::to_allocvec(&word).expect("encodes"))
+    };
+    let opens = |windows: &mut OpenWindows, window: u64| {
+        opens_for_everybody(windows, (GATEWAY, WindowId(window)), &clock)
+    };
+    // A WINDOW OPENS: it is told the word that is held, VERBATIM, and nothing more where the child says nothing new.
+    assert!(opens(&mut windows, 1));
+    assert_eq!(go(&mut held, &mut windows), [told(1)], "a new window");
     assert_eq!(
-        stats.window_relays_forwarded, 2,
-        "a re-held child re-ships — the vanished entry cleared its baseline"
+        go(&mut held, &mut windows),
+        [],
+        "the child said nothing new"
+    );
+    // ★ THE GATEWAY SAYS THE WINDOW AGAIN: that asks for no word of the children.
+    assert!(!opens(&mut windows, 1));
+    assert_eq!(go(&mut held, &mut windows), [], "a keep-alive");
+    // ★ THE CHILD SAYS THE SAME AGAIN, as it does in each of its beats: the word goes on once more.
+    says_of_itself(&mut held, OTHER_REALM, clock.local_tick, Fence(3), &seal);
+    assert_eq!(go(&mut held, &mut windows), [told(1)], "said again");
+    assert_eq!(go(&mut held, &mut windows), [], "once");
+    // A SECOND WINDOW hears what is held, and the first one nothing.
+    assert!(opens(&mut windows, 2));
+    assert_eq!(go(&mut held, &mut windows), [told(2)], "a second window");
+    // TTL: a word past the derived retain time is let go of. Said again, it goes on to both windows.
+    let later = TickId(10 + relay_ttl_ticks(&cfg));
+    held.prune(later, relay_ttl_ticks(&cfg));
+    assert_eq!(held.children().count(), 1, "still within its time");
+    let later = TickId(later.0 + 1);
+    held.prune(later, relay_ttl_ticks(&cfg));
+    assert_eq!(held.children().count(), 0, "let go of by the derived time");
+    assert_eq!(go(&mut held, &mut windows), []);
+    says_of_itself(&mut held, OTHER_REALM, later, Fence(3), &seal);
+    assert_eq!(
+        go(&mut held, &mut windows),
+        [told(1), told(2)],
+        "it speaks again"
     );
 }
 
@@ -298,8 +296,7 @@ fn emit_window_relays_forwards_verbatim_send_on_change_and_prunes_by_the_ttl() {
 /// up-relay's interior (membership-gated, §3.4.5 — the out-of-verdict arm is driven too) →
 /// the GALAXY holds the pair and forwards to a window subscriber — where the encoded
 /// `interior[0].own` must be the planet's sealed bytes exactly, its fence intact. Plus the
-/// §5.4 third digest component as a measurement: a grandchild-only change (same system own
-/// batch) re-ships past send-on-change.
+/// §5.4 staleness law as a measurement: a grandchild-only change (same system own batch) goes on.
 #[test]
 fn g_verbatim_a_grandchilds_sealed_bytes_survive_both_hops_byte_identical() {
     let story = Story::new();
@@ -382,20 +379,10 @@ fn g_verbatim_a_grandchilds_sealed_bytes_survive_both_hops_byte_identical() {
     // ...and forwards it to a window subscriber. ONE constructed-expected byte equality:
     // the wire bytes ARE the planet's sealed bytes riding inside, unopened at every hop.
     let mut windows = OpenWindows::default();
-    windows.0.insert(
-        (GATEWAY, WindowId(1)),
-        OpenWindow::opened(WindowScope::Occupants, clock.local_tick),
-    );
+    opens_for_everybody(&mut windows, (GATEWAY, WindowId(1)), &clock);
     let mut outbox = OutboundBox::default();
-    emit_window_relays(
-        &cfg_g,
-        &clock,
-        Fence(6),
-        &mut g_held,
-        &mut windows,
-        &mut stats,
-        &mut outbox,
-    );
+    let out = (&mut stats, &mut outbox);
+    forward(&clock, Fence(6), &mut g_held, &mut windows, out);
     let expected = postcard::to_allocvec(&ShardToGateway::WindowRelayed {
         realm_fence: Fence(6),
         window: WindowId(1),
@@ -413,8 +400,8 @@ fn g_verbatim_a_grandchilds_sealed_bytes_survive_both_hops_byte_identical() {
         &expected[..],
         "G-VERBATIM: what the grandparent forwards is what the author sealed, byte for byte"
     );
-    // THE §5.4 THIRD COMPONENT, measured: the planet's picture changes while the system's
-    // OWN statements stay identical — send-on-change must re-ship (the re-keyed digest), or
+    // THE §5.4 STALENESS LAW, measured: the planet's picture changes while the system's
+    // OWN statements stay identical, and the word goes on all the same, or
     // a grandchild's change would be invisible on the load-bearing draw path.
     let sealed_p2 = vd_wire::session_flow::seal_relay_statements(&[
         vd_wire::session_flow::RelayedStatement::Body {
@@ -443,18 +430,11 @@ fn g_verbatim_a_grandchilds_sealed_bytes_survive_both_hops_byte_identical() {
         &mut g_held,
         &mut stats,
     );
-    emit_window_relays(
-        &cfg_g,
-        &clock,
-        Fence(6),
-        &mut g_held,
-        &mut windows,
-        &mut stats,
-        &mut outbox,
-    );
+    let out = (&mut stats, &mut outbox);
+    forward(&clock, Fence(6), &mut g_held, &mut windows, out);
     assert_eq!(
         stats.window_relays_forwarded, 2,
-        "a grandchild-only change re-keys the digest and re-ships (§5.4)"
+        "a grandchild-only change goes on (§5.4)"
     );
     // The read-only gate views hand back BYTES, never values (the same seal discipline):
     // the held own half and the held interior half, verbatim.
@@ -470,8 +450,9 @@ fn g_verbatim_a_grandchilds_sealed_bytes_survive_both_hops_byte_identical() {
 }
 
 /// look_horizon.md §6 SLICE 6 — RELAY EGRESS, measured against §5.2's formula
-/// `W × C × blob × rate`, WITH the gateway multiplier MEASURED rather than assumed: the same
-/// held children re-ship the same number of times under one open window and under two, and
+/// `W × C × blob × rate`, WITH the gateway multiplier MEASURED rather than assumed (★ since F8-17b's rule (n) W is the number of
+/// GATEWAYS, one window for everybody each, and no more the number of lookers): the same
+/// held children speak the same number of times under one open window and under two, and
 /// the two-window egress must be EXACTLY double; with a second held child the egress must be
 /// exactly the per-child blob sum times W times the re-ship count. The blob is the
 /// DEPARTURE-FIXTURE class, built through the REAL codecs at THE world's own numbers (the
@@ -592,10 +573,9 @@ fn slice6_relay_egress_measured_equals_w_times_c_times_blob_times_rate() {
                 .collect();
             (own, interior)
         };
-    // One measured run: `w` open windows, `children` held, `n` digest-changing re-ships.
+    // One measured run: `w` open windows (one of each gateway), `children` held, each of them speaks `N_RESHIPS` times.
     const N_RESHIPS: u64 = 3;
     let run = |w: u64, children: &[RealmId]| -> (u64, BTreeMap<RealmId, usize>, u64) {
-        let cfg = config();
         let clock = ClockSample {
             local_tick: vd_core::TickId(4),
             universe_tick: UniverseTick(0),
@@ -606,37 +586,23 @@ fn slice6_relay_egress_measured_equals_w_times_c_times_blob_times_rate() {
         let mut held = RelayHeld::default();
         let mut windows = OpenWindows::default();
         for i in 0..w {
-            windows.0.insert(
-                (NodeId(400 + i), WindowId(1)),
-                OpenWindow::opened(WindowScope::Occupants, clock.local_tick),
-            );
+            opens_for_everybody(&mut windows, (NodeId(400 + i), WindowId(1)), &clock);
         }
         let mut stats = StubStats::default();
         let mut outbox = OutboundBox::default();
         for t in 0..N_RESHIPS {
             for c in children {
                 let (own, interior) = batch_at(*c, t);
-                let digest = relay_entry_digest(Fence(5), &own, &interior);
-                held.0.insert(
-                    *c,
-                    RelayHeldEntry {
-                        seen: clock.local_tick,
-                        fence: Fence(5),
-                        own,
-                        interior,
-                        digest,
-                    },
-                );
+                let word = RelayHeldEntry {
+                    seen: clock.local_tick,
+                    fence: Fence(5),
+                    own,
+                    interior,
+                };
+                held.hear(*c, word);
             }
-            emit_window_relays(
-                &cfg,
-                &clock,
-                Fence(6),
-                &mut held,
-                &mut windows,
-                &mut stats,
-                &mut outbox,
-            );
+            let out = (&mut stats, &mut outbox);
+            forward(&clock, Fence(6), &mut held, &mut windows, out);
         }
         // THE WIRE, matched byte-for-byte against a CONSTRUCTED expectation (g_verbatim's
         // move): the emit order is deterministic (BTreeMap: windows by node, then held
@@ -685,10 +651,7 @@ fn slice6_relay_egress_measured_equals_w_times_c_times_blob_times_rate() {
     // W = 1, C = 1 — the base measurement.
     let (total_w1, blobs_w1, fwd_w1) = run(1, &[home]);
     let blob = *blobs_w1.get(&home).expect("the home blob was measured");
-    assert_eq!(
-        fwd_w1, N_RESHIPS,
-        "every tick re-ships (the digest changed)"
-    );
+    assert_eq!(fwd_w1, N_RESHIPS, "each word of the child goes on once");
     assert_eq!(
         total_w1,
         blob as u64 * N_RESHIPS,
@@ -1060,12 +1023,11 @@ fn the_relay_ship_sends_sealed_statements_on_resolve_change_and_cadence() {
         ],
         "verbatim: the level leads (empty — its one child sleeps), the self-look follows"
     );
-    // A LOOKER ARRIVES: the child comes into range on this tick's fold, and the next ship — the
-    // relay reads the verdict one tick behind the fold — carries its row AND its marker.
+    // A LOOKER ARRIVES: the child comes into range on this tick's fold, and the relay of this same tick
+    // carries its row. (★ RESTATED with F8-17b, rule (o): the realm judges who is in range first, and speaks behind that. Before, the relay
+    // read the verdict of the tick before, and the row came one tick later.)
     insert_owned_dot(&mut rig, SESSION, player(7), DVec3::new(500.0, 0.0, 0.0));
     rig.set_local_tick(33);
-    let _ = rig.tick(vec![]);
-    rig.set_local_tick(34);
     let ships = window_relays(&rig.tick(vec![]));
     assert_eq!(
         ships.len(),
@@ -1119,40 +1081,26 @@ fn the_relay_ship_sends_sealed_statements_on_resolve_change_and_cadence() {
 }
 
 #[test]
-fn the_two_read_only_diagnosis_accessors_answer_both_ways() {
-    // `RelayHeld::statements_for` and `AoiState::in_band` are the ONLY windows a harness or a
-    // gate has onto two private stores, so both arms of each are driven here rather than only
-    // from the crates that read them (HR5: a crate covers its own surface).
+fn the_read_only_diagnosis_accessor_answers_both_ways() {
+    // `RelayHeld::statements_for` is the ONLY window a harness or a gate has onto a private store, so both arms
+    // of it are driven here rather than only from the crates that read it (HR5: a crate covers its own surface).
     let mut held = RelayHeld::default();
     assert_eq!(
         held.statements_for(OTHER_REALM),
         None,
         "nothing held for a child that never spoke"
     );
-    held.0.insert(
-        OTHER_REALM,
-        RelayHeldEntry {
-            seen: vd_core::TickId(1),
-            fence: Fence(2),
-            own: vec![7, 7, 7],
-            interior: Vec::new(),
-            digest: relay_entry_digest(Fence(2), &[7, 7, 7], &[]),
-        },
-    );
+    says_of_itself(&mut held, OTHER_REALM, TickId(1), Fence(2), &[7, 7, 7]);
     assert_eq!(
         held.statements_for(OTHER_REALM),
         Some(vec![7, 7, 7]),
         "the SEALED bytes come back verbatim — this hands them over, it never opens them"
     );
-    assert!(
-        !AoiState::default().in_band(),
-        "a fresh latch is out of band"
-    );
-    let (_, entered) = aoi_transition(AoiState::default(), true, 0);
-    assert!(
-        entered.expect("entering yields a state").in_band(),
-        "and a latch that entered says so"
-    );
+    // ★ WHOEVER LEFT THE REALM HAS NO WORD HERE ANY MORE, and there is no news of it (ADDED by F8-17b behind the control s107). So a ship that flies out and is back
+    // a second later is not spoken of by its word from before that, with whoever was in it then.
+    held.forget(OTHER_REALM);
+    assert_eq!(held.statements_for(OTHER_REALM), None);
+    assert!(held.take_news().is_empty());
 }
 
 #[test]
@@ -1251,13 +1199,8 @@ fn the_membership_verdict_holds_a_passed_realm_across_grace() {
         player(7),
         DVec3::new(500.0, 0.0, 0.0),
     );
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(1),
-        scope: WindowScope::Occupants,
-        static_held: None,
-    };
     // Tick 1: acquire ⇒ the realm is ADDED.
-    let v = window_memberships(&rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]));
+    let v = window_memberships(&rig.tick(opens_inside(OWN_REALM)));
     assert_eq!(v.len(), 1, "one add on acquire");
     assert_eq!(v[0].2, vec![OTHER_REALM], "the child it acquired");
     // Move OUT of the AoI band ⇒ grace begins; the realm is HELD (still `next_in`) ⇒ nothing
@@ -1269,11 +1212,10 @@ fn the_membership_verdict_holds_a_passed_realm_across_grace() {
             "a passed realm is held across the grace window — no flicker"
         );
     }
-    // Grace lapses ⇒ the realm finally leaves the verdict (exactly one removal).
+    // Grace lapses ⇒ the realm finally leaves the verdict (exactly one removal), and for this gateway it stands still no more (stage S4t).
+    let gone = |window| (GATEWAY, WindowId(window), vec![], vec![OTHER_REALM]);
     let v = window_memberships(&rig.tick(vec![]));
-    assert_eq!(v.len(), 1, "one removal once grace lapses");
-    assert!(v[0].2.is_empty(), "nothing added on the final release");
-    assert_eq!(v[0].3, vec![OTHER_REALM], "the passed realm is removed");
+    assert_eq!(v, [gone(2), gone(1)], "one removal once grace lapses");
 }
 
 /// ★ A STATIC ROSTER IS STATED ONCE, NOT TWENTY TIMES A SECOND (slice S10; owner-approved
@@ -1289,13 +1231,14 @@ fn the_membership_verdict_holds_a_passed_realm_across_grace() {
 #[test]
 fn a_static_roster_is_stated_once_and_the_frame_keeps_only_its_stamp() {
     let mut rig = window_rig();
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(1),
-        scope: WindowScope::Occupants,
-        static_held: None,
-    };
-    let sent = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
-    assert_eq!(window_static_rows(&sent).len(), 1, "stated on open");
+    let sent = rig.tick(opens_inside(OWN_REALM));
+    let (still, ends) = still_and_ends(&sent, &[WindowId(1)]);
+    assert_eq!(still.len(), 1, "stated on open");
+    assert_eq!(
+        ends,
+        [(GATEWAY, WindowId(2))],
+        "and the players' opening ends"
+    );
 
     // TWENTY MORE TICKS — one second of a world where nothing moves.
     let mut rosters = 0usize;
@@ -1319,7 +1262,8 @@ fn a_static_roster_is_stated_once_and_the_frame_keeps_only_its_stamp() {
     let sent = rig.tick(vec![]);
     assert!(window_frames(&sent)[0].4.is_empty());
     let stats = rig.world.resource::<StubStats>();
-    assert_eq!(stats.window_static_rows_sent, 1, "once, across 22 ticks");
+    let said = (stats.window_static_rows_sent, stats.window_openings_ended);
+    assert_eq!(said, (1, 1), "once, across 22 ticks");
     assert_eq!(
         stats.window_frame_rows_sent, 0,
         "no row rode the lossy lane"
@@ -1375,19 +1319,15 @@ fn a_changed_body_re_ships_past_the_digest_baseline() {
 
 #[test]
 fn an_occupants_window_ships_rows_bodies_and_membership_send_on_change() {
-    // §2.9 steps 1/3/4/5 on an Occupants window: ONE WindowFrame per tick (hop: None, the
-    // authored roster verbatim, stamped at the one universe tick), the self-look + the armed
-    // child's marker ON OPEN, the SL7 verdict as one added-batch — then a SECOND tick ships
-    // the per-tick frame again and NOTHING else (send-on-change holds its tongue).
+    // §2.9 steps 1/3/4/5 for a gateway whose player stands here (RESTATED by F8-17b, rule (n)): on the
+    // window for everybody ONE WindowFrame per tick (hop: None, the authored roster verbatim, stamped at
+    // the one universe tick) and the self-look ON OPEN; on the players' own window the SL7 verdict as one
+    // added-batch and the end of the opening — then a SECOND tick ships the per-tick frame again and
+    // NOTHING else (send-on-change holds its tongue).
     let mut rig = window_rig();
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(1),
-        scope: WindowScope::Occupants,
-        static_held: None,
-    };
-    let sent = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
+    let sent = rig.tick(opens_inside(OWN_REALM));
     let frames = window_frames(&sent);
-    assert_eq!(frames.len(), 1, "ONE frame per tick per open window");
+    assert_eq!(frames.len(), 1, "ONE frame per tick for everybody");
     let (to, window, at, hop, rows) = &frames[0];
     assert_eq!(*to, GATEWAY);
     assert_eq!(*window, WindowId(1));
@@ -1401,8 +1341,9 @@ fn an_occupants_window_ships_rows_bodies_and_membership_send_on_change() {
         "a static child does not ride the per-tick frame: {rows:?}"
     );
     // …and the FULL roster arrived ONCE, on the reliable lane, in the sender's own frame.
-    let statics = window_static_rows(&sent);
-    assert_eq!(statics.len(), 1, "one static roster per open window");
+    let (statics, ends) = still_and_ends(&sent, &[WindowId(1)]);
+    assert_eq!(statics.len(), 1, "one static roster for everybody");
+    assert_eq!(ends, [(GATEWAY, WindowId(2))], "the end of the opening");
     let rows = &statics[0].2;
     // ★ THE CHILDREN IN RANGE (owner decision 3, 2026-09-02 — R10): the dot at 500 m puts the
     // armed child in its band; the quiet child 40 km out has an inert band and sleeps. A sleeping
@@ -1432,7 +1373,7 @@ fn an_occupants_window_ships_rows_bodies_and_membership_send_on_change() {
     // The verdict: the armed child is in the dot's band; the quiet child (inert band) is not.
     assert_eq!(
         window_memberships(&sent),
-        vec![(GATEWAY, WindowId(1), vec![OTHER_REALM], vec![])]
+        vec![(GATEWAY, WindowId(2), vec![OTHER_REALM], vec![])]
     );
     // Second tick: the per-tick frame repeats (its STAMP is what the composer aligns chains on, so it
     // is owed every tick even when it carries no rows); bodies, membership and the static roster are
@@ -1456,10 +1397,12 @@ fn an_occupants_window_ships_rows_bodies_and_membership_send_on_change() {
         stats.window_bodies_sent, 1,
         "the own look alone — a parent draws no child (step 5)"
     );
-    assert_eq!(stats.window_memberships_sent, 1);
+    // (The list has a beginning, and then its names: stage S4t.)
+    assert_eq!(stats.window_memberships_sent, 2);
     // …and the static roster was stated ONCE across BOTH ticks — not twice.
     assert_eq!(stats.window_static_rows_sent, 1);
-    assert_eq!(stats.windows_open, 1);
+    assert_eq!(stats.window_openings_ended, 1);
+    assert_eq!(stats.windows_open, 2);
 }
 
 /// ★ B140: a parent STATES each bodied child's charter on the window body lane — only for a child the window holds in
@@ -1497,12 +1440,7 @@ fn a_parent_states_its_in_range_childs_charter_and_says_it_once() {
         .resource_mut::<crate::stub::window::ChildCharters>()
         .0
         .extend([(OTHER_REALM, charter(9_818)), (quiet, charter(1_620))]);
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(1),
-        scope: WindowScope::Occupants,
-        static_held: None,
-    };
-    let sent = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
+    let sent = rig.tick(opens_inside(OWN_REALM));
     let bodies = window_bodies(&sent);
     assert_eq!(
         bodies
@@ -1565,40 +1503,43 @@ fn the_keep_alive_re_assert_re_serves_the_whole_set_so_silence_means_a_dead_real
     // send-on-change lane that only ever speaks on CHANGE cannot distinguish "nothing changed"
     // from "the realm behind this statement stopped speaking", so a keep-alive `WindowOpen`
     // (which the subscriber already sends on its own derived cadence) clears the baselines and
-    // re-serves the whole body set and the whole membership verdict. Without this, a departed
+    // re-serves the whole body set. Without this, a departed
     // system's last look would sit in the composer forever and never shrink back to a dot.
+    // ★ RESTATED by F8-17b, stage S4t: the list of who is in range is not said again by that. The keep-alive says which list the gateway holds, and a
+    // wrong one is put right once in a window's life (`the_keep_alive_compares_a_counter_and_does_not_re_ship_the_static_roster`).
     let mut rig = window_rig();
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(1),
-        scope: WindowScope::Occupants,
-        static_held: None,
-    };
-    let sent = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
+    let sent = rig.tick(opens_inside(OWN_REALM));
     let first_bodies = window_bodies(&sent);
-    let first_membership = window_memberships(&sent);
+    assert_eq!(
+        window_memberships(&sent),
+        [(GATEWAY, WindowId(2), vec![OTHER_REALM], vec![])]
+    );
     assert_eq!(
         first_bodies.len(),
         1,
         "the full set on open: the own look alone (step 5)"
     );
-    assert_eq!(first_membership.len(), 1);
     // A quiet tick is still quiet — the re-assert is the BEAT, not every tick.
     rig.set_local_tick(2);
     assert_eq!(window_bodies(&rig.tick(vec![])), vec![]);
-    // The keep-alive: the SAME window, the SAME scope. Byte-for-byte the same statements come
+    // The keep-alive: the SAME windows, the SAME scopes. Byte-for-byte the same statements come
     // back out (the realm is still stating exactly what it stated), counted as a re-assert.
     rig.set_local_tick(3);
-    let sent = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
+    let sent = rig.tick(opens_inside(OWN_REALM));
     assert_eq!(window_bodies(&sent), first_bodies);
-    assert_eq!(window_memberships(&sent), first_membership);
+    assert_eq!(words_of_names(&sent), []);
     let stats = rig.world.resource::<StubStats>();
-    assert_eq!(stats.window_reasserted, 1);
-    assert_eq!(stats.windows_opened, 1, "a keep-alive is not a new window");
+    assert_eq!(stats.window_reasserted, 2);
+    assert_eq!(stats.windows_opened, 2, "a keep-alive is not a new window");
     assert_eq!(
         stats.window_bodies_sent, 2,
         "the one own look, served twice"
     );
-    assert_eq!(stats.window_memberships_sent, 2);
+    assert_eq!(
+        stats.window_memberships_sent, 2,
+        "a beginning and the names"
+    );
+    assert_eq!(stats.window_openings_ended, 1, "an opening ends once");
 }
 
 /// [`window_rig`] with the shard's own realm NAMED, so the roster can adopt a child at runtime (the
@@ -1688,20 +1629,21 @@ fn a_child_window_whose_hop_row_is_missing_is_counted_and_said_once_per_beat() {
 
 /// ★ EACH PART NAMES ITS PLACE IN ITS TICK (minor 35, owner-approved 2026-09-27 under SL6, after the
 /// far planets that blink): a frame over the datagram budget goes out in parts numbered from 0, each
-/// with the tick's part count, the tick's one stamp and the hop, each within the budget; together the
+/// with the tick's part count and the tick's one stamp, each within the budget; together the
 /// parts carry every row once, in the author's order. A tick with no rows still sends part 0 of 1.
+///
+/// ★ RESTATED by F8-17b, rule (n): the rows go to the window for everybody alone, with no hop; the window of the lookers in a child hears in one part of its
+/// own where that child is, and no row. Before, each window heard all rows, and each part carried the hop.
 ///
 /// Example: forty planets under a 600-byte budget go out in several parts; the gateway can see that
 /// the tick is whole only when it holds every number below the count.
 #[test]
-fn a_frame_over_the_budget_goes_out_in_numbered_parts_each_with_the_hop() {
+fn a_frame_over_the_budget_goes_out_in_numbered_parts_and_the_hop_in_one_of_its_own() {
     let mut rig = window_rig();
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(2),
-        scope: WindowScope::Child(OTHER_REALM),
-        static_held: None,
-    };
-    rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
+    rig.tick(vec![
+        opens(GATEWAY, 1, WindowScope::Occupants),
+        opens(GATEWAY, 2, WindowScope::Child(OTHER_REALM)),
+    ]);
     const BUDGET: usize = 600;
     rig.world
         .resource_mut::<StubConfig>()
@@ -1729,27 +1671,41 @@ fn a_frame_over_the_budget_goes_out_in_numbered_parts_each_with_the_hop() {
             Fence(1),
             rig.world.resource::<RealmRegions>(),
             &book,
-            rows,
+            &[((GATEWAY, WindowId(1)), rows.to_vec())],
             rig.world.resource::<OpenWindows>(),
             &mut stats,
             &mut outbox,
         );
         (stats, outbox)
     };
-    let (stats, outbox) = emit(&rig, &rows);
-    let parts: Vec<_> = outbox
-        .0
-        .iter()
-        .map(|(_, class, bytes, _)| {
+    // What one emission says: every frame as it is read, and where each stands in its tick.
+    let said = |outbox: &crate::runtime::OutboundBox| {
+        let sent = outbox.0.iter().map(|(to, class, bytes, _)| {
             assert_eq!(*class, MsgClass::RealmSnapshot);
             assert!(
                 bytes.len() <= BUDGET,
                 "a part of {} bytes over the budget",
                 bytes.len()
             );
+            (*to, *class, bytes.to_vec())
+        });
+        let sent: Vec<(NodeId, MsgClass, Vec<u8>)> = sent.collect();
+        let places = sent.iter().map(|(_, _, bytes)| {
             window_frame_place(bytes).expect("the emitter sends window frame parts only")
-        })
-        .collect();
+        });
+        let places: Vec<_> = places.collect();
+        let of_whom = window_frames(&sent).into_iter();
+        let of_whom = of_whom.map(|(_, window, _, hop, _)| (window, hop.map(|h| h.child)));
+        (places, of_whom.collect::<Vec<_>>())
+    };
+    let (stats, outbox) = emit(&rig, &rows);
+    let (mut parts, of_whom) = said(&outbox);
+    // The last one is the hop's: one part, and no row in it.
+    let everybodys = (WindowId(1), None);
+    let the_hops = (WindowId(2), Some(OTHER_REALM));
+    assert_eq!(of_whom.last(), Some(&the_hops));
+    assert_eq!(parts.pop(), Some((at, 0, 1, Vec::new())));
+    assert_eq!(of_whom[..parts.len()], vec![everybodys; parts.len()]);
     assert!(parts.len() > 1, "forty planets do not fit one part");
     let count = u32::try_from(parts.len()).expect("a handful of parts");
     let mut carried = Vec::new();
@@ -1758,21 +1714,14 @@ fn a_frame_over_the_budget_goes_out_in_numbered_parts_each_with_the_hop() {
         carried.extend(part_rows.iter().map(|r| r.realm));
     }
     assert_eq!(carried, rows.iter().map(|r| r.realm).collect::<Vec<_>>());
-    // Every part carries the hop: one datagram may arrive without the others.
-    for (_, _, bytes, _) in &outbox.0 {
-        let sent = vec![(GATEWAY, MsgClass::RealmSnapshot, bytes.to_vec())];
-        let frames = window_frames(&sent);
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].3.map(|h| h.child), Some(OTHER_REALM));
-    }
-    assert_eq!(stats.window_frames_sent, u64::from(count));
+    assert_eq!(stats.window_frames_sent, u64::from(count) + 1);
     assert_eq!(stats.window_frame_rows_sent, 40);
-    // A tick with no rows: one part, number 0 of 1.
+    // A tick with no rows: one part to each window, number 0 of 1.
     let (_, outbox) = emit(&rig, &[]);
-    assert_eq!(outbox.0.len(), 1);
+    let one = (at, 0, 1, Vec::new());
     assert_eq!(
-        window_frame_place(&outbox.0[0].2),
-        Some((at, 0, 1, Vec::new()))
+        said(&outbox),
+        (vec![one.clone(), one], vec![everybodys, the_hops])
     );
     // Any other message is not a part.
     assert_eq!(
@@ -1784,10 +1733,11 @@ fn a_frame_over_the_budget_goes_out_in_numbered_parts_each_with_the_hop() {
     );
 }
 
-/// The admitted set of a window may name a realm that left the roster since (a stale verdict) and a
-/// direct child with no look: neither gets a marker, and the emitter never panics on either.
+/// A gateway can hear of a realm that is no child here (its player's ship left, and the window round it stays for some ticks) and of a child that has no look:
+/// no statement is made about either of them, the child has its row and the stranger none, and the emitter never panics on either. (RESTATED by F8-17b, rule
+/// (n): whom a gateway hears of is what its windows name.)
 #[test]
-fn a_stale_admitted_realm_and_a_look_less_child_get_no_marker() {
+fn a_realm_that_is_no_child_here_and_a_look_less_child_get_no_statement() {
     let mut rig = window_rig_owned();
     let blind = RealmId::Planet(78);
     rig.world
@@ -1801,28 +1751,21 @@ fn a_stale_admitted_realm_and_a_look_less_child_get_no_marker() {
                 100.0,
             )
         });
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(6),
-        scope: WindowScope::Child(OTHER_REALM),
-        static_held: None,
-    };
-    rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
-    {
-        let mut windows = rig.world.resource_mut::<OpenWindows>();
-        let held = windows
-            .0
-            .get_mut(&(GATEWAY, WindowId(6)))
-            .expect("the window is open");
-        held.membership_sent.insert(RealmId::Planet(99)); // never on this roster
-        held.membership_sent.insert(blind);
-    }
-    let sent = rig.tick(vec![]);
-    let bodies = window_bodies(&sent);
-    assert!(
-        bodies
-            .iter()
-            .all(|(_, _, subject, _)| *subject != RealmId::Planet(99) && *subject != blind),
-        "{bodies:?}"
+    let stranger = RealmId::Planet(99); // never on this roster
+    let sent = rig.tick(vec![
+        opens(GATEWAY, 1, WindowScope::Occupants),
+        opens(GATEWAY, 6, WindowScope::Child(stranger)),
+        opens(GATEWAY, 7, WindowScope::Child(blind)),
+    ]);
+    let about: Vec<RealmId> = window_bodies(&sent).into_iter().map(|b| b.2).collect();
+    assert_eq!(about, [OWN_REALM], "the realm's own look alone");
+    let still = window_static_rows(&sent);
+    let names = |rows: &[RealmSnap]| rows.iter().map(|row| row.realm).collect::<Vec<_>>();
+    let still: Vec<_> = still.iter().map(|(_, w, rows)| (*w, names(rows))).collect();
+    assert_eq!(
+        still[0],
+        (WindowId(1), vec![blind]),
+        "the child has its row, the stranger none"
     );
 }
 
@@ -1832,23 +1775,24 @@ fn a_child_window_ships_the_hop_row_pre_inverted_at_the_author() {
     // inversion made at the author. Identity orientation + zero spin (every placement of THE
     // world today) ⇒ the inversion is exactly the negated placement — asserted EXACTLY.
     let mut rig = window_rig();
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(2),
-        scope: WindowScope::Child(OTHER_REALM),
-        static_held: None,
-    };
-    let sent = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
+    let sent = rig.tick(vec![
+        opens(GATEWAY, 1, WindowScope::Occupants),
+        opens(GATEWAY, 2, WindowScope::Child(OTHER_REALM)),
+    ]);
     let frames = window_frames(&sent);
-    assert_eq!(frames.len(), 1);
-    let (_, window, _, hop, rows) = &frames[0];
-    assert_eq!(*window, WindowId(2));
-    // ★ RE-BASED IN S10: the roster rides the reliable static lane, and it is the same roster whatever
-    // the scope — which is what this line always asserted, now read where the rows are.
-    assert!(rows.is_empty(), "no mover rides this fixture's frame");
-    let statics = window_static_rows(&sent);
+    assert_eq!(
+        frames.iter().map(|f| f.1).collect::<Vec<_>>(),
+        [WindowId(1), WindowId(2)]
+    );
+    assert_eq!(frames[0].3, None, "no hop for everybody");
+    let (_, _, _, hop, rows) = &frames[1];
+    assert!(rows.is_empty(), "the lookers' own window carries no row");
+    // ★ RE-BASED IN S10, and by F8-17b's rule (n): the roster rides the reliable lane, once, on the window for everybody.
+    let (statics, ends) = still_and_ends(&sent, &[WindowId(1)]);
     assert_eq!(statics.len(), 1);
+    assert_eq!(ends, [(GATEWAY, WindowId(2))]);
     // The roster is the children in range plus the hop child (owner decision 3, R10): the armed
-    // child is both, the quiet child is neither, so one row rides — the same rule for every scope.
+    // child is both, the quiet child is neither, so one row rides.
     assert_eq!(
         statics[0].2.iter().map(|r| r.realm).collect::<Vec<_>>(),
         vec![OTHER_REALM],
@@ -1911,8 +1855,8 @@ fn the_hop_carries_the_movers_velocity_and_spin_as_authored() {
 
 #[test]
 fn assert_window_emission_feature_anywhere() {
-    // HR4 G-IDENTICAL: the IDENTICAL window-emission feature — one frame per tick per window,
-    // the pre-inverted hop at the author, the look/marker bodies, the SL7 verdict — on a
+    // HR4 G-IDENTICAL: the IDENTICAL window-emission feature — one frame per tick for everybody and
+    // one with the hop for the lookers in the child, the look, the SL7 verdicts, the ends of the openings — on a
     // SYSTEM shard (child = Planet) AND a PLANET shard (child = Area), under their REAL
     // capability profiles. The emitter is kind-BLIND, so the two runs differ ONLY in the
     // realm ids they name: every VALUE (poses, hop numbers, bags, stamps) is byte-equal.
@@ -1951,30 +1895,34 @@ fn assert_window_emission_feature_anywhere() {
     );
     let (a_frames, a_bodies, a_members, a_static) = a;
     let (b_frames, b_bodies, b_members, b_static) = b;
-    assert_eq!(a_frames.len(), 2, "one frame per open window (System run)");
-    assert_eq!(b_frames.len(), 2, "one frame per open window (Planet run)");
+    // Window 1 is for everybody, window 2 for the lookers in the child, window 3 for the players who stand here (who get no frame of their own).
+    assert_eq!(
+        a_frames.len(),
+        2,
+        "everybody's frame and the hop (System run)"
+    );
+    assert_eq!(
+        b_frames.len(),
+        2,
+        "everybody's frame and the hop (Planet run)"
+    );
     // ★ THE ROW COMPARISON, MOVED TO THE STATIC LANE (S10) so this gate keeps its teeth. One roster
-    // per open window on each run; the VALUES must be identical across the two shard kinds and only
-    // the realm NAMES may differ — which is the whole of what G-IDENTICAL asserts.
-    assert_eq!(
-        a_static.len(),
-        2,
-        "one static roster per window (System run)"
-    );
-    assert_eq!(
-        b_static.len(),
-        2,
-        "one static roster per window (Planet run)"
-    );
-    for ((_, aw, arows), (_, bw, brows)) in a_static.iter().zip(b_static.iter()) {
-        assert_eq!(aw, bw, "same window order");
-        assert_eq!(arows.len(), 1);
-        assert_eq!(brows.len(), 1);
-        assert_eq!(arows[0].pose.pos, brows[0].pose.pos);
-        assert_eq!(arows[0].pose.vel, brows[0].pose.vel);
-        assert_eq!(arows[0].realm, OTHER_REALM);
-        assert_eq!(brows[0].realm, RealmId::Area(99));
-    }
+    // for everybody on each run with its end, and an end on each of the two lookers' windows; the VALUES must be identical
+    // across the two shard kinds and only the realm NAMES may differ — which is the whole of what G-IDENTICAL asserts.
+    let windows = |statics: &[(NodeId, WindowId, Vec<RealmSnap>)]| {
+        statics
+            .iter()
+            .map(|s| (s.1.0, s.2.len()))
+            .collect::<Vec<_>>()
+    };
+    let expected = [(1, 1), (1, 0), (2, 0), (3, 0)];
+    assert_eq!(windows(&a_static), expected, "System run");
+    assert_eq!(windows(&b_static), expected, "Planet run");
+    let (arows, brows) = (&a_static[0].2, &b_static[0].2);
+    assert_eq!(arows[0].pose.pos, brows[0].pose.pos);
+    assert_eq!(arows[0].pose.vel, brows[0].pose.vel);
+    assert_eq!(arows[0].realm, OTHER_REALM);
+    assert_eq!(brows[0].realm, RealmId::Area(99));
     for ((_, aw, aat, ahop, arows), (_, bw, bat, bhop, brows)) in
         a_frames.iter().zip(b_frames.iter())
     {
@@ -2007,38 +1955,24 @@ fn assert_window_emission_feature_anywhere() {
     // the subject id differs per run. No marker: a parent draws no child (step 5, 2026-09-04).
     let look = vd_core::look::look_bag(&Boundary::Shell { r: 100_000.0 });
     let expected = |own: RealmId| {
-        vec![
-            (
-                GATEWAY,
-                WindowId(1),
-                own,
-                BodyStmt::SelfLook { bag: look.clone() },
-            ),
-            (
-                GATEWAY,
-                WindowId(2),
-                own,
-                BodyStmt::SelfLook { bag: look.clone() },
-            ),
-        ]
+        vec![(
+            GATEWAY,
+            WindowId(1),
+            own,
+            BodyStmt::SelfLook { bag: look.clone() },
+        )]
     };
     assert_eq!(a_bodies, expected(OWN_REALM));
     assert_eq!(b_bodies, expected(RealmId::Planet(42)));
-    // The verdicts, ONE PER WINDOW — and the second one is what the 2026-09-01 ruling changed. This
+    // The verdicts, ONE PER WINDOW OF LOOKERS — and the one of the child's window is what the 2026-09-01 ruling changed. This
     // used to assert exactly ONE message per run, because the `Child` window's proxy verdict was gated
     // on a live occupancy bit and no bit is planted here. An OPEN WINDOW is now itself the demand
     // (V1/V5): the gateway does not open a `Child(c)` window unless somebody is looking from inside c,
     // so the fold builds c's stand-in observer from the window and answers by geometry.
-    assert_eq!(a_members.len(), 2);
-    assert_eq!(b_members.len(), 2);
-    assert_eq!(a_members[0].1, WindowId(1));
-    assert_eq!(b_members[0].1, WindowId(1));
-    assert_eq!(a_members[0].2, vec![OTHER_REALM]);
-    assert_eq!(b_members[0].2, vec![RealmId::Area(99)]);
-    assert_eq!(a_members[1].1, WindowId(2));
-    assert_eq!(b_members[1].1, WindowId(2));
-    assert_eq!(a_members[1].2, vec![OTHER_REALM]);
-    assert_eq!(b_members[1].2, vec![RealmId::Area(99)]);
+    let expected =
+        |child: RealmId| [2, 3].map(|window| (GATEWAY, WindowId(window), vec![child], vec![]));
+    assert_eq!(a_members, expected(OTHER_REALM));
+    assert_eq!(b_members, expected(RealmId::Area(99)));
 }
 
 #[test]
@@ -2093,7 +2027,7 @@ fn a_dead_gateways_windows_die_by_the_derived_ttl_with_zero_leaked_emissions() {
         vec![],
         "no verdict leaks past the TTL"
     );
-    assert_eq!(rig.world.resource::<OpenWindows>().0.len(), 0);
+    assert_eq!(rig.world.resource::<OpenWindows>().len(), 0);
     let stats = rig.world.resource::<StubStats>();
     assert_eq!(stats.window_ttl_expired, 2, "each expiry counted");
     assert_eq!(stats.windows_open, 0, "the gauge reads the empty registry");
@@ -2305,10 +2239,11 @@ fn the_live_siblings_interior_is_one_level_out_and_never_deeper_q1() {
         .collect();
     let frames = window_frames(&sent);
     assert_eq!(frames.len(), 2, "both windows serve (non-vacuous)");
-    // ★ RE-BASED IN S10: the roster rides the reliable static lane now, one per open window. The
+    // ★ RE-BASED IN S10, and by F8-17b's rule (n): the roster rides the reliable lane, once for everybody. The
     // non-vacuity this guarded is preserved — it just reads the lane the rows actually travel on.
-    let statics = window_static_rows(&sent);
-    assert_eq!(statics.len(), 2, "a roster per window (non-vacuous)");
+    let (statics, ends) = still_and_ends(&sent, &[WindowId(1)]);
+    assert_eq!(statics.len(), 1, "a roster for everybody (non-vacuous)");
+    assert_eq!(ends, [(GATEWAY, WindowId(2))]);
     for (_, _, rows) in &statics {
         assert!(
             !rows.is_empty(),
@@ -2385,7 +2320,7 @@ fn the_live_siblings_interior_is_one_level_out_and_never_deeper_q1() {
     // on the per-tick frame. The Q1 fence this asserts — ONE level in, stated by that realm itself — is
     // unchanged; only which lane carries the statement moved.
     assert!(frames[0].4.is_empty(), "no mover at this level");
-    let statics = window_static_rows(&sent);
+    let statics = still_and_ends(&sent, &[WindowId(1)]).0;
     assert_eq!(statics.len(), 1);
     assert_eq!(
         statics[0].2.iter().map(|r| r.realm).collect::<Vec<_>>(),
@@ -2492,36 +2427,23 @@ fn a_child_window_serves_a_ship_and_still_guards_a_stranger_and_a_rotated_hop() 
 
 #[test]
 fn window_membership_rides_the_one_fold_and_stands_when_the_last_observer_leaves() {
-    // §2.9 step 5: the verdict is THE existing aoi_decide fold — per-dot for Occupants
-    // (scoped to the OPENER's own dots: a second gateway's window has no looker here, so it is
-    // told nothing), the occupied-child proxy set for Child scopes. ★ CORRECTED (F8-15e part (d)):
+    // §2.9 step 5: the verdict is THE existing aoi_decide fold — per-dot for the window of the players who
+    // stand here (scoped to the OPENER's own dots: a second gateway's window has no looker here, so it is
+    // told nothing), the occupied-child proxy set for the window round a child. ★ CORRECTED (F8-15e part (d)):
     // when the last looker of a window leaves, the window keeps its list; this gate stated that
-    // the list was emptied then.
+    // the list was emptied then. ★ RESTATED by F8-17b, rule (n): the window for everybody is told no list.
     let near = DVec3::new(500.0, 0.0, 0.0);
     let mut rig = parent_with_two_planet_children(near);
     inject_bit(&mut rig, RealmId::Planet(42));
     insert_owned_dot(&mut rig, SESSION, player(7), DVec3::new(500.0, 0.0, 0.0));
+    let here = WindowScope::Child(OWN_REALM);
     let sent = rig.tick(vec![
-        wire_msg(
-            GATEWAY,
-            MsgClass::Control,
-            &GatewayToShard::WindowOpen {
-                window: WindowId(1),
-                scope: WindowScope::Occupants,
-                static_held: None,
-            },
-        ),
+        opens(GATEWAY, 1, WindowScope::Occupants),
+        opens(GATEWAY, 3, here),
         // A SECOND subscriber (another gateway) with no dots here: nobody is judged for it —
         // the fold is scoped per opener, never a global union.
-        wire_msg(
-            ANCESTOR,
-            MsgClass::Control,
-            &GatewayToShard::WindowOpen {
-                window: WindowId(1),
-                scope: WindowScope::Occupants,
-                static_held: None,
-            },
-        ),
+        opens(ANCESTOR, 1, WindowScope::Occupants),
+        opens(ANCESTOR, 3, here),
         wire_msg(
             GATEWAY,
             MsgClass::Control,
@@ -2529,30 +2451,22 @@ fn window_membership_rides_the_one_fold_and_stands_when_the_last_observer_leaves
                 window: WindowId(7), // unknown — the counted no-op rides the same tick
             },
         ),
-        wire_msg(
-            GATEWAY,
-            MsgClass::Control,
-            &GatewayToShard::WindowOpen {
-                window: WindowId(2),
-                scope: WindowScope::Child(RealmId::Planet(42)),
-                static_held: None,
-            },
-        ),
+        opens(GATEWAY, 2, WindowScope::Child(RealmId::Planet(42))),
     ]);
     let members = window_memberships(&sent);
-    // GATEWAY's dot stands in BOTH armed bands (42 at the origin, 43 at 500) ⇒ its Occupants
-    // verdict is both; the occupied child 42 (reach = its own 1000 m extent) also reaches
+    // GATEWAY's dot stands in BOTH armed bands (42 at the origin, 43 at 500) ⇒ the list of the
+    // players here is both; the occupied child 42 (reach = its own 1000 m extent) also reaches
     // both ⇒ the Child(42) verdict is both; ANCESTOR's window is told nothing (no looker).
     let both = vec![RealmId::Planet(42), RealmId::Planet(43)];
     assert_eq!(
         members,
         vec![
-            (GATEWAY, WindowId(1), both.clone(), vec![]),
             (GATEWAY, WindowId(2), both.clone(), vec![]),
+            (GATEWAY, WindowId(3), both.clone(), vec![]),
         ]
     );
-    // The dot detaches and the child's bit expires. The Occupants window has no looker left, so it
-    // keeps its list. The Child window has one: it is still open, and an open window IS the
+    // The dot detaches and the child's bit expires. The window of the players here has no looker left, so it
+    // keeps its list. The window round the child has one: it is still open, and an open window IS the
     // demand (ruling 2026-09-01 V1/V5) — a looker who is still looking still gets a picture. This
     // block once asserted that BOTH windows emptied, which was the bit deciding what could be seen.
     rig.world.resource_mut::<Dots>().0.clear();
@@ -2628,27 +2542,24 @@ fn list_rig_on(is_planet: bool, base: StubConfig) -> (Rig, RealmId, FrameRef) {
     (rig, child, frame)
 }
 
-/// One list of the realms in range: who is in it, and who left it.
+/// One word of the list of the realms in range: who came, and who left. (★ Stage S4t: where it names nobody, the whole list comes now.)
 type RangeList = (Vec<RealmId>, Vec<RealmId>);
 
-/// What the shard says of the realms in range, and how many lists of still rows, in the next tick of `rig`, in which its
-/// gateway opens window 1 or keeps it alive where `opens`.
+/// What the shard says of the realms in range, and how many words with still rows, in the next tick of `rig`, in which its
+/// gateway opens its two windows here or keeps them alive where `opens` ([`opens_inside`]).
 fn list_tick(rig: &mut Rig, tick: u64, opens: bool) -> (Vec<RangeList>, usize) {
     rig.set_local_tick(tick);
-    let sent = rig.tick(opens.then(open_window_1).into_iter().collect());
-    let lists = window_memberships(&sent).into_iter();
+    let inbound = if opens { opens_both(rig) } else { vec![] };
+    let sent = rig.tick(inbound);
+    let lists = words_of_names(&sent).into_iter();
+    let lists = lists.filter(|(_, window, _, _)| *window == WindowId(2));
     let lists = lists.map(|(_, _, came, left)| (came, left)).collect();
-    (lists, window_static_rows(&sent).len())
+    (lists, still_and_ends(&sent, &[WindowId(1)]).0.len())
 }
 
-/// The rig's gateway opens its window 1 for the player who stands in the realm, or keeps it alive.
-fn open_window_1() -> Inbound {
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(1),
-        scope: WindowScope::Occupants,
-        static_held: None,
-    };
-    wire_msg(GATEWAY, MsgClass::Control, &open)
+/// The rig's gateway opens its two windows on the realm of the rig, or keeps them alive.
+fn opens_both(rig: &Rig) -> Vec<Inbound> {
+    opens_inside(rig.world.resource::<StubConfig>().realm)
 }
 
 /// Which words of a window's opening and of a player's arrival the shard says in the next tick of `rig` after `inbound`,
@@ -2657,29 +2568,51 @@ fn opening_words(rig: &mut Rig, tick: u64, inbound: Vec<Inbound>) -> Vec<&'stati
     rig.set_local_tick(tick);
     let sent = rig.tick(inbound).into_iter();
     let words = sent.filter(|(to, class, _)| (*to == GATEWAY) & (*class == MsgClass::Control));
+    // Each of them on the window of the players here, and on the one for everybody; with names or rows, and with none (stage S4t).
+    let names = [
+        ["who is in range", "the list begins"],
+        ["who stands still no more", "the still list begins"],
+    ];
+    let still = [
+        ["(rows for the players here)", "the opening ends"],
+        ["who stands still", "the still list ends"],
+    ];
+    let is_everybodys = |window: WindowId| usize::from(window == WindowId(1));
     let words = words.filter_map(|(_, _, word)| match postcard::from_bytes(&word) {
-        Ok(ShardToGateway::WindowMembership { .. }) => Some("who is in range"),
-        Ok(ShardToGateway::WindowStaticRows { .. }) => Some("who stands still"),
+        Ok(ShardToGateway::WindowMembership {
+            window,
+            added,
+            removed,
+        }) => {
+            let is_a_beginning = added.is_empty() & removed.is_empty();
+            Some(names[is_everybodys(window)][usize::from(is_a_beginning)])
+        }
+        Ok(ShardToGateway::WindowStaticRows { window, rows, .. }) => {
+            Some(still[is_everybodys(window)][usize::from(rows.is_empty())])
+        }
         Ok(ShardToGateway::SubscriptionReady { .. }) => Some("the player is here"),
         _ => None,
     });
     words.collect()
 }
 
-/// ★ G-ARRIVAL-ORDER (F8-15e part (h), a review's finding; ruling PH83; the step 1 plan's §3.123): the gateway holds this
-/// realm's window open for another player, and a player of it arrives by the shipped hand-over. In the tick of the
-/// promote the realm judges what is in the player's range, and it says that first, who stands still there next, and that
-/// the player is here LAST. On a star system's shard and on a planet's (HR4).
+/// ★ G-ARRIVAL-ORDER (F8-15e part (h), a review's finding; ruling PH83; the step 1 plan's §3.123; RESTATED by F8-17b, rule (n), §3.128): the
+/// gateway holds its windows on this realm open before a player of it arrives by the shipped hand-over. In the tick of the promote the realm judges
+/// what is in the player's range, and it says that first, who stands still there next, then that the opening ends, and that the player is here LAST. On a
+/// star system's shard and on a planet's (HR4). (At the open the realm says to everybody at once that nobody stands still, because it knows of no looker.
+/// ★ RESTATED by its stage S4t: each list has a beginning and an end, and what changes in it later has none.)
 ///
-/// Example: a pilot flies out of System 7. The gateway hears "System 7 is in range", "System 7 stands here", "the pilot
-/// is here", so the pilot's new picture has System 7 in it, also where the three words come in two ticks.
+/// Example: a pilot flies out of System 7. The gateway hears "System 7 is in range", "System 7 stands here", "that was all", "the pilot
+/// is here", so the pilot's new picture has System 7 in it, also where the four words come in two ticks.
 ///
-/// PREDICTED with the control "the word goes out at once": FAILS (the player is here, who is in range, who stands still).
+/// PREDICTED with the control "the word goes out at once": FAILS (the player is here, who is in range, who stands still, the end).
 #[test]
 fn g_arrival_order_the_word_of_a_player_comes_behind_what_is_in_range() {
     for is_planet in [false, true] {
         let (mut rig, _, frame) = list_rig(is_planet);
-        assert!(opening_words(&mut rig, 1, vec![open_window_1()]).is_empty());
+        let both = opens_both(&rig);
+        let nobody = ["the still list begins", "the still list ends"];
+        assert_eq!(opening_words(&mut rig, 1, both), nobody);
         let here = rig.world.resource::<StubConfig>().realm;
         let walker = crate::stub::walker::Walker::login(&config());
         let crossing = InterShardFlow::Transfer(TransferEnvelope {
@@ -2708,7 +2641,13 @@ fn g_arrival_order_the_word_of_a_player_comes_behind_what_is_in_range() {
         }
         assert_eq!(
             opening_words(&mut rig, 5, vec![promote_msg(Fence(2), NodeId(99))]),
-            ["who is in range", "who stands still", "the player is here"],
+            [
+                "the list begins",
+                "who is in range",
+                "who stands still",
+                "the opening ends",
+                "the player is here"
+            ],
             "a planet's shard: {is_planet}"
         );
         // The next tick says none of them again.
@@ -2716,26 +2655,41 @@ fn g_arrival_order_the_word_of_a_player_comes_behind_what_is_in_range() {
     }
 }
 
-/// ★ G-OPENING-LAST AT THE SHARD (F8-15e part (h), a review's finding): who stands still in a window's range is the last
-/// word of its opening. While the realm knows of no looker of that window, it says neither word; then it says both in
-/// one tick, the list first, also where nobody is in range.
+/// ★ G-OPENING-LAST AT THE SHARD (F8-15e part (h), a review's finding; RESTATED by F8-17b, rule (n)): the end of the opening is the last
+/// word of it. While the realm knows of no looker of a window, it says neither the list nor the end; then it says the list first, then who stands still
+/// where that is another list than before, and the end last, all in one tick, also where nobody is in range.
 ///
-/// Example: a pilot walks aboard a hull, and System 7 hears some ticks later that somebody is aboard. Before, it said at
-/// once that nobody stands still in the hull's range, and the gateway took the opening for whole.
+/// Example: a pilot walks aboard a hull, and System 7 hears some ticks later that somebody is aboard. Until then it says no end to the window round the
+/// hull, so the gateway does not take the opening for whole.
 ///
-/// PREDICTED with the control "the still children do not wait": FAILS at the first tick.
+/// PREDICTED with the control "the end does not wait": FAILS at the first tick.
 #[test]
-fn g_opening_last_who_stands_still_is_said_behind_the_first_list() {
+fn g_opening_last_the_end_is_said_behind_the_first_list_and_who_stands_still() {
     for is_planet in [false, true] {
-        for at_m in [500.0, 30_000.0] {
+        for (at_m, said) in [
+            (
+                500.0,
+                vec![
+                    "the list begins",
+                    "who is in range",
+                    "who stands still",
+                    "the opening ends",
+                ],
+            ),
+            (30_000.0, vec!["the list begins", "the opening ends"]),
+        ] {
             let (mut rig, _, frame) = list_rig(is_planet);
-            assert!(opening_words(&mut rig, 1, vec![open_window_1()]).is_empty());
-            assert!(opening_words(&mut rig, 2, vec![open_window_1()]).is_empty());
+            // (The keep-alive holds no list. What the realm said a moment ago is on its way, so it says nothing again: stage S4t.)
+            let nobody = vec!["the still list begins", "the still list ends"];
+            for (tick, said) in [(1, nobody), (2, vec![])] {
+                let both = opens_both(&rig);
+                assert_eq!(opening_words(&mut rig, tick, both), said);
+            }
             let place = DVec3::new(at_m, 0.0, 0.0);
             insert_owned_dot_framed(&mut rig, SESSION, player(7), frame, place);
             assert_eq!(
                 opening_words(&mut rig, 3, vec![]),
-                ["who is in range", "who stands still"],
+                said,
                 "a planet's shard: {is_planet}, the looker at {at_m} m"
             );
             assert!(opening_words(&mut rig, 4, vec![]).is_empty());
@@ -2744,7 +2698,8 @@ fn g_opening_last_who_stands_still_is_said_behind_the_first_list() {
 }
 
 /// ★ G-VERDICT-NOBODY AT THE SHARD (F8-15e part (d), ruling PH83; the step 1 plan's §3.123): the first list that a window
-/// is told is said also where it names nobody, once there is a looker to judge it for, and again at each keep-alive.
+/// is told is said also where it names nobody, once there is a looker to judge it for. ★ RESTATED by F8-17b, stage S4t: and again where the gateway still says
+/// that it holds none a life of a window later.
 /// PREDICTED on the text before: FAILS at the second tick (nothing was said, so the gateway did not know whether a list
 /// was still on its way).
 #[test]
@@ -2757,40 +2712,45 @@ fn g_verdict_nobody_a_window_is_told_that_nobody_is_in_range() {
         insert_owned_dot_framed(&mut rig, SESSION, player(7), frame, far);
         assert_eq!(list_tick(&mut rig, 2, false).0, [(vec![], vec![])]);
         assert_eq!(list_tick(&mut rig, 3, false).0, []);
-        assert_eq!(list_tick(&mut rig, 4, true).0, [(vec![], vec![])]);
+        assert_eq!(list_tick(&mut rig, 4, true).0, []);
         assert_eq!(list_tick(&mut rig, 5, false).0, []);
+        let over = 2 + window_life_ticks(rig.world.resource::<StubConfig>());
+        assert_eq!(list_tick(&mut rig, over, true).0, []);
+        assert_eq!(list_tick(&mut rig, over + 1, true).0, [(vec![], vec![])]);
+        assert_eq!(list_tick(&mut rig, over + 2, true).0, []);
     }
 }
 
-/// ★ G-VERDICT-LEAVES (F8-15e part (d)): a realm leaves the range in the very tick of a keep-alive. The whole list is
-/// said again, with the word that this one left. PREDICTED on the text before: FAILS (the shard had forgotten what it
-/// had said, so nobody ever heard that the realm left).
+/// ★ G-VERDICT-LEAVES (F8-15e part (d)): a realm leaves the range in the very tick of a keep-alive. The window is told that
+/// this one left. PREDICTED on the text before: FAILS (the shard had forgotten what it
+/// had said, so nobody ever heard that the realm left). (★ RESTATED by F8-17b, stage S4t: the whole list was said again at each keep-alive.)
 #[test]
 fn g_verdict_leaves_a_realm_that_leaves_at_the_beat_is_said_to_leave() {
     for is_planet in [false, true] {
         let (mut rig, child, frame) = list_rig(is_planet);
         let near = DVec3::new(500.0, 0.0, 0.0);
         insert_owned_dot_framed(&mut rig, SESSION, player(7), frame, near);
-        assert_eq!(list_tick(&mut rig, 1, true).0, [(vec![child], vec![])]);
-        assert_eq!(list_tick(&mut rig, 2, true).0, [(vec![child], vec![])]);
+        let whole = [(vec![], vec![]), (vec![child], vec![])];
+        assert_eq!(list_tick(&mut rig, 1, true).0, whole);
+        assert_eq!(list_tick(&mut rig, 2, true).0, []);
         move_dot(&mut rig, SESSION, DVec3::new(3_000.0, 0.0, 0.0));
         for tick in 3..=5 {
             assert_eq!(list_tick(&mut rig, tick, false).0, [], "tick {tick}");
         }
         assert_eq!(list_tick(&mut rig, 6, true).0, [(vec![], vec![child])]);
         assert_eq!(list_tick(&mut rig, 7, false).0, []);
-        assert_eq!(list_tick(&mut rig, 8, true).0, [(vec![], vec![])]);
+        assert_eq!(list_tick(&mut rig, 8, true).0, []);
     }
 }
 
 /// ★ G-ROSTER-CROSSES (F8-16a; written after the wide sweep of G-TOLD, whose story had this hole and the shard has not): the
-/// keep-alive of a window and a new list of its still children cross on the way. The keep-alive states the digest of the list
+/// keep-alive of a window and a change of its still children cross on the way. The keep-alive states the number of the list
 /// before, and in the tick in which it comes the still children are again the ones of that list. The shard says them once
 /// more, because the gateway holds the newer list, where they are not.
 ///
-/// The rows carry the tick of their statement ([`OpenWindow`]'s `static_at`), so the digest of an older list is never the one
-/// of the newest rows. PREDICTED: PASSES; with the control "compared at no tick" it FAILS, and the city is out of the picture
-/// until the next keep-alive.
+/// ★ RESTATED by F8-17b, stage S4t: the shard knows each number that the list had in the last seconds, so an older number asks for no whole list; and a city that is
+/// back is a change of the list. The same once more, a life of a window behind the last whole list.
+/// PREDICTED: PASSES; with the control "the older numbers are forgotten" it FAILS the second time, by a whole list for each window.
 ///
 /// **Example.** A pilot flies along the edge of the range of a city. The city leaves the range and is back a tenth of a
 /// second later, and the gateway's beat falls between the two words.
@@ -2798,53 +2758,49 @@ fn g_verdict_leaves_a_realm_that_leaves_at_the_beat_is_said_to_leave() {
 fn g_roster_crosses_a_keep_alive_that_left_before_the_newest_list_brings_it_again() {
     for is_planet in [false, true] {
         let (mut rig, child, frame) = list_rig(is_planet);
-        let opens = |held: Option<&Vec<RealmSnap>>| {
-            let digest = |rows: &Vec<RealmSnap>| {
-                let encoded = postcard::to_allocvec(rows).expect("the rows encode");
-                crate::stub::relay::statement_digest(&encoded)
-            };
-            let open = GatewayToShard::WindowOpen {
-                window: WindowId(1),
-                scope: WindowScope::Occupants,
-                static_held: held.map(digest),
-            };
-            wire_msg(GATEWAY, MsgClass::Control, &open)
-        };
-        let said = |rig: &mut Rig, tick: u64, inbound: Vec<Inbound>| -> Vec<Vec<RealmSnap>> {
+        let own = rig.world.resource::<StubConfig>().realm;
+        let mut held = HeldLists::default();
+        let mut tick = 0;
+        let mut said = |held: &mut HeldLists, rig: &mut Rig, inbound: Vec<Inbound>| {
+            tick += 1;
             let mut clock = rig.world.resource_mut::<ClockSample>();
             (clock.local_tick, clock.universe_tick) = (TickId(tick), UniverseTick(100 + tick));
             let sent = rig.tick(inbound);
-            let rosters = window_static_rows(&sent).into_iter();
-            rosters.map(|(_, _, rows)| rows).collect()
-        };
-        let names = |rosters: &[Vec<RealmSnap>]| -> Vec<Vec<RealmId>> {
-            let of = |rows: &Vec<RealmSnap>| rows.iter().map(|row| row.realm).collect();
-            rosters.iter().map(of).collect()
+            held.hear_all(&sent);
+            let words = still_and_ends(&sent, &[WindowId(1)]).0.into_iter();
+            let names = |rows: Vec<RealmSnap>| rows.iter().map(|row| row.realm).collect();
+            words
+                .map(|(_, _, rows)| names(rows))
+                .collect::<Vec<Vec<RealmId>>>()
         };
         let near = DVec3::new(500.0, 0.0, 0.0);
         insert_owned_dot_framed(&mut rig, SESSION, player(7), frame, near);
-        let first = said(&mut rig, 1, vec![opens(None)]);
-        assert_eq!(names(&first), [vec![child]]);
-        // The player goes away, and three ticks later the list names the child no more.
-        move_dot(&mut rig, SESSION, DVec3::new(3_000.0, 0.0, 0.0));
-        let away = (2..=5).map(|tick| names(&said(&mut rig, tick, vec![])));
-        assert_eq!(
-            away.collect::<Vec<_>>(),
-            [vec![], vec![], vec![], vec![vec![]]]
-        );
-        // The player is back, and the keep-alive comes that left before the last list was there.
-        move_dot(&mut rig, SESSION, near);
-        let again = said(&mut rig, 6, vec![opens(first.first())]);
-        assert_eq!(
-            names(&again),
-            [vec![child]],
-            "a planet's shard: {is_planet}"
-        );
-        // The gateway holds it now, and nothing is said twice.
-        assert_eq!(
-            names(&said(&mut rig, 7, vec![opens(again.first())])),
-            Vec::<Vec<RealmId>>::new()
-        );
+        let opens = held.says_inside(own);
+        assert_eq!(said(&mut held, &mut rig, opens), [[child]]);
+        for quiet_beats in [0, 10] {
+            for tick_of_beat in (0..quiet_beats).flat_map(|_| 1..=10) {
+                let beat = (tick_of_beat == 10).then(|| held.says_inside(own));
+                let words = said(&mut held, &mut rig, beat.unwrap_or_default());
+                assert!(words.is_empty(), "{words:?}, a planet's shard: {is_planet}");
+            }
+            let before = held.says_inside(own);
+            // The player goes away, and three ticks later the list names the child no more.
+            move_dot(&mut rig, SESSION, DVec3::new(3_000.0, 0.0, 0.0));
+            for _ in 0..4 {
+                assert_eq!(held.list(GATEWAY, 1).names().len(), 1);
+                assert_eq!(said(&mut held, &mut rig, vec![]).len(), 0);
+            }
+            assert_eq!(held.list(GATEWAY, 1).names().len(), 0);
+            // The player is back, and the keep-alive comes that left before the last word was there.
+            move_dot(&mut rig, SESSION, near);
+            let again = said(&mut held, &mut rig, before);
+            assert_eq!(again, [[child]], "a planet's shard: {is_planet}");
+            // The gateway holds it now, and nothing is said twice.
+            let beat = held.says_inside(own);
+            assert_eq!(said(&mut held, &mut rig, beat).len(), 0);
+        }
+        let lists_again = rig.world.resource::<StubStats>().window_lists_again;
+        assert_eq!(lists_again, 0, "a planet's shard: {is_planet}");
     }
 }
 
@@ -2861,7 +2817,8 @@ fn g_verdict_stays_a_window_keeps_its_list_when_its_last_player_leaves() {
         let near = DVec3::new(500.0, 0.0, 0.0);
         insert_owned_dot_framed(&mut rig, SESSION, player(7), frame, near);
         let (lists, rows) = list_tick(&mut rig, 1, true);
-        assert_eq!((lists, rows), (vec![(vec![child], vec![])], 1));
+        let whole = vec![(vec![], vec![]), (vec![child], vec![])];
+        assert_eq!((lists, rows), (whole, 1));
         if has_other {
             let other = SessionId(9);
             insert_owned_dot_framed(&mut rig, other, player(9), frame, near);
@@ -2910,17 +2867,16 @@ fn g_range_goes_on_a_copy_that_goes_on_still_looks_beside_another_player() {
             let place = DVec3::new(at_m, 0.0, 0.0);
             insert_owned_dot_framed(&mut rig, session, who, frame, place);
         }
-        assert_eq!(list_tick(&mut rig, 1, true).0, [(vec![child], vec![])]);
+        let whole = [(vec![], vec![]), (vec![child], vec![])];
+        assert_eq!(list_tick(&mut rig, 1, true).0, whole);
         rig.set_local_tick(2);
         let sent = rig.tick(vec![demote_msg(player(7), Fence(2))]);
         let holds = rig.world.resource::<Dots>().0[&SESSION].authority.holds();
         assert!(!holds, "the player is another computer's now");
         assert_eq!(window_memberships(&sent), vec![], "a planet: {is_planet}");
         for tick in 3..=20 {
-            let whole = [(vec![child], vec![])];
-            let said: &[RangeList] = if tick == 10 { &whole } else { &[] };
             let lists = list_tick(&mut rig, tick, tick == 10).0;
-            assert_eq!(lists, said, "tick {tick}, a planet: {is_planet}");
+            assert_eq!(lists, [], "tick {tick}, a planet: {is_planet}");
         }
         rig.set_local_tick(21);
         let sent = rig.tick(vec![ghost_lifecycle(GhostFlow::SpawnV2 {
@@ -2951,37 +2907,41 @@ fn g_range_goes_on_a_copy_that_goes_on_still_looks_beside_another_player() {
 /// gateway, so re-serving them on the beat is what makes silence mean "the realm stopped speaking".
 /// `static_rows` never expires — it is whole-set replacement with no TTL — so clearing it bought
 /// nothing at all.
+///
+/// ★ RESTATED by F8-17b, stage S4t: the counter is the number of the list ([`vd_wire::held`]), and the list of who is in range has one too. A wrong number brings
+/// the list back once in a window's life, because a word that is on its way is not lost.
 #[test]
 fn the_keep_alive_compares_a_counter_and_does_not_re_ship_the_static_roster() {
     let mut rig = window_rig();
-    let open = |static_held| GatewayToShard::WindowOpen {
-        window: WindowId(1),
-        scope: WindowScope::Occupants,
-        static_held,
+    // The window for everybody states the list that it holds; beside it the window of the players here, who name whom the gateway hears of.
+    let open = |static_held| {
+        let open = GatewayToShard::WindowOpen {
+            window: WindowId(1),
+            scope: WindowScope::Occupants,
+            static_held,
+        };
+        let players = opens(GATEWAY, 2, WindowScope::Child(OWN_REALM));
+        vec![wire_msg(GATEWAY, MsgClass::Control, &open), players]
     };
 
     // THE FIRST OPEN holds nothing, so it is served the whole roster.
-    let first = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open(None))]);
-    let rows = window_static_rows(&first);
+    let first = rig.tick(open(None));
+    let rows = still_and_ends(&first, &[WindowId(1)]).0;
     assert!(!rows.is_empty(), "a fresh window is served the roster");
     let served = rig.world.resource::<StubStats>().window_static_rows_sent;
     assert_eq!(served, 1);
 
-    // THE DIGEST THE SUBSCRIBER NOW HOLDS, folded the way the gateway folds it — the SAME function
+    // THE NUMBER OF THE LIST THAT THE SUBSCRIBER NOW HOLDS, folded the way the gateway folds it — the SAME function
     // the shard uses, because two spellings of one digest would make every keep-alive re-send.
-    let held =
-        crate::stub::relay::statement_digest(&postcard::to_allocvec(&rows[0].2).expect("encodes"));
+    let held = rows[0].2.iter().map(ListEntry::row);
+    let held = held.collect::<ListDigest>().number();
 
     // ★ TWENTY KEEP-ALIVES, AND NOT ONE ROSTER. This is the assertion that did not exist: the old
     // test drove the keep-alive but only ever read the BODY and MEMBERSHIP counters, so the roster
     // re-shipping twice a second passed every gate in the tree.
     for t in 2..=21 {
         rig.set_local_tick(t);
-        let sent = rig.tick(vec![wire_msg(
-            GATEWAY,
-            MsgClass::Control,
-            &open(Some(held)),
-        )]);
+        let sent = rig.tick(open(Some(held)));
         assert!(
             window_static_rows(&sent).is_empty(),
             "tick {t}: a keep-alive must not re-ship an unchanged roster"
@@ -2997,32 +2957,32 @@ fn the_keep_alive_compares_a_counter_and_does_not_re_ship_the_static_roster() {
     // repeat. Without this the silence above could simply mean nothing happened at all.
     assert_eq!(
         rig.world.resource::<StubStats>().window_reasserted,
-        20,
-        "the keep-alive beat twenty times"
+        40,
+        "the keep-alive beat twenty times for each of the two windows"
     );
 
-    // A STALE DIGEST BRINGS THE ROSTER BACK. This is the repair the keep-alive exists for, and it is
-    // what makes the comparison safe rather than merely cheap.
-    rig.set_local_tick(22);
-    let stale = rig.tick(vec![wire_msg(
-        GATEWAY,
-        MsgClass::Control,
-        &open(Some(held ^ 1)),
-    )]);
-    assert!(
-        !window_static_rows(&stale).is_empty(),
-        "a subscriber holding the WRONG roster is served the right one"
-    );
-
-    // ...and so does a gateway that holds NOTHING — a restart re-opening the same window inside the
-    // shard's timeout. A bare deletion of the clear would have left this case served nothing, for
+    // A WRONG NUMBER BRINGS THE ROSTER BACK. This is the repair the keep-alive exists for, and it is
+    // what makes the comparison safe rather than merely cheap. It comes a window's life behind the last whole list at the earliest.
+    // ...and so does a gateway that holds NOTHING: a bare deletion of the clear would have left this case served nothing, for
     // ever, because it looks exactly like a keep-alive.
-    rig.set_local_tick(23);
-    let restarted = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open(None))]);
-    assert!(
-        !window_static_rows(&restarted).is_empty(),
-        "a restarted gateway states None and is served everything"
-    );
+    let life = window_life_ticks(&config());
+    let mut last = 1;
+    for (states, lists_again) in [(Some(held ^ 1), 2), (None, 4)] {
+        for (tick, is_said) in [
+            (last + 21, false),
+            (last + life, false),
+            (last + life + 1, true),
+        ] {
+            rig.set_local_tick(tick);
+            let said = rig.tick(open(states));
+            let rows = still_and_ends(&said, &[WindowId(1)]).0;
+            assert_eq!(!rows.is_empty(), is_said, "tick {tick}: {states:?}");
+        }
+        last += life + 1;
+        // (The window of the players here says each time that it holds no list, so its list comes again too.)
+        let stats = rig.world.resource::<StubStats>();
+        assert_eq!(stats.window_lists_again, lists_again);
+    }
 }
 
 /// ★ A GATEWAY THAT STILL ASKS FOR THE SKY IS COUNTED, AND ANSWERED WITH NOTHING (S11).
@@ -3258,28 +3218,20 @@ fn measure_the_galaxy_shards_tick_against_its_census() {
             placed_by: None,
         },
     );
-    let open = GatewayToShard::WindowOpen {
-        window: WindowId(1),
-        scope: WindowScope::Occupants,
-        static_held: None,
-    };
-    let _ = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
+    let _ = rig.tick(opens_inside(galaxy));
     for t in 2..=4 {
         rig.set_local_tick(t);
         let started = Instant::now();
         let _ = rig.tick(vec![]);
         eprintln!(
-            "tick {t}: {:?}, candidates visited {}",
+            "tick {t}: {:?}, pairs judged {}",
             started.elapsed(),
-            rig.world.resource::<StubStats>().aoi_candidates_visited
+            rig.world.resource::<StubStats>().aoi_pairs_judged
         );
     }
-    // The index's shape: its cell edge, how many cell entries the census spans, and how many
-    // children the CENTRE cell holds — the number the one occupant above had to visit.
+    // How wide the widest child and the widest band of the census are.
     {
         let regions = rig.world.resource::<RealmRegions>();
-        let ix = regions.aoi_index();
-        let tier = FrameRef::GalaxySpace { galaxy_seed: 1 }.tier();
         let widest = regions
             .direct_children(galaxy)
             .fold((0.0_f64, 0.0_f64), |(e, b), r| {
@@ -3289,32 +3241,26 @@ fn measure_the_galaxy_shards_tick_against_its_census() {
                 )
             });
         eprintln!(
-            "aoi index: {} leaves over {} children, the origin meets {}, \
-             widest extent {:e} m, widest tear-down {:e} m",
-            ix.stored_len(),
-            ix.indexed_len(),
-            ix.candidates(LatticePos::ORIGIN, tier).len(),
-            widest.0,
-            widest.1,
+            "widest extent {:e} m, widest tear-down {:e} m",
+            widest.0, widest.1,
         );
     }
     // A tick with NO occupant and NO window: the schedule's own floor on this census.
     rig.world.resource_mut::<Dots>().0.clear();
-    let _ = rig.tick(vec![wire_msg(
-        GATEWAY,
-        MsgClass::Control,
-        &GatewayToShard::WindowClose {
-            window: WindowId(1),
-        },
-    )]);
+    let closes = [1, 2].map(|window| {
+        let window = WindowId(window);
+        let close = GatewayToShard::WindowClose { window };
+        wire_msg(GATEWAY, MsgClass::Control, &close)
+    });
+    let _ = rig.tick(closes.to_vec());
     for t in 6..=7 {
         rig.set_local_tick(t);
         let started = Instant::now();
         let _ = rig.tick(vec![]);
         eprintln!(
-            "empty tick {t}: {:?}, candidates visited {}",
+            "empty tick {t}: {:?}, pairs judged {}",
             started.elapsed(),
-            rig.world.resource::<StubStats>().aoi_candidates_visited
+            rig.world.resource::<StubStats>().aoi_pairs_judged
         );
     }
     // The pieces, timed alone on the same state.

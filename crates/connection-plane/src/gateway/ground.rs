@@ -661,13 +661,17 @@ pub(crate) fn serve_grounds(
         by_session,
         artifacts,
         ground_queue,
+        windows,
+        realm_heads,
         ..
     } = sessions;
     let is_active = |session: &Session| matches!(session.phase, SessionPhase::Active { .. });
     for (id, session) in by_session.iter_mut() {
-        if !is_active(session) | !super::session_turn(*id, now, beat) {
+        if !is_active(session) | !super::session_turn(*id, clock, beat) {
             continue;
         }
+        // ★ Whether somebody said since the last turn where the player is (F8-17b, `seek.rs`).
+        super::seek::beat(session, (windows, realm_heads), config, stats, outbox);
         // ★ THE EYE IS READ AGAIN for the next turn (ruling B88), off the next frame that holds the avatar.
         session.eye.wanted = true;
         let turn = GroundTurn {

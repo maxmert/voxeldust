@@ -12,10 +12,10 @@
 //! picture. Before, the client got no picture of anything for a quarter of a second, and all of the sky stood still.
 
 use super::story::{
-    BEAT, COPY_LASTS, GALAXY, Line, NEAR, Said, Story, frame_in, player_of, said_to, ship,
+    BEAT, COPY_LASTS, COPY_TICKS, GALAXY, Line, NEAR, Said, Story, frame_in, player_of, said_to,
+    ship,
 };
 use super::*;
-use vd_sim::stub::COPY_TICKS;
 
 /// The walker in System 7, and the pilot of the fourth hull, which flies there.
 const WALKER: NodeId = NodeId(100_005);
@@ -304,8 +304,8 @@ fn g_picture_goes_on_until_the_new_computer_has_the_player() {
 }
 
 /// ★ G-PICTURE-STANDS (§3.124 item 3b, the end of rule 10; found by M27 and written before the build): the new computer has
-/// the player in time, but its line is 8 ticks late from the commit on, less than the ring of levels that the gateway
-/// keeps. The old computer hears that the player was taken over, lets the copy go on for some ticks, says that the player
+/// the player in time, but its line is 10 ticks late from the commit on, less than the ring of levels that the gateway
+/// keeps. (8 before F8-17b, when the copy ended after 4 ticks.) The old computer hears that the player was taken over, lets the copy go on for some ticks, says that the player
 /// left, and judges from then on what the others there can see: a parked hull leaves its list. Required, on the way into
 /// a hull and into a planet:
 /// - up to the copy's end each tick shows the old picture, as in any quiet tick;
@@ -317,7 +317,7 @@ fn g_picture_goes_on_until_the_new_computer_has_the_player() {
 /// the picture.
 #[test]
 fn g_picture_stands_when_the_player_s_copy_ended_and_the_next_computer_is_not_heard() {
-    const LATE: u64 = 8;
+    const LATE: u64 = COPY_LASTS + 1;
     let parked = ship(10);
     for to in [ship(EMPTY_HULL), RealmId::Planet(1)] {
         let mut flight = HandOver::new(WALKER, (NEAR, to), 5);
@@ -612,7 +612,7 @@ fn g_swap_meets_the_old_picture_and_the_new_one_show_one_tick() {
     }
     assert_eq!(
         (wrong.first(), wrong.len(), cases),
-        (None, 0, 162),
+        (None, 0, 432),
         "[G-SWAP-MEETS] the first wrong hand-over, how many, of how many"
     );
 }

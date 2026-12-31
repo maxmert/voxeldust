@@ -46,6 +46,7 @@
 pub mod admin;
 pub mod channels;
 pub mod framing;
+pub mod held;
 pub mod intershard;
 pub mod seams;
 pub mod session_flow;

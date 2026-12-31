@@ -438,8 +438,9 @@ fn behind_a_hang(
 /// 2. A longer one: the realm pauses in that same tick, and says nothing to a player, so nobody sees it beside the next
 ///    holder of the realm.
 /// 3. An answer that waited in the line is as old as the hang: nobody knows when it came.
-/// 4. The realm reads its head in its next tick, and the answer gives it the realm back. (★ RESTATED by F8-16c, rule C-5: a
-///    paused realm asked for its lease before. That tick is a beat, so a realm that lives reads its head in it too.)
+/// 4. The realm reads its head in the hang's first tick or in the next one, and the answer gives it the realm back. (★ RESTATED by F8-16c,
+///    rule C-5: a paused realm asked for its lease before. ★ And by F8-17b, rule (m): each of these hangs covers a beat of the computer's own
+///    time, so the first tick reads the head.)
 ///
 /// PREDICTED on the text before: FAILS at 2 and 3: the lease ages by one tick, so the realm lives on.
 ///
@@ -460,8 +461,9 @@ fn g_lease_ages_a_realm_whose_computer_hung_for_longer_than_its_grace_holds_noth
             let sent = behind_a_hang(&mut rig, t, passed, waited.into_iter().collect());
             let says = sent.iter().any(|(to, ..)| *to == GATEWAY);
             let then = (rig.world.resource::<RealmPause>().is_paused(), says);
+            let at_once = to_orch(&sent).contains(&realm_read());
             let sent = tick_jumped(&mut rig, t + 1, passed - 1, vec![]);
-            let asks = to_orch(&sent).contains(&realm_read());
+            let asks = at_once | to_orch(&sent).contains(&realm_read());
             let head = vec![realm_head(SHARD, Fence(1))];
             let _ = tick_jumped(&mut rig, t + 2, passed - 1, head);
             let is_back = !rig.world.resource::<RealmPause>().is_paused();

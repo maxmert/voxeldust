@@ -77,7 +77,6 @@ fn source_env(
         ("VD_NODE_ID", "1".to_owned()),
         ("VD_BIND", addr_src.to_string()),
         ("VD_PEERS", book_str.to_owned()),
-        ("VD_OUTBOUND_CAP", "64".to_owned()),
         ("VD_TRUST_DIR", paths.trust_dir.display().to_string()),
         ("VD_OUTBOX_PATH", paths.store.display().to_string()),
         ("VD_OUTBOX_EPHEMERAL_OK", "1".to_owned()),
@@ -131,7 +130,7 @@ fn spin_up_b(
         .expect("rt");
     let book_map: BTreeMap<NodeId, SocketAddr> =
         [(SOURCE, addr_src), (B, addr_b)].into_iter().collect();
-    let cfg_b = MeshConfig::new(B, addr_b, book_map, 256, 1, vd_bins::world_generation());
+    let cfg_b = MeshConfig::new(B, addr_b, book_map, 1, vd_bins::world_generation());
     let (b, ctl_b) = spawn_mesh(rt.handle(), &trust, &cfg_b, None).expect("spawn B");
     let book_str = book(&[(SOURCE, addr_src), (B, addr_b)]);
     (rt, b, ctl_b, book_str)

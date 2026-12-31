@@ -201,7 +201,7 @@ fn g_copy_edge_the_copy_goes_at_the_first_sweep_past_the_things_own_reach() {
 /// after the take-over, and not when the ship is in another star system.
 #[test]
 fn g_copy_controls_a_player_at_the_controls_goes_nowhere_and_its_copy_ends() {
-    let stands = crate::stub::COPY_TICKS + 1;
+    let stands = COPY_TICKS + 1;
     for (past_m, gone_at) in [(0.1, Some(stands)), (-0.1, None)] {
         let mut rig = rig_of(
             NodeKind::Shard(crate::capability::profiles::ship().expect("ship profile")),

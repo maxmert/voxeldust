@@ -3,9 +3,11 @@
 //!
 //! - `link`: when a peer is dialed again, and when the game hears that it cannot be reached. Two pure rules.
 //! - `peer`: the link toward one peer. One task dials it, says the notices and sends the datagrams.
+//! - `door`: what waits toward a peer, in bytes. The one bound of each queue.
 //! - `lane`: one reliable class toward one peer, with its own queue, its own numbers, its own disk round and its own
 //!   stream.
 //! - `serve`: the door of a node, and what comes in over a connection.
+//! - `inbox`: what came and the game did not read yet, in rooms that are bounded by their bytes.
 //! - this file: the configuration, the counters, the two ledgers (what a lane still owes, what a node already took),
 //!   and the game's side ([`MeshTransport`], [`MeshControl`]).
 //!
@@ -16,31 +18,37 @@
 //! A frame says who it is from. That word can be trusted, because each link is mutually authenticated against the
 //! cluster's trust and one connection speaks for one name. A source address says nothing.
 
+mod door;
 #[cfg(test)]
 mod ended_gates;
+mod inbox;
 mod lane;
 mod link;
 mod peer;
+mod pictures;
 mod serve;
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use vd_core::{MsgId, NodeId};
 use vd_sim::io::{
-    BoundedInbox, Bytes, Durability, Inbound, MsgClass, PeerLink, PeerResetCause, SendError,
-    Transport,
+    Bytes, Durability, Inbound, MsgClass, PeerLink, PeerResetCause, SendError, Transport,
+    waiting_weight as weight,
 };
 
+use self::door::Part;
+use self::inbox::{Inbox, Queued};
 use self::link::{Pace, Series};
 use self::peer::{
-    CLOSED_ADDRESS_CHANGED, CLOSED_BLIP, CLOSED_PEER_ENDED, PeerLane, ReplyPath, Standing, close,
+    CLOSED_ADDRESS_CHANGED, CLOSED_BLIP, CLOSED_PEER_ENDED, PeerLane, Since, Standing, close,
 };
 use self::serve::{ClientLink, HeardFrom};
 use crate::outbox::{OUTBOX_WRITER_CHANNEL_DEPTH, OutboxKey, OutboxSink, SharedOutbox};
@@ -89,12 +97,10 @@ pub struct MeshConfig {
     /// What this program is to those that it dials. A client has no door: it dials its gateway and is answered over
     /// that same connection.
     pub role: LinkRole,
-    /// The depth of each queue toward a peer (the back-pressure point): one for its datagrams and one for each reliable
-    /// class.
-    pub outbound_capacity: usize,
-    /// How much this node holds for its game before the game reads it. The newest datagrams count, so an older one
-    /// goes. A reliable frame waits at its sender.
-    pub inbound_capacity: usize,
+    /// How much this node holds for its game before the game reads it, in bytes: so much of the computers' words, so much of
+    /// their datagrams, as much again of the clients' ones, and so much of the ground's tiles. The newest datagrams count,
+    /// so an older one goes. A reliable frame waits at its sender.
+    pub inbox_max_bytes: u32,
     /// How many connections may shake hands at one time at this node's door. Others wait. A connection that stands
     /// holds no place here, so no count of served peers stops a node.
     pub max_handshakes: usize,
@@ -136,11 +142,21 @@ pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// How often in one idle time the program that dials gives a sign of life. A link survives the loss of all but one of
 /// them.
 const SIGNS_OF_LIFE_PER_IDLE: u32 = 4;
-/// How many streams the other end of a connection may hold open: one task reads each.
-const STREAMS_PER_CONNECTION: u32 = 256;
+/// How many streams the other end of a connection may hold open. One task reads each, and it holds one message of 1 MiB at
+/// most. A peer opens one stream for each reliable class and one for its acknowledgements, six of them. The other places are
+/// for the classes to come.
+const STREAMS_PER_CONNECTION: u32 = 16;
 
 /// What one lane may hold that its peer did not take yet. 4 MiB.
+///
+/// ★ It holds what one tick says, whatever that is (F8-17c, ruling PH86; the step 1 plan's §3.129). A gateway serves
+/// [`DEFAULT_CLIENTS_MAX`] clients at most. Where all of them fly near each other in one star system, that system's
+/// computer says 2.1 MB of datagrams to the gateway in one tick.
 pub const DEFAULT_RETRY_BUFFER_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// The default of [`MeshConfig::inbox_max_bytes`]: 16 MiB, the windows of four lanes. One computer holds a quarter of the
+/// datagrams' room at most ([`Inbox`]). That is seven ticks of a star system with a thousand pilots, and one whole tick of
+/// one whose pilots fill the gateway. So a gateway that is late for longer has the newest level whole.
+pub const DEFAULT_INBOX_MAX_BYTES: u32 = 16 * 1024 * 1024;
 /// The ground's lane has room for what its producers fill it with and for one more of the longest messages, so it
 /// never refuses a tile (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)).
 const _: () = assert!(
@@ -263,25 +279,14 @@ impl MeshReliabilityTuning {
     }
 }
 
-/// The dest node's `BoundedInbox` capacity for a given per-peer outbound depth — the SINGLE
-/// source of truth for the inbox floor (`outbound × 8`, never below 256). It is `const` so a
-/// compile-time invariant (the gateway cut-buffer drain-burst bound, `bins` D-8) can assert
-/// against it without duplicating the formula.
-#[must_use]
-pub const fn inbound_capacity_for(outbound_capacity: usize) -> usize {
-    let scaled = outbound_capacity.saturating_mul(8);
-    if scaled > 256 { scaled } else { 256 }
-}
-
 impl MeshConfig {
-    /// Sane defaults for the operational fields (capacities/timeouts); the caller
+    /// Sane defaults for the operational fields (windows/timeouts); the caller
     /// supplies topology (`local`/`bind`/`peers`).
     #[must_use]
     pub fn new(
         local: NodeId,
         bind: SocketAddr,
         peers: BTreeMap<NodeId, SocketAddr>,
-        outbound_capacity: usize,
         process_incarnation: u64,
         world_generation: u64,
     ) -> MeshConfig {
@@ -290,8 +295,7 @@ impl MeshConfig {
             bind,
             peers,
             role: LinkRole::default(),
-            outbound_capacity,
-            inbound_capacity: inbound_capacity_for(outbound_capacity),
+            inbox_max_bytes: DEFAULT_INBOX_MAX_BYTES,
             max_handshakes: DEFAULT_MAX_HANDSHAKES,
             clients_max: DEFAULT_CLIENTS_MAX,
             redial_backoff_min: DEFAULT_REDIAL_BACKOFF_MIN,
@@ -314,6 +318,8 @@ impl MeshConfig {
             "redial_backoff_min must be > 0"
         } else if self.redial_backoff_max < self.redial_backoff_min {
             "redial_backoff_max must be >= redial_backoff_min"
+        } else if self.inbox_max_bytes < vd_wire::framing::MAX_STREAM_FRAME_BYTES {
+            "inbox_max_bytes must hold one longest message"
         } else {
             return Ok(());
         };
@@ -324,58 +330,47 @@ impl MeshConfig {
 /// How a connection tells life from silence. The program that dials gives a sign of life [`SIGNS_OF_LIFE_PER_IDLE`]
 /// times in each `idle`, and a connection over which nothing came for `idle` ends. Of the two ends' times the shorter
 /// one counts.
-fn connection_config(idle: Duration) -> Result<Arc<quinn::TransportConfig>, ProdIoError> {
+///
+/// ★ AND WHAT QUIC HOLDS OF THE DATAGRAMS (F8-17c, ruling PH86; the step 1 plan's §3.129): it has two queues of its own, one
+/// for what it did not send yet, and one for what this node did not read yet. Where one is full, the oldest go and nobody
+/// says so. So each holds what a lane holds, `window`. (The library's numbers are 1 MiB and 1.25 MB, and one tick of a star
+/// system with a full gateway is 2.1 MB: G-LINE 4.)
+fn connection_config(idle: Duration, window: usize) -> Result<quinn::TransportConfig, ProdIoError> {
     let timeout = quinn::IdleTimeout::try_from(idle)
         .map_err(|e| ProdIoError::Tuning(format!("idle_timeout: {e}")))?;
     let mut config = quinn::TransportConfig::default();
     config.keep_alive_interval(Some(idle / SIGNS_OF_LIFE_PER_IDLE));
     config.max_idle_timeout(Some(timeout));
     config.max_concurrent_uni_streams(quinn::VarInt::from_u32(STREAMS_PER_CONNECTION));
-    Ok(Arc::new(config))
+    config.datagram_send_buffer_size(window);
+    config.datagram_receive_buffer_size(Some(window));
+    Ok(config)
 }
 
-/// One entry of the reliable queue between the mesh and its game. A client's coming and the end of a link stand in the
-/// same queue as the frames, so the game hears each of them in its place: a client before its first word, an end behind
-/// the last one.
-enum Queued {
-    Frame(Inbound),
-    /// A client is here, and this is the way back to it.
-    ClientUp(NodeId, ReplyPath),
-    /// The session with this peer ended. A peer that this node dialed itself is dialed again at this pace.
-    LinkDown(NodeId, Option<Pace>),
-}
-
-/// ★ THREE QUEUES, SPLIT BY WHO IS ALLOWED TO LOSE WHAT (2026-08-29).
+/// ★ THE SOCKET OF THIS NODE, with `room` bytes in the kernel for what comes while this node's task is late (F8-17c, ruling PH86;
+/// the step 1 plan's §3.129). What finds no room there is lost, no counter of this node sees it, and nobody sends a datagram
+/// again. So it holds what a lane holds: one tick of the one that says the most.
 ///
-/// The correct answers to a full queue are OPPOSITE, so one queue cannot hold all three:
+/// The system can allow less. Linux gives 208 KiB until its node's `net.core.rmem_max` says more. This node runs with what it
+/// gets, and says so once.
 ///
-/// - RELIABLE: the task that reads the stream WAITS for room. Nothing is ever lost. Not reading is precisely how QUIC's
-///   flow control is applied: the frame stays inside the transport, and the sender of that class is slowed without
-///   anyone asking. MEASURED before this rule: one reliable frame that a full queue dropped during the gateway's boot
-///   left a hole that nothing filled again, and no player could enter the world.
-/// - UNRELIABLE: the newest counts. Next tick's position beats a resend of last tick's.
-/// - NOTICES: this node telling itself something (a peer cannot be reached, a frame was refused). They neither wait nor
-///   drop: a wait would stall this node against itself, and a drop would strand a hand-over. They have their own room,
-///   so no burst of them starves a login. The room has no bound (F8-15a, ruling PH83): a computer whose own cable is
-///   cut tells itself so about each of its peers in one tick, and a big cluster has ten thousand of them. Time bounds
-///   it: a peer that stays away gives one notice in each longest step of the redial series.
-struct InboundQueues {
-    reliable_tx: mpsc::Sender<Queued>,
-    reliable_rx: Mutex<mpsc::Receiver<Queued>>,
-    unreliable: Mutex<BoundedInbox>,
-    notices: Mutex<Vec<Inbound>>,
-}
-
-impl InboundQueues {
-    fn new(capacity: usize) -> Self {
-        let (reliable_tx, reliable_rx) = mpsc::channel(capacity.max(1));
-        Self {
-            reliable_tx,
-            reliable_rx: Mutex::new(reliable_rx),
-            unreliable: Mutex::new(BoundedInbox::new(capacity)),
-            notices: Mutex::default(),
-        }
+/// **Example.** System 7 says 2.1 MB in one tick to a gateway full of pilots, and the gateway's computer is busy for some
+/// milliseconds. With the 768 KiB that this kind of computer gives by itself, up to a tenth of the pilots' places was lost
+/// in such a tick (RUN: the kernel counted each packet).
+fn socket(bind: SocketAddr, room: usize) -> Result<std::net::UdpSocket, ProdIoError> {
+    let socket = std::net::UdpSocket::bind(bind)?;
+    let options = quinn::udp::UdpSocketState::new((&socket).into())?;
+    let _ = options.set_recv_buffer_size((&socket).into(), room); // a system that refuses says so by what it gives
+    let given = options.recv_buffer_size((&socket).into())?;
+    if given < room {
+        tracing::warn!(
+            room,
+            given,
+            "the system gives this node's socket less room than one tick needs; a busy moment loses datagrams \
+             (Linux: raise net.core.rmem_max)"
+        );
     }
+    Ok(socket)
 }
 
 /// Transport honesty counters — every dropped frame is COUNTED, never silent. Surfaced via [`MeshControl::stats`].
@@ -385,12 +380,14 @@ pub struct MeshStats {
     /// datagram MTU — should be ZERO once snapshots are content-partitioned upstream;
     /// a nonzero value is a partitioner-budget misconfiguration ALERT.
     pub datagrams_dropped_too_large: AtomicU64,
-    /// Unreliable datagrams that QUIC refused to queue.
+    /// Datagrams that QUIC refused to queue, and those for which an older one went out of its full queue.
     pub datagrams_dropped_send: AtomicU64,
+    /// ★ SENDER (F8-17c): parts of a picture that stayed here, because their line carries less than a tick says
+    /// ([`pictures::Pictures`]). The next tick says newer ones, so nothing is lost.
+    pub pictures_left_out: AtomicU64,
     /// Unreliable datagrams with no link to carry them, and those that came before their client had a name.
     pub datagrams_dropped_no_link: AtomicU64,
-    /// Unreliable inbound events evicted/dropped by a full BoundedInbox (latest-wins
-    /// back-pressure — by design under load; the counter is the observability surface).
+    /// Datagrams that came and went before the game read them, because newer ones took their room ([`Inbox`]).
     pub inbound_dropped_unreliable: AtomicU64,
     /// RECEIVER: a reliable frame of a process that has a successor.
     pub stale_incarnation_drop: AtomicU64,
@@ -432,6 +429,7 @@ pub struct MeshStats {
 pub struct MeshStatsSnapshot {
     pub datagrams_dropped_too_large: u64,
     pub datagrams_dropped_send: u64,
+    pub pictures_left_out: u64,
     pub datagrams_dropped_no_link: u64,
     pub inbound_dropped_unreliable: u64,
     pub stale_incarnation_drop: u64,
@@ -453,19 +451,9 @@ pub struct MeshStatsSnapshot {
     pub computers_heard: u64,
 }
 
-/// ★ THE UNRELIABLE PUSH — the only place that drops (2026-08-29). The newest counts on this lane: next tick's position
-/// beats a resend of last tick's. Counted, never silent.
-fn push_unreliable(net: &MeshNet, event: Inbound) {
-    if lock(&net.inbox.unreliable).push(event).is_some() {
-        net.stats
-            .inbound_dropped_unreliable
-            .fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-/// ★ THIS NODE'S OWN NOTICE TO ITSELF — neither waits nor drops (2026-08-29; [`InboundQueues`]).
+/// ★ THIS NODE'S OWN NOTICE TO ITSELF — neither waits nor drops (2026-08-29; [`Inbox`]).
 fn push_notice(net: &MeshNet, event: Inbound) {
-    lock(&net.inbox.notices).push(event);
+    net.inbox.notice(event);
 }
 
 /// WHAT EVERY TASK OF THE MESH SHARES.
@@ -482,7 +470,6 @@ struct MeshNet {
     /// The steps of the dials and of the notices.
     series: Series,
     reliability: MeshReliabilityTuning,
-    outbound_capacity: usize,
     clients_max: usize,
     /// Where each computer listens. Each dial reads it again, so a computer that moved is dialed at its new address.
     topology: Mutex<BTreeMap<NodeId, SocketAddr>>,
@@ -501,7 +488,7 @@ struct MeshNet {
     /// The rounds to the disk that may run at one time. The store's queue has a fixed depth and refuses loudly where it
     /// is full, so no count of peers may fill it.
     disk_rounds: Semaphore,
-    inbox: InboundQueues,
+    inbox: Inbox,
     stats: MeshStats,
 }
 
@@ -563,9 +550,13 @@ impl MeshNet {
 
     /// End the link that this node dialed to `peer`, because a new word says that it leads to the wrong place: the peer
     /// moved, restarted or ended. The lanes go on over the next one, and its dial waits for nothing.
-    fn end_link(&self, peer: NodeId, why: (u32, &[u8])) {
+    ///
+    /// ★ THE NETWORK'S OWN THREADS DO IT (F8-17c). The game asks for it where a computer ended or moved, and to close a
+    /// connection takes the lock that QUIC's task holds while it sends.
+    fn end_link(&self, peer: NodeId, why: (u32, &'static [u8])) {
         if let Some(standing) = lock(&self.connections).remove(&peer) {
-            standing.leads_nowhere(why);
+            let ends = async move { standing.leads_nowhere(why) };
+            drop(self.handle.spawn(ends));
         }
     }
 }
@@ -749,17 +740,6 @@ pub(crate) mod recv_test_hooks {
     }
 }
 
-/// The most that a frame adds to its payload on the wire: who sent it, its class, its three numbers and two lengths. Each
-/// transport counts so much for a frame that waits ([`Transport::waiting`](vd_sim::io::Transport::waiting)).
-const FRAME_OVERHEAD_BYTES: usize = vd_sim::io::WAITING_FRAME_BYTES;
-
-/// ★ WHAT A FRAME WEIGHS in the window of its lane, in bytes: its payload, and the most that its frame adds on the
-/// wire. The lane's door counts the frame before it has a number, and the lane's task takes the same weight back, so
-/// the two can never drift apart. The length on the wire could: it grows with the links that a kept frame outlives.
-fn weight(payload: usize) -> usize {
-    payload.saturating_add(FRAME_OVERHEAD_BYTES)
-}
-
 /// A frame that waits for its acknowledgement.
 struct RetainedFrame {
     frame: ReliableFrame,
@@ -791,8 +771,9 @@ struct ReliableLaneSender {
     /// The first number that has no acknowledgement: `retry` holds exactly `base..next_seq`. It never goes back.
     base: u64,
     retry: BTreeMap<u64, RetainedFrame>,
-    /// What the frames of `retry` weigh together ([`weight`]).
-    retry_bytes: usize,
+    /// The part of each frame of `retry` in what waits behind the lane's door, in the same order, and since when the frame
+    /// waits for the line. A part that goes gives its room back.
+    parts: VecDeque<(Part, Since)>,
     /// How many frames of `retry` have a row on the disk. A lane with none never asks for the store's lock.
     rows: usize,
 }
@@ -807,7 +788,7 @@ impl ReliableLaneSender {
             sent: 0,
             base: 0,
             retry: BTreeMap::new(),
-            retry_bytes: 0,
+            parts: VecDeque::new(),
             rows: 0,
         }
     }
@@ -832,6 +813,18 @@ impl ReliableLaneSender {
         let kept = self.retry.iter().filter(|(_, kept)| kept.retained);
         kept.map(|(seq, kept)| self.outbox_key(kept.frame.class, *seq))
             .collect()
+    }
+
+    /// Since when the oldest frame of this lane waits. None, where the lane owes nothing.
+    fn oldest(&self) -> Option<Since> {
+        self.parts.front().map(|(_, since)| *since)
+    }
+
+    /// The disk has the row of each frame, so from `now` on the newest ones wait for the line.
+    fn waits_for_the_line(&mut self, now: Instant) {
+        let newest = self.parts.iter_mut().rev();
+        let newest = newest.take_while(|(_, since)| since.is_none());
+        newest.for_each(|(_, since)| *since = Some(now));
     }
 
     /// The next frame that the present link has not carried.
@@ -867,7 +860,6 @@ impl ReliableLaneSender {
         let base_before = self.base;
         while self.base < self.next_seq && self.base <= ack_through {
             if let Some(rf) = self.retry.remove(&self.base) {
-                self.retry_bytes -= weight(rf.frame.bytes.len()); // the same number that the assign added
                 self.rows -= usize::from(rf.retained);
                 // Release ONLY a frame that has a row: a lane of ephemeral frames must NOT stage a tombstone per
                 // acknowledged one.
@@ -921,7 +913,6 @@ impl ReliableLaneSender {
         {
             s.retain(&self.outbox_key(class, seq), &encoded);
         }
-        self.retry_bytes += weight(bytes.len());
         let _ = self.retry.insert(seq, RetainedFrame { frame, retained });
         self.rows += usize::from(retained);
         self.next_seq += 1;
@@ -940,6 +931,9 @@ pub struct MeshTransport {
     /// them.
     outbox: Option<SharedOutbox>,
     next_msg_id: u64,
+    /// ★ WHAT THE GAME SAYS BETWEEN TWO LOOKS AT WHAT CAME IS ONE TICK (F8-17c): the looks so far. A tick's pictures go over a link
+    /// together or not at all ([`pictures::Pictures`]).
+    tick: u64,
 }
 
 /// Lifecycle handle of one mesh node.
@@ -1007,6 +1001,7 @@ impl MeshControl {
         MeshStatsSnapshot {
             datagrams_dropped_too_large: read(&stats.datagrams_dropped_too_large),
             datagrams_dropped_send: read(&stats.datagrams_dropped_send),
+            pictures_left_out: read(&stats.pictures_left_out),
             datagrams_dropped_no_link: read(&stats.datagrams_dropped_no_link),
             inbound_dropped_unreliable: read(&stats.inbound_dropped_unreliable),
             stale_incarnation_drop: read(&stats.stale_incarnation_drop),
@@ -1040,17 +1035,25 @@ pub fn spawn_mesh(
 ) -> Result<(MeshTransport, MeshControl), ProdIoError> {
     // FAIL LOUD before the endpoint binds or any task starts.
     cfg.validate()?;
-    let dialed = connection_config(cfg.idle_timeout)?;
+    let window = cfg.reliability.retry_buffer_max_bytes;
+    let dialed = connection_config(cfg.idle_timeout, window)?;
+    let at_the_door = connection_config(DEFAULT_IDLE_TIMEOUT, window)?;
+    let door = match cfg.role {
+        LinkRole::Node => {
+            let mut door = trust.door_config(cfg.world_generation, cfg.local)?;
+            door.transport_config(Arc::new(at_the_door));
+            Some(door)
+        }
+        LinkRole::Client => None,
+    };
     let endpoint = {
         let _guard = handle.enter();
-        match cfg.role {
-            LinkRole::Node => {
-                let mut door = trust.door_config(cfg.world_generation, cfg.local)?;
-                door.transport_config(connection_config(DEFAULT_IDLE_TIMEOUT)?);
-                quinn::Endpoint::server(door, cfg.bind)?
-            }
-            LinkRole::Client => quinn::Endpoint::client(cfg.bind)?,
-        }
+        quinn::Endpoint::new(
+            quinn::EndpointConfig::default(),
+            door,
+            socket(cfg.bind, window)?,
+            Arc::new(quinn::TokioRuntime),
+        )?
     };
     let net = Arc::new(MeshNet {
         local: cfg.local,
@@ -1060,13 +1063,12 @@ pub fn spawn_mesh(
         handle: handle.clone(),
         endpoint,
         dialer: trust.dialer(cfg.world_generation, cfg.role)?,
-        dialed,
+        dialed: Arc::new(dialed),
         series: Series {
             min: cfg.redial_backoff_min,
             max: cfg.redial_backoff_max,
         },
         reliability: cfg.reliability,
-        outbound_capacity: cfg.outbound_capacity.max(1),
         clients_max: cfg.clients_max,
         topology: Mutex::new(cfg.peers.clone()),
         moves: watch::Sender::new(0),
@@ -1076,7 +1078,7 @@ pub fn spawn_mesh(
         lost: Mutex::default(),
         // Each round holds its place until the disk has its batch, so the store's queue never fills.
         disk_rounds: Semaphore::new(OUTBOX_WRITER_CHANNEL_DEPTH / 2),
-        inbox: InboundQueues::new(cfg.inbound_capacity),
+        inbox: Inbox::new(cfg.inbox_max_bytes),
         stats: MeshStats::default(),
     });
     if cfg.role == LinkRole::Node {
@@ -1089,6 +1091,7 @@ pub fn spawn_mesh(
             paces: BTreeMap::new(),
             outbox,
             next_msg_id: 0,
+            tick: 0,
         },
         MeshControl { net },
     ))
@@ -1150,7 +1153,7 @@ impl Transport for MeshTransport {
             msg_id,
             durability,
         };
-        match peer.send(&self.net, to, frame) {
+        match peer.send(&self.net, to, frame, self.tick) {
             Ok(()) => {
                 self.next_msg_id += 1;
                 Ok(msg_id)
@@ -1175,27 +1178,9 @@ impl Transport for MeshTransport {
     }
 
     fn drain_inbound(&mut self) -> Vec<Inbound> {
-        // ORDER: this node's own notices, then reliable wire, then unreliable. Notices first because a
-        // "peer unreachable" changes how the tick reads everything after it; unreliable last because it
-        // is the only lane whose contents may be superseded by the next tick anyway.
-        //
-        // A notice goes into its room before the frame that it belongs to goes into the queue: the word that a computer
-        // restarted stands before the first frame of its new process. So the frames that are here are counted BEFORE
-        // the notices are read, and only so many are taken. A frame that comes in the meantime waits for the next
-        // drain, because its notice can have come in the meantime too.
+        self.tick += 1;
         let net = Arc::clone(&self.net);
-        let mut reliable = lock(&net.inbox.reliable_rx);
-        let here = reliable.len();
-        let mut out = std::mem::take(&mut *lock(&net.inbox.notices));
-        for _ in 0..here {
-            let Ok(queued) = reliable.try_recv() else {
-                break;
-            };
-            out.extend(self.hear(queued));
-        }
-        drop(reliable);
-        out.extend(lock(&net.inbox.unreliable).drain());
-        out
+        net.inbox.read(|queued| self.hear(queued))
     }
 
     fn local_id(&self) -> NodeId {
@@ -1230,14 +1215,13 @@ impl Transport for MeshTransport {
 }
 
 impl MeshTransport {
-    /// Take one entry of the reliable queue: what the game hears of it.
+    /// Take one entry of the queue of the words: what the game hears of it.
     fn hear(&mut self, queued: Queued) -> Option<Inbound> {
         match queued {
             Queued::Frame(frame) => Some(frame),
             Queued::ClientUp(client, path) => {
-                let _ = self
-                    .peers
-                    .insert(client, PeerLane::answering(&self.net, path));
+                let answers = PeerLane::answering(&self.net, client, path);
+                let _ = self.peers.insert(client, answers);
                 None
             }
             Queued::LinkDown(peer, pace) => {
@@ -1666,7 +1650,7 @@ mod tests {
         );
     }
 
-    /// A frame never weighs less in its lane's window than it has bytes on the wire, also where each of its numbers is
+    /// A frame never weighs less behind its door than it has bytes on the wire, also where each of its numbers is
     /// at its greatest. So what waits in a lane is never more than the window says.
     #[test]
     fn a_frame_never_weighs_less_than_on_the_wire() {
@@ -1682,37 +1666,12 @@ mod tests {
             let frame = vd_wire::framing::encode_frame(&frame).expect("it goes over a stream");
             let extra = frame.len() - payload;
             assert!(
-                (1..=FRAME_OVERHEAD_BYTES).contains(&extra),
+                (1..=weight(0)).contains(&extra),
                 "a payload of {payload} bytes: its frame adds {extra}"
             );
         }
         assert_eq!(weight(1_000), 1_064);
         assert_eq!(weight(usize::MAX), usize::MAX);
-    }
-
-    #[test]
-    fn retry_bytes_stays_in_lockstep_with_retry_across_assign_ack_and_a_lost_link() {
-        // The accounting invariant: retry_bytes == what the kept frames weigh together, across assigns, acks AND a new
-        // epoch. The lane's door counted the same weights, and it gets back exactly what an acknowledgement takes here.
-        let mut lane = ReliableLaneSender::new(PEER, 7);
-        for b in [b"a".as_slice(), b"bb", b"ccc", b"dddd"] {
-            lane.assign_and_retain(FROM, CLASS, b, false, None)
-                .expect("fits");
-        }
-        let sum = |l: &ReliableLaneSender| {
-            let kept = l.retry.values();
-            kept.map(|rf| weight(rf.frame.bytes.len())).sum::<usize>()
-        };
-        assert_eq!(
-            (lane.retry_bytes, sum(&lane)),
-            (266, 266),
-            "after 4 assigns"
-        );
-        lane.on_link_lost(); // the next epoch
-        assert_eq!((lane.retry_bytes, sum(&lane)), (266, 266), "a new epoch");
-        lane.on_ack(7, 1, 1, None); // retire seq0,1 at the bumped epoch
-        assert_eq!((lane.retry_bytes, sum(&lane)), (135, 135), "after the ack");
-        assert_eq!(lane.retry.len(), 2);
     }
 
     #[test]
@@ -1784,7 +1743,7 @@ mod tests {
     #[test]
     fn the_configuration_names_the_field_that_is_out_of_its_range() {
         let addr: SocketAddr = "127.0.0.1:0".parse().expect("addr");
-        let good = MeshConfig::new(NodeId(1), addr, BTreeMap::new(), 8, 0, 0);
+        let good = MeshConfig::new(NodeId(1), addr, BTreeMap::new(), 0, 0);
         let said = |change: fn(&mut MeshConfig)| {
             let mut cfg = good.clone();
             change(&mut cfg);
@@ -1804,7 +1763,11 @@ mod tests {
             said(|cfg| cfg.redial_backoff_max = Duration::from_millis(1)),
             wrong("redial_backoff_max must be >= redial_backoff_min")
         );
-        let endless = connection_config(Duration::MAX).map(|_| ());
+        assert_eq!(
+            said(|cfg| cfg.inbox_max_bytes = vd_wire::framing::MAX_STREAM_FRAME_BYTES - 1),
+            wrong("inbox_max_bytes must hold one longest message")
+        );
+        let endless = connection_config(Duration::MAX, 1).map(|_| ());
         assert!(endless.is_err(), "QUIC cannot count this many milliseconds");
     }
 
@@ -2099,6 +2062,21 @@ mod tests {
         assert!(!lane.owes(), "a drained window owes nothing");
     }
 
+    /// ★ THE NODE'S SOCKET HAS THE ROOM OF ONE TICK, as far as the system gives it (F8-17c). A socket as the system makes it
+    /// has less, on each kind of computer that runs the game.
+    #[test]
+    fn the_nodes_socket_asks_the_system_for_the_room_of_one_tick() {
+        let here = SocketAddr::from(([127, 0, 0, 1], 0));
+        let room = |socket: &std::net::UdpSocket| {
+            let options = quinn::udp::UdpSocketState::new(socket.into()).expect("its options");
+            options.recv_buffer_size(socket.into()).expect("its room")
+        };
+        let plain = std::net::UdpSocket::bind(here).expect("a socket");
+        let ours = socket(here, DEFAULT_RETRY_BUFFER_MAX_BYTES).expect("the node's socket");
+        let (plain, ours) = (room(&plain), room(&ours));
+        assert!(ours > plain, "{ours} and {plain}");
+    }
+
     fn runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -2112,7 +2090,6 @@ mod tests {
         handle: &tokio::runtime::Handle,
         trust: &ClusterTrust,
         n: u64,
-        capacity: usize,
     ) -> (Vec<MeshTransport>, Vec<MeshControl>) {
         // Two passes: bind everyone on :0 first, then a second mesh per node would
         // re-bind — instead bind once and patch the shared book afterward is not
@@ -2135,7 +2112,7 @@ mod tests {
             let (t, c) = spawn_mesh(
                 handle,
                 trust,
-                &MeshConfig::new(id, addr, book.clone(), capacity, 0, 0),
+                &MeshConfig::new(id, addr, book.clone(), 0, 0),
                 None,
             )
             .expect("mesh node");
@@ -2155,7 +2132,7 @@ mod tests {
         let a = NodeId(1);
         let b = NodeId(2);
         let [addr_a, addr_b] = reserve_addrs();
-        let node = |id, addr| MeshConfig::new(id, addr, BTreeMap::new(), 64, 0, 0);
+        let node = |id, addr| MeshConfig::new(id, addr, BTreeMap::new(), 0, 0);
         let (mut ta, ctl_a) =
             spawn_mesh(rt.handle(), &trust, &node(a, addr_a), None).expect("spawn A");
         let (mut tb, _ctl_b) =
@@ -2193,7 +2170,7 @@ mod tests {
     fn the_same_address_again_ends_no_link() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2, 64);
+        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2);
         let (a, b) = (NodeId(1), NodeId(2));
         nodes[0]
             .send(b, MsgClass::Control, vec![0xA].into())
@@ -2217,7 +2194,7 @@ mod tests {
     fn an_answer_that_comes_while_the_link_stands_books_nothing() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2, 64);
+        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2);
         let (a, b) = (NodeId(1), NodeId(2));
         nodes[0]
             .send(b, MsgClass::Control, vec![0xA].into())
@@ -2267,7 +2244,7 @@ mod tests {
         trust: &ClusterTrust,
         addr: SocketAddr,
     ) -> (MeshTransport, MeshControl) {
-        let cfg = MeshConfig::new(NodeId(1), addr, BTreeMap::new(), 64, 0, 0);
+        let cfg = MeshConfig::new(NodeId(1), addr, BTreeMap::new(), 0, 0);
         spawn_mesh(rt.handle(), trust, &cfg, None).expect("spawn the gateway")
     }
 
@@ -2281,7 +2258,7 @@ mod tests {
         life: u64,
     ) -> (MeshTransport, MeshControl) {
         let book = BTreeMap::from([(NodeId(1), gateway)]);
-        let mut cfg = MeshConfig::new(NodeId(id), addr, book, 64, life, 0);
+        let mut cfg = MeshConfig::new(NodeId(id), addr, book, life, 0);
         cfg.role = LinkRole::Client;
         spawn_mesh(rt.handle(), trust, &cfg, None).expect("spawn a client")
     }
@@ -2304,7 +2281,7 @@ mod tests {
     fn three_node_mesh_full_exchange_with_verified_sender_identity() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 3, 64);
+        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 3);
         // Every node sends one tagged message to every other node.
         let ids: Vec<NodeId> = nodes.iter().map(MeshTransport::local_id).collect();
         for sender in &mut nodes {
@@ -2336,11 +2313,74 @@ mod tests {
         }
     }
 
+    /// ★ G-LINE 12 OVER THE SHIPPED DOOR (F8-17c; written before its run): WHAT A CLIENT SAYS STANDS IN THE CLIENTS' ROOMS. The game
+    /// of the gateway is late, and a client says two thousand inputs of 500 bytes, a megabyte, and two hundred small words.
+    /// The game hears its 64 newest inputs at most, and each other one is counted. It hears 64 of the words, and at its next
+    /// looks the other ones, each one and in their order. In the computers' rooms it would hear all of them at once.
+    #[test]
+    fn what_a_client_says_stands_in_the_clients_rooms() {
+        const SAID: u64 = 2_000;
+        const PART: usize = 64;
+        let rt = runtime();
+        let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
+        let [here, there] = reserve_addrs();
+        let (mut gateway, control) = gateway(&rt, &trust, here);
+        let (mut player, _) = client(&rt, &trust, 100, there, here, 1);
+        let hello = player.send(NodeId(1), MsgClass::Control, vec![1].into());
+        hello.expect("an empty lane takes it");
+        let _ = wait_for(&mut gateway, |came| !came.is_empty());
+        for n in 0..SAID {
+            let mut input = n.to_le_bytes().to_vec();
+            input.resize(500, 0);
+            let said = player.send(NodeId(1), MsgClass::Input, input.into());
+            said.expect("the window takes a megabyte");
+        }
+        for n in 0..200_u64 {
+            let word = n.to_le_bytes().to_vec();
+            let said = player.send(NodeId(1), MsgClass::Control, word.into());
+            said.expect("the window takes two hundred words");
+        }
+        let gone = || control.stats().inbound_dropped_unreliable;
+        let started = Instant::now();
+        while gone() == 0 {
+            assert!(
+                started.elapsed() < DEADLINE,
+                "a client holds more than its part"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // The part of the words fills in the same way: the client's own queue holds the rest of them.
+        std::thread::sleep(Duration::from_millis(200));
+        let (mut words, mut inputs) = (Vec::new(), Vec::new());
+        while words.len() < 200 {
+            assert!(started.elapsed() < DEADLINE, "each word comes");
+            let (before, looks_first) = (words.len(), words.is_empty());
+            for event in gateway.drain_inbound() {
+                let Inbound::Wire { class, bytes, .. } = event else {
+                    panic!("a frame, and not {event:?}");
+                };
+                let n = u64::from_le_bytes(bytes[..8].try_into().expect("eight bytes"));
+                match class {
+                    MsgClass::Control => words.push(n),
+                    _ if looks_first => inputs.push(n),
+                    _ => {}
+                }
+            }
+            let came = words.len() - before;
+            assert!(came <= PART, "{came} words in one look");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(words, (0..200).collect::<Vec<_>>());
+        assert!(inputs.len() <= PART, "{} inputs in one look", inputs.len());
+        assert!(inputs.is_sorted(), "in their order");
+        assert!(inputs[0] > 0, "the older ones went");
+    }
+
     #[test]
     fn a_dead_peer_never_blocks_traffic_to_live_peers() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, controls) = cluster(rt.handle(), &trust, 3, 4);
+        let (mut nodes, controls) = cluster(rt.handle(), &trust, 3);
         // Kill node 3; node 1 saturates the dead lane THEN talks to node 2.
         controls[2].kill();
         std::thread::sleep(Duration::from_millis(50));
@@ -2384,7 +2424,7 @@ mod tests {
         // Datagrams are latest-wins: their loss is correct, never a NodeUnreachable.
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2, 8);
+        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2);
         controls[1].kill();
         std::thread::sleep(Duration::from_millis(50));
         for n in 0..8u8 {
@@ -2406,7 +2446,7 @@ mod tests {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
         // Queues of 2 toward a peer that never takes anything (killed before traffic).
-        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2, 2);
+        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2);
         controls[1].kill();
         std::thread::sleep(Duration::from_millis(50));
         // Each frame's payload is a fifth of the lane's window, and its frame adds a little. So the lane takes four of
@@ -2442,7 +2482,7 @@ mod tests {
         // COUNTED on the transport's honesty metric, never silently lost.
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2, 64);
+        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2);
         // A payload far above any datagram MTU (well under the wire::framing stream cap so the
         // length guard doesn't reject it first).
         let huge = vd_sim::io::bytes(vec![7u8; 64 * 1024]);
@@ -2470,7 +2510,7 @@ mod tests {
     fn unknown_destinations_are_loud_backpressure() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 2, 4);
+        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 2);
         let err = nodes[0]
             .send(NodeId(99), MsgClass::Control, vec![7].into())
             .expect_err("not in the address book");
@@ -2591,7 +2631,7 @@ mod tests {
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
         let a = NodeId(1);
         let [addr_a, addr_b, addr_c] = reserve_addrs();
-        let mut cfg = MeshConfig::new(a, addr_a, BTreeMap::new(), 64, 0, 0);
+        let mut cfg = MeshConfig::new(a, addr_a, BTreeMap::new(), 0, 0);
         cfg.clients_max = 1;
         let (mut ta, ctl_a) = spawn_mesh(rt.handle(), &trust, &cfg, None).expect("spawn A");
         let (mut tb, _cb) = client(&rt, &trust, 2, addr_b, addr_a, 0);
@@ -2704,7 +2744,7 @@ mod tests {
     fn a_booked_peers_death_keeps_its_receive_ledger() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2, 64);
+        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2);
         let (a, b) = (NodeId(1), NodeId(2));
         nodes[1]
             .send(a, MsgClass::Control, vec![0xB].into())
@@ -2739,7 +2779,7 @@ mod tests {
         let (a, b) = (NodeId(1), NodeId(2));
         let [addr_a, addr_b] = reserve_addrs();
         let book = BTreeMap::from([(a, addr_a), (b, addr_b)]);
-        let node = |id, addr, life| MeshConfig::new(id, addr, book.clone(), 64, life, 0);
+        let node = |id, addr, life| MeshConfig::new(id, addr, book.clone(), life, 0);
         let (mut ta, ctl_a) =
             spawn_mesh(rt.handle(), &trust, &node(a, addr_a, 0), None).expect("spawn A");
         // The first process has a runtime of its own, so it can die without a word.
@@ -2904,7 +2944,7 @@ mod tests {
         let _ = wait_for(&mut ta, |g| g.iter().any(|m| is_wire(m, b, 0xC1)));
 
         let book = BTreeMap::from([(a, addr_a), (b, addr_b)]);
-        let cfg = MeshConfig::new(b, addr_b, book, 64, 0, 0);
+        let cfg = MeshConfig::new(b, addr_b, book, 0, 0);
         let (mut tb, _ctl_b) = spawn_mesh(rt.handle(), &trust, &cfg, None).expect("spawn B");
         let door = (
             std::net::Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets(),
@@ -2975,7 +3015,7 @@ mod tests {
     fn each_notice_of_one_tick_is_heard() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 1, 64);
+        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 1);
         let lost = |n: u64| Inbound::NodeUnreachable {
             to: NodeId(n),
             class: CLASS,
@@ -2997,8 +3037,9 @@ mod tests {
         const PAIRS: u64 = 20_000;
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 1, 64);
+        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 1);
         let net = Arc::clone(&nodes[0].net);
+        let handle = rt.handle().clone();
         let mesh = std::thread::spawn(move || {
             for n in 0..PAIRS {
                 push_notice(&net, Inbound::NodeReachable { node: NodeId(n) });
@@ -3007,8 +3048,9 @@ mod tests {
                     class: CLASS,
                     bytes: vec![].into(),
                 };
-                let sent = net.inbox.reliable_tx.blocking_send(Queued::Frame(frame));
-                assert!(sent.is_ok(), "the game reads");
+                let speaker = inbox::Speaker::Computer;
+                let room = handle.block_on(net.inbox.room(&speaker, CLASS, 0));
+                net.inbox.frame(room.expect("the game reads"), frame);
             }
         });
         let started = Instant::now();
@@ -3032,7 +3074,7 @@ mod tests {
     fn no_self_lane_exists() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 2, 4);
+        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 2);
         let me = nodes[0].local_id();
         let err = nodes[0]
             .send(me, MsgClass::Control, vec![1].into())
@@ -3049,7 +3091,7 @@ mod tests {
         const BURST: usize = 200;
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 4, 256);
+        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 4);
         let ids: Vec<NodeId> = nodes.iter().map(MeshTransport::local_id).collect();
         let started = Instant::now();
         for round in 0..BURST {
@@ -3107,7 +3149,7 @@ mod tests {
         const BURST: usize = 100; // < 256 ⇒ a u8 round is a unique per-frame id within a lane
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-outage").expect("trust");
-        let (mut nodes, controls) = cluster(rt.handle(), &trust, N, 256);
+        let (mut nodes, controls) = cluster(rt.handle(), &trust, N);
         let ids: Vec<NodeId> = nodes.iter().map(MeshTransport::local_id).collect();
 
         // Warm up all-pairs so every lane exists before the outage (sentinel payload 255, excluded below).
@@ -3211,7 +3253,7 @@ mod tests {
     fn unreliable_datagrams_deliver_best_effort() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 2, 64);
+        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 2);
         // Pace the sends so the datagram send-queue never saturates: every one lands.
         for n in 0..20u8 {
             nodes[0]
@@ -3250,7 +3292,7 @@ mod tests {
     fn two_reliable_classes_to_one_live_peer_both_arrive() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 2, 64);
+        let (mut nodes, _controls) = cluster(rt.handle(), &trust, 2);
         nodes[0]
             .send(NodeId(2), MsgClass::Control, vec![0xC0].into())
             .expect("control enqueued");
@@ -3285,7 +3327,7 @@ mod tests {
     fn an_oversize_reliable_frame_is_rejected_and_the_lane_survives() {
         let rt = runtime();
         let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
-        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2, 8);
+        let (mut nodes, controls) = cluster(rt.handle(), &trust, 2);
         // Exactly MAX: raw len is NOT > MAX (the old buggy check passed it), but framed (envelope + codec
         // byte) IS over the cap, so the framed-size check rejects it.
         let at_cap =
@@ -3353,7 +3395,6 @@ mod tests {
             NodeId(1),
             "127.0.0.1:0".parse().expect("addr"),
             BTreeMap::new(),
-            8,
             0,
             0,
         );
@@ -3388,7 +3429,7 @@ mod tests {
         let tuning = crate::store::StoreTuning::default();
         let store = crate::outbox::NodeOutbox::open(&path, tuning, test_stamp()).expect("open");
         let store: SharedOutbox = Arc::new(Mutex::new(Box::new(store)));
-        let cfg = MeshConfig::new(NodeId(1), addr, book.clone(), 8, 0, 0);
+        let cfg = MeshConfig::new(NodeId(1), addr, book.clone(), 0, 0);
         let (mut node, control) =
             spawn_mesh(rt.handle(), &trust, &cfg, Some(store.clone())).expect("spawn");
         for peer in book.keys() {
@@ -3748,7 +3789,7 @@ mod tests {
         let mut b = None;
         for (id, addr, socket) in reserved {
             drop(socket); // release the port for quinn
-            let cfg = MeshConfig::new(id, addr, book.clone(), 64, 2, 0); // incarnation 2 == new_incarnation
+            let cfg = MeshConfig::new(id, addr, book.clone(), 2, 0); // incarnation 2 == new_incarnation
             let outbox = (id == NodeId(1)).then(|| shared.clone());
             let (t, _c) = spawn_mesh(rt.handle(), &trust, &cfg, outbox).expect("mesh");
             if id == NodeId(1) {

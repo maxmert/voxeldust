@@ -101,22 +101,32 @@ fn a_fleet(fleet: Fleet) -> Rig {
     rig
 }
 
-/// What the authors say once: each realm's own look, each planet's look and charter, and the roster of the parked hulls
-/// with the verdict that names them.
+/// What the authors say once: each realm's own look, each planet's look and charter, and the roster of the parked hulls to everybody; to the lookers in
+/// each realm the verdict that names the planets and the parked hulls, and the end of the opening (F8-17b, rule (n)).
 fn say_the_looks(rig: &mut Rig, fleet: Fleet) {
     let at = UniverseTick(99);
     let (system, hull) = (RealmId::System(7), parked_hull);
     let hull_look = vd_core::look::look_bag(&vd_core::geometry::Boundary::Shell { r: 20.0 });
+    let tuning = window_tuning(rig.world.resource::<GatewayConfig>());
     let sessions = &mut *rig.world.resource_mut::<GatewaySessions>();
     let looks = &mut sessions.looks;
     for held in sessions.windows.all_mut() {
         let author = held.author().expect("a window with a name");
+        let in_the_system = u64::from(author == system);
+        let parked = fleet.parked * in_the_system;
+        if child_of(held.scope()).is_some() {
+            // A real parent's verdict names each child in range: the planets and the parked hulls.
+            let planets = (0..fleet.planets * in_the_system).map(RealmId::Planet);
+            let named: Vec<RealmId> = planets.chain((0..parked).map(hull)).collect();
+            held.ingest.ingest_membership(&named, &[]);
+            held.ingest.ingest_static_rows(Vec::new(), at, &tuning);
+            continue;
+        }
         let look = |bag: Vec<u8>| BodyStmt::SelfLook { bag };
         let mut say = |realm: RealmId, stmt: &BodyStmt| {
             assert!(held.ingest.ingest_look(looks, realm, stmt, at));
         };
         say(author, &look(hull_look.clone()));
-        let in_the_system = u64::from(author == system);
         for p in 0..fleet.planets * in_the_system {
             let bag = planet_look_bag(p, 6.4e6, [p, 2]);
             say(RealmId::Planet(p), &look(bag));
@@ -125,39 +135,43 @@ fn say_the_looks(rig: &mut Rig, fleet: Fleet) {
             };
             say(RealmId::Planet(p), &charter);
         }
-        let parked = fleet.parked * in_the_system;
         for k in 0..parked {
             say(hull(k), &look(hull_look.clone()));
         }
-        // A real parent's verdict names each child in range: the planets and the parked hulls.
-        let planets = (0..fleet.planets * in_the_system).map(RealmId::Planet);
-        let named: Vec<RealmId> = planets.chain((0..parked).map(hull)).collect();
-        held.ingest.ingest_membership(&named, &[]);
         let rows = (0..parked).map(|k| row_at(system, hull(k), 1.0e6 + 100.0 * k as f64, at));
-        held.ingest.ingest_static_rows(rows.collect(), at);
+        held.ingest.ingest_whole_roster(rows.collect(), at);
     }
 }
 
-/// The level that `held`'s author states for tick `at`: System 7 names its planets and the ship that the window asks
-/// about, each realm above names the one realm of the chain, and a ship names no child.
-fn level_of(held: &GatewayWindow, fleet: Fleet, at: UniverseTick) -> window::WindowLevel {
+/// What `held`'s author says there for tick `at` (F8-17b, rule (n)). To everybody: System 7 names its planets, each realm above names the one realm of the
+/// chain, and a ship names nobody. To the lookers in one of its children: where that child stands. To those who stand in the realm itself nothing.
+///
+/// (No pilot of a fleet has another one in range, so System 7 names no hull here. A crowd that is in one range has a reading of its own:
+/// [`reading_a_crowd_in_one_star_system_at_the_gateway`].)
+fn level_of(held: &GatewayWindow, fleet: Fleet, at: UniverseTick) -> Option<window::WindowLevel> {
     let author = held.author().expect("a window with a name");
-    let in_the_system = u64::from(author == RealmId::System(7));
-    let planets = (0..fleet.planets * in_the_system)
-        .map(|p| row_at(author, RealmId::Planet(p), 1.0e9 * (p + 1) as f64, at));
-    let asked = child_of(held.scope());
-    window::WindowLevel {
-        at,
-        hop: asked.map(|child| vd_wire::session_flow::HopRow {
-            child,
-            placement: vd_core::frame::FramePlacement::moving(
-                DVec3::new(-5.0e8, 0.0, 0.0),
-                DVec3::ZERO,
-            ),
-        }),
-        rows: planets
-            .chain(asked.map(|child| row_at(author, child, 5.0e8, at)))
+    let rows = match author {
+        RealmId::System(_) => (0..fleet.planets)
+            .map(|p| row_at(author, RealmId::Planet(p), 1.0e9 * (p + 1) as f64, at))
             .collect(),
+        RealmId::Galaxy(_) => vec![row_at(author, RealmId::System(7), 5.0e8, at)],
+        RealmId::Universe => vec![row_at(author, RealmId::Galaxy(1), 5.0e8, at)],
+        _ => Vec::new(),
+    };
+    let nothing = window::WindowLevel {
+        at,
+        hop: None,
+        rows: Vec::new(),
+    };
+    match child_of(held.scope()) {
+        None => Some(window::WindowLevel { rows, ..nothing }),
+        Some(child) if child == author => None,
+        Some(child) => {
+            let placement =
+                vd_core::frame::FramePlacement::moving(DVec3::new(-5.0e8, 0.0, 0.0), DVec3::ZERO);
+            let hop = Some(vd_wire::session_flow::HopRow { child, placement });
+            Some(window::WindowLevel { hop, ..nothing })
+        }
     }
 }
 
@@ -190,24 +204,32 @@ fn one_tick(
     fleet: Fleet,
     tick: u64,
 ) -> ([f64; 6], usize, usize) {
-    let tuning = window_tuning(rig.world.resource::<GatewayConfig>());
-    let mut sessions = rig.world.resource_mut::<GatewaySessions>();
-    let levels: Vec<window::WindowLevel> = sessions
-        .windows
-        .all()
-        .map(|(_, held)| level_of(held, fleet, UniverseTick(tick)))
-        .collect();
-    let (frames_ms, refused) = took_ms(|| {
-        sessions
-            .windows
-            .all_mut()
-            .zip(levels)
-            .filter_map(|(held, level)| {
-                (held.ingest.ingest_frame(level, &tuning) != window::Ingested::Applied).then_some(1)
-            })
-            .sum::<u32>()
+    let config = rig.world.resource::<GatewayConfig>().clone();
+    let world = &mut rig.world;
+    let sessions = world.resource::<GatewaySessions>();
+    let words = sessions.windows.all().filter_map(|(id, held)| {
+        let level = level_of(held, fleet, UniverseTick(tick))?;
+        Some((held.shard(), id, level))
     });
-    assert_eq!(refused, 0, "each frame is whole");
+    let words: Vec<(NodeId, WindowId, window::WindowLevel)> = words.collect();
+    let said = words.len() as u64;
+    let heard = world.resource::<GatewayStats>().window_rows_ingested;
+    let (frames_ms, ()) = took_ms(|| {
+        let hears = |world: &mut World, mut sessions: bevy_ecs::prelude::Mut<GatewaySessions>| {
+            let mut stats = world.resource_mut::<GatewayStats>();
+            for (from, id, level) in words {
+                let row = WindowRow::Level {
+                    level,
+                    part: 0,
+                    parts: 1,
+                };
+                on_window_row(from, id, row, &config, &mut sessions, &mut stats);
+            }
+        };
+        world.resource_scope(hears);
+    });
+    let heard = world.resource::<GatewayStats>().window_rows_ingested - heard;
+    assert_eq!(heard, said, "each frame is whole");
     rig.world.resource_mut::<ClockSample>().local_tick = TickId(tick);
     let (windows_ms, ()) = took_ms(|| passes[0].run(&mut rig.world));
     let (pictures_ms, ()) = took_ms(|| passes[1].run(&mut rig.world));
@@ -259,8 +281,9 @@ fn a_flying_fleet(fleet: Fleet) -> (Rig, [Schedule; 3]) {
     );
     passes[2].add_systems(alone.chain());
     passes[0].run(&mut rig.world);
+    // Of each ship its own two windows, and the one round it in System 7; what System 7 says to everybody; the galaxy's two, and the universe's.
     let open = rig.world.resource::<GatewaySessions>().windows_open_count();
-    assert_eq!(open as u64, 2 * fleet.ships + 2, "the windows");
+    assert_eq!(open as u64, 3 * fleet.ships + 1 + 2 + 2, "the windows");
     say_the_looks(&mut rig, fleet);
     let _the_first = one_tick(&mut rig, &mut passes, fleet, 101);
     (rig, passes)
@@ -276,6 +299,10 @@ fn a_flying_fleet(fleet: Fleet) -> (Rig, [Schedule; 3]) {
 /// nobody comes or leaves. So no fold asks what a computer knows of a realm, and no level is searched for one that left.
 /// PREDICTED: FAILS before the two savings. RUN then: 4 / 4 / 100 looks a tick (two a fold; the fold of a realm with a second
 /// player is made twice, by the instrument of §2.14) and 4 / 4 / 102 searches (one a window).
+///
+/// ★ The windows of this rig are some ticks old. So each fold asks the galaxy's window and the universe's who left the hull, and
+/// the universe's who left System 7, twice each (F8-17b, `Folding::told_elsewhere`). Two seconds later nobody asks:
+/// `g_quiet_fold_nobody_aboard_and_nobody_gone_cost_nothing`.
 #[test]
 fn g_pass_work_a_tick_makes_each_picture_once_for_each_realm() {
     let work = |players, ships| {
@@ -296,9 +323,11 @@ fn g_pass_work_a_tick_makes_each_picture_once_for_each_realm() {
             (made, rig.stats().window_folds - folds)
         })
     };
-    // Two of the walks are the rig's own: it says the frame of each window.
-    let made = |ships, walks| {
+    // One of the walks is the rig's own: it says the frame of each window.
+    let made = |players, ships, walks| {
+        let folds = ships + u64::from(players > ships);
         let made = [
+            ("a look into a further window of a way", 2 * 3 * folds),
             ("a walk over the windows", walks),
             ("a catalog", 1),
             ("a chain", ships),
@@ -310,7 +339,7 @@ fn g_pass_work_a_tick_makes_each_picture_once_for_each_realm() {
     for (players, ships) in [(2, 1), (50, 1), (50, 50)] {
         assert_eq!(
             work(players, ships),
-            [made(ships, 2 + 3), made(ships, 2 + 4)],
+            [1 + 3, 1 + 4].map(|walks| made(players, ships, walks)),
             "[G-PASS-WORK] {players} players in {ships} hulls"
         );
     }
@@ -400,13 +429,13 @@ fn a_crowd(n: u64, above_m: f64) -> GatewaySessions {
     };
     assert!(ingest.ingest_look(looks, home, &look, at));
     assert!(ingest.ingest_look(looks, home, &charter, at));
-    let bag = window::composed_look(home, &[&ingest]).expect("the planet's look is held");
+    let bag = window::composed_look(home, &[ingest.view()]).expect("the planet's look is held");
     let body = crate::look::body_of_bag(&bag).expect("a planet with a charter is a body");
     let held = sessions.artifacts.get_mut(&home).expect("cached above");
     held.band = band;
     held.levels = vd_terrain::artifact::pyramid_levels(&body.macro_lattice().expect("a lattice"));
     let own = GatewayWindow::new(SHARD, WindowScope::Occupants, home);
-    sessions.windows.open(WindowId(1), heard(own, ingest));
+    opens_whole(&mut sessions.windows, WindowId(1), heard(own, ingest));
     for k in 0..n {
         let mut session = session_drawing(home, &[]);
         tell_the_looks(&mut session, &sessions.windows, &mut sessions.looks);
@@ -655,6 +684,249 @@ fn reading_one_tick_of_the_ground_for_a_crowd_and_its_pilots() {
                     crowd.names(),
                 );
             }
+        }
+    }
+}
+
+/// ★ F8-17b's READING OF THE GATEWAY WITH A CROWD (ruling PH83; the step 1 plan's §3.128; its prediction written before its run):
+/// `pilots` pilots in ships of their own, all in System 7 and each one in the range of all the others. Every word comes as its bytes, as
+/// System 7's computer says it since rule (n): at each tick one level with every ship in it, and to each pilot where that pilot's ship is; and at each beat
+/// what each ship says of itself, once. (Before, each window round a ship had a level with every ship in it, and what each ship says of itself.)
+/// The reading names the words in, the window pass and the picture pass.
+///
+/// ★ With `VD_WING=20` the pilots fly in wings of twenty, and each one has the own wing in range alone. System 7's level names them all, because each of them is in the
+/// range of somebody at this gateway (stage S6, rule (q)).
+///
+/// ★ With `VD_LATE=1` System 7's computer says nothing for twelve ticks more. With `VD_STRANGERS=1000` a thousand more ships fly there that none of these pilots has in range, and all of them
+/// leave in one tick at the end.
+///
+/// `VD_CROWD=100,300 cargo test --release -p vd-connection-plane --lib reading_a_crowd_in_one_star_system -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+fn reading_a_crowd_in_one_star_system_at_the_gateway() {
+    crate::tally::RESTS.set(true);
+    let ask = std::env::var("VD_CROWD").unwrap_or_else(|_| "100,300".to_owned());
+    let wing = std::env::var("VD_WING").ok();
+    let wing = wing.and_then(|n| n.parse::<usize>().ok());
+    let strangers = std::env::var("VD_STRANGERS").ok();
+    let strangers = strangers.and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    let late = std::env::var("VD_LATE").map_or(0, |_| 12_u64);
+    let mut ticks = vec![
+        ("a tick", 102_u64),
+        ("a tick", 103),
+        ("a beat", 125),
+        ("a tick", 126),
+    ];
+    ticks.extend((127..127 + late).map(|at| ("System 7 is late", at)));
+    let gone = 127 + late;
+    let behind = (gone + 1..gone + 4).map(|at| ("a tick", at));
+    ticks.extend(std::iter::once(("the strangers leave", gone)).chain(behind));
+    let system = RealmId::System(7);
+    for pilots in ask.split(',').filter_map(|n| n.parse::<u64>().ok()) {
+        let fleet = Fleet {
+            players: pilots,
+            ships: pilots,
+            planets: 0,
+            parked: 0,
+        };
+        let wing = wing.unwrap_or(pilots as usize);
+        let (mut rig, mut passes) = a_flying_fleet(fleet);
+        let hull_look = vd_core::look::look_bag(&vd_core::geometry::Boundary::Shell { r: 20.0 });
+        let ships: Vec<RealmId> = {
+            let ships = (0..pilots).map(|k| RealmId::Ship(fleet_ship(k).0));
+            ships.collect()
+        };
+        // Everybody is in the range of the own wing, and one wing is the whole crowd where none is asked for.
+        let mut sessions = rig.world.resource_mut::<GatewaySessions>();
+        let mut round: Vec<(WindowId, NodeId, RealmId)> = Vec::new();
+        let mut for_all: Vec<(WindowId, NodeId)> = Vec::new();
+        for (id, held) in sessions.windows.all() {
+            let is_the_system = held.author() == Some(system);
+            let child = child_of(held.scope()).filter(|_| is_the_system);
+            round.extend(child.map(|child| (id, held.shard(), child)));
+            for_all.extend((is_the_system & child.is_none()).then_some((id, held.shard())));
+        }
+        assert_eq!(for_all.len(), 1, "System 7 speaks once to everybody");
+        for (id, _, child) in &round {
+            let held = sessions.windows.get_mut(*id).expect("just named");
+            let place = ships.iter().position(|ship| ship == child);
+            let first = place.expect("a ship of the crowd") / wing * wing;
+            let named = ships.iter().skip(first).take(wing).copied();
+            held.ingest
+                .ingest_membership(&named.collect::<Vec<_>>(), &[]);
+        }
+        assert_eq!(round.len() as u64, pilots, "one window round each ship");
+        let config = rig.world.resource::<GatewayConfig>().clone();
+        println!(
+            "A CROWD of {pilots} pilots in one star system, each one in the range of the own wing of {wing}:"
+        );
+        for (kind, tick) in ticks.iter().copied() {
+            let at = UniverseTick(tick);
+            let others = pilots..pilots + strangers * u64::from(tick < gone);
+            let others = others.map(|k| RealmId::Ship(fleet_ship(k).0));
+            let is_said = kind != "System 7 is late";
+            let named: Vec<RealmId> = ships.iter().copied().chain(others).collect();
+            let rows: Vec<RealmSnap> = named
+                .iter()
+                .zip(0_u32..)
+                .map(|(ship, k)| {
+                    let mut row = row_at(system, *ship, 5.0e8 + 1.0e3 * f64::from(k), at);
+                    row.pose.vel = DVec3::new(0.0, 0.0, 1.0e3);
+                    row
+                })
+                .collect();
+            let mut chunks = vd_wire::channels::partition_window_rows(&rows, 1_100);
+            chunks.truncate(chunks.len() * usize::from(is_said));
+            let parts = chunks.len() as u32;
+            let mut words: Vec<(NodeId, Vec<u8>)> = Vec::new();
+            let mut says = |shard: NodeId, frame: &ShardToGateway| {
+                let bytes = postcard::to_allocvec(frame).expect("a frame encodes");
+                words.push((shard, bytes));
+            };
+            for (part, rows) in (0u32..).zip(&chunks) {
+                let (window, shard) = for_all[0];
+                let frame = ShardToGateway::WindowFramePart {
+                    realm_fence: Fence(1),
+                    window,
+                    at,
+                    part,
+                    parts,
+                    hop: None,
+                    rows: rows.clone(),
+                };
+                says(shard, &frame);
+            }
+            for (window, shard, child) in round.iter().filter(|_| is_said) {
+                let hop = Some(Box::new(vd_wire::session_flow::HopRow {
+                    child: *child,
+                    placement: vd_core::frame::FramePlacement::moving(
+                        DVec3::new(-5.0e8, 0.0, 0.0),
+                        DVec3::ZERO,
+                    ),
+                }));
+                let frame = ShardToGateway::WindowFramePart {
+                    realm_fence: Fence(1),
+                    window: *window,
+                    at,
+                    part: 0,
+                    parts: 1,
+                    hop,
+                    rows: Vec::new(),
+                };
+                says(*shard, &frame);
+            }
+            // The other realms of the way say their level as in any fleet.
+            let sessions = rig.world.resource::<GatewaySessions>();
+            let others = sessions.windows.all();
+            let others = others.filter(|(_, held)| held.author() != Some(system));
+            let others = others
+                .filter_map(|(id, held)| Some((held.shard(), id, level_of(held, fleet, at)?)));
+            let others: Vec<(NodeId, WindowId, window::WindowLevel)> = others.collect();
+            let hears =
+                |world: &mut World, mut sessions: bevy_ecs::prelude::Mut<GatewaySessions>| {
+                    let mut stats = world.resource_mut::<GatewayStats>();
+                    for (from, id, level) in others {
+                        let row = WindowRow::Level {
+                            level,
+                            part: 0,
+                            parts: 1,
+                        };
+                        on_window_row(from, id, row, &config, &mut sessions, &mut stats);
+                    }
+                };
+            rig.world.resource_scope(hears);
+            let bytes: usize = words.iter().map(|(_, bytes)| bytes.len()).sum();
+            let world = &mut rig.world;
+            let (frames_ms, ()) = took_ms(|| {
+                world.resource_scope(
+                    |world, mut sessions: bevy_ecs::prelude::Mut<GatewaySessions>| {
+                        let mut stats = world.resource_mut::<GatewayStats>();
+                        for (from, bytes) in &words {
+                            on_shard_realm_frame(*from, bytes, &config, &mut sessions, &mut stats);
+                        }
+                    },
+                );
+            });
+            // What each ship says of itself, once a beat, to everybody.
+            let mut relays: Vec<(NodeId, Vec<u8>)> = Vec::new();
+            if kind == "a beat" {
+                for (window, shard) in &for_all {
+                    for ship in &ships {
+                        let own = vd_wire::session_flow::seal_relay_statements(&[
+                            vd_wire::session_flow::RelayedStatement::Level {
+                                at,
+                                rows: Vec::new(),
+                            },
+                            vd_wire::session_flow::RelayedStatement::Body {
+                                subject: *ship,
+                                stmt: BodyStmt::SelfLook {
+                                    bag: hull_look.clone(),
+                                },
+                                authored_at: at,
+                            },
+                        ]);
+                        let relayed = ShardToGateway::WindowRelayed {
+                            realm_fence: Fence(1),
+                            window: *window,
+                            child: *ship,
+                            child_fence: Fence(1),
+                            statements: own,
+                            interior: Vec::new(),
+                        };
+                        let bytes = postcard::to_allocvec(&relayed).expect("a relay encodes");
+                        relays.push((*shard, bytes));
+                    }
+                }
+            }
+            let relay_bytes: usize = relays.iter().map(|(_, bytes)| bytes.len()).sum();
+            let (relays_ms, ()) = took_ms(|| {
+                world.resource_scope(
+                    |world, mut sessions: bevy_ecs::prelude::Mut<GatewaySessions>| {
+                        let mut stats = world.resource_mut::<GatewayStats>();
+                        for (from, bytes) in &relays {
+                            let word = postcard::from_bytes::<ShardToGateway>(bytes);
+                            let Ok(ShardToGateway::WindowRelayed {
+                                window,
+                                child,
+                                child_fence,
+                                statements,
+                                interior,
+                                ..
+                            }) = word
+                            else {
+                                continue;
+                            };
+                            on_window_relayed(
+                                *from,
+                                window,
+                                child,
+                                child_fence,
+                                &statements,
+                                interior,
+                                &config,
+                                &mut sessions,
+                                &mut stats,
+                            );
+                        }
+                    },
+                );
+            });
+            world.resource_mut::<ClockSample>().local_tick = TickId(tick);
+            let (windows_ms, ()) = took_ms(|| passes[0].run(world));
+            world.resource_mut::<OutboundBox>().0.clear();
+            let (pictures_ms, ()) = took_ms(|| passes[1].run(world));
+            let sent = std::mem::take(&mut world.resource_mut::<OutboundBox>().0);
+            let out: usize = sent.iter().map(|(_, _, bytes, _)| bytes.len()).sum();
+            println!(
+                "  {kind} {tick}: the levels in {frames_ms:.2} ms ({} messages, {:.1} MB), the relays in {relays_ms:.2} ms ({} messages, {:.1} MB), \
+                 the window pass {windows_ms:.2} ms, the pictures {pictures_ms:.2} ms ({} messages out, {:.1} MB)",
+                words.len(),
+                bytes as f64 / 1e6,
+                relays.len(),
+                relay_bytes as f64 / 1e6,
+                sent.len(),
+                out as f64 / 1e6,
+            );
         }
     }
 }

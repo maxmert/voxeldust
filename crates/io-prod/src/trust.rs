@@ -15,12 +15,6 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::WebPkiClientVerifier;
 use vd_core::NodeId;
 
-/// The fixed part of the tag that pins the inter-shard protocol on every cluster connection.
-///
-/// Not used on its own — see [`intershard_alpn`], which appends the two things that must match before a
-/// position means the same to both ends: the coordinate UNIT and the world's own SHAPE.
-pub const INTERSHARD_ALPN_PREFIX: &str = "vd-intershard/1";
-
 /// ★ THE TAG TWO NODES MUST AGREE ON, INCLUDING THE UNIT THEY COUNT POSITIONS IN (slice S3;
 /// owner-approved 2026-08-24, Q1 condition 2).
 ///
@@ -38,13 +32,12 @@ pub const INTERSHARD_ALPN_PREFIX: &str = "vd-intershard/1";
 /// tag is built to be READ — the unit appears in it as text — and why every node states the same tag in
 /// its start-up log and on its admin view. Gate on those, never on a message this route can never
 /// carry.
+///
+/// ★ THE NUMBER AT ITS HEAD SAYS WHAT THE WORDS MEAN ([`vd_wire::version::MESH_MEANING`]; the physics track's F8-17b, ruling PH83). The
+/// text is made in one place, and the admin view shows that very text.
 #[must_use]
 pub fn intershard_alpn(world_generation: u64) -> Vec<u8> {
-    format!(
-        "{INTERSHARD_ALPN_PREFIX}+unit-{:016x}+world-{world_generation:016x}",
-        vd_core::store_stamp::coordinate_generation()
-    )
-    .into_bytes()
+    vd_wire::admin::coordinate_unit_tag(world_generation).into_bytes()
 }
 
 /// What the program that dials says about itself (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3).
@@ -450,14 +443,26 @@ mod tests {
         );
     }
 
+    const WORLD: u64 = 7;
+
     /// One dial of `role` that asks for the node `asked` at the door of the node `stands`: who the door heard, or none.
     fn dial_a_door(stands: NodeId, asked: NodeId, role: LinkRole) -> Option<LinkRole> {
-        const WORLD: u64 = 7;
         let trust = ClusterTrust::generate("vd-test-cluster").expect("generate");
+        let door = trust.door_config(WORLD, stands).expect("the door");
+        let dialer = trust.dialer(WORLD, role).expect("the dialer");
+        let config = dialer.config(asked, Arc::default()).expect("the dial");
+        dial_with(door, config, stands)
+    }
+
+    /// One dial at a door: who the door heard, or none where either side refused.
+    fn dial_with(
+        door: quinn::ServerConfig,
+        config: quinn::ClientConfig,
+        stands: NodeId,
+    ) -> Option<LinkRole> {
         let rt = runtime();
         rt.block_on(async move {
             let bind: SocketAddr = "127.0.0.1:0".parse().expect("addr");
-            let door = trust.door_config(WORLD, stands).expect("the door");
             let door = quinn::Endpoint::server(door, bind).expect("server endpoint");
             let addr = door.local_addr().expect("addr");
             let heard = tokio::spawn(async move {
@@ -465,8 +470,6 @@ mod tests {
                 dialed_by(&connection, WORLD, stands)
             });
             let caller = quinn::Endpoint::client(bind).expect("client endpoint");
-            let dialer = trust.dialer(WORLD, role).expect("the dialer");
-            let config = dialer.config(asked, Arc::default()).expect("the dial");
             let dial = caller.connect_with(config, addr, "localhost");
             let dialed = dial.expect("a dial").await;
             let heard = heard.await.expect("the door's task");
@@ -487,6 +490,46 @@ mod tests {
             dialed,
             [(Some(LinkRole::Node), None), (Some(LinkRole::Client), None)]
         );
+    }
+
+    /// ★ G-MEANING (the physics track's F8-17b, rule (n); ruling PH83; the step 1 plan's §3.128): two programs
+    /// whose words mean something else get no connection, whichever of the two dials, a computer and a client
+    /// alike. The older one offers this build's own tag with the number before ([`vd_wire::version::MESH_MEANING`]).
+    /// (The first of the three is the guard: with one number the same two hands do meet.)
+    ///
+    /// **Example.** One star system's computer was not started again with the others, and it dials the new
+    /// gateway. The door refuses it. So no gateway waits for words on a window on which the older computer
+    /// never says them.
+    #[test]
+    fn two_programs_whose_words_mean_something_else_do_not_meet() {
+        let planet = NodeId(42);
+        let trust = ClusterTrust::generate("vd-test-cluster").expect("generate");
+        let tag = |role: LinkRole, number: u16| {
+            let tag = String::from_utf8(door_alpn(WORLD, role, planet)).expect("text");
+            let (head, rest) = tag.split_once('+').expect("a number, then the rest");
+            assert_eq!(
+                head,
+                format!("vd-intershard/{}", vd_wire::version::MESH_MEANING)
+            );
+            format!("vd-intershard/{number}+{rest}").into_bytes()
+        };
+        let meets = |role: LinkRole, stands: u16, dials: u16| {
+            let door = [LinkRole::Node, LinkRole::Client].map(|role| tag(role, stands));
+            let door = trust.server_config(door.into()).expect("the door");
+            let mut tls = trust.client_tls().expect("the dialer");
+            tls.alpn_protocols = vec![tag(role, dials)];
+            let quic = quinn::crypto::rustls::QuicClientConfig::try_from(tls).expect("tls");
+            let config = quinn::ClientConfig::new(Arc::new(quic));
+            dial_with(door, config, planet).is_some()
+        };
+        let (new, old) = (
+            vd_wire::version::MESH_MEANING,
+            vd_wire::version::MESH_MEANING - 1,
+        );
+        for role in [LinkRole::Node, LinkRole::Client] {
+            let met = [(new, new), (new, old), (old, new)].map(|(a, b)| meets(role, a, b));
+            assert_eq!(met, [true, false, false], "{role:?}");
+        }
     }
 
     #[test]
@@ -560,10 +603,8 @@ mod alpn_carries_the_unit {
         // ever printed the unit twice, this value would be missing and the assertion below would fail.
         const WORLD: u64 = 0x0123_4567_89ab_cdef;
         let tag = String::from_utf8(intershard_alpn(WORLD)).expect("the tag is text on purpose");
-        assert!(
-            tag.starts_with(INTERSHARD_ALPN_PREFIX),
-            "the protocol pin must survive: {tag}"
-        );
+        let head = format!("vd-intershard/{}+", vd_wire::version::MESH_MEANING);
+        assert!(tag.starts_with(&head), "the number of the meaning: {tag}");
         // READABLE, because a tag mismatch is refused by the transport with no field, no value and no
         // unit. An operator comparing two nodes has this string and nothing else.
         assert!(

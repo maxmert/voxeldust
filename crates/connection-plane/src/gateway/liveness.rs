@@ -67,28 +67,29 @@ pub(crate) fn self_fence_lapsed_sessions(
     sessions.asks_at_once = (lapsed > 0) & (clock.passed > 1);
 }
 
-/// RLM 5f-3d — is the home-bootstrap RE-DRIVE due for a wait that OPENED at `since`, at gateway local tick
-/// `now`, on cadence `interval`? PURE (ticks in, bool out — no wall-clock, no rng), so the whole re-drive
-/// schedule is deterministic and replayable.
+/// RLM 5f-3d — is the home-bootstrap RE-DRIVE due in this tick of the gateway for a wait that OPENED at the moment
+/// `since` of its own time, on cadence `interval`? PURE (a clock in, bool out — no wall-clock, no rng), so the whole
+/// re-drive schedule is deterministic and replayable.
 ///
 /// Two properties the correctness invariant rests on:
-/// - `elapsed != 0` — the tick the wait BEGAN already emitted the seed + head-read inline, so re-driving in
+/// - None at `since` itself — the tick the wait BEGAN already emitted the seed + head-read inline, so re-driving in
 ///   the same tick would be a pure duplicate (`drive_pending_sessions` runs after
 ///   `process_gateway_inbound` in the SAME tick).
-/// - `elapsed % cadence` anchored on the wait's OWN `since` ([`HomeWait::since`], not a global
-///   `local_tick % interval`) — so a 100K mass login across many homes re-drives them on different ticks,
-///   spreading the orchestrator fan-in across the whole cadence window instead of spiking it on one tick.
+/// - The cadence is anchored on the wait's OWN `since` ([`HomeWait::since`], not a global beat) — so a 100K mass login
+///   across many homes re-drives them on different ticks, spreading the orchestrator fan-in across the whole cadence
+///   window instead of spiking it on one tick.
+///
+/// ★ F8-17b (rule (m); ruling PH83; the step 1 plan's §3.128): BY THE GATEWAY'S OWN TIME ([`ClockSample::beats_since`]). A
+/// demand lives for four of these cadences at the orchestrator. Before, a gateway that took one tick in ten periods said it
+/// once in ten cadences, so the realm that a login waited for was stopped while it started.
 ///
 /// `interval.max(1)` keeps the cadence total AND fail-SAFE: a zero interval degrades to "every tick" (the
-/// re-drive is a correctness invariant, so erring toward re-driving beats silently never re-driving —
-/// `u64::is_multiple_of(0)` would be false for every nonzero elapsed). The live cadence
+/// re-drive is a correctness invariant, so erring toward re-driving beats silently never re-driving). The live cadence
 /// [`SeedInjectorConfig::redrive_interval_ticks`] is already floored at 1, and `validate` refuses an armed
 /// zero window at boot, so this is belt-and-suspenders.
 #[must_use]
-pub(crate) fn home_redrive_due(now: TickId, since: TickId, interval: u64) -> bool {
-    let elapsed = now.0.saturating_sub(since.0);
-    let cadence = interval.max(1);
-    (elapsed != 0) & elapsed.is_multiple_of(cadence)
+pub(crate) fn home_redrive_due(clock: &ClockSample, since: TickId, interval: u64) -> bool {
+    clock.beats_since(interval.max(1), since)
 }
 
 /// RLM 5f-3d — has the BOUNDED pre-Active bootstrap window closed (CRITIQUE-1)? Strictly `>` so the
@@ -98,15 +99,17 @@ pub(crate) fn home_bootstrap_expired(now: TickId, deadline: TickId) -> bool {
     now.0 > deadline.0
 }
 
-/// Whether the local tick `now` is `session`'s own one in a `cadence`: each session has one, by its id, so the sessions
-/// of a crowd do not all speak in one tick. A cadence of 0 is each tick (a profile with no lease cadences).
+/// Whether the own turn of `session` in a `cadence` comes in this tick ([`ClockSample::turns`]): each session has one, by its
+/// id, so the sessions of a crowd do not all speak in one tick. A cadence of 0 is each tick (a profile with no lease
+/// cadences).
 #[must_use]
-pub(crate) fn session_turn(session: SessionId, now: TickId, cadence: u64) -> bool {
-    let turn = session.0.wrapping_add(u128::from(now.0));
-    turn.is_multiple_of(u128::from(cadence.max(1)))
+pub(crate) fn session_turn(session: SessionId, clock: &ClockSample, cadence: u64) -> bool {
+    let cadence = cadence.max(1);
+    let turn = session.0 % u128::from(cadence);
+    clock.turns(cadence, turn as u64)
 }
 
-/// RLM 5f-3d — is a session's `AwaitingAttach` retry due at gateway local tick `now`? ONE predicate for both
+/// RLM 5f-3d — is a session's `AwaitingAttach` retry due in this tick of the gateway? ONE predicate for both
 /// modes (HR3), fed the anchor by [`GatewaySessions::attach_anchor`]:
 /// - `None` (a STATIC session — no home bootstrap) ⇒ at its own `turn` ([`session_turn`]; F8-15c), and no more at
 ///   every tick.
@@ -120,12 +123,12 @@ pub(crate) fn session_turn(session: SessionId, now: TickId, cadence: u64) -> boo
 pub(crate) fn attach_retry_due(
     anchor: Option<TickId>,
     turn: bool,
-    now: TickId,
+    clock: &ClockSample,
     cadence: u64,
 ) -> bool {
     match anchor {
         None => turn,
-        Some(since) => home_redrive_due(now, since, cadence),
+        Some(since) => home_redrive_due(clock, since, cadence),
     }
 }
 
@@ -256,10 +259,8 @@ pub(crate) fn renew_and_recheck_sessions(
     mut sessions: ResMut<GatewaySessions>,
     mut outbox: ResMut<OutboundBox>,
 ) {
-    let tick = clock.local_tick.0;
     let at_once = std::mem::take(&mut sessions.asks_at_once);
-    let renews = config.lease_renew_interval_ticks;
-    if at_once | vd_sim::directory::due_this_tick(renews, tick) {
+    if at_once | clock.beats(config.lease_renew_interval_ticks) {
         let renewals = sessions
             .by_session
             .iter()
@@ -267,7 +268,7 @@ pub(crate) fn renew_and_recheck_sessions(
             .map(|(id, s)| (DirectoryKey::Session(*id), s.fence));
         outbox.push_renewals(renewals, config.orchestrator);
     }
-    if at_once | vd_sim::directory::due_this_tick(config.session_recheck_interval, tick) {
+    if at_once | clock.beats(config.session_recheck_interval) {
         let heard = std::mem::take(&mut sessions.directory_heard) | at_once;
         let mut probe_left = true;
         for (id, s) in &sessions.by_session {
@@ -316,9 +317,7 @@ pub(crate) fn drive_pending_sessions(
         ..
     } = &mut *sessions;
     let cadence = config.seed_injector.redrive_interval_ticks();
-    let asks = |session: SessionId| {
-        session_turn(session, clock.local_tick, config.session_recheck_interval)
-    };
+    let asks = |session: SessionId| session_turn(session, &clock, config.session_recheck_interval);
     // ---- RLM 5f-3d — THE HOME-BOOTSTRAP RE-DRIVE, and it is a CORRECTNESS INVARIANT, not idempotent
     // politeness (CRITIQUE-3). While ANY session is booting into a realm the gateway must periodically:
     //   (a) RE-SEED the `SpinUp` demand — keeping the reconciler's arm-A `demanded_recently` FRESH through
@@ -341,7 +340,7 @@ pub(crate) fn drive_pending_sessions(
     // instant the login lands. That is once per login, not once per cadence; the unbounded cost this loop
     // removes is the REPEAT.)
     for (home_rid, wait) in &*home_bootstraps {
-        if home_redrive_due(clock.local_tick, wait.since, cadence) {
+        if home_redrive_due(&clock, wait.since, cadence) {
             // Rebuilt off the STORED lineage (no forest re-descend — O(1) per re-drive) through the SAME
             // `demand_for_home` the initial seed used, so it names EXACTLY the realm these sessions wait on;
             // only `universe_tick` moves.
@@ -390,7 +389,7 @@ pub(crate) fn drive_pending_sessions(
                 if attach_retry_due(
                     GatewaySessions::attach_anchor(home_bootstraps, session.home_rid),
                     asks(*session_id),
-                    clock.local_tick,
+                    &clock,
                     cadence,
                 ) {
                     push_to_shard(
@@ -415,10 +414,10 @@ pub(crate) fn drive_pending_sessions(
                 let Some(slot) = &mut session.slot else {
                     continue;
                 };
-                let since = *slot.since.get_or_insert(clock.local_tick);
+                let since = *slot.since.get_or_insert(clock.own_time());
                 let word = *slot;
                 let again = config.tuning.asks.slot_again_ticks;
-                if home_redrive_due(clock.local_tick, since, again) {
+                if home_redrive_due(&clock, since, again) {
                     push_passing(&mut outbox, holder, &word.says(*session_id, session));
                     stats.slots_said_again += 1;
                 }

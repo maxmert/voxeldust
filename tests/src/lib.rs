@@ -1785,7 +1785,23 @@ pub fn plant_seed_neighbourhood_with_movers(
     hosted_realm: RealmId,
     movers: BTreeMap<RealmId, vd_physics::celestial::OrbitalElements>,
 ) {
-    let regions = vd_physics::worldgen::realm_neighbourhood_for(universe_seed, hosted_realm);
+    let mut regions = vd_physics::worldgen::realm_neighbourhood_for(universe_seed, hosted_realm);
+    // (No realm of this forest has a range, so nobody can have one of them in range. A picture shows a realm that moves
+    // only where its player has it in range (F8-17b, rules (o) and (q)). So each mover gets a range here, as each realm of
+    // the game has one.)
+    for moves in regions.iter_mut().filter(|r| movers.contains_key(&r.realm)) {
+        let bound_m = moves.shape.finite_extent();
+        let range = vd_core::geometry::AoiConfig::for_velocity_safe(
+            bound_m,
+            2.0,
+            3.0,
+            100.0,
+            rigs::TICK_S,
+            20,
+            0.0,
+        );
+        moves.aoi = range.expect("a live interest band");
+    }
     with_node(topo, node, |s| {
         set_roster(
             s,

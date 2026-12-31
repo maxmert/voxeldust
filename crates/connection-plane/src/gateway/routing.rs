@@ -319,15 +319,10 @@ pub(crate) fn push_input(
     }
 }
 
+/// One word to the directory, by the one encode-and-push of every flow. (A question and a renewal pass: the next beat says
+/// them again, `vd_sim::runtime`.)
 pub(crate) fn push_directory(outbox: &mut OutboundBox, to: NodeId, op: DirectoryOp) {
-    let bytes = postcard::to_allocvec(&InterShardFlow::Directory(op))
-        .expect("closed wire enums serialize infallibly");
-    outbox.0.push((
-        to,
-        MsgClass::Saga,
-        vd_sim::io::bytes(bytes),
-        vd_sim::io::Durability::Ephemeral,
-    ));
+    outbox.push_flow(to, MsgClass::Saga, &InterShardFlow::Directory(op));
 }
 
 /// The ONE `SagaAck` encode-and-push — the exact inverse of the saga runtime's

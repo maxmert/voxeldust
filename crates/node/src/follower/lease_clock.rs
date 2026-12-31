@@ -14,7 +14,7 @@ use super::*;
 use crate::universe_clock::{CeilingClock, ClockAction, GAME};
 use vd_core::rng::SplitMix64;
 use vd_core::{EpochId, TickId, UniverseTick};
-use vd_sim::io::WAITING_FRAME_BYTES;
+use vd_sim::io::waiting_weight;
 use vd_sim::runtime::OutboundBox;
 
 const ORCH: NodeId = NodeId(1);
@@ -295,7 +295,7 @@ impl Sender {
         for (tick, (_, _, bytes, _)) in self.said.drain(..).zip(frames) {
             self.sent.push(Sent {
                 tick,
-                weight: bytes.len() + WAITING_FRAME_BYTES,
+                weight: waiting_weight(bytes.len()),
                 at: comes(),
                 came: false,
             });

@@ -1,8 +1,20 @@
 //! ★ THE GATEWAY'S OPEN WINDOWS (the physics track's F8-15c, ruling PH83; the step 1 plan's §3.120 item 3 (a)): the map
 //! of the windows by their id, and one index of the places that they look at.
 //!
-//! THE PLACE of a window is the shard that it was opened on and what it asks for: all that the shard's realm shows its
-//! occupants, or what it shows round one child. The derivation asks "is this place open?" for each place that a session
+//! ★ A REALM SPEAKS ONCE TO EACH GATEWAY (F8-17b, ruling PH83; the step 1 plan's §3.128, rule (n)), and the scope of a window says which part of it the window
+//! carries:
+//! - `Occupants`: ALL THAT THE REALM SAYS TO EVERYBODY. At each tick the children that move; the ones that stand still, the looks, the charters, and what
+//!   each child says of who is in it. This gateway holds one such window on each realm that is on the way up of one of its players, also where none of them
+//!   stands there.
+//! - `Child(x)`: WHAT THE LOOKERS IN `x` NEED BESIDE IT. Where `x` stands at each tick, whom they have in range, and the end of the window's opening. Where `x`
+//!   is the realm of that computer itself, the lookers are this gateway's players who stand in it, and nobody tells them where they stand.
+//!
+//! So a picture reads each realm by two windows ([`WindowBook::view`]). **Example.** A thousand pilots fly in System 7, all at one gateway. System 7's
+//! computer says once in each tick where the thousand hulls are, and to each pilot beside that a small word: where that pilot's own hull is. Before, it said
+//! the thousand places to each of the thousand pilots.
+//!
+//! THE PLACE of a window is the shard that it was opened on and the realm whose lookers it is for, or none where it is for everybody.
+//! The derivation asks "is this place open?" for each place that a session
 //! wants, and the dispatch asks "do I hold a window on this node?" for each message that comes. Before, each of those
 //! questions searched all the windows.
 //!
@@ -25,7 +37,7 @@ use vd_core::{Fence, NodeId, UniverseTick};
 use vd_wire::intershard::InteriorRelay;
 use vd_wire::session_flow::{BodyStmt, WindowId, WindowScope};
 
-use crate::window;
+use crate::window::{self, WindowTuning};
 use crate::words::Spoken;
 
 /// ONE open window as the gateway holds it: where it points (the shard node the gateway
@@ -86,7 +98,7 @@ impl GatewayWindow {
             shard,
             scope,
             author: author.into(),
-            ingest: window::WindowIngest::default(),
+            ingest: window::WindowIngest::of(scope),
             waiting: BTreeMap::new(),
         }
     }
@@ -165,15 +177,15 @@ impl GatewayWindow {
         self.scope
     }
 
-    /// The realm whose statements this window carries — [`WindowScope::Occupants`] ⇒ the realm
-    /// the sessions stand in; [`WindowScope::Child`] ⇒ that child's PARENT (the hop author). None while nobody said which
+    /// The realm whose statements this window carries: the one that the window's computer serves. For [`WindowScope::Child`] it is that child's PARENT
+    /// (the hop author), or the child itself, where the window is for those who stand in the realm of that computer. None while nobody said which
     /// realm the window's computer serves (F8-16a, the module's head).
     pub(crate) fn author(&self) -> Option<RealmId> {
         self.author
     }
 }
 
-/// The child that a scope asks round; none for the realm's own occupants.
+/// The realm whose lookers a scope is for; none for what a realm says to everybody.
 pub(crate) fn child_of(scope: WindowScope) -> Option<RealmId> {
     match scope {
         WindowScope::Occupants => None,
@@ -185,9 +197,9 @@ pub(crate) fn child_of(scope: WindowScope) -> Option<RealmId> {
 #[derive(Debug, Default)]
 pub(crate) struct WindowBook {
     held: BTreeMap<WindowId, GatewayWindow>,
-    /// One row for each window: its shard, the child that it asks round, its id.
+    /// One row for each window: its shard, the realm whose lookers it is for ([`child_of`]), its id.
     at: BTreeSet<(NodeId, Option<RealmId>, WindowId)>,
-    /// The windows with no author yet, by their shard: a window round a child has its author from the first, so there is one
+    /// The windows with no author yet, by their shard: a window for the lookers of a realm has its author from the first, so there is one
     /// at most for each shard. Empty but for the ticks round the prepare of a hand-over.
     nameless: BTreeMap<NodeId, WindowId>,
     /// When nobody spoke, of all computers that a window stands open on (F8-16a, rule 16).
@@ -226,28 +238,58 @@ impl WindowBook {
             .for_each(|window| window.author = Some(realm));
     }
 
-    /// The realm whose occupants the window on `shard` shows, where one is open and has its name.
-    pub(crate) fn realm_on(&self, shard: NodeId) -> Option<RealmId> {
-        let own = (shard, None, WindowId(0))..=(shard, None, WindowId(u64::MAX));
-        let (.., id) = self.at.range(own).next()?;
-        self.held[id].author
+    /// The window that stands open on `shard` for the lookers of `child`, or for everybody; of two the one that opened first.
+    fn open_at(&self, shard: NodeId, child: Option<RealmId>) -> Option<WindowId> {
+        let place = (shard, child, WindowId(0))..=(shard, child, WindowId(u64::MAX));
+        self.at.range(place).next().map(|(.., id)| *id)
     }
 
-    /// ★ THE NEWEST TICK THAT THIS GATEWAY HEARD OF THE COMPUTER `shard` (F8-16a, rule 8): of all the windows on it, the
-    /// newest level.
+    /// The realm that the computer `shard` serves, where the window on which it speaks to everybody is open and has its name.
+    pub(crate) fn realm_on(&self, shard: NodeId) -> Option<RealmId> {
+        let said = self.open_at(shard, None)?;
+        self.held[&said].author
+    }
+
+    /// ★ THE NEWEST TICK THAT THIS GATEWAY HEARD OF THE COMPUTER `shard` (F8-16a, rule 8), as its realm said it to everybody.
     pub(crate) fn newest_of(&self, shard: NodeId) -> Option<UniverseTick> {
-        let on_it = self.at.range((shard, None, WindowId(0))..);
-        let on_it = on_it.take_while(|(node, ..)| *node == shard);
-        let newest = on_it.filter_map(|(.., id)| self.held[id].ingest.newest());
-        newest.max()
+        let said = self.open_at(shard, None)?;
+        self.held[&said].ingest.newest()
     }
 
     /// What `shard` shows round `child`, where a window for it stands open.
-    pub(crate) fn round(&self, shard: NodeId, child: RealmId) -> Option<&GatewayWindow> {
-        let child = Some(child);
-        let place = (shard, child, WindowId(0))..=(shard, child, WindowId(u64::MAX));
-        let (.., id) = self.at.range(place).next()?;
-        self.held.get(id)
+    pub(crate) fn round(&self, shard: NodeId, child: RealmId) -> Option<window::View<'_>> {
+        let id = self.open_at(shard, Some(child))?;
+        Some(self.view(id))
+    }
+
+    /// ★ THE REALM OF THE WINDOW `id` AS THE LOOKERS OF THAT WINDOW READ IT (F8-17b, rule (n); [`window::View`]): by that window, and by the one on which the
+    /// realm speaks to everybody. The plan wants the second one wherever it wants the first one, so it stands here for as long.
+    pub(crate) fn view(&self, id: WindowId) -> window::View<'_> {
+        let own = &self.held[&id];
+        let said = self.open_at(own.shard, None);
+        let said = said.expect("the realm speaks to everybody wherever one looks at it");
+        window::View::new(&own.ingest, &self.held[&said].ingest)
+    }
+
+    /// ★ WHO STANDS IN THE REALM ITSELF HAS NO PLACE TO BE TOLD (F8-17b, rule (n)). So each tick that the realm said whole on the window `said` is a tick of
+    /// the window of those who stand in it too, with no word of its own. So the beginning, the ticks and the settling of that window mean the same as those of a
+    /// window round a child. Nothing happens where `said` is a looker's window itself.
+    ///
+    /// **Example.** A player stands on the home planet. The planet's computer says at tick 100 where its ships are, to everybody. The window of those who stand on
+    /// the planet has tick 100 with that.
+    pub(crate) fn passes_inside(
+        &mut self,
+        said: WindowId,
+        at: UniverseTick,
+        tuning: &WindowTuning,
+    ) {
+        let said = &self.held[&said];
+        let realm = said.author.filter(|_| child_of(said.scope).is_none());
+        let inside = realm.and_then(|realm| self.open_at(said.shard, Some(realm)));
+        let inside = inside.and_then(|id| self.held.get_mut(&id));
+        inside
+            .into_iter()
+            .for_each(|own| own.ingest.passes(at, tuning));
     }
 
     pub(crate) fn get_mut(&mut self, id: WindowId) -> Option<&mut GatewayWindow> {
@@ -256,9 +298,7 @@ impl WindowBook {
 
     /// Whether a window stands open on `shard` with this scope.
     pub(crate) fn holds(&self, shard: NodeId, scope: WindowScope) -> bool {
-        let child = child_of(scope);
-        let place = (shard, child, WindowId(0))..=(shard, child, WindowId(u64::MAX));
-        self.at.range(place).next().is_some()
+        self.open_at(shard, child_of(scope)).is_some()
     }
 
     /// Whether any window stands open on `node`: then the gateway itself asked it to speak.
@@ -373,7 +413,7 @@ mod tests {
         book.close(WindowId(3));
         assert!(book.nameless.is_empty());
         assert_eq!(book.realm_on(a), None);
-        // Heard: by the window round a child too, and up to its newest level.
+        // Heard: by what the realm says to everybody, up to its newest level. (★ RESTATED by F8-17b: before, by any window on the computer.)
         let round = GatewayWindow::new(b, WindowScope::Child(HULL), SYSTEM);
         book.open(WindowId(4), round);
         assert_eq!(book.newest_of(b), None, "no level came yet");
@@ -383,10 +423,45 @@ mod tests {
             rows: Vec::new(),
         };
         let tuning = window::WindowTuning::derive(5, 20);
-        let held = book.get_mut(WindowId(4)).expect("just opened");
-        let _ = held.ingest.ingest_part(level, 0, 1, &tuning);
-        let heard = [b, a, NodeId(30)].map(|node| book.newest_of(node));
-        assert_eq!(heard, [Some(UniverseTick(100)), None, None]);
+        let mut hears = |id: u64| {
+            let held = book.get_mut(WindowId(id)).expect("it is open");
+            let _ = held.ingest.ingest_part(level.clone(), 0, 1, &tuning);
+            [b, a, NodeId(30)].map(|node| book.newest_of(node))
+        };
+        assert_eq!(hears(4), [None; 3], "a word for the lookers in the hull");
+        assert_eq!(hears(2), [Some(UniverseTick(100)), None, None]);
+    }
+
+    /// ★ G-PASSES (F8-17b, rule (n), ruling PH83; the step 1 plan's §3.128; written behind the control that found no gate): a tick that the realm said to
+    /// everybody is a tick of the window of those who stand in it. A word for the lookers in a hull is none, and it passes nowhere else.
+    ///
+    /// **Example.** A player floats in System 7 beside the hull of a friend. A word of System 7 about where the hull is says nothing of the player's own
+    /// window: that one has the ticks in which System 7 said where everybody is.
+    #[test]
+    fn g_passes_only_what_the_realm_said_to_everybody_is_a_tick_of_those_inside() {
+        let shard = NodeId(20);
+        let scopes = [
+            WindowScope::Occupants,
+            WindowScope::Child(SYSTEM),
+            WindowScope::Child(HULL),
+        ];
+        let tuning = window::WindowTuning::derive(5, 20);
+        let passes = |said: u64| {
+            let mut book = WindowBook::default();
+            for (id, scope) in (1..).zip(scopes) {
+                book.open(WindowId(id), GatewayWindow::new(shard, scope, SYSTEM));
+            }
+            book.passes_inside(WindowId(said), UniverseTick(100), &tuning);
+            [1, 2, 3].map(|id| book[&WindowId(id)].ingest.newest())
+        };
+        assert_eq!(passes(1), [None, Some(UniverseTick(100)), None]);
+        assert_eq!([2, 3].map(passes), [[None; 3]; 2]);
+        // Where nobody stands in the realm, there is no such window, and nothing happens.
+        let mut book = WindowBook::default();
+        let said = GatewayWindow::new(shard, WindowScope::Occupants, SYSTEM);
+        book.open(WindowId(1), said);
+        book.passes_inside(WindowId(1), UniverseTick(100), &tuning);
+        assert_eq!(book[&WindowId(1)].ingest.newest(), None);
     }
 
     /// ★ G-WINDOW-WALKS (F8-15c, ruling PH83; the step 1 plan's §3.120 item 4): FOUR PLACES PASS OVER EVERY WINDOW, all

@@ -200,12 +200,12 @@ fn berth_of(store: &RealmStore, written: &BerthsWritten, child: RealmId) -> Opti
     })
 }
 
-/// The per-child tables a parent keeps beside its roster — the area-of-interest rows, the interest
+/// The per-child tables a parent keeps beside its roster — the interest
 /// byte latch, the in-band verdict and the child's luma. Every one is keyed by the child, so a release
 /// must drop the child's rows from each, or the old parent keeps a stale record of a hull it no longer
-/// authors (a stale row is small, and wrong).
+/// authors (a stale row is small, and wrong). ★ F8-17b (rule (l)): the lists of the ones that have the child in range follow the
+/// roster by themselves in the same tick ([`super::ranges`]).
 pub(crate) struct ChildTables<'a> {
-    pub aoi: &'a mut super::aoi::AoiMembership,
     pub interest_latch: &'a mut super::relay::InterestEmitLatch,
     pub in_band: &'a mut super::relay::InBandVerdict,
     pub luma: &'a mut super::window::ChildLuma,
@@ -570,12 +570,8 @@ pub(crate) fn release_exterior(
     exterior.0.remove(&child);
     child_nodes.0.remove(&child);
     child_liveness.0.remove(&child);
-    relay_held.0.remove(&child);
-    // The per-child tables: the hull as a WATCHED realm and as an OBSERVER (the occupied-child proxy)
-    // both leave the area-of-interest rows; its latch, its verdict, its luma and the lineage I owed it go.
-    tables.aoi.0.retain(|(observer, watched), _| {
-        (*watched != child) & (*observer != super::aoi::ObserverId::Child(child))
-    });
+    relay_held.forget(child);
+    // The per-child tables: its latch, its verdict, its luma and the lineage I owed it go.
     tables.interest_latch.0.remove(&child);
     tables.in_band.0.remove(&child);
     tables.luma.0.remove(&child);

@@ -34,7 +34,7 @@ use glam::DQuat;
 use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose};
 use vd_core::{EntityId, UniverseTick};
 use vd_wire::channels::{
-    COPY_TICKS, RealmSnapshotDatagram, SceneRow, SnapshotDatagram, SnapshotVerdict, SubId,
+    RealmSnapshotDatagram, SceneRow, SnapshotDatagram, SnapshotVerdict, SubId, copy_ticks,
 };
 
 use crate::interp::{EntityTrack, RenderPose, TRACK_POSES};
@@ -48,9 +48,14 @@ use crate::view::DeliveredView;
 const KEPT_TICKS: u64 = TRACK_POSES as u64;
 
 /// ★ For how many ticks behind the tick in which the player stepped into a realm the last realm can still state its copy of the
-/// player: [`COPY_TICKS`] behind the take-over's word, one tick for the word's way, and one for two computers whose clocks
-/// differ by a tick. A later row there is one of a new stay: a hand-over back takes longer than that.
-const COPY_ENDS: u64 = COPY_TICKS + 2;
+/// player: [`copy_ticks`] behind the take-over's word, one tick for the word's way, and one for two computers whose clocks
+/// differ by a tick. A later row there is one of a new stay.
+///
+/// ★ At twenty ticks a second a hand-over back takes longer than that. At fifty it can take five ticks of these ten: then the copy's last rows hide where the new stay begins, and
+/// the look goes over in the first tick of the new picture, one tick beside the body. The camera asks for the rest when the mouse is still.
+fn copy_ends(tick_hz: f64) -> u64 {
+    copy_ticks(tick_hz.round() as u32) + 2
+}
 
 /// ★ THE WAY OF THE PLAYER'S BODY THROUGH THE REALMS (F8-16a, rule 14; FOUND by a second review): how the axes of the realm that it
 /// stood in first lie in the one where it stands now, each step with the turn that the two realms had in the tick of that step.
@@ -103,7 +108,7 @@ struct Picture {
     epoch: u64,
     /// The tick of its first level.
     begins: UniverseTick,
-    /// The realm that the player stood in before, and the tick before which no row of this stay is ([`COPY_ENDS`]).
+    /// The realm that the player stood in before, and the tick before which no row of this stay is ([`copy_ends`]).
     came_from: Option<RealmId>,
     after: UniverseTick,
     /// ★ THE TICK IN WHICH THE PLAYER'S BODY STEPPED INTO ITS REALM: that of the first figure of the player's own there. The
@@ -349,8 +354,9 @@ impl Pictures {
     fn turn_to(&mut self, picture: Picture) {
         self.left = None;
         let last = std::mem::replace(&mut self.now, picture);
-        let copy_ends = last.since.map(|since| UniverseTick(since.0 + COPY_ENDS));
-        self.now.after = copy_ends.unwrap_or(last.after);
+        let ends = copy_ends(self.figures.tick_hz());
+        let ends = last.since.map(|since| UniverseTick(since.0 + ends));
+        self.now.after = ends.unwrap_or(last.after);
         self.now.came_from = last.origin;
         // (One that was never drawn says how the body went on from its realm, where the body stood there.)
         if last.from.is_some() | last.since.is_some() {
@@ -468,7 +474,7 @@ impl Pictures {
     /// states for some ticks.
     ///
     /// ★ A quick way back can come on the older subscription, because it is still open. Then the copy of the realm between
-    /// stands on the later one. It ends some ticks behind the way back ([`COPY_ENDS`]), so its rows say nothing.
+    /// stands on the later one. It ends some ticks behind the way back ([`copy_ends`]), so its rows say nothing.
     fn the_player_stands(&mut self, sub: SubId, pose: StampedPose) {
         let (realm, tick) = (pose.frame.realm(), pose.universe_tick);
         if self.now.origin.is_none_or(|origin| origin == realm) {
@@ -477,9 +483,10 @@ impl Pictures {
             self.left = self.left.filter(|later| later.sub > sub);
             return;
         }
-        let copy_ends = self.now.since.map(|since| since.0 + COPY_ENDS);
+        let ends = copy_ends(self.figures.tick_hz());
+        let ends = self.now.since.map(|since| since.0 + ends);
         let is_last = self.now.came_from == Some(realm);
-        let is_copy = is_last & copy_ends.is_none_or(|ends| tick.0 < ends);
+        let is_copy = is_last & ends.is_none_or(|ends| tick.0 < ends);
         let is_later = self.now.sub.is_some_and(|here| sub > here);
         let is_newest = self.left.is_none_or(|left| sub >= left.sub);
         if is_later & is_newest & !is_copy {
@@ -508,8 +515,11 @@ impl Pictures {
             return;
         };
         // (The first one that came stays: the track forgets it after some ticks. ★ And no picture begins before the player stands in
-        // its realm: where the first rows were lost, the body went over in its first tick at the latest.)
-        let found = self.figures.own_from(origin, self.now.after);
+        // its realm: where the first rows were lost, or where the last stay's copy hides them, the body went over in its first tick at
+        // the latest. ★ So the picture never waits for the end of that copy: it is drawn before that end, and a picture whose step
+        // nobody knows takes the look over without the turn of the two realms.)
+        let first = self.now.after.min(self.now.begins);
+        let found = self.figures.own_from(origin, first);
         let found = found.map(|tick| tick.min(self.now.begins));
         self.now.since = self.now.since.or(found);
         self.read_the_steps();

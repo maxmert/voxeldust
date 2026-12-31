@@ -1052,10 +1052,7 @@ fn g_parked_the_tick_with_ten_thousand_things_at_rest_beside_parked_hulls() {
         let (mut rig, last) = parked_hulls(&ups, hulls, system_kind());
         let now = rest_crates(&mut rig, &ups, last) + 1;
         let _ = rig.tick(now);
-        let (visited, observers) = (
-            rig.stats().aoi_candidates_visited,
-            rig.stats().aoi_observers,
-        );
+        let (visited, observers) = (rig.stats().aoi_pairs_judged, rig.stats().aoi_observers);
         let band = rig
             .rig
             .world
@@ -1063,12 +1060,8 @@ fn g_parked_the_tick_with_ten_thousand_things_at_rest_beside_parked_hulls() {
             .direct_child(OWN_REALM, parked_hull(0))
             .map(|r| (r.aoi.spin_up_r_m(), r.aoi.tear_down_r_m()));
         println!(
-            "G-PARKED, {hulls} parked hulls: the fold visits {visited} children and reads {observers} observers; the \
+            "G-PARKED, {hulls} parked hulls: the fold judges {visited} pairs of {observers} observers; the \
              first hull's band (wake, release) {band:?} m"
-        );
-        assert_eq!(
-            visited, hulls as u64,
-            "the fold visits each parked hull at each tick"
         );
         let (mut scan, mut fold) = (Schedule::default(), Schedule::default());
         scan.add_systems(crate::stub::containment::evaluate_realm_boundaries);
@@ -1229,7 +1222,7 @@ fn g_occupied_a_realm_that_holds_only_things_at_rest_stays_occupied_and_beats() 
                 .iter()
                 .filter(|(to, _)| *to == OCCUPIED_PARENT)
                 .count();
-            let due = (t == 1) | crate::directory::due_this_tick(cadence, t);
+            let due = (t == 1) | t.is_multiple_of(cadence);
             assert_eq!(
                 rig.world.resource::<OwnedTransients>().still().len(),
                 1,

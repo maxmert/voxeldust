@@ -33,7 +33,6 @@
 
 use super::config::{a_tick, aoi_recheck_cadence};
 use super::{RealmRegions, StubConfig};
-use crate::directory::due_this_tick;
 use crate::runtime::ClockSample;
 use crate::stub::authored::MovingChildren;
 use bevy_ecs::prelude::{Res, ResMut, Resource};
@@ -934,7 +933,7 @@ pub(crate) fn stand_on_ground(
         return;
     };
     let now_s = secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s);
-    let is_beat = due_this_tick(aoi_recheck_cadence(&config), clock.local_tick.0);
+    let is_beat = clock.beats(aoi_recheck_cadence(&config));
     let changed = ground.changed();
     for child in standing.over(&changed) {
         standing.line.joins(child);

@@ -24384,6 +24384,808 @@ asked ahead (rule (v)), the readings' fixtures. No scenario is gone.
 (i) STILL OWED: HR5's coverage of this part and the cluster gates (B74), and a window session with many clients. NEXT:
 F8-17b, a star system full of pilots.
 
+### 3.128 PH83: F8-17b, a star system full of pilots (2026-12-27 to 2026-12-29; rulings PH83 and PH86; the track's decisions under PH30, PH35, PH47, PH55, PH61, PH83 and PH86; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH87's word. It stands on F8-17a's text (§3.127). The design (revision 12) and the
+gates were written before the code. Each fact is read in the code and NOT RUN, unless it says RUN or a reading's name.
+The code cites its rules by their letters: (l), (m), (n), (o) and (q).
+
+**1. What it must do.**
+
+- MANY PILOTS IN ONE PLACE. A thousand pilots fly in one star system, each one in a ship of their own. Before, one tick
+  of that star system's computer took 1.07 s (RUN, `crowd1`; a tick has 50 ms), and it said 158 MB in each tick. So one
+  star system held some 200 pilots at 20 ticks a second, and some 130 at 50.
+- The items of the registry behind it: (qqqqqqqqqq) every child against every window, (uuuuuuuuuuuu) each window round a
+  child carries the whole list of movers, the still children's half of (eeeeeeeeeeee) a word over 1 MiB, and four that
+  were found here: each wish goes to the orchestrator at each tick; each beat is a number of the computer's ticks, so a
+  slow computer renews its lease too late; a ship that is parked costs a row at each tick; a ship with a pilot looks
+  twice.
+- THE OWNER'S CONDITION: extremely robust and scalable (PH86). So: no pass over all children at a tick (SL9), no row of
+  each child on a lane of each tick, a bound on each kept set, and each cost measured.
+- No new wire arm, no new field, no new minor: SL6 has nothing to ask, but for ONE NEW STATEMENT in a field that is
+  there (the number that a gateway says at its keep-alive, `static_held`, goes now also with the window of a ship's
+  lookers: 9 bytes for each such window, twice a second (the owner approved the field on 2026-08-27 for the children
+  that stand still; asked for this use with this commit)). What some words MEAN changes. So THE WHOLE CLUSTER AND EVERY
+  CLIENT START AGAIN ONCE, and an old and a new program refuse each other (the greeting's number 2, as with F8-15a).
+- One machinery for every realm (PH55): a galaxy, a star system, a planet and a ship say their children by the same
+  code. No kind of thing or realm is named in it.
+
+**2. The facts.**
+
+- (Y1) THE READINGS BEFORE (release, 20 ticks a second, ms a tick). THE SHARD, one crowd: 100 ships 10.2, 300 ships 89,
+  1 000 ships 1 072 with 168 001 messages. Of the 1 072: the interest 742, the frames and the relays 272, the rosters
+  57, the scan 1.4, the places 0.2. Each ship alone, 200 km from the next one: 769. THE GATEWAY, all pilots at one
+  gateway: 300 pilots 31 to 52 ms, and 130 in the tick in which all their ships are seen for the first time.
+- ★ THE SCENE OF THESE READINGS WAS SMALLER THAN THEIR TEXT SAID (FOUND by a reader, behind the build). The ships of the
+  fixture stated no reach. So each of the thousand had 41 others in range, and no parked ship of the port was in
+  anybody's range. The fixture states a reach since then, and each reading says how many pairs are in range. Section 7
+  names the scene of each number.
+- (Y2) THE INTEREST judged each looker against each child that moves, at each tick: five look-ups in maps of N² entries
+  for a pair, 0.42 to 0.74 µs. What changes in a tick is a handful of pairs.
+- (Y3) A window round a ship carried the place of that ship AND every child that moves, encoded for itself. 1 000
+  windows, 1 000 rows, 158 bytes a row.
+- (Y4) At each tick and for each window the realm's own look, its charters and its still children were made, encoded and
+  digested, to find that nothing changed.
+- (Y5) What a child says of itself went on to each window, twice a second and once more at each keep-alive of the
+  window.
+- (Y6) The level of a tick named EVERY ship of a realm, the parked ones too.
+- (Y8) At the gateway each window kept a ring of levels of its own: 250 windows, 21 levels, 1 000 rows of 160 bytes, 840
+  MB for the pilots of one star system (COMPUTED).
+- (Y9) Each wanted child cost the one orchestrator a reliable message at each tick, and the orchestrator holds a wish
+  for four seconds. 1 000 pilots: 20 000 words a second.
+- (Y11) A ship with a crew inside AND a window round it, which is each ship with a pilot, stood in the list of the
+  lookers twice (FOUND by the comparison of the two texts; older). Its work was double, and who left its range was held
+  for half of the grace alone.
+- (Y13) A galaxy's first tick makes the lists of 279 380 star systems: 254 ms, once, and 0.001 to 0.04 ms in each later
+  tick (RUN, `census1`). Its computer serves nobody in that tick.
+- (Y15) A BEAT WAS A MULTIPLE OF THE TICK'S NUMBER. A computer that is too slow takes fewer ticks than time passes. So
+  its lease was renewed too late, its realm paused, and so did the players of a slow gateway, again and again: four
+  times in 20 s for a computer that takes one tick in ten (RUN, G-SLOW 1 to 5, red). And a planet with players on it was
+  stopped under them, because the word that it is wanted came too late.
+- (Z1) A LIST WENT OUT WHOLE at each keep-alive of its window. In one crowd of 1 000 pilots that are 1 000 lists of
+  1 000 names twice a second, some 11 MB a beat (COMPUTED).
+- (Z2) THE STILL CHILDREN WENT OUT WHOLE AT EACH CHANGE. At some 6 600 rows that word is over the 1 MiB that a line
+  takes. Then the line refuses it, and the gateway never hears of a parked ship again (class 3).
+- (Z3) A SENDER THAT SAYS ONLY WHAT CHANGED CAN BE WRONG FOR GOOD, where one writer forgets to say so. The older form
+  made each list at each tick and so healed itself.
+- (W1) A LEVEL AND A LIST COME ON TWO LANES. So who is in range can be here before the place of the ship, or behind it,
+  by some ticks; and a cut line loses the levels and keeps the lists.
+- (W2) A PLAYER WHOSE REALM'S COMPUTER STARTS AGAIN HAS NO BODY, AND NOBODY TOLD THEM (older; class 3). The body of a
+  player who stands on foot or floats in a suit is in the memory of that one computer until P7 (PH35: the owner's later
+  topic). The next computer of the realm drops each input of theirs, and the player looked into the world and could not
+  move, for good. With rule (n) their sky empties too, because a realm gives on what a ship says of itself only to a
+  gateway that names the ship (RUN by a reader).
+
+**3. The rules, as built.**
+
+**(l) EACH LOOKER HAS ONE LIST, AND THE LOOKERS HAVE TURNS** (the shard; `stub/ranges.rs`, `vd_core::range_index`; cures
+(qqqqqqqqqq)).
+
+- Each child has a small number for as long as it is a child. A looker's list is a row of such numbers. A look asks two
+  indexes who can be in range (the ones that move, by their places of this tick; the ones that stand, by an index that
+  follows the realm's table), and judges each of them once. No map of pairs is left: a pair costs 9 ns.
+- A tick judges at most 10 000 000 pairs a second (`PAIRS_PER_S`: 500 000 in a tick of 50 ms). Under that pace each
+  looker looks at each tick. Over it the ones that waited longest look first. A look serves until the next turn: it asks
+  so much farther as the two come nearer in that time, by both speeds.
+- ★ THE TIME OF A TURN IS COUNTED IN THE UNIVERSE'S TICKS THAT THE LAST ROUND TOOK, and not in runs of the computer
+  (`round_took`; FOUND by a reader; cured before any commit). Where one run covers many ticks, a look was over before
+  the next one came. So two ships that fly at each other in a crowd could be near and unseen: with 1 000 pilots in one
+  place and a computer that is two, three and ten times too slow 0.12, 0.24 and 1 s late, with 3 000 pilots up to 8.5 s,
+  and some never (RUN by the reader).
+- Whom anybody has in range, whom the players of one gateway have in range, and what is new for each window: counts,
+  changed by the changes alone.
+- WHAT IT CHANGES, each one stated in the gate's specification: where nobody looks each list goes; a child that nobody
+  can have in range by its band is nobody's; how near somebody is, is asked of the lookers that HAVE the child in range;
+  and (Y11).
+- LIMITS. The galaxy's first tick (Y13). A round that grows after a look brings the next turn some ticks too late. The
+  pace never yields: 10 000 ships in ONE place have a round of 10 s. A pair that is NEW costs 0.4 to 1 µs, so a star
+  system whose computer starts while a thousand pilots are there has two ticks of 463 and 347 ms (RUN by a reader). And
+  the realm visits each child that somebody has in range at each tick, to say its words in turn: one pilot beside a port
+  of 10 000 parked ships costs 5.9 ms a tick (RUN by a reader; older; a later part).
+
+**(m) A WISH IS SAID ONCE A BEAT, AND A BEAT IS A BEAT OF THE COMPUTER'S OWN TIME** (the shard, the gateway, the
+orchestrator; `stub/aoi.rs`, `rlm.rs`, `ClockSample::{beats, turns, beats_since}`; cures (Y9) and (Y15)).
+
+- A realm asks for a child in the tick in which somebody there wants it first. Then it says the wish again at the
+  child's own turn in each beat. So 1 000 pilots cost the orchestrator 2 000 words a second, and not 20 000.
+- A realm says that it is empty in the tick in which it is empty first, and then once a beat; and it says at once that
+  it is not empty any more. The grace of an empty realm is two beats and a tick now (21 ticks at 20 Hz; it was half a
+  second), because a word is one or two ticks on its way. A stop comes in the same tick as before.
+- A tick says how many of the computer's own periods it covers, and a beat comes in the tick that covers it. So no beat
+  is lost and none comes twice, however slow the computer is. It is own time and not the universe's clock, because a
+  lease must be renewed also where the universe's clock stands. A fence refuses each multiple of a tick's number in the
+  files of a shard and of a gateway.
+- Behind a hang of a beat or more the realm lives again two ticks behind the wake. F8-16's rule C-5 (f), which said both
+  words once more in the next tick, is not needed any more and went.
+
+**(n) A REALM SPEAKS ONCE TO EACH GATEWAY** (both ends; `stub/window.rs`, `stub/open_windows.rs`;
+`gateway/{window_book,window_lane}.rs`, `window/view.rs`; cures (uuuuuuuuuuuu), (Y4), (Y5), (Y8)).
+
+- THE SCOPE OF A WINDOW SAYS ITS PART. `Occupants` = ALL SHARED WORDS of the realm for this gateway: the level of each
+  tick, the children that stand still, the realm's own look, the charters, and what each child says of itself.
+  `Child(x)` = WHAT THE LOOKERS IN x NEED BESIDE IT: their list of who is in range, the end of the window's opening, and
+  the place of x itself at each tick. Where x is the realm itself, the lookers are this gateway's players who stand in
+  it.
+- A PICTURE READS PAIRS (`window::View`): the looker's window and the one for everybody. Each question names whose
+  answer it takes: how long a computer is silent and who left its words says the realm; who is in range and whether a
+  picture may be made at all says the looker's window.
+- BOTH OR NEITHER: a tick is there where both halves are. For one that lacks a half the nearest tick with both goes on
+  by law. So no row is shown beside a place of another tick. REFUSED: each half by its own nearest tick. Two ships that
+  fly side by side with the same push would come apart by the push over the lost ticks, and jump back.
+- AN OPENING ENDS with a word of its own on the looker's window, behind the first list and behind the shared words that
+  the list asks for.
+- ★ EACH LIFE OF A GATEWAY OPENS ITS WINDOWS UNDER NUMBERS OF ITS OWN (`GatewaySessions::last_window`, from the life's
+  draw, as F8-4's player ids; FOUND by a reader). The numbers began at one in each life. So where a gateway started
+  again within four seconds, a realm took its first word for a keep-alive of the life before, and a player who logged in
+  then missed the parked ships for up to four seconds.
+- THE REALM'S WORDS CAN BE OLDER THAN A LOOKER'S WINDOW, because somebody else looked before. That brings nobody into a
+  picture: a last word keeps whom the picture before had, and nobody else (F8-16's rule 17).
+- ★ OF TWO WINDOWS THE NEWEST STATEMENT SPEAKS, for a look and for a charter (F49, an older fault, class 5). Before, the
+  first window of the way won. A carrier flew out of System 7 and changed its look, and each picture showed the old one
+  for up to 1.5 s.
+- ★ ONE RULE FOR WHO IS LET GO OF (G-RIM): whom the list let go of a moment ago stands in the picture for three levels
+  more, a still child as well as one that moves.
+
+**(n), S4t: EACH WORD OF A LIST IS SAID ONCE, AND THE KEEP-ALIVE SAYS WHAT THE GATEWAY HOLDS** (`vd_wire::held`; cures
+(Z1), (Z2), (Z3)).
+
+- A list is a set of entries: the names of who is in range on a looker's window, the rows of the children that stand
+  still on the window for everybody. What changed is said in the tick in which it changed, and nothing else is said.
+- THE WHOLE STANDS BETWEEN TWO WORDS: a `WindowMembership` that names nobody says THE WHOLE COMES NOW, and a
+  `WindowStaticRows` that names nobody says THAT WAS THE WHOLE. The older list stands until the second word, so nobody
+  blinks. No word is over 256 KiB, so a list of any length arrives.
+- THE NUMBER OF A LIST: the sum of one mixed number for each entry. The gateway says it at each keep-alive (the field
+  `static_held`). Where it is neither the list's number now nor one that the list had within the last window's life (78
+  ticks in the game, about four seconds), the shard says the whole, at most once in a window's life. So a lost word
+  heals by itself, and a slow line gets no pile of whole lists. A change that needs more words than one has a number
+  behind EACH of them, because a keep-alive can come between two (FOUND by a reader: 2 000 parked ships that came into
+  range together were said twice, and nothing was lost).
+- THE TRUTH IS READ AGAIN, SLOWLY: 64 entries a tick, against the realm's own book. A change that no writer told is put
+  right and counted (`window_changes_untold`), and the harness refuses each such correction behind each step of each
+  shard.
+- ★ AN OLDER HOLE FOUND BY IT: where a still child was turned, its row was not written until another child moved
+  (`RealmRegions::set_facing`). In the game only ships are turned so, and a ship's row was written at each tick, so no
+  player saw it. One rule writes the row now, for a turn and for a lift.
+
+**(o) WHO STANDS IS SAID ONCE, AND THE LEVEL OF A TICK NAMES WHO MOVES AND IS HEARD OF** (both ends; cures (Y6), and
+R9's "in range only" for the level).
+
+- WHO MOVES is one question with one answer (`RealmRegions::moving_now`): the children that a function of the time
+  moves, and the ones that this realm moves by their pushes. Each other child is a still one: a parked ship, a ship at
+  rest, a ship that waits for the stand. Its row is said once.
+- THE LEVEL FOR A GATEWAY names of the movers the ones that a list of that gateway names, or that one of its windows
+  looks out of. The interest is judged first in a tick, then the realm speaks. So the place, the list, the level, the
+  still rows and the end of an opening are all of one tick.
+- ★ WHOEVER MOVED STAYS IN THE LEVELS UNTIL THE GATEWAY SAYS A LIST THAT HAS THE LAST WORD ABOUT ITS ROW. The level and
+  the row come on two lanes. One that lands: its row is on its way. One that takes off: the gateway can hold the old row
+  still. The number of the keep-alive says exactly which words arrived, so no guess about the time is needed. In the
+  steady state nobody is in these two maps; a landing costs half a second of one row.
+- ★ A GATEWAY WHOSE LIST THIS COMPUTER DID NOT TELL HEARS OF EVERY MOVER until the number is one that was told, and for
+  one window's life at the most. EXAMPLE: System 7's computer starts again while a pilot sits in their ship. That ship's
+  computer looks out from the first tick on, and the planets stay in the pilot's sky. The bound is for the gateway whose
+  player does not come back (FOUND by a reader: the levels named each ship for that gateway for good).
+- AT THE GATEWAY, RULE A: a looker's window counts from the tick of its first list on. The levels from before that do
+  not name whom these lookers alone have in range. RULE B: who is in a ship that the levels name since a moment ago is
+  shown only where the picture before had somebody in that ship, because a level names whom ANY player of the gateway
+  has in range.
+- ★★ WHAT A CUT LINE SHOWED (W1; three faults of this stage's own text, each one cured with its gate red first):
+  - ONE THAT STANDS STILL NO MORE STANDS UNTIL THE LEVEL OF THAT TICK SAYS WHERE IT IS (`still.rs::AsOf`). EXAMPLE: a
+    freighter takes off from a port in the moment in which System 7's line is cut for a third of a second. The word that
+    it stands there no more was here three ticks before the first level, and the freighter was out of the picture for
+    these ticks.
+  - WHO LEFT THE LEVELS AND STANDS STILL IN THAT TICK DID NOT LEAVE THE REALM (`StillChildren::stood_at`). EXAMPLE: the
+    galaxy's line is cut while a carrier flies out with a player, so the picture stands on System 7's last word. A
+    freighter comes to rest at a port there. It was out from the fourth tick on.
+  - WHAT A REALM SAYS TO ALL IS HELD FOR AS LONG AS A PICTURE CAN STAND ON IT (`WindowIngest::speaks_to_all`). EXAMPLE:
+    the same crossing, with the galaxy's line cut for over a second. The pilot's half of the words stood, the realm's
+    half went on and let go of that tick, and ALL of System 7 was out of the picture. Now the realm's half is held for
+    two silences: 84 levels at 20 Hz, 204 at 50 Hz, some 200 bytes for each ship in range (17 MB and 41 MB for a
+    thousand ships in one star system at one gateway, COMPUTED).
+  - ★ A LEVEL THAT HAS A CHILD IN FLIGHT ENDS THE ROW THAT SAID WHERE IT STOOD (`StillChildren::hears_a_level`; FOUND by
+    a reader). EXAMPLE: a freighter takes off from a port, and the word that it stands there no more comes some ticks
+    behind the level. A player who steps aboard their ship in these ticks saw the freighter at its berth again for one
+    picture, and then not at all.
+  - ★ WHO TOOK OFF, OR STANDS ELSEWHERE, DID NOT LEAVE (`View::who_left`; FOUND by the stories of the busy world).
+    EXAMPLE: a parked ship that is out of the new ship's range takes off in the tick in which the player steps aboard.
+    It stood at its berth for a seventh of a second more, by a last word that was none.
+  - ★ OF ONE COMPUTER THE NEWER WORD SPEAKS, BY WHICHEVER LANE IT CAME (`Folding::{settles, hears_the_last}`; older;
+    FOUND by a reader). EXAMPLE: a ship is shot down beside a pilot. System 7 says so on one window while an older level
+    of it comes on another one. The ship was there again for one picture.
+  - ★ WHO ARRIVED WHERE THE PLAYER DOES NOT HAVE THEM IN RANGE IS ON ITS WAY NO MORE (`Folding::has_arrived`; rule (q)'s
+    own; FOUND by the stories at the dev cluster's own numbers). A thing on its way goes on by its last word until the
+    realm there names it (F8-16's rule 17), and rule (q) does not show that row where the thing is out of range.
+    EXAMPLE: a freighter flies into another star system while a player steps out of it. It flew on in their picture for
+    up to two seconds.
+  - REFUSED for the third one: each half goes on by its own nearest word. Its error is the ship's own push, gravity with
+    it: a station beside a falling ship stands 2 m off after one second at 4 m/s², a wing mate at 5 g 1 m off in a
+    crossing of 0.2 s (COMPUTED). With both halves of one tick, what a ship and its neighbours have in common cancels.
+
+**THE OVERLAP OF TWO COMPUTERS IS A TIME** ((bbbbbbbbbbbbb), F8-16; class 5). A player's copy at the computer that they
+left goes on for three ticks at each rate: 150 ms at 20 ticks a second and 60 ms at 50. The delays of the lines are
+times. So at 50 ticks a second the copy ended before the old picture was there, where a star system's levels come four
+or five ticks late, and the sky stepped by one to three ticks at a hand-over (RUN: 351 of 647 turns had no tick that
+both pictures show). Now `COPY_MS` is 150, and `copy_ticks(tick_hz)` is 3 at 20, 8 at 50 and 9 at 60. The constant had
+five uses, and each of them is such a time: the copy of a player, how long a last word counts, the rim of a list, who
+came a moment ago, and when a window is settled. Nothing changes at 20 ticks a second.
+THE ORDER OF THE BOUNDS is a gate now, from 1 to 60 ticks a second (G-ORDER-OF-THE-BOUNDS): the overlap is no longer
+than one beat, a beat is shorter than a hold, a hold than a look's life, that one than a silence, and what is remembered
+of who left outlives a look by more than the overlap. The random stories ran with a beat of five ticks at 50 ticks a
+second, outside of that order; they run with ten now.
+THE CLIENT: the copy goes on for longer than the client draws behind (six ticks at 50). So where a player is back
+through a door at once, the copy of the first stay is still there when the new picture is drawn. The body stepped in at
+that picture's first tick at the latest, and the client says so in that tick. Before that rule the look went into the
+picture without the turn of the two realms, up to 51 degrees beside the body, until the copy was over (RUN, by a gate
+with a way back of three ticks, which no hand-over of the game reaches). A LIMIT: behind a way back within a fifth of a
+second at 50 ticks a second the look goes over one tick beside the body: one degree in a ship that turns by 50 degrees a
+second. The camera asks for the rest when the mouse is still.
+
+**(q), its first part: A PICTURE HAS THE ROWS OF ITS OWN PLAYER'S RANGE, AND IT ASKS WHO IS ABOARD ONLY IN THE SHIPS
+THAT IT HAS** (the gateway; `joined.rs`, `window/view.rs`, `words.rs::{Last, came_between}`, `still.rs`,
+`window.rs::Folding::who_is_in_them`).
+
+- A level names whom ANY player of the gateway has in range. Before, each picture had all of its rows. So 1 000 pilots
+  in wings of twenty made 1 000 rows for each of the 1 000 pictures at each tick, and each client heard of them all. RUN
+  on a quiet machine (`gw_quiet58`): 235 to 474 ms of a tick of the gateway before, 14 to 21 ms now.
+- THE RULE: a picture has the row of a child that moves where one of four signs holds. (1) The looker's own list names
+  it, or no list came yet. (2) The list let go of it in the last levels, or since then. (3) It came into the levels with
+  one of the last ones, AND a picture before had it. (4) It is the looker's own realm. (The children that stand still
+  went by the list already.) Whoever stands in a ship is shown by the same signs. What stands in a ship finds its place
+  by the ship's row, also where that row is not shown.
+- ★ EACH SIGN IS ASKED AS OF THE LEVEL THAT SPEAKS FOR THE PICTURE. A picture stands on an older level than the newest
+  one where one computer is late, or where the player's own one hangs. "A moment ago" is a moment before THAT level. Who
+  came is read off the notes of who came, and not off one level of the past.
+- THE STEPS ARE THE SHORTER LIST'S (`joined::in_both`): some twenty short searches for a pilot who has twenty ships in
+  range, whatever the other pilots see.
+- WHO IS IN A REALM IS ASKED OF THE REALMS THAT THE PICTURE HAS A WORD OF: of each one that has a row, of each one that
+  left a computer's words a moment ago and that the pictures before had, of each one that the player's lists name, and
+  then of whoever stands in one of them. Before, each picture asked it of every ship whose computer said something, so
+  1 000 pilots asked a million questions at each tick. Each debug build checks at each picture that no other inside had
+  a place in it.
+- THE WORDS OF ONE INSIDE FROM ALL WINDOWS ARE READ WHERE ONE OF THEM SHOWS IT, and the nearest speaks: they are the
+  words of one computer. Before, a window that did not show it counted only where it knew still that the realm had left.
+  That condition is gone, and it changed one story of 400 (RUN, both texts side by side): in four pictures two shuttles
+  of a hangar stand at the same places to 2 · 10⁻¹¹ m, with other last bits. Nobody is in a picture or out of it by it.
+- ONE THAT IS OUT OF RANGE GOES THREE LEVELS LATER, as before (the rim of a list), and one that no list names yet stays
+  in for as long, where a picture had it. So a list and a level that come on two lanes make nobody blink.
+- ★ THE COST OF A SICK TICK (`Whom::{Each, These}`, `Level.on`; older, F8-16's rules 16 and 17; FOUND by a reading and
+  by a reader). Each picture looked at the last word of EACH ship that had left a computer's words lately, whoever's
+  picture had it. And where a star system's computer was late, each picture moved each ship of its level on, also the
+  ones that it does not show. So the gateway's cost was its players times those ships. Now a picture asks for the last
+  words of the realms that it has, by name, and a row of an older level goes on in the moment in which a picture reads
+  it. 1 000 pilots in wings of twenty, and a thousand other ships in System 7 (RUN, `gcrowd_m55`): where System 7's
+  computer is late, a tick of the gateway takes 36 ms at the quietest (608 to 727 before); where the thousand others
+  leave in one tick, 26 to 54 ms (1 301 to 1 594 before); an ordinary tick 26 to 27 ms (33 before). That was a loaded
+  machine; on a quiet one the three take 23 to 24, 20 and 14 to 19 ms (RUN, `gw_quiet`). 400 random stories say the same
+  pictures as before, to the last bit.
+- A CHILD THAT COMES TO REST STANDS THERE FROM THAT TICK ON (`StillChildren::hear` asks the levels whether they know it
+  as one that moves). Before (older, since F8-15e), a ship that had just flown in and landed stood at its berth also in
+  a picture of a tick before it came.
+- EXAMPLE: two pilots of one gateway fly in System 7, a light-second apart. A freighter passes the first one. The second
+  pilot's client does not hear of it.
+
+**A PLAYER WHOM NO COMPUTER HAS IS TOLD, AND LOGS IN AGAIN** (the gateway; `gateway/seek.rs`; cures (W2) for this
+gateway's players).
+
+- THE RULE: a player who is in no picture of their own realm for five seconds, or whose computer ended, is looked for in
+  the directory. Where nobody has them, the session ends, and the player reads "the place where you stood has stopped;
+  log in again to come back".
+- THE FIRST SIGN. The gateway reads its player's own row once a beat already. A beat in which nobody said that row
+  counts where the computer that must have the player said a newer level in it. A row, an open hand-over and each move
+  of the stick set the count to nought. Five seconds is the client's own number for a figure that is not there (PH86),
+  and both ends read it in one place (`vd_wire::channels::LEFT_OUT_MS`).
+- THE SECOND SIGN is the launcher's word that a computer ended. That word is certain, so in the shipped shape the player
+  knows about two seconds behind the crash.
+- THE QUESTIONS go out once a beat, by two reads that exist: who has the player, and, for each realm whose player was
+  not seen in the last beat, who serves that realm. So where another computer took the realm over, the windows go there,
+  and the count follows its levels.
+- THE ANSWER DECIDES, and a sign alone never does. Another computer or a newer fence: the stick moves there, as before.
+  A lock: a hand-over is on its way, and the gateway asks again a beat later. No record, or the stick's own computer
+  with no lock and no newer fence: nobody has the player. The session ends as a log-out ends it, and the player's record
+  goes back.
+- REFUSED: silence as a sign (a hang, a cut or a pause would log a living player out); "it started again" as a sign (a
+  re-home can have brought the body there in that moment); a new body by the gateway itself (PH33: nobody builds a
+  player).
+- RUN on the real path, in a star system, on a planet and in a ship: the player reads the reason 101, 101 and 109 ticks
+  behind the start of the computer, the record is free one tick later, and a new login stands after 8 ticks. Five
+  silences of ten seconds each log nobody out, and the stick works after 3 ticks. NOT PREDICTED at the first run: a
+  session that never crossed takes a LOCKED record for news by F4's older rule, so its count begins again and the word
+  comes five seconds later. The gate states both.
+- ★ A NOTE FOR P7: the return of a body must LOCK the player's record while it is on its way, or this rule ends the
+  session before the body is there.
+- COST: 24 bytes and one compare for each session at its own beat; one pass over the sessions at a beat, and one in a
+  tick in which the launcher says that a computer ended.
+
+**4. Its own faults, found and cured before any commit.** Each one had its gate red first.
+
+- Rule (l): a look at an arrival one tick early; a number that is used again in one round lost its nearest looker; the
+  names of a window's word stood in two parts; a hundred ships that leave together cost a hundred passes over all lists.
+- Rule (m): with a grace of one beat a realm that nobody wants was never stopped, because each beat had a tick in which
+  no word "empty" counted. And F8-13's second rule for a quiet relay (it is due one beat of the UNIVERSE's clock behind
+  the last one, too) was taken away and came back: behind a cut of five seconds a planet's clock goes on by fifty ticks
+  in one tick, and the planet lacked in one picture.
+- Rule (n): a window of lookers is new, and the realm's words are older, so a hangar far away was in the first pictures
+  of each new window until its next word (G-OLDER-PAST 1). A window for everybody that ALONE came back heard only what
+  had changed since.
+- Rule (o): a ship that was parked, flew off and left everybody's range in one tick was in no level, and it stood at its
+  berth in the pictures with its engines at work (FOUND by the stories). The hangar of a carrier that another player
+  sees flashed up for some ticks, in one of three stories (rule B). A hangar flashed up where a carrier that had left in
+  range came back far away: the first word of its next stay counted for the one that had ended. And the seven of the cut
+  line, above. ★ A ship that came to rest before the eyes of a gateway whose list this computer did not know yet left
+  the levels with the next one. So it was out of the picture for a moment in the tick in which the computer learned the
+  list, behind a restart (FOUND by the wide run of G-SENDER, in the 36th of its new star systems; G-STRANGER 3).
+- Rule (q): the signs were asked as of the newest level, so a picture that stood on an older one lacked a ship for some
+  ticks (FOUND by 27 of 40 random stories; five of them were this fault, the others were gaps of the judge). And "it
+  came" was read off one level of the past: a planet that another player had in range, lost and had again within a tenth
+  of a second did not count. Both went with the as-of form. And a ship that had arrived out of range flew on by its last
+  word (above). ★ A shuttle that left its carrier while the carrier was away stood in the hangar again when the carrier
+  was back, for a pilot who had the shuttle out of range (FOUND by a random story with a new draw; G-INSIDE-GOES-ALONG
+  41). What a carrier's computer said before the carrier left is a word of an older stay. ★ And that rule had a fault of
+  its own: a parked carrier that took off just when a pilot came to its star system showed that pilot an empty hangar
+  for up to three ticks, where the level of that tick came behind the word that the carrier rests no more (FOUND by a
+  random story at the cloud's 20 ticks a second; G-INSIDE-GOES-ALONG 45). Now it is away only where a level says so.
+- ★ AND TWO OLDER FAULTS WENT WITH THEM, both FOUND by a random story with a new draw. The first (rule C-6 of F8-16;
+  (cccccccccccccccc)): where three computers told of one hangar within a moment, a picture read the words of two of
+  them. So a ship that had left the hangar two realms ago was out of the picture until its new computer named it. Now
+  each window of the way that holds words of a realm is read, for the hangar of a ship that the player sees and for the
+  realm in which the player is (G-INSIDE-GOES-ALONG 42 and 43, G-ONE-HISTORY 2). An older window is asked only where the
+  player's own one is younger than a last word can be, so in the steady state nobody is asked.
+  The second (rule 16 of F8-16; (dddddddddddddddd); found with the dev cluster's numbers): a computer that says nothing
+  stays a part of the picture for some hundred levels of the player's own realm, and a window that had just opened
+  counted each tick before its first level as one. So a player who went through a door right behind a short outage,
+  while the galaxy's computer still waited for its heads, lost all stars for some ticks. Now a tick in which nobody at
+  all spoke does not count, because this computer cannot have spoken in it either: the gateway holds the last ticks in
+  which somebody spoke, 103 at 50 ticks a second, once for all windows (G-STANDS-OFF 2 and 3, G-NOBODY-SPOKE 2).
+- ★ THREE INDEPENDENT READERS read the whole text behind its build, and each of them wrote and ran tests of their own.
+  They found no panic, no endless loop, no wrong subtraction and nobody twice in a picture, and some thirty points. Each
+  true one is cured with a gate that was red first, or it is a limit of section 8, or it has a step of its own: THE LINE
+  holds 256 words for one computer where a star system with a thousand pilots says 1 168 in one tick (§3.129, with this
+  commit); a gateway that comes back with a thousand windows, and the visit of each child in range (the part behind this
+  one). Twelve conditions had no gate; three of them have one now, two hang on one standing story each, and seven change
+  no picture (they stay).
+- ★ THE RANDOM STORIES RAN AT NUMBERS THAT NO COMPUTER OF THE GAME HAS (FOUND by a reader): 50 ticks a second with a
+  beat of ten. The dev cluster has a beat of 25, and the cloud 20 ticks a second with a beat of ten. The first runs at
+  these two sets found one more fault of this build, the ship that had arrived out of range, and gaps of the judge. And
+  no story landed a ship with somebody aboard: the busy world does (section 6), and it found the ship that took off at
+  the door.
+
+**5. Forms that were refused.**
+
+- The list of who is in range in the window for everybody. That window stays open while nobody of the gateway stands in
+  the realm, so the next player would read the list of the last crowd for some ticks.
+- "The window with the lowest number carries the shared words." Where a close is lost, or a gateway starts again, the
+  words go to a number that nobody reads.
+- A sleep for each pair of ships until it can matter (by the way that both flew): one fast ship wakes all, and it is
+  more state than the turns.
+- One bit for each pair (SL9). Places that the client works out (the client only renders).
+- A FLOOR under the realm's past ("read it only from the looker's beginning on"). The lanes come apart, so it cuts each
+  lane at another place. A gate holds the claim instead: older words change neither who is in a picture with no picture
+  before it, nor where anybody stands (G-OLDER-PAST, 20 000 random star systems).
+- Every still row that is news in the level too: a pilot who logs in at a port of ten thousand parked ships would bring
+  ten thousand rows into eight levels. And everybody whose word is not proven in the levels: a pilot who flies past that
+  port would bring some 12 500 rows into each level.
+- "For one beat more" as the time in which one that landed stays in the levels: a guess. The number of the keep-alive is
+  exact.
+
+**6. The gates, their predictions and their results.** The predictions stand in the track's own notes with their times.
+Each gate of a new rule was red before the rule, or it has a control that is red (one line of the rule taken out).
+
+- RULE (l): G-RANGE-SAME (random star systems beside the older pass as the specification: 6 000 and later 3 000 systems
+  of 400 ticks, on two shard kinds; no difference but for the stated ones), G-RANGE-TURNS 1 to 4, G-RANGE-NEW,
+  G-RANGE-LEFT, G-RANGE-ONCE, G-RANGE-ONE-ORDER, G-RANGE-PASSES, G-RANGE-NOBODY, G-RANGE-NEAR, G-RANGE-ANY-COUNT, and
+  G-RANGE-TURNS 5 (a computer whose runs cover three ticks each; RED before its cure). And a copy with the older pass's
+  four behaviours put back says each message of 1 800 random fault runs as the older text does, line for line. 61
+  controls, all RED (ten of them behind a gate that was added).
+- RULE (m): G-WISH 1 to 4, G-BEAT 1 to 6, G-SLOW 1 to 5 (the real path: one computer takes one tick in ten for 20
+  seconds), each one RED on the text before. 40 controls, all RED.
+- RULE (n), the gateway: 3 800 random stories say the same bytes to every client and every computer as before where a
+  picture reads views, 3 400 of them with each view made of two parted halves that hold nothing of each other. Then the
+  new meaning, against played computers that speak it: 80 stories beside the older text, 224 000 pictures, and each kind
+  of difference was read to the world's own numbers. G-TWO-HALVES, G-BOTH-OR-NEITHER, G-LOOKER-BEGINS,
+  G-REALM-REMEMBERS, G-LOOKS-OF-BOTH, G-LOOKERS-LIST, G-OLDER-PAST 1 and 2, G-OPENING-ENDS, G-PLAN, G-NEWEST-LOOK 1 and
+  2, G-RIM.
+- RULE (n), the shard: G-SENDER (random star systems beside a small reader that hears all messages of all windows of two
+  gateways: behind the end of its opening each looker holds each child that moves and is heard of, each still child of
+  its list with its row, each look, charter and inside; and nothing of a child that no window names), G-ONCE, G-VERDICT,
+  G-SAID-ONCE, G-WHOLE (each kind of loss, one by one), G-SET-DIGEST, G-TRUTH-READ-AGAIN, G-WORD-FITS (20 000 parked
+  ships), G-NOBODY-LOOKS, G-BETWEEN-WORDS 1 and 2 (a keep-alive between two words of one change), G-STRANGER 2 (the
+  bound), G-WINDOW-LIFE (a new life of a gateway), G-FENCE-GOES.
+- RULE (o): G-STANDS-ONCE, G-SETTLES 1 to 4, G-TAKES-OFF 1 and 2, G-LEVEL-IN-RANGE, G-OPENS-WHOLE, G-STRANGER 1 and 3,
+  G-HANGAR, G-FIRST-LIST, G-REST-STAYS, G-BROKEN-WAY, G-INSIDE-GOES-ALONG 39 and 40, G-FLIES-OFF 1 to 3, G-NEWER-WORD 1
+  and 2, and the second outage of a still child (G-STILL).
+- THE OVERLAP: G-ORDER-OF-THE-BOUNDS (each rate from 1 to 60 ticks a second), the claim of the stories that both
+  pictures of a turn show one tick, now also at 50 ticks a second, and at the client G-TWO-PICTURES-ON-A-QUICK-WAY-BACK.
+- RULE (q), its first part: G-ROWS-IN-RANGE 1 and 3 (400 random star systems beside the four signs, written anew in the
+  test: each picture has exactly the ships that a sign holds, each sign decides over a thousand times, and a picture
+  that stands keeps whom it had), G-ROWS-IN-RANGE 2, 4 and 5 (one that arrived out of range), G-RIM (restated, and asked
+  once more about a ship that came to rest), G-LAST-BY-NAME 1 to 3 and G-GOES-ON-BY-NAME (counts of what a picture
+  reads: a star system of a thousand ships costs a picture the ships that it has), G-REST-STAYS 5, G-STILL-FIRST-HEARD
+  5, G-LOOKER-BEGINS, G-INSIDE-GOES-ALONG 41 to 43 and G-ONE-HISTORY 2 (each one RED before its cure),
+  G-INSIDE-GOES-ALONG 44 (a carrier that lands or takes off did not leave its star system: a guard, written because the
+  control of that clause stayed green; RED with it), G-INSIDE-GOES-ALONG 45 (one that rests no more is not away until a
+  level says so; RED before its cure), G-STANDS-OFF 2 and 3 (RED before their cure) with G-NOBODY-SPOKE 2, and
+  G-INSIDES-ASKED 1 to 3 (a count of the questions: ten for ten ships in range, where the text before asked 20 beside
+  ten others and would ask 510 beside five hundred).
+  And ★ THE PICTURES BESIDE THE TEXT WITHOUT RULE (q): 400 random stories, each picture of each client. On the calm line
+  no picture lacks a ship that its player has in range. Where the words or the levels come late, such a ship comes 1 to
+  5 ticks later than before, because its name comes by the list. Over the pauses 69 of 80 stories say the same to the
+  last bit; in one of the others a ship that was built in the last tick before a pause is seen behind the pause (RUN).
+- THE PLAYER WHOM NO COMPUTER HAS: G-NO-BODY 1 to 6 (nine units: the two signs, each answer, another computer, a session
+  that pauses), and on the real path G-NO-BODY 2 in a star system, on a planet and in a ship and G-NO-BODY 3 (five
+  silences) in a star system and on a planet. RED before the build, as predicted.
+- ★ THE STORIES (`gateway/tests/told.rs`): random star systems with played computers, seven players, a carrier with
+  shuttles, ships that park and fly off, hand-overs, hangs; each client's picture is held against the world at each
+  tick. TWO NEW LINES: the levels come up to three ticks behind the words, and ★ the line of a computer is cut both ways
+  for 2 to 17 ticks while it works on. NEW CLAIMS: no look goes back; who stands still stays until a level says where it
+  is; ★ a picture has the row of a ship only where one of the four signs holds, each asked as of the level that speaks,
+  and whoever is in a ship counts only where the picture has the ship. The judge's model of the gateway was written for
+  that anew. Its red run: with the gateway's text from before the cure 21 of 28 stories are RED. ★ THE FINAL TEXT OF THE
+  PICTURE, with draws that no run had seen: 288 random worlds (160 with the stories' own numbers, 64 with the dev
+  cluster's, 64 with the cloud's; four casts), each one on seven kinds of line, 2 016 stories, and the three forms
+  below. Two were RED, each one by a fault of the judge (CORRECTED below, and run again: PASS). Then 640 worlds more on
+  the line over the pauses, where the last faults had been, with the final judge: 0 RED. In these runs the pictures
+  changed 60 706 times with a player who changed the realm, a carrier flew over an edge 25 278 times, and a shuttle took
+  off or docked 18 416 times. The 174 older worlds that were ever RED and the thirteen new ones: 0 RED on the final
+  text. ★ THREE FALSE ALARMS ARE LEFT (FOUND behind these runs, by three worlds with new draws; the picture was right in
+  each). (1) The gateway forgets after two seconds that a ship left its berth, and the judge did not, so it called a
+  ship a ghost that stood right in the picture. (2) A planet that goes on by its last word takes its moon along, and the
+  judge moved the planet alone. (3) A ship took off while the picture had no word of its star system, and the judge
+  asked for such a gap at ships and at one planet alone. Each cure is some lines of the judge. They come with the next
+  commit (§3.130).
+- ★ THE STORIES HAVE THE GAME'S ORDER OF NUMBERS NOW: a beat of ten ticks at 50 ticks a second, and no more five. The
+  first run with it had nine RED stories of 800, all by one claim: a client on the late line heard nothing for five
+  ticks, and the bound was four. FAILED AS WRITTEN: the bound left out that the orchestrator's note of a crossing comes
+  late too. A picture waits five ticks for a late computer at this rate, and the claim asks for that number now. With
+  the beat of five the pictures stood for as long, and the gateway said each of them again in the middle (RUN): the
+  claim had held by that alone.
+- ★ THE BUSY WORLD (two casts of people more; `Cast::{Third, Fourth}`): ships that land with somebody aboard, on a
+  planet and at a port, ships that rest and take off again and again, forty steps through doors; and a new claim: no
+  ship goes back to where it was. ★ AND THE GAME'S OWN TWO SETS OF NUMBERS: the build's environment says the ticks of a
+  second and the beat, so the same stories run as the dev cluster runs (50 and 25) and as the cloud runs (20 and 10).
+- ★ ONE CLAIM HAS AN EXACT EXCEPTION. At a change of the picture both pictures show one common tick. It does not hold
+  for a player who steps aboard a ship in the very tenth of a second in which that ship flies over an edge, over a line
+  whose levels come late: the old picture stands for two ticks. The claim lets exactly this case out, by its sign (the
+  ship crossed within the last five ticks) AND by a bound of five ticks. On whole lines that is 1 of 67 607 changes of a
+  picture (1 of 35 919 in the runs before the last cures, and none of 31 688 in the last ones). With a copy that ends
+  too early the claim is RED (8 of 8 and 3 of 7 changes), so the exception hides nothing.
+- ★ THE LAST RANDOM WORLDS, with draws that no run had seen, found four true faults of the picture (item 4; one of them
+  only with the cloud's 20 ticks a second, one only with the dev cluster's beat of 25), and SEVEN FAULTS OF THE JUDGE
+  ITSELF where the picture was right (CORRECTED; each case traced first). The judge asked the newest level alone who had
+  left. So it forgot the last word about a ship when the player's own half of a newer level was lost. The first
+  correction of that asked too much: it took a ship that came to rest at a port for a moment for one that had left. And
+  the judge looked at the ticks of the pictures alone. So it did not see a shuttle that docked and took off again while
+  the player's line was cut. And it did not know yet that a picture reads who stands in a realm also from the computers
+  further up, for a player who has just come there. And it took a carrier for one that blinks that had flown out of the
+  player's range while the player's line was cut, and that was back in the tick in which the line was back. And it
+  counted a silence of everybody in the ticks that nobody said alone. The gateway counts its own ticks too, because the
+  clock can stand in a silence, so a silence of 21 ticks that lasted 22 of its own is one. And it took a shuttle for one
+  that is back where a player stepped into a ship whose computer was one tick later: the next picture was of the tick
+  before, and in that tick the shuttle was still there.
+- The three ways that a random story meets too seldom, each one in every form: a ship lands and flies off (30 pairs of
+  two ways that come apart), a ship takes off behind a cut line (360 flights; and 3 024 scripted cuts, 0 red), a ship
+  comes to rest behind a broken way (240 flights; 192 of them FAILED before the cure).
+- ★ THE WIDE RUNS ON THE FINAL TEXT, with star systems that no gate had seen: G-SENDER 5 500 of 400 ticks each (on two
+  shard kinds), G-RANGE-SAME 2 000, G-OLDER-PAST 19 600: 0 RED. The first of them found the ship before the stranger's
+  eyes.
+- THE CONTROLS: 460, each RED on the final text: 201 of the shard's stages (61 of rule (l), 40 of rule (m)), 202 of the
+  gateway's, 50 of rule (q) and 7 of the overlap. One of them stayed green after a newer rule had emptied its fixture,
+  so all lists ran once more on the final text. Seven older ones went: six with the text that they took out, and one
+  because its line says a second time what another line says in the same tick (that line goes with the next part).
+- THE WHOLE RUNS: on the final text (2026-12-29; `allc_a j58`, `j58io`, `allc_b j58`), each count AS PREDICTED but where
+  it is said. The scenario programs of vd-tests: 420 PASS and the 2 registered reds of frame_conversion_e2e. p1's volume
+  test was RED once beside other work (its limit counts seconds of the wall's clock) and PASSES alone on a quiet
+  machine. With the order of the shipped lanes 296 PASS. The crossing matrix 213 in both. vd-core 458, vd-seed 32,
+  vd-wire 120, vd-sim 1 356 (43 ignored), vd-connection-plane 704 (16) in a debug build and 705 in release without the
+  wide stories, vd-node 416 (9), vd-client-harness 293, vd-harness 140, vd-client's named list 239, forest_query 8, the
+  ground provider's list 91 (12), vd-io-prod as in §3.129. The process programs PASS, but the 2 known reds of
+  cloud_preflight_process on this machine and the known red of dual_cluster_crossing_smoke. The demand login: its six
+  short tests PASS; its other six are RED with the older programs too (S1.6). The sweep of random faults: 7 red seeds of
+  1 800, all of them N3 and the same ones as before (they need the store that each machine reaches, P7). Clippy with
+  warnings as errors is clean on the nine crates.
+
+**7. What it costs.** (Release, 20 ticks a second.)
+
+One tick of a star system whose N ships fly in one crowd, each one with a pilot, all of one gateway (now: RUN `sys58_1`
+and `sys58_2` on the final text, release, a load of 6 to 7 on 14 cores; before: RUN `crowd1`; the last row: RUN
+`rel_quiet1`, before the last cure of the shard's level; all on the same machine):
+
+| | before | now |
+|---|---|---|
+| the computer of the star system, 100 / 300 / 1 000 ships: the whole tick | 10.2 / 89 / 1 072 ms | 0.40 to 0.48 / 1.8 / 8.2 to 8.3 ms |
+| the same on a beat | 12.1 / 106 / 1 283 ms | 0.45 to 0.52 / 2.0 / 8.6 to 8.8 ms |
+| its interest alone | 6.9 / 60 / 742 ms | 0.17 to 0.21 / 1.1 / 5.3 to 5.4 ms |
+| what it says in a tick with 1 000 ships | 168 001 messages, 158 MB | 1 268 messages, 0.5 MB |
+| the same for four gateways | 168 001 messages, 158 MB | 1 769 messages, 0.9 MB, 9.2 to 9.3 ms |
+| 100 pilots beside 1 000 / 10 000 parked ships that all of them have in range | not run | 1.9 / 11.9 ms, on a beat 2.4 / 14.5 ms |
+
+The picture pass of ONE gateway, at two ordinary ticks and, behind the comma, in the tick of THE FIRST LOOKS, in which
+each ship says itself to everybody for the first time (once for each ship; RUN `gw_quiet58` on the final text, three
+passes, the least and the most of them; "before" is this part's own text without rule (q)):
+
+| | before | now |
+|---|---|---|
+| 300 pilots in wings of twenty | 22 to 44, 54 ms | 3.8 to 5.9, 9 ms |
+| 1 000 pilots in wings of twenty | 235 to 474, 656 ms | 14 to 21, 32 ms |
+| 300 pilots who all see each other | 22 to 45, 80 ms | 34 to 51, 99 ms |
+| 1 000 pilots who all see each other | 235 to 480, 1 013 ms | 388 to 544, 1 275 ms |
+
+- ★ CORRECTED before the commit: the reading calls the tick of the first looks "a beat", and it is none. Nobody counts
+  in that reading what the line has carried, so each client counts as behind, and no client hears its whole picture a
+  second time there. ON A TRUE BEAT each client hears its whole picture again, all of them in one tick: NOT RUN on this
+  text. On the text of a later part, with the pictures on four cores, 300 pilots who all see each other cost 32 ms in
+  the tick of the beat and 16 ms in an ordinary one (RUN). That part gives each client a turn of its own in the beat.
+- ★ SO A CROWD IN WHICH EVERYBODY SEES EVERYBODY IS THE GATEWAY'S LIMIT, and it was before: N pilots of one gateway are
+  N² rows, half a microsecond each. One gateway makes them for some 250 to 300 pilots at 20 ticks a second. The four
+  signs of rule (q) cost such a crowd 10 to 65 % more, and a thousand pilots in wings cost 17 to 24 times less. A bigger
+  crowd needs more gateways, or a pass that makes the shared rows once (registered: (bbbbbbbbbbbbbbbb)).
+
+- S3a's own price at the gateway (a picture reads pairs): the picture pass of 1 000 pilots who are each in a ship of
+  their own 7.28 → 7.59 ms.
+
+**8. What a crash loses, and what is stated as a limit.**
+
+- A CRASH OF THE GATEWAY loses its windows; each one is opened again and hears all. A CRASH OF A SHARD loses what it had
+  told: each window comes back with its number, the shard says who is here as news, and the whole list one window's life
+  later at the earliest. The planets, the ships with a crew and the parked ones are in the picture meanwhile. A player
+  on foot has no body there any more, and reads so (above). Nothing of it is on a disk, and nothing needs to be (PH35
+  unchanged).
+- A word that is lost behind a cut of minutes is healed by the number within about four seconds of the realm's own ticks
+  (a computer that is ten times too slow: 39 s). Until then somebody can be missing in the picture or stay in it. And a
+  line on which one whole list needs over 78 ticks hears that list again and again.
+- A crowd over the pace of the interest (some 700 ships in one place): a ship that flies in is named when the first
+  looker of the gateway had its turn. One lone pilot in a crowd of 10 000 waits some seconds.
+- A gateway that comes back behind a cut of over four seconds with a thousand windows makes the star system's computer
+  compare and say each list whole in one tick: 0.12 s for a thousand pilots, and 0.18 s for a hundred pilots beside
+  10 000 parked ships (RUN). Everybody in that star system sees it stand still for that time. (★ CORRECTED before the
+  commit: a reader had said 0.4 s and 4 to 7 s, and that reading timed the checks of the test rig too. A thousand pilots
+  beside such a port are NOT MEASURED.) The older text did as much at each beat. It has its own part, behind this one.
+- A computer that starts again while a thousand pilots are there: two ticks of 463 and 347 ms; 4 000 pilots 220 to 379
+  ms a tick for 32 ticks (RUN by a reader). A paced first look would keep the players' lists back for seconds, so it
+  stays.
+- A ship that flies into a star system where no player of the gateway has it in range goes on in the pictures that had
+  it, by its last word, for a silence's time at the most (two seconds). Nobody names it there. It is too far to be seen.
+- The machine that was suspended for some seconds: its next beat comes half a second late at the most.
+- The realm let go of a window behind over 78 ticks of silence, and the gateway comes back while the row of a ship that
+  landed in that cut is still on its way: the ship is in no word for as long as the line is late.
+- A ship that takes off, lands and rests inside ONE step of a computer that catches up behind a hang stands at its old
+  berth in the picture until its row's word is here, some three ticks. A ship that comes to rest while its line is cut
+  flies on by the old level until the first level is back.
+- N ships that all see each other are N² rows for the players' own screens. One line of 10 Mbit/s carries some 1 000
+  rows at 20 ticks a second. What a slower line does is §3.129's.
+- Each ship with a pilot costs one small message at each tick for its place. One message for all of them would be a new
+  arm (SL6), or it falls away when a row tells its own turn ((ssssssssssss)).
+
+**9. What a player sees change.**
+
+- The computer of a star system holds a thousand pilots who see each other, where some two hundred were the most. The
+  line to their gateways holds them with §3.129. One gateway makes the pictures of a thousand pilots who fly in wings of
+  twenty in some 20 ms. Where all of its pilots see each other it holds some 250 to 300 of them, and that crowd costs up
+  to two thirds more than without rule (q): 300 pilots 35 ms a tick against 22 (RUN).
+- A computer that is too slow does not take its players out of the game any more: before, its realm and its gateway's
+  players paused again and again.
+- A ship's new look is shown at once at an edge. A carrier's hangar does not flash up for somebody who is far away. A
+  freighter that lands or takes off while a line is cut stays in the picture.
+- A player whose realm's computer crashed reads why they cannot move, and logs in again. Before, they looked into an
+  empty sky for good.
+- A freighter that takes off beside a port does not jump back to its berth. A ship that was shot down does not come back
+  for a moment.
+- The whole cluster and every client start again once with this text.
+
+### 3.129 PH86: F8-17c, the line between two computers holds a tick (2026-12-28 to 2026-12-29; rulings PH83 and PH86; the track's decisions under PH30, PH35, PH47, PH55, PH61, PH83 and PH86; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH87's word. It stands on F8-17b's first part (§3.128). The gates were written
+first, and they were RED. Each fact is read in the code and NOT RUN, unless it says RUN. The code cites it as F8-17c.
+
+**1. What it must do.**
+
+- A reader of F8-17b ran the words of a star system full of pilots over the shipped network. With a thousand pilots of
+  one gateway, 3 of 341 levels of System 7 came whole. From some 220 pilots on the ships, the sky and System 7 itself
+  went out of the pilots' pictures again and again, for up to 12 s. So a computer that holds a thousand pilots is of no
+  use without a line that carries what it says. (The text before §3.128 came to its end at some 36 pilots who see each
+  other, COMPUTED.)
+- THE OWNER'S CONDITION: extremely robust and scalable (PH86). So: no bound on what one tick may say, a bound in bytes
+  on each queue, no word of a hand-over lost on a healthy cluster, and a line that is too slow gives fewer pictures and
+  not older ones.
+- No new wire arm, field, minor or dependency.
+
+**2. The facts.**
+
+- (V1) THE GAME GIVES THE LINE ALL WORDS OF A TICK IN ONE MOMENT, in some 0.2 ms. Each queue toward a computer had 256
+  PLACES (the datagrams, and each reliable class). What found no place waited for the next tick, and past 4 096 waiting
+  FRAMES the oldest went, words of hand-overs too. The node that hears had one queue of 2 048 places for the datagrams
+  of all its peers. So a number of places said how much one tick may say, on a line that carries a hundred times as
+  much.
+- (V2) WHAT HEALTHY COMPUTERS SAY IN ONE TICK. A star system with a thousand pilots of one gateway: 1 168 datagrams, 504
+  kB (RUN). A full gateway, 4 096 clients in one star system: 4 784 datagrams, 2.05 MB (COMPUTED). A gateway with a
+  thousand pilots hears some 2 000 datagrams of their own ships' computers beside that. A star system beside 10 000
+  parked ships asks the directory 11 110 questions in one tick, and it renews 10 000 leases in one tick; they ride the
+  class of the hand-overs' words (class 3).
+- (V3) THREE MORE QUEUES THAT NOBODY HAD NAMED. QUIC keeps the datagrams that go out (1 MiB) and the ones that came
+  (1.25 MB), and throws the oldest away with no word. The operating system has one buffer for all packets of a program:
+  768 KiB on a Mac, 208 KiB on Linux.
+- (V4) A LINE THAT CANNOT CARRY EACH PICTURE ((ooooooooooooo)). A thousand flying ships are 100 kB for one player in
+  each tick, and the slowest line of ruling B86 carries 62 kB in a tick. After five seconds nine of ten pictures were
+  2.5 s old, and the oldest 2.8 s, and later with each second (RUN). And beside a port of 10 000 parked ships 43 of 100
+  words of the session did not come in seven seconds (RUN).
+
+**3. The rules, as built.**
+
+- (a) A QUEUE IS BOUNDED BY THE BYTES THAT WAIT IN IT, NEVER BY THE NUMBER OF WORDS (`mesh/door.rs`). What passes the
+  window comes back to the game, so the line itself throws nothing away.
+- (b) EACH QUEUE ON THE WAY HOLDS ONE TICK OF THE COMPUTER THAT SAYS THE MOST. In their order: the lane's door, QUIC's
+  queue of the sender, the operating system's buffer, QUIC's queue of the receiver: 4 MiB each; the inbox: 16 MiB for
+  each of its rooms (the words, the ground and the datagrams of the computers, and the words and the datagrams of the
+  clients). Behind a line that takes nothing: 4 MiB in the game's own staging for one computer
+  (`OutboundStagingCap { bytes }`; it was 4 096 frames).
+- (c) ONE PLACE GIVES THE ROOM BACK (`Part`). The part of a frame in what waits goes back when the frame goes, whatever
+  became of it: the peer has it, no stream can carry it, a newer datagram took its place, the dial failed, the task
+  ended.
+- (d) WHO LOSES WHERE THE INBOX HAS NO ROOM (`mesh/inbox.rs`). A reliable word waits at its sender. Of the datagrams the
+  newest count. One computer holds a quarter of the room at most, and its own oldest ones go; where all computers
+  together pass the room, the oldest ones go until half of it is free, whoever said them. EXAMPLE: a gateway hangs for
+  half a second. When it wakes up, the newest level of System 7 is whole, and the newest word of each ship is there.
+- (d2) THE CLIENTS HAVE ROOMS OF THEIR OWN, one for their words and one for their datagrams, because anybody can run a
+  client. One client holds 64 KiB of each at most. A frame of a client weighs 1 KiB at least, because it costs the
+  game's thread a look whatever it says. So one client gives the game 64 words and 64 datagrams in one tick at the most.
+  Where the clients together say too much, each of them keeps the same share, its newest ones. EXAMPLE: a thousand
+  broken clients send as fast as they can. System 7 stays whole for everybody, and the newest input of each player is
+  there.
+- (e) IN AN OUTAGE THE QUESTIONS GO FIRST (`runtime.rs::lasts`). A question to the directory, a renewal and a wish are
+  said again at the next beat, whatever became of this one. So where too much waits for one computer, the oldest of
+  these go, and the words of the hand-overs stay. EXAMPLE: the line of a star system beside a full port is cut for three
+  seconds. Its questions filled the room, and the word that a ship crossed went with them.
+- (f) ★ A TICK'S PICTURES GO TOGETHER OR NOT AT ALL, AND THE LINE'S OWN TASK DECIDES (`mesh/pictures.rs`). They stay
+  where one of two things holds. (1) What waits of the pictures before needs longer than 20 ms to go: the bytes in
+  QUIC's queue, times the round trip, over the congestion window. 20 ms is one tick of the game's fastest pace. (2) A
+  word or a tile of the ground waits for longer than 100 ms and three round trips, AND the pictures had their half of
+  the line since then. A datagram that is no picture (an input) always goes. Each part that stays is counted, and the
+  operator's page shows it (`vd_pictures_left_out_total`).
+- THE HALF. Of what the line can carry in the time since the last look, one congestion window in each round trip, half
+  is the pictures'. It begins with the wait, it gives no credit for a quiet minute, and it ends when nothing waits too
+  long. So neither one stops for the other. EXAMPLE: a player flies into a port over the slowest line, and the port's
+  list of 1 MiB comes. The player has a picture at each tick meanwhile, and the ground of a player who lands in a crowd
+  gets nearly half of the line.
+- (f2) THE DISK'S TIME IS NOT THE LINE'S. A word that must stand on the disk before it goes waits for the line from the
+  moment on in which the disk has it. So a slow disk takes no picture away.
+- (f3) A LINK THAT COMES UP BEGINS WITH THE NEWEST PICTURE. While a dial runs, of the pictures only those of the newest
+  tick wait for it.
+- (g) THE SETTING `VD_OUTBOUND_CAP` IS GONE from the programs, the config map and the justfile. The invariant D-8 (a
+  gateway's buffered inputs fit into one lane) counts bytes.
+
+**4. Its own faults, found and cured before any commit.**
+
+- THE INBOX'S FIRST RULE took the wrong peer: "the one that holds the most loses". A star system says a thousand times
+  as much as a client, so in each hang of a full gateway System 7's level would go. Restated before any run.
+- ★ THE GAME'S THREAD WAITED FOR QUIC. The first form of (f) stood in the node's flush, and it asked the transport
+  whether the line is late. QUIC's own task holds the lock of a connection while it sends a burst. So the flush of a
+  tick took 23 to 80 ms at one tick in a hundred (RUN; 0.6 to 1.0 ms before). The price of the question itself was right
+  (0.05 to 0.09 ms for a thousand lines): the fault was who asks. Now the line's own task asks, and a fence on the text
+  says that the game's side of a peer names no connection.
+- ★ "SOMETHING WAITS STILL" IS NOT "THE LINE IS TOO SLOW". With that measure a healthy busy line lost 3 to 9 of 200
+  levels at 20 ticks a second, and 30 to 36 at 50 (RUN). Late is a time now, and no level is lost (RUN, 200 of 200 at
+  both rates).
+- THE WORDS STRICTLY BEFORE THE PICTURES was built first. A player who flew into a port saw no picture for 13 ticks,
+  0.65 s: the "stops for a second" of the owner's word of 2026-09-04. So it is a share and not an order.
+- THREE FAULTS OF THE HALF'S FIRST FORM, found by thinking before its build: a count since one mark saves up credit;
+  half of what the line CARRIED stops the pictures for good where a word waits for a slow disk; and a rest that is
+  thrown away at each look lets one picture in two go where nearly each one could.
+- 50 ms OF PATIENCE filled the slowest line at each moment, so the words lived on the half alone (0.43 s; FAILED AS
+  WRITTEN). It is 20 ms.
+- ★ FIVE FAULTS THAT AN INDEPENDENT READER FOUND, each one with its red gate or its control: (1) the inbox gave a client
+  the part of a computer, so four or five broken clients took a star system's level away in about half of the ticks, and
+  one client could give the game's thread 64 527 datagrams in one tick (RUN; rule (d2)); (2) "the older half" was half
+  of the NUMBERS since the oldest one, and a computer that says too much uses numbers up, so all others lost their words
+  and it lost nothing (RUN); (3) the disk's time counted as the line's (rule (f2)); (4) old pictures waited for a dial
+  and went first (rule (f3)); (5) no page showed the pictures that stay. And beside their first one, by thinking: three
+  hundred broken clients say so much behind a player's newest input that it is always among the oldest. So a full room
+  of the clients leaves each one the same share.
+- TWO SMALL ONES OF THE SAME READER: a lane whose store is gone kept its class owed for ever, so from then on the
+  pictures had half of the line and never the whole (G-LINE 14); and the test of the back-pressure passed also where
+  nothing pushed back, because it never asked how much waits at the sender. It asks now.
+- TWO TESTS OF THE GAME gave the staging a room in WORDS, and it counts bytes now: each word was thrown away at once.
+  The unit stands in the field's name since then (FOUND by the whole runs).
+
+**5. Forms that were refused.**
+
+- More places (4 096 in place of 256): it moves the edge, and nobody knows where to.
+- An equal share of the inbox for each computer: 4 kB with 4 000 ships, and no level of a star system is whole in it.
+  (For the clients it is right: all of them have the same few things to say.)
+- Each sender of pictures asks by itself: there are four, and the parts of one level could part. A smaller queue in
+  QUIC: it throws parts of a picture away, so none is whole. One stream for each picture, which the next one resets:
+  lawful, and a far larger change. Pauses of the line's task by a timer.
+- A hysteresis (two bounds, so that the answer does not change often): irregular pictures, and the words wait for
+  longer.
+
+**6. The gates, their predictions and their results.** The predictions stand in the track's own notes with their times.
+
+- G-LINE 1 (1 168 datagrams, 11 110 questions and 1 000 other words of one tick: each one goes and comes; RED before:
+  784 of the datagrams, 9 543 of the questions and 458 of the words were refused), 2 (a ship that says 40 000 datagrams
+  loses its own; RED before: 0 of System 7's 1 000 were left), 3 (a peer that takes nothing holds the window; RED
+  before: 410 words of 3 942), 4 (one tick of a FULL gateway; RED with QUIC's own numbers, then RED now and then by the
+  operating system's buffer, whose own counter rose by as many packets), 5 (a dial that runs), 6 (the inbox), 7 (the
+  staging), 8 (a crowd's tick with the shipped flush, a hundred ticks), 9 (an outage beside a full port), 10 (whole or
+  not at all), 12 (the clients' rooms; what went already does not count), 13 (the disk's time), 14 (a lane whose store
+  is gone owes nothing; RED before).
+- The back-pressure's test (`tests/mesh_backpressure.rs`) asks how much waits at the sender while nobody drains: all
+  that the receiver's room does not hold.
+- ★ G-LINE 11: FIVE LINES OF 10 Mbit/s, 20 ticks a second, five seconds each, with the shipped mesh and a router that
+  throws away what passes its queue. It asks how many pictures come whole, how long a picture stands, how old it is, how
+  old the words are, what the ground gets, that each small datagram goes, and that each of the hundred pictures is
+  accounted for.
+- In the cells of the cut cables (F8-15a) each door reads nought at rest.
+- CLAUSES THAT FAILED AS WRITTEN and were restated by their cause, never by a wider number: "four of five pictures that
+  come are whole" (the router throws packets away two or three times a second on a full line, with the rule and without
+  it; a part lacks only where the router lost its packet); "three ticks at most between two whole pictures" (the same;
+  the clause asks for pictures of which a part came, and for whole ones apart); a word's bound of 0.35 s left out the
+  tick until the next look (0.42 s).
+- THE CONTROLS: 68, each RED. THE INDEPENDENT READER of the line's text found nine points. Each one was true and is
+  CURED, seven in the rules (d) to (f3) above and two small ones behind them. The reader's own seven tests, which FAILED
+  or showed the fault on the text that they read, PASS on the final one (RUN).
+- THE WHOLE RUNS: on the final text (2026-12-29), each AS PREDICTED: vd-io-prod's library 241 PASS (1 ignored), and 246
+  with its hooks; mesh_one_tick 5 (1), mesh_cut_link 18, mesh_load 8, mesh_redelivery 8, mesh_under_loss 3,
+  mesh_backpressure 1, mesh_snapshot_latency 1, outbox_retained_cost 1, spike0a 3; and the programs that kill and
+  restart real computers: outbox_sigkill_restart 3, shard_outbox_replay 2, rlm_proc_spawn_smoke 9, rlm_kill9_spawn 6.
+  The rest stands in §3.128: both parts are one text, and it ran once as a whole.
+
+**7. What it gives and what it costs.**
+
+One tick of 1 000 pilots of one gateway, with 11 110 questions in each tenth tick, on the shipped mesh (RUN `ages58_1`
+and `ages58_2` on the final text: release, 200 ticks each, a load of 6 to 7 on 14 cores; the middle, one in ten and the
+longest, in ms):
+
+| | 20 ticks a second | 50 ticks a second |
+|---|---|---|
+| levels that come whole | 200 of 200 (3 of 341 before, in the reader's run) | 200 of 200 |
+| a level is whole behind its tick | 3.8 / 9.1 to 9.3 / 55 to 60 | 2.9 / 7.2 to 9.4 / 34 to 35 |
+| a word of a hand-over | 1.1 / 1.6 to 1.7 / 9 to 14 | 0.9 to 1.1 / 1.6 to 6.8 / 32 to 33 |
+| the same behind 11 110 questions of its own class | 40 / 56 to 57 / 58 to 59 | 29 to 40 / 47 to 48 / 50 |
+| the flush of a tick | 0.06 to 0.07 / 0.13 to 0.16 / 0.5 to 0.6 | 0.05 / 0.09 to 0.11 / 0.6 |
+
+- ON A LOADED MACHINE one flush can take 10 ms. That is the machine's time, and not the line's: of twelve runs of 200
+  ticks, ten had 0.5 to 1.7 ms at the most, and two had one tick of 10 ms, with each form of the rule alike (RUN on an
+  earlier text).
+
+A line of 10 Mbit/s (debug, a load of 60; the text without rule (f) in brackets):
+
+| who | one tick says | whole pictures of 100 | nine of ten / the oldest, s | a picture stands for at most | the words: nine of ten / the oldest, s |
+|---|---|---|---|---|---|
+| a player in a crowd of 1 000 ships | 100 kB | 57 | 0.15 / 0.15 (2.50 / 2.76) | 3 ticks | 0.05 / 0.05 |
+| a star system toward its gateway | 100 kB, 4 kB of words | 51 | 0.16 / 0.16 (2.64 / 2.90) | 3 ticks | 0.08 / 0.20 |
+| the same with a port full of parked ships | 100 kB, 16 kB | 40 | 0.15 / 0.15 | 4 ticks | 0.34 / 0.42 (43 of 100 did not come in 7 s) |
+| a player who flies into a port | 5 kB, 1 MiB of words once | 98 | 0.05 / 0.06 | each tick has one | 0.47 / 0.93 |
+| a player who lands in a crowd | 56 kB, and the ground | 53 | 0.10 / 0.10 | 2 ticks | 0.05 / 0.06; the ground gets 46 % of the line |
+
+- THE STAGING'S WALK over a full room of 4 MiB costs a tick 0.25 ms (30 174 words, RUN). THE LINE'S QUESTION costs 0.05
+  to 0.09 ms for a thousand lines, on the network's own threads.
+- MEMORY: 4 MiB for each queue toward a computer that takes nothing, and only while it takes nothing.
+
+**8. What a crash loses, and what is stated as a limit.**
+
+- A crash loses what it lost before: the words that carry a row on the disk come again (PH35 unchanged).
+- ★ ON LINUX the operating system gives a program `net.core.rmem_max` at the most, 208 KiB by default, and a pod cannot
+  raise it: the setting is the machine's. The node says in its log what it got. OWED at the cluster session: the
+  machines' setting, and a burst of one full tick over a real network. Until then up to a tenth of a crowd's places of
+  one tick can be lost there in a busy moment.
+- The bytes cure the loss and not the wait: a word of a hand-over waits behind 11 110 questions of its own class for up
+  to 0.08 s. The questions get their own turns in the beat with the port.
+- The router's own queue is not seen. QUIC's first estimate of a round trip and its small first window leave some of the
+  first pictures of a new link out. The capacity of a line is QUIC's own estimate.
+- A line under 10 Mbit/s goes on in the same way, with fewer pictures.
+- A task of the network that did not run for some ticks gives the oldest picture first. What waited for a dial goes all
+  at once, 2 MiB at the most.
+- A line with a long way and the ground beside it: at 100 Mbit/s and a round trip of 300 ms, 44 of the first 60 pictures
+  came while the ground filled the line (60 before; RUN by the reader), because QUIC's window is small in the first
+  seconds and the ground has its half.
+- A client that wants to do harm makes its gateway hold 16 unfinished words and what QUIC keeps of 16 streams, some 36
+  MB (588 MB before): registered.
+
+**9. What a player sees change.**
+
+- A thousand pilots of one gateway keep their star system, its ships and their sky.
+- A player with a slow line in a crowd sees the crowd as it was 0.15 s ago, at half of the pace. Before, it was seconds
+  old, and older with each second.
+- A cut of some seconds beside a full port strands no ship and no player.
+- No number of broken clients takes a word of a star system or the newest input of a player away.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

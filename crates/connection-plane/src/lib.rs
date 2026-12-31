@@ -26,6 +26,7 @@
 pub mod admin;
 pub mod gateway;
 pub mod in_range;
+mod joined;
 pub mod look;
 pub mod scene;
 pub mod still;

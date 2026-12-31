@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, VecDeque};
 use vd_core::rng::SplitMix64;
 use vd_core::{MsgId, NodeId, TickId};
 use vd_sim::io::{
-    Bytes, Inbound, MsgClass, PeerLink, Reliability, SendError, Transport, WAITING_FRAME_BYTES,
+    Bytes, Inbound, MsgClass, PeerLink, Reliability, SendError, Transport, waiting_weight,
 };
 
 /// Per-link fault policy. Default: a perfect link (no faults, next-tick delivery).
@@ -298,7 +298,7 @@ struct Unacked {
 impl Unacked {
     /// The lane of `msg`, and how much it counts there, as the mesh counts it.
     fn weight(msg: &Tracked) -> (LaneKey, usize) {
-        let bytes = msg.bytes.len() + WAITING_FRAME_BYTES;
+        let bytes = waiting_weight(msg.bytes.len());
         ((msg.from, msg.to, msg.class), bytes)
     }
 

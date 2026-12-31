@@ -15,7 +15,6 @@ use super::long_gap::{
 use super::loose::{GRANT_TICK, LooseRig, debris, home_regions};
 use super::rest::{Ball, HOME_LEVEL_M};
 use super::*;
-use crate::stub::COPY_TICKS;
 use crate::stub::drive::{OwnBody, RealmField, RealmLevel};
 use crate::stub::pause::RealmPause;
 use std::sync::Arc;

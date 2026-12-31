@@ -59,15 +59,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Hoisted so the S3 readiness predicate gates on the SAME capacity the admission gate rejects on.
     let max_sessions: usize = env.parse("VD_MAX_SESSIONS")?;
     let tick_hz: u32 = env.parse("VD_TICK_HZ")?;
-    // interplay-02 (holistic audit): the RUNTIME twin of the compile-time DRAIN-BURST assert. The gateway
-    // drains up to `max_buffered_inputs` cut-buffered frames to the dest shard in ONE tick; that MUST stay
-    // within the dest inbox floor `inbound_capacity_for(outbound_cap)`, or a cloud ConfigMap that lowers
-    // VD_OUTBOUND_CAP (without the gateway's VD_MAX_BUFFERED_INPUTS) silently sheds a conserved resume-input
-    // at the transfer-commit moment (D-8). VD_OUTBOUND_CAP is the cluster-wide dest cap (DEV value off-cloud).
+    // interplay-02 (holistic audit): the RUNTIME twin of the compile-time DRAIN-BURST assert. At a commit the gateway
+    // says all buffered inputs of a player in ONE tick, and one lane of the mesh holds them (D-8). A cloud ConfigMap
+    // that raises VD_MAX_BUFFERED_INPUTS past that is refused here.
     let max_buffered_inputs: usize = env.parse("VD_MAX_BUFFERED_INPUTS")?;
-    let dest_outbound_cap: usize =
-        env.parse_or("VD_OUTBOUND_CAP", vd_bins::DEV.outbound_cap as usize)?;
-    vd_bins::validate_drain_burst(dest_outbound_cap, max_buffered_inputs)?;
+    vd_bins::validate_drain_burst(max_buffered_inputs)?;
     // RLM 5f-3c — the TRUSTED GATEWAY SEED INJECTOR inputs. `VD_DEMAND` ARMS it (unset ⇒ INERT, byte-
     // identical: a login emits no `RealmDemand`); the live-arming VETO (5f-3e) already fired ABOVE, in the
     // cloud preflight (`vd_io_prod::boot::enforce_cloud_preflight`, via the `resolve_node_d3` call at the top

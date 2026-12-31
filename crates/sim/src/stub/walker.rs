@@ -37,7 +37,7 @@
 //! presses `X`, and the switch is on: off the next ledge the suit holds the player's level, and `Space` lifts the
 //! player.
 
-use super::{COPY_TICKS, Dot, Dots, HandsOver, StubConfig, WentOn};
+use super::{Dot, Dots, HandsOver, StubConfig, WentOn};
 use crate::runtime::{ClockSample, NodeIdentity};
 use crate::stub::authored::AuthoredMotion;
 use crate::stub::drive::{Ambient, OwnBody, Place};
@@ -114,7 +114,7 @@ pub struct Walker {
     pub went_on: WentOn,
     /// ★ THE LAST TICK OF ITS FLIGHT AT THE CONTROLS (F8-16a; the step 1 plan's §3.124 item 4; FOUND by a review): a walker
     /// that arrives in a realm which flies on its occupant's stick goes on by the hold until this tick. So long the picture
-    /// of the realm that it left can still show its copy ([`COPY_TICKS`], and one tick for a clock that is ahead); and its
+    /// of the realm that it left can still show its copy ([`crate::stub::copy_ticks`], and one tick for a clock that is ahead); and its
     /// hand-over takes no more than its window. Then the controls hold it. `None` at any other time.
     ///
     /// **Example.** A ship's computer takes a player over in tick 503. The picture changes in one of the ticks 504 to 507,
@@ -781,7 +781,7 @@ pub(crate) fn step_walkers(
     // for longer than its life reads as released, on this shard's own clock and on the universe's.
     let life = crate::stub::stick_life_ticks(&config);
     let local = clock.local_tick;
-    let hold = crate::stub::source_hold_ticks(&config);
+    let hold = crate::stub::source_hold(&config);
     let tick_rate = crate::stub::tick_rate_hz(&config);
     // The tick of the pass before this one: the place of each walker that lives speaks at it.
     let last_pass = UniverseTick(now.0.saturating_sub(clock.elapsed));
@@ -982,7 +982,7 @@ pub(crate) fn step_walkers(
                 // at the tick `from` that its record counts as. (★ CORRECTED, FOUND by a reader: it read the arrival's hold,
                 // which the first input ends, and a client says one at each step.)
                 let window_ends = from.0.saturating_add(bound);
-                let last = window_ends.min(now.0 + COPY_TICKS + 1);
+                let last = window_ends.min(now.0 + hold.copy + 1);
                 walker.flies_until = at_the_controls.then_some(UniverseTick(last));
             }
             if at_the_controls {

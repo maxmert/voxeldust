@@ -28,7 +28,6 @@ data:
   # world from it now — the gateway decides which realm a login lands in, and it must reach that answer with
   # the same numbers the shard will then simulate by. Split across two files it would drift silently.
   VD_SPEED: "2.0"
-  VD_OUTBOUND_CAP: "256"
   VD_TRUST_DIR: "/etc/vd/trust"
   VD_STORE_DURABLE_ROOT: "/var/lib/vd"
   VD_BOOT_DURABLE_ROOT: "/var/lib/vd-boot"

@@ -22,7 +22,7 @@ fn said(rig: &mut Rig, node: NodeId, ticks: std::ops::RangeInclusive<u64>) -> Ve
 }
 
 /// The player's stick goes to the galaxy's computer in the gateway's tick 10, behind the input 5.
-fn moves_to_the_galaxy(config: Option<GatewayConfig>) -> (Rig, SessionId) {
+pub(super) fn moves_to_the_galaxy(config: Option<GatewayConfig>) -> (Rig, SessionId) {
     let mut rig = Rig::new();
     config
         .into_iter()

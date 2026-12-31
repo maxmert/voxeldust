@@ -21,13 +21,13 @@
 
 use crate::authority::{Authority, AuthorityCmd};
 use crate::stub::{
-    Dot, HandoffHolds, HoldRole, RequestInFlight, StubStats, note_take_over, open_hold,
+    Dot, HandoffHolds, HoldLife, HoldRole, RequestInFlight, StubStats, note_take_over, open_hold,
 };
 use vd_core::{EntityId, Fence, NodeId, SessionId, TickId};
 use vd_wire::seams::directory::{AuthorityRef, OwnerRecord};
 
-/// The holds of this shard, and how many ticks the hold of a source lives ([`crate::stub::source_hold_ticks`]).
-pub(crate) type SourceHolds<'a> = (&'a mut HandoffHolds, u32);
+/// The holds of this shard, and how long the hold of a source lives ([`crate::stub::source_hold`]).
+pub(crate) type SourceHolds<'a> = (&'a mut HandoffHolds, HoldLife);
 
 /// ★ A COPY THAT HEARS OF ITS THING'S NEW HOLDER BY THE DIRECTORY'S HEAD (F8-16a; the step 1 plan's §3.124 items 3 and 6;
 /// a review found both cases). The head at `fence` says what the order to demote says, and that order can come later, or
@@ -48,7 +48,7 @@ pub(crate) fn ends_at_the_head(
     dot: &Dot,
     (fence, at_tick): (Fence, TickId),
     in_flight: &mut RequestInFlight,
-    (holds, hold_ticks): SourceHolds<'_>,
+    (holds, hold): SourceHolds<'_>,
     tombs: &mut crate::stub::waiting::Tombstones,
     stats: &mut StubStats,
 ) {
@@ -56,7 +56,7 @@ pub(crate) fn ends_at_the_head(
     stats.crossing_latches_cleared += u64::from(was_in_flight);
     if crate::stub::kinds::is_handed_over(dot) {
         let key = (dot.entity, HoldRole::Source);
-        open_hold(holds, key, fence, at_tick, hold_ticks);
+        open_hold(holds, key, fence, at_tick, hold);
         if fence > dot.entity_fence.next() {
             let _ = note_take_over(holds, key, fence, at_tick);
         }

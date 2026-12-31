@@ -9,6 +9,7 @@
 //! Does NOT own: any state, any system, any decision. Nothing here touches a `World`, and no number
 //! here is CHOSEN — a value that cannot be derived does not belong in this file.
 
+use super::HoldLife;
 use bevy_ecs::prelude::Resource;
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::pose::{FrameRef, RealmId, StampedPose};
@@ -345,9 +346,19 @@ impl StubConfig {
 /// **Example.** A player floats out of the third planet, and the line to System 7's computer is cut for five seconds just
 /// after the commit. The planet's picture shows the player's figure for that whole time. With the hold's own budget alone
 /// (2.8 s) the figure vanished half way.
-pub(crate) fn source_hold_ticks(config: &StubConfig) -> u32 {
+///
+/// Behind the word of the take-over it goes on for the time in which both realms show the thing ([`copy_ticks`]).
+pub(crate) fn source_hold(config: &StubConfig) -> HoldLife {
     let budget = config.handoff_hold_ttl_ticks;
-    u32::from(budget > 0) * budget.max(config.rows_life_ticks)
+    HoldLife {
+        ticks: u32::from(budget > 0) * budget.max(config.rows_life_ticks),
+        copy: copy_ticks(config),
+    }
+}
+
+/// For how many of this shard's ticks both realms show a thing past the take-over's word ([`vd_wire::channels::copy_ticks`]).
+pub(crate) fn copy_ticks(config: &StubConfig) -> u64 {
+    vd_wire::channels::copy_ticks(u32::try_from(tick_rate_hz(config)).unwrap_or(u32::MAX))
 }
 
 /// The ledger's backward window, in ticks: wide enough that every message-carried instant a lane can

@@ -121,7 +121,7 @@ fn node(
     book: &BTreeMap<NodeId, SocketAddr>,
     outbox: Option<SharedOutbox>,
 ) -> (MeshTransport, MeshControl) {
-    let cfg = MeshConfig::new(id, addr, book.clone(), 512, 1, 0);
+    let cfg = MeshConfig::new(id, addr, book.clone(), 1, 0);
     spawn_mesh(handle, trust, &cfg, outbox).expect("mesh node")
 }
 

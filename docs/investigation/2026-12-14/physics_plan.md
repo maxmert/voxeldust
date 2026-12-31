@@ -696,6 +696,14 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   one planet's computer holds ((gggggggggggg), (xxxxxxxxxx), (mmmmmmmmmmm), (hhhhhhhhhhh), (yyyyyyyyyy) in its larger
   part, (aaaaaaaaaaaaaaa) to (ddddddddddddddd), (fffffffffffffff) and (ggggggggggggggg) CURED; (eeeeeeeeeeeeeee) and
   (hhhhhhhhhhhhhhh) registered). NEXT: F8-17b, a star system full of pilots.
+- ★ PH83's BUILD, F8-17b's FIRST PART (the step 1 plan's §3.128; NOT A RULING; COMMITTED AND PUSHED on PH87's word): a
+  star system full of pilots ((qqqqqqqqqq), (uuuuuuuuuuuu), (bbbbbbbbbbbbb), two of the three words of (eeeeeeeeeeee),
+  (iiiiiiiiiiiiiii) to (ooooooooooooooo), (qqqqqqqqqqqqqqq) to (sssssssssssssss), (cccccccccccccccc) and
+  (dddddddddddddddd) CURED; (ppppppppppppppp) and (ttttttttttttttt) to (wwwwwwwwwwwwwww) registered). NEXT: F8-17c, the
+  line, then its next parts.
+- ★ PH83's BUILD, F8-17c (the step 1 plan's §3.129; NOT A RULING; COMMITTED AND PUSHED on PH87's word): the line between
+  two computers holds a tick ((ooooooooooooo) and (xxxxxxxxxxxxxxx) to (zzzzzzzzzzzzzzz) CURED; (aaaaaaaaaaaaaaaa) and
+  (bbbbbbbbbbbbbbbb) registered). NEXT: F8-17b's next parts.
 - ★ PH87 (2026-12-31, "Whole repair list first"; "Yes, commit and push (Recommended)"): THE WHOLE REPAIR LIST COMES
   BEFORE THE PHYSICS. The track's rough times, told on that day: the four built parts 2 to 3 days, the rest of the list
   about one week, step 1's close one day with one window test, steps 2 to 6 about four weeks. F8-17a, and F8-17b's first
@@ -986,6 +994,10 @@ These are not the physics track's code. They are listed so that nothing is lost:
    small ends of a hand-over (cured: see 4.1). NEXT: F8-17.
    ★ PH83's BUILD, F8-17a (the step 1 plan's §3.127; NOT A RULING; COMMITTED AND PUSHED on PH87's word): how many
    players one planet's computer holds (cured: see 4.1). NEXT: F8-17b.
+   ★ PH83's BUILD, F8-17b's FIRST PART (the step 1 plan's §3.128; NOT A RULING; COMMITTED AND PUSHED on PH87's word): a
+   star system full of pilots (cured: see 4.1). NEXT: its next parts.
+   ★ PH83's BUILD, F8-17c (the step 1 plan's §3.129; NOT A RULING; COMMITTED AND PUSHED on PH87's word): the line
+   between two computers holds a tick (cured: see 4.1). NEXT: F8-17b's next parts.
    ★ PH87 ("Whole repair list first"; "Yes, commit and push (Recommended)"): F8-17a, and F8-17b's first part with
    F8-17c, COMMITTED in two commits and PUSHED.
    ★ PH86 ("Yes to all (Recommended)"): F8-15d, F8-15e and F8-16 COMMITTED in three commits and PUSHED; the repairs go

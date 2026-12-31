@@ -5484,17 +5484,26 @@ fn nothing_blinks(cell: &str, ways: &[Way], engine: i64, slow: u64) -> Vec<WaySe
     seen.into_iter().map(|(_, seen)| seen).collect()
 }
 
-/// How long a way back of M27 may take, in ticks of 50 ms, so that it is a quick turn.
+/// How long a way back of M27 may take on a good line, in ticks of 50 ms, so that it is a quick turn.
 const M27_QUICK_TICKS: u64 = 100;
+
+/// How many words toward the gateway a player's hand-over waits for, one behind the other: two until the next computer is ready, and one each
+/// for the cut, the freeze and the swap.
+const HAND_OVER_WORDS: u64 = 5;
 
 /// ★ M27 (F8-15e part (i), the second reader's finding: M26 stands still for three seconds after each way; the step 1
 /// plan's §3.123 item 4; written before its run): NOTHING BLINKS AT A QUICK TURN. The player goes one way and, in the tick
 /// in which it is over, the next one: so the parts of the picture that two hand-overs leave behind are held at one time.
 /// Five tapes alone and five beside a second player in the realm that the first way leads into: one on a good line, and four
 /// on a slow one. Required beside M26's three clauses:
-/// (4) the fixture: no way is over when it begins, and each way after the first one takes 5 s at most.
+/// (4) the fixture: no way is over when it begins, and each way after the first one takes 5 s at most, and 1.5 s more on a slow line.
 ///
 /// PREDICTED: PASSES. (On the text of F8-15d (2) FAILS on the slow lines.)
+///
+/// ★ (4) CORRECTED by F8-17b: it said 5 s for a slow line too. There each of a hand-over's [`HAND_OVER_WORDS`] comes up to
+/// [`M25_SLOW_TICKS`] later, so the player flies up to 15 ticks too far on the first way, flies them back, and waits for 15 more on the way back.
+/// MEASURED in the hull's door over 400 slow tapes: the way back takes 76 ticks on the good line and 82 to 104 on the slow one, on the text before
+/// F8-17b as on this one, and some 2 % of the tapes were over 100.
 ///
 /// ★ CORRECTED after the first run: two of the four fixtures were wrong. The hull had its engine while the player went
 /// aboard with the stick held, so it flew off with them: it had left System 7 before the tape began, a way ashore took
@@ -5504,12 +5513,15 @@ const M27_QUICK_TICKS: u64 = 100;
 /// stand in the picture at each moment.
 fn m27_nothing_blinks_at_a_quick_turn(ways: &[Way]) {
     let seen = nothing_blinks("M27", ways, M27_ENGINE, 4);
-    let is_no_turn = |took: &Vec<Option<u64>>| {
+    // (The first two tapes have a good line.)
+    let slower = |tape: usize| u64::from(tape > 1) * 2 * HAND_OVER_WORDS * M25_SLOW_TICKS;
+    let is_no_turn = |(tape, took): &(usize, Vec<Option<u64>>)| {
         let ticks: Vec<u64> = took.iter().map(|took| took.unwrap_or(u64::MAX)).collect();
-        ticks.contains(&1) | ticks[1..].iter().any(|took| *took > M27_QUICK_TICKS)
+        let most = M27_QUICK_TICKS + slower(*tape);
+        ticks.contains(&1) | ticks[1..].iter().any(|took| *took > most)
     };
-    let took = seen.into_iter().map(|seen| seen.took);
-    let no_turns: Vec<Vec<Option<u64>>> = took.filter(is_no_turn).collect();
+    let took = seen.into_iter().map(|seen| seen.took).enumerate();
+    let no_turns: Vec<(usize, Vec<Option<u64>>)> = took.filter(is_no_turn).collect();
     assert!(
         no_turns.is_empty(),
         "[M27, {ways:?}] (4) the fixture: the tapes with a way that was over at once, or a slow turn: {no_turns:?}"
@@ -6742,7 +6754,7 @@ fn one_tape_of_a_whole_body(
         });
         was.zip(is)
     };
-    let both = (taken..=taken + vd_wire::channels::COPY_TICKS).filter_map(two);
+    let both = (taken..=taken + vd_wire::channels::copy_ticks(RIG_TICK_HZ)).filter_map(two);
     let apart_m = both.map(|(was, is)| was.pos.delta_m(is.pos, was.frame.tier()).length());
     let askew = two(taken).map(|(was, is)| turned_apart(was.orient, is.orient));
     // The body's own facing at a moment is the word of the computer that holds the player then.
@@ -6856,7 +6868,8 @@ fn m32_the_body_goes_over_whole(way: Way, begins: RealmId, ends: RealmId) {
         [],
         "[M32, {way:?}] (1) the turns of the hull at which the picture changed more than once, or lacked the player"
     );
-    let ticks = usize::try_from(vd_wire::channels::COPY_TICKS).expect("some ticks") + 1;
+    let ticks =
+        usize::try_from(vd_wire::channels::copy_ticks(RIG_TICK_HZ)).expect("some ticks") + 1;
     let push = vd_sim::stub::StubConfig::rig_suit(2.0, TICK_S).push_mps2;
     let are_one = |degrees: f64, seen: &WholeBody| {
         let off = M29_OFF_M + turned_steps_off_m(degrees);
@@ -10368,8 +10381,9 @@ const HUNG_TICKS: u32 = 90;
 /// ★ G-HANG-BACK (F8-16c; ruling PH83; the step 1 plan's §3.126, rule C-5 (e) and (f); a reader's finding; written before its run): HOW SOON
 /// A COMPUTER IS BACK BEHIND A HANG. A player stands in the realm, with the shipped lease times, and one computer hangs for four and a half
 /// seconds from each tick of its beat on: the gateway, or the realm's own one. Required, exact, on two shard kinds: the gateway takes its
-/// player up again two ticks behind its first one, and the realm lives again three ticks behind its computer's first one. (Where that first
-/// tick is a beat, the computer says its two words in it already, and the realm lives one tick sooner: in the last story of ten.)
+/// player up again two ticks behind its first one, and so does the realm behind its computer's first one. (★ RESTATED by F8-17b, rule (m): a
+/// beat was a number of the computer's ticks, so the realm lived again three ticks behind the first one, and two only where that one was a beat, in the
+/// last story of ten. By its own time the hang covers nine beats, so the first tick says the two words in each story.)
 ///
 /// **Example.** The gateway writes a big file for four and a half seconds with 1 000 players logged in, and a tenth of a second later all of
 /// them play on. Before, its first answers spoke of the renewal before the file, so the players waited for the gateway's next beat too.
@@ -10405,10 +10419,9 @@ fn a_computer_that_hung_is_back_soon(label: &str, rests: fn(u64) -> Leaver, seed
     println!(
         "[{label}] reading, the ticks behind the first tick (the gateway, the realm), by the tick of the beat: {back:?}"
     );
-    let mut right = vec![[Some(2), Some(3)]; 10];
-    right[9] = [Some(2), Some(2)];
     assert_eq!(
-        back, right,
+        back,
+        vec![[Some(2), Some(2)]; 10],
         "[{label}] the ticks behind the first tick (the gateway, the realm), by the tick of the beat"
     );
 }
@@ -11542,7 +11555,7 @@ fn loses_its_words(
     };
     fabric.set_policy(from, to, policy);
     let room = if is_lost {
-        OutboundStagingCap(0)
+        OutboundStagingCap { bytes: 0 }
     } else {
         OutboundStagingCap::default()
     };
@@ -11758,6 +11771,158 @@ fn g_demand_cut_6_an_empty_star_system_outlives_the_silence_of_the_galaxy() {
         "the fixture: the player stands in the galaxy beside System 7"
     );
     an_empty_realm_outlives_the_silence_of_its_parent("G-DEMAND-CUT 6", run, GALAXY, SYSTEM);
+}
+
+// ── ★ G-SLOW (F8-17b; ruling PH83; the step 1 plan's §3.128, rule (m)): A COMPUTER THAT IS TOO SLOW ─────────────────────────────
+//
+// What a computer says once in a beat counts for some beats elsewhere. A beat is a beat of its own time, so a computer that takes one
+// tick in ten periods says each word in time. Each gate was written before its run.
+
+/// One tick of a computer that is too slow takes as long as so many ticks of the others.
+const SLOW: u64 = 10;
+
+/// How long the computer is too slow (ticks, 20 s): five times the life of a wish, and seven times the time that a realm goes on with no answer
+/// about its lease.
+const SLOW_FOR: u64 = 400;
+
+/// Step `topo` at most `ticks` ticks until `over` holds, while the computer `node` takes one tick in [`SLOW`].
+fn steps_with_a_slow(
+    topo: &mut Topology,
+    node: NodeId,
+    ticks: u64,
+    over: impl Fn(&mut Topology) -> bool,
+) -> Option<u64> {
+    for n in 0..ticks {
+        if n.is_multiple_of(SLOW) {
+            topo.hang(node, SLOW as u32 - 1);
+        }
+        tick(topo);
+        if over(topo) {
+            return Some(n);
+        }
+    }
+    None
+}
+
+/// ★ A player stands in the realm of the computer `parent`, beside the realm `child`, which runs at its own computer with nobody in it. The
+/// orchestrator's realm manager runs with the shipped cloud times. The computer `parent` is too slow for [`SLOW_FOR`] ticks. Required: (1) the realm
+/// `child` is held by the same computer at the same fence at each tick: six seconds before, while the parent is slow, and ten seconds behind it; (2) the
+/// parent's realm never pauses, and its demands are never held: nobody takes the computer for silent; (3) the player logs out, and then the realm stops.
+///
+/// PREDICTED on the text before: with no leases (1) FAILS (each wish goes once in 100 ticks, and it lives for 80); with the shipped leases (2) FAILS (the
+/// lease is renewed once in 100 ticks, and the realm goes on for 60 with no answer).
+fn an_empty_realm_outlives_a_slow_parent(label: &str, run: Leaver, parent: NodeId, child: RealmId) {
+    let Leaver { mut topo, .. } = run;
+    arm_the_cluster_s_beat(&mut topo);
+    // No launcher starts a process in this rig: each computer runs from the start.
+    let launcher = MemSpawner::new(MemHub::new(), NodeId(1_000_000), 8);
+    world_of(&mut topo, ORCH).insert_resource(vd_node::rlm_runtime::RlmReconcilerRes::new(
+        vd_sim::rlm::RlmTuning::cloud(RIG_TICK_HZ),
+        Box::new(launcher),
+    ));
+    let holder = |topo: &mut Topology| {
+        let head = head_of(topo, DirectoryKey::Realm(child));
+        head.map(|record| (record.authority.node(), record.fence))
+    };
+    let first = holder(&mut topo);
+    let is_moved = |topo: &mut Topology| holder(topo) != first;
+    let before = step_until(&mut topo, 120, is_moved);
+    let pauses_before = stats(&mut topo, parent).realm_self_fenced_lapsed;
+    let slow = steps_with_a_slow(&mut topo, parent, SLOW_FOR, is_moved);
+    let behind = step_until(&mut topo, 200, is_moved);
+    let pauses = stats(&mut topo, parent).realm_self_fenced_lapsed - pauses_before;
+    let manager = world_of(&mut topo, ORCH).resource::<vd_node::rlm_runtime::RlmReconcilerRes>();
+    let demands_held = manager.demands_held;
+    with_client(&mut topo, ScriptedClient::send_bye);
+    let stops = step_until(&mut topo, 300, is_moved);
+    println!(
+        "[{label}] reading: {first:?} holds {child:?}; its first change in the 6 s before {before:?}, while {parent:?} was slow {slow:?}, in the 10 s \
+         behind {behind:?}; the parent's realm paused {pauses} times, {demands_held} demands were held; the realm stopped {stops:?} ticks behind the \
+         player's log-out"
+    );
+    assert_eq!(
+        (first.is_some(), [before, slow, behind]),
+        (true, [None; 3]),
+        "[{label}] (1) the empty realm runs on at its computer"
+    );
+    assert_eq!(
+        (pauses, demands_held),
+        (0, 0),
+        "[{label}] (2) (the pauses of the parent's realm, the demands held)"
+    );
+    assert!(
+        stops.is_some(),
+        "[{label}] (3) nobody wants the realm any more, so it stops"
+    );
+}
+
+/// ★ G-SLOW 1 and 2: an empty ship in a star system whose computer is too slow, with no leases (the game's own cluster today) and with the shipped ones.
+/// **Example.** A pilot stands beside their parked ship in a star system full of pilots, and the star system's computer needs half a second for a tick. The pilot
+/// walks aboard: the ship's computer runs. Before, it was stopped, and the pilot waited until it had started again.
+#[test]
+fn g_slow_1_an_empty_ship_outlives_a_slow_star_system() {
+    let fabric = FaultFabric::with_lane_order_and_redial(0x0051_9C01, 2, mesh_redial(RIG_TICK_HZ));
+    let (cluster, _store) = hull_crossing_cluster_d3(&fabric, 8, &[], None);
+    let run = a_player_in_system_7_on(fabric, cluster, 1.0e6, true);
+    an_empty_realm_outlives_a_slow_parent("G-SLOW 1", run, SHARD, hull_realm());
+}
+
+#[test]
+fn g_slow_2_an_empty_ship_outlives_a_slow_star_system_with_leases() {
+    let leases = RigD3::cloud(RIG_TICK_HZ);
+    let (run, _store) = a_player_in_system_7_with(0x0051_9C02, leases, 1.0e6, true);
+    an_empty_realm_outlives_a_slow_parent("G-SLOW 2", run, SHARD, hull_realm());
+}
+
+/// The player of `run` flies out of System 7 and stands in the galaxy beside it.
+fn beside_system_7(mut run: Leaver) -> Leaver {
+    run.stick.set(1);
+    let settled = run.until(600, |run| run.is_settled_at(GALAXY));
+    run.stick.set(0);
+    assert!(
+        settled.is_some(),
+        "the fixture: the player stands in the galaxy beside System 7"
+    );
+    run
+}
+
+/// ★ G-SLOW 3 and 4: an empty star system in the galaxy, whose computer is too slow (HR4). **Example.** A pilot flies out of System 7 and looks back. The galaxy's
+/// computer needs half a second for a tick. System 7 runs on, and the pilot flies back in.
+#[test]
+fn g_slow_3_an_empty_star_system_outlives_a_slow_galaxy() {
+    let fabric = FaultFabric::with_lane_order_and_redial(0x0051_9C03, 2, mesh_redial(RIG_TICK_HZ));
+    let (cluster, _store) = hull_crossing_cluster_d3(&fabric, 8, &[], None);
+    let run = beside_system_7(a_player_in_system_7_on(fabric, cluster, 20.0, false));
+    an_empty_realm_outlives_a_slow_parent("G-SLOW 3", run, GALAXY, SYSTEM);
+}
+
+#[test]
+fn g_slow_4_an_empty_star_system_outlives_a_slow_galaxy_with_leases() {
+    let leases = RigD3::cloud(RIG_TICK_HZ);
+    let run = a_player_in_system_7_with(0x0051_9C04, leases, 20.0, false).0;
+    an_empty_realm_outlives_a_slow_parent("G-SLOW 4", beside_system_7(run), GALAXY, SYSTEM);
+}
+
+/// ★ G-SLOW 5: the gateway's computer is too slow for [`SLOW_FOR`] ticks, with the shipped leases. Required: no session pauses, so the player plays at each tick of
+/// the gateway.
+///
+/// PREDICTED on the text before: FAILS (the gateway renews a session once in 100 ticks, and it goes on for 60 with no answer).
+///
+/// **Example.** The hall with the gateway of a thousand pilots is overloaded, and each tick there takes half a second. The pilots see a slow picture, and
+/// nobody stands still in between.
+#[test]
+fn g_slow_5_no_player_of_a_slow_gateway_pauses() {
+    let leases = RigD3::cloud(RIG_TICK_HZ);
+    let (run, _store) = a_player_in_system_7_with(0x0051_9C05, leases, 1.0e6, true);
+    let Leaver { mut topo, .. } = run;
+    let _ = step_until(&mut topo, 120, |_| false);
+    let paused = |topo: &mut Topology| gateway_stats(topo).sessions_self_fenced_lapsed;
+    let before = paused(&mut topo);
+    let _ = steps_with_a_slow(&mut topo, GATEWAY, SLOW_FOR, |_| false);
+    let _ = step_until(&mut topo, 100, |_| false);
+    let pauses = paused(&mut topo) - before;
+    println!("[G-SLOW 5] reading: the sessions of the slow gateway paused {pauses} times");
+    assert_eq!(pauses, 0, "[G-SLOW 5] the pauses of the gateway's sessions");
 }
 
 // ── ★ G-NOT-LOST (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-11): THE CABLE WAS OUT, THE PLAYER IS NOT LOST ────────
@@ -11994,6 +12159,222 @@ fn g_waiting_login_3_a_login_whose_session_ended_in_the_cut_is_told_and_comes_ag
         "G-WAITING-LOGIN 3: the player stands in System 7 {stands:?} ticks behind the new login"
     );
     assert!(stands.is_some(), "(3) the player logs in again");
+}
+
+// ── ★ G-NO-BODY 2 and 3 (F8-17b; ruling PH86; the step 1 plan's §3.128): A PLAYER WHOM NO COMPUTER HAS ─────────────────────────
+//
+// A player's body is in the memory of the one computer that runs their realm. Where that computer crashes and the realm starts
+// again, nobody has the body any more, and the player must read so. A computer that only says nothing for a time still has it.
+
+/// How long the client can wait for that word behind the start of the realm's new process, in ticks: the process comes into the
+/// cluster and the gateway opens its windows on it (two beats of ten ticks), a figure that the pictures leave out for five seconds
+/// is not there (100 ticks), and the question to the directory, its answer and the last word (ten).
+const TOLD_BEHIND_A_START: u64 = 2 * 10 + 100 + 10;
+
+/// What the client reads then.
+const NOBODY_HAS_THE_PLAYER: &str =
+    "the place where you stood has stopped; log in again to come back";
+
+/// The pilot of a ship that floats in System 7, with the stick let go: the computer of the ship's own realm has the body.
+fn rests_in_a_ship(seed: u64) -> Leaver {
+    let fabric = FaultFabric::with_lane_order_and_redial(seed, 2, mesh_redial(RIG_TICK_HZ));
+    let leases = RigD3::cloud_without_reaper(RIG_TICK_HZ);
+    let (cluster, _store) = hull_crossing_cluster_d3(&fabric, 8, &[SPARE], Some(leases));
+    let (topo, stick, pilot) = a_piloted_hull_on(&fabric, cluster);
+    stick.set(0);
+    Leaver {
+        key: DirectoryKey::Entity(pilot),
+        thing: pilot,
+        home: Side {
+            node: HULL_NODE,
+            realm: hull_realm(),
+            book: "the hull's book",
+        },
+        far: FROM_SYSTEM_7,
+        ..a_hull_on_its_way(fabric, topo, stick)
+    }
+}
+
+/// Whether the first client's session is over.
+fn is_closed(run: &mut Leaver) -> bool {
+    let phase = with_client(&mut run.topo, |client| client.phase());
+    phase == vd_harness::client::ClientPhase::Closed
+}
+
+/// ★ G-NO-BODY 2 (written before its run; its unit gates give each word by hand). A player stands in a realm, with the shipped lease
+/// times. The computer of that realm crashes, and one second later a new process with its number runs the realm again. Required:
+/// (1) the client reads [`NOBODY_HAS_THE_PLAYER`] at most [`TOLD_BEHIND_A_START`] ticks behind the start;
+/// (2) the directory names nobody for the player any more, two ticks later at most;
+/// (3) the same player logs in again, stands where a login stands, and draws each realm of `sees`.
+///
+/// PREDICTED on the text before: FAILS at (1), for good: the session goes on, the new process drops each input of a player whom it
+/// does not know, and no key does anything.
+///
+/// **Example.** Ann sits in her ship, which floats in System 7, and the computer of the ship's own realm crashes. Six seconds behind
+/// its start she reads that the place where she stood has stopped. She logs in again beside the ship, and there it is.
+fn a_player_whose_computer_started_again_is_told(
+    label: &str,
+    rests: fn(u64) -> Leaver,
+    seed: u64,
+    sees: &[RealmId],
+) {
+    let mut run = rests(seed);
+    let (node, first) = (run.home.node, run.thing);
+    let _ = run.until(40, |_| false);
+    assert!(
+        run.is_settled_at(node),
+        "[{label}] the fixture: the player stands in the realm"
+    );
+    a_shard_starts_again(&mut run, node);
+    let told = run.until(600, is_closed);
+    let reason = with_client(&mut run.topo, |client| {
+        client.close_reason().map(str::to_owned)
+    });
+    let freed = run.until(20, |run| head_of(&mut run.topo, run.key).is_none());
+    println!(
+        "[{label}] reading: told {told:?} ticks behind the start: {reason:?}; the record is free {freed:?} ticks later"
+    );
+    assert!(
+        told.is_some_and(|ticks| ticks <= TOLD_BEHIND_A_START),
+        "[{label}] (1) the player reads it within {TOLD_BEHIND_A_START} ticks behind the start: {told:?}"
+    );
+    assert_eq!(
+        reason.as_deref(),
+        Some(NOBODY_HAS_THE_PLAYER),
+        "[{label}] (1)"
+    );
+    assert!(
+        freed.is_some_and(|ticks| ticks <= 2),
+        "[{label}] (2) the directory names nobody for the player: {freed:?}"
+    );
+
+    let again = NodeId(WATCHER.0 + 1);
+    let client = vd_tests::p1_client(&run.fabric, again, vd_core::ids::AccountId(1000), |_view| {
+        None
+    });
+    run.topo.add_node(Box::new(client));
+    let stands = step_until(&mut run.topo, 100, |topo| {
+        the_watcher(topo, first).is_some_and(|player| simulates_on(topo, SHARD, player))
+    });
+    let draws = step_until(&mut run.topo, 100, |topo| {
+        let drawn = realms_drawn(topo, again);
+        sees.iter().all(|realm| drawn.contains(realm))
+    });
+    let drawn = realms_drawn(&mut run.topo, again);
+    println!(
+        "[{label}] reading: the player stands again {stands:?} ticks behind the new login, and draws all {draws:?} ticks later; {drawn:?}"
+    );
+    assert!(stands.is_some(), "[{label}] (3) the player logs in again");
+    assert!(draws.is_some(), "[{label}] (3) the player sees {sees:?}");
+}
+
+#[test]
+fn g_no_body_2_in_a_star_system() {
+    a_player_whose_computer_started_again_is_told(
+        "G-NO-BODY 2, a star system",
+        rests_in_system_7,
+        0x0051_9F80,
+        &[SYSTEM, RealmId::System(8)],
+    );
+}
+
+#[test]
+fn g_no_body_2_on_a_planet() {
+    a_player_whose_computer_started_again_is_told(
+        "G-NO-BODY 2, a planet",
+        rests_in_planet_7,
+        0x0051_9F81,
+        &[PLANET],
+    );
+}
+
+#[test]
+fn g_no_body_2_in_a_ship() {
+    a_player_whose_computer_started_again_is_told(
+        "G-NO-BODY 2, a ship",
+        rests_in_a_ship,
+        0x0051_9F82,
+        &[SYSTEM, hull_realm()],
+    );
+}
+
+/// How long each silence of G-NO-BODY 3 lasts, in ticks: ten seconds, twice the time in which a figure is taken for gone. (No shard is
+/// held for dead by then: that is 248 ticks behind the first notice at the soonest.)
+const SAYS_NOTHING_TICKS: u32 = 200;
+
+/// Who says nothing in G-NO-BODY 3.
+#[derive(Clone, Copy, Debug)]
+enum SaysNothing {
+    /// A program hangs.
+    Hangs(NodeId),
+    /// The line between two programs is out, both ways.
+    IsCutOff(NodeId, NodeId),
+}
+
+/// ★ G-NO-BODY 3, THE GUARD (written before its run). A player stands in a realm, with the shipped lease times. For ten seconds the realm's
+/// computer hangs, or its line to the gateway is out, or the gateway hangs, or the gateway's line to the orchestrator is out, or the
+/// orchestrator hangs. Required in each story:
+/// (1) nobody is logged out, in the silence and for ten seconds behind it;
+/// (2) the gateway never looked for the player;
+/// (3) the stick works: the player flies within two seconds.
+///
+/// PREDICTED: PASSES before the rule and behind it.
+///
+/// **Example.** The planet's computer writes a big file for ten seconds. Its players wait, and then they walk on.
+fn a_silence_logs_nobody_out(label: &str, rests: fn(u64) -> Leaver, seed: u64) {
+    let home = rests(seed).home.node;
+    let silences = [
+        SaysNothing::Hangs(home),
+        SaysNothing::IsCutOff(home, GATEWAY),
+        SaysNothing::Hangs(GATEWAY),
+        SaysNothing::IsCutOff(GATEWAY, ORCH),
+        SaysNothing::Hangs(ORCH),
+    ];
+    for (story, silence) in (0_u64..).zip(silences) {
+        let label = format!("{label}, {silence:?}");
+        let mut run = rests(seed + story);
+        let fabric = run.fabric.clone();
+        let is_out = |is_out: bool| {
+            if let SaysNothing::IsCutOff(one, other) = silence {
+                hold_link(&fabric, one, other, is_out);
+                hold_link(&fabric, other, one, is_out);
+            }
+        };
+        let _ = run.until(40, |_| false);
+        if let SaysNothing::Hangs(node) = silence {
+            run.topo.hang(node, SAYS_NOTHING_TICKS);
+        }
+        is_out(true);
+        let closed_in_it = run.until(u64::from(SAYS_NOTHING_TICKS), is_closed);
+        is_out(false);
+        let closed_behind = run.until(u64::from(SAYS_NOTHING_TICKS), is_closed);
+        let sought = gateway_stats(&mut run.topo).players_sought;
+        run.stick.set(1);
+        let flies = run.until(40, |run| {
+            run.velocity_on(run.home.node).map(DVec3::length) == Some(CRUISE_MPS)
+        });
+        println!(
+            "[{label}] reading: closed {closed_in_it:?} in it and {closed_behind:?} behind it; looked for {sought} times; flies {flies:?} \
+             ticks behind the stick"
+        );
+        assert_eq!(
+            (closed_in_it, closed_behind),
+            (None, None),
+            "[{label}] (1) nobody is logged out"
+        );
+        assert_eq!(sought, 0, "[{label}] (2) nobody looked for the player");
+        assert!(flies.is_some(), "[{label}] (3) the stick works");
+    }
+}
+
+#[test]
+fn g_no_body_3_in_a_star_system() {
+    a_silence_logs_nobody_out("G-NO-BODY 3, a star system", rests_in_system_7, 0x0051_9F88);
+}
+
+#[test]
+fn g_no_body_3_on_a_planet() {
+    a_silence_logs_nobody_out("G-NO-BODY 3, a planet", rests_in_planet_7, 0x0051_9F90);
 }
 
 // ── ★ G-LATE-GRANT 5 to 11 (F8-16c; ruling PH83; the step 1 plan's §3.125, rule B-16): THE LOG-OUT CAME BEFORE THE ANSWER ─────

@@ -1595,6 +1595,59 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     real provider, ship, gateway and client now; the 218 controls RED; RUN on the last text: the matrix 203, vd-sim
     1 294, vd-connection-plane 627, vd-node 413, vd-core 452 PASS; owed: HR5's coverage, the cluster gates; NEXT:
     F8-17b, a star system full of pilots.
+    ★ PH83's BUILD, F8-17b's FIRST PART (2026-12-29; the step 1 plan's §3.128; NOT A RULING; COMMITTED AND PUSHED on
+    PH87's word; no new arm, field, row or minor; the greeting's number 2, so the whole cluster and every client start
+    again once): A STAR SYSTEM FULL OF PILOTS — its computer holds 1 000 pilots who all see each other (a tick 8.3 ms,
+    1 072 before; RUN), and one gateway 1 000 in wings of twenty (20 ms, 460 before); where all pilots of ONE gateway
+    see each other it holds some 250 to 300, and there rule (q) costs up to two thirds more (300 pilots: 35 ms, 22
+    without it; registered with F8-17c). (l) EACH LOOKER HAS ONE LIST OF WHO IS IN RANGE, AND THE LOOKERS HAVE TURNS
+    (`stub/ranges.rs`, `vd_core::range_index`; 9 ns a pair; at most 10 million pairs a second; the interest 742 → 5.9
+    ms); (m) A WISH IS SAID ONCE A BEAT, AND A BEAT IS A BEAT OF THE COMPUTER'S OWN TIME
+    (`ClockSample::{beats, turns, beats_since}`; a computer that takes one tick in ten paused its realm and its players
+    four times in 20 s before); (n) A REALM SPEAKS ONCE TO EACH GATEWAY: the scope of a window says its part
+    (`Occupants` = all shared words, `Child(x)` = the list and the place of x for the lookers in x), a picture reads
+    pairs (`window/view.rs`), a tick is there where both halves are; EACH WORD OF A LIST IS SAID ONCE (`vd_wire::held`),
+    the keep-alive says the number of what the gateway holds (`static_held`), a whole list stands between two words, no
+    word is over 256 KiB; (o) WHO STANDS IS SAID ONCE, AND THE LEVEL OF A TICK NAMES WHO MOVES AND IS HEARD OF
+    (`stub/open_windows.rs`); whoever moved stays in the levels until the gateway says a list that has the last word
+    about its row; what a realm says to all is held for as long as a picture can stand on it; (q), its first part: A
+    PICTURE HAS THE ROWS OF ITS OWN PLAYER'S RANGE and asks who is aboard only in the ships that it has (each sign as of
+    the level that speaks for the picture); THE OVERLAP OF TWO COMPUTERS IS A TIME (`vd_wire::channels::COPY_MS`, 150
+    ms: 3 ticks at 20 Hz, 8 at 50); ★ A PLAYER WHOM NO COMPUTER HAS READS SO AND LOGS IN AGAIN (`gateway/seek.rs`: no
+    row of their own for five seconds, or the launcher's word, then the directory's answer decides); (qqqqqqqqqq),
+    (uuuuuuuuuuuu), (bbbbbbbbbbbbb), two of the three words of (eeeeeeeeeeee) and the new (iiiiiiiiiiiiiii) to
+    (ooooooooooooooo), (qqqqqqqqqqqqqqq) to (sssssssssssssss), (cccccccccccccccc) and (dddddddddddddddd) CURED;
+    registered (ppppppppppppppp) and (ttttttttttttttt) to (wwwwwwwwwwwwwww); ★ its own faults, each one cured with its
+    gate red first: a planet, a ship or a hangar that was out of the picture for some ticks where a line is cut or late,
+    or a carrier crosses twice within a moment or takes off as a player comes in, found by random stories (now also with
+    the numbers of the dev cluster and of the cloud, and with a busy world), by 3 024 scripted cuts and by three
+    independent readers (some thirty points, each true one cured or stated); each of the 460 controls RED; RUN on the
+    final text: the scenario programs 420 PASS and the 2 registered reds, the matrix 213, vd-sim 1 356,
+    vd-connection-plane 704, vd-node 416 PASS, the process programs as before; owed: HR5's coverage, the cluster gates;
+    NEXT: F8-17c, the line (§3.129, with it), then F8-17b's next parts (who is in the picture stays in it, the crowd at
+    one gateway, the port, the looks).
+    ★ PH83's BUILD, F8-17c (2026-12-29; the step 1 plan's §3.129; NOT A RULING; COMMITTED AND PUSHED on PH87's word; no
+    new arm, field, row, minor or dependency): THE LINE BETWEEN TWO COMPUTERS HOLDS A TICK (found by a reader of F8-17b:
+    with 1 000 pilots of one gateway 3 of 341 levels of a star system came whole) — A QUEUE IS BOUNDED BY THE BYTES THAT
+    WAIT IN IT, NEVER BY THE NUMBER OF WORDS (`mesh/door.rs`; 256 places before), and each queue on the way holds one
+    tick of a star system with a full gateway: the lane's door, QUIC's two queues and the socket's buffer 4 MiB each,
+    the inbox 16 MiB a room (`mesh/inbox.rs`; one computer holds a quarter of the datagrams' room at most; THE CLIENTS
+    HAVE ROOMS OF THEIR OWN, 64 KiB for one of them and the same share for each where they are full, so no number of
+    broken clients takes a word of a star system or the newest input of a player away), the node's staging 4 MiB a
+    computer (`OutboundStagingCap { bytes }`); IN AN OUTAGE A QUESTION, A RENEWAL AND A WISH GO BEFORE THE WORDS OF A
+    HAND-OVER (`runtime.rs::lasts`); ★ A TICK'S PICTURES GO TOGETHER OR NOT AT ALL, and the line's own task decides
+    (`mesh/pictures.rs`: they stay where those before need over 20 ms, or where a word or a tile waits too long and the
+    pictures had their half of the line), so a crowd over 10 Mbit/s is 0.15 s old and not three seconds and more;
+    `VD_OUTBOUND_CAP` gone; (ooooooooooooo) and the new (xxxxxxxxxxxxxxx) to (zzzzzzzzzzzzzzz) CURED; registered
+    (aaaaaaaaaaaaaaaa) and (bbbbbbbbbbbbbbbb), a crowd at one gateway where everybody sees everybody (N pilots are N²
+    rows of half a microsecond); 200 of 200 levels of 1 000 pilots whole at 20 and at 50 ticks a second (RUN), 3.8 ms
+    behind their tick in the middle; ★ its own faults, each cured before any commit: the game's thread waited for QUIC's
+    lock (23 to 80 ms at one tick in a hundred), a healthy busy line lost levels, the words strictly first stopped a
+    player's picture for 0.65 s; ★ AN INDEPENDENT READER found nine points more (the worst: four broken clients that
+    never log in took a star system's picture away), each one CURED before any commit, and their own seven tests PASS on
+    the final text; each of the 68 controls RED; RUN on the final text: vd-io-prod 241 PASS and each of its programs,
+    the rest with §3.128's; ⬜ OWED: `net.core.rmem_max` on the cluster's machines, HR5's coverage, the cluster gates;
+    NEXT: F8-17b's next parts (who is in the picture stays in it, the crowd at one gateway, the port, the looks).
     ★ PH87 (2026-12-31, "Whole repair list first"; "Yes, commit and push (Recommended)"): THE WHOLE REPAIR LIST COMES
     BEFORE THE PHYSICS (the owner asked when the plan ends; the track told rough times: the repairs until about 10
     January, the whole plan until about the middle of February; its recommendation to go to the physics behind the four

@@ -3,12 +3,12 @@
 //!
 //! The computer of a realm says at each tick where the children of that realm stand. The gateway hears it two ways: at its
 //! own window on that computer, and from the computer of the realm round it, which relays the inside of each of its
-//! children. [`Words`] is the ring of one way, the same one for both. [`History`] reads the two as one: ★ ALL WORDS OF ONE
+//! children. [`Words`] is the ring of one way, the same one for both. [`History`] reads all of them as one: ★ ALL WORDS OF ONE
 //! AUTHOR MAKE ONE HISTORY, WHICHEVER WAY THEY CAME.
 //!
 //! A picture asks three things of them:
-//! - the word that speaks for its tick, gone on or back to it ([`Words::nearest`], [`Words::at_or_before`],
-//!   [`WindowLevel::gone_on`]);
+//! - the word that speaks for its tick, gone on or back to it ([`crate::window::View::level_for`], [`Words::at_or_before`],
+//!   [`GoesOn`]);
 //! - how a thing turns: a row states no turn, so the turn is read off the thing's words on both sides
 //!   ([`History::beside`]);
 //! - who left, and what was said last of each one ([`Leaver`], [`History::leavers`]).
@@ -23,7 +23,8 @@
 //! Owns: the levels of the children that move, and the notes of who left them. Does NOT own: the children that do not move
 //! ([`crate::still`]), and what a picture makes of all that ([`crate::window`]).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use vd_core::frame::FramePlacement;
 use vd_core::glam::DVec3;
@@ -32,6 +33,9 @@ use vd_core::kinematics;
 use vd_core::pose::RealmId;
 use vd_wire::channels::RealmSnap;
 use vd_wire::session_flow::HopRow;
+
+use crate::joined::{Listed, places_in_both};
+use crate::window::{Composed, WindowTuning};
 
 /// ONE per-tick unit of one author's words, decoded once (§2.6.2 `WindowLevel`): the stamp, the hop
 /// (Child-scope windows only) and the author's typed child rows.
@@ -50,42 +54,79 @@ pub struct WindowLevel {
     pub rows: Vec<RealmSnap>,
 }
 
-impl WindowLevel {
-    /// ★ THE LEVEL GONE ON TO THE TICK `to`, or back to it (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 16):
-    /// each thing by its own speed and turn, in the author's own frame, as a thing moves that nothing pushes. So the sky goes
-    /// round a hull that turns, and the hull goes on through the star system. `beside` are the author's words on both sides
-    /// of this one.
-    ///
-    /// **Example.** System 7's computer is three ticks late. A pilot's hull flies at 7 m/s there and turns by 50° a second.
-    /// In these three ticks the pilot sees the planets go round by 7.5°, and they stand where System 7 puts them when it
-    /// speaks again. Before, the whole sky stood still for that time, and then it jumped.
+/// ★ HOW THE ROWS OF ONE LEVEL GO ON TO THE TICK `to`, or back to it (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 16):
+/// each thing by its own speed and turn, in the author's own frame, as a thing moves that nothing pushes. So the sky goes
+/// round a hull that turns, and the hull goes on through the star system ([`hop_gone_on`]).
+///
+/// **Example.** System 7's computer is three ticks late. A pilot's hull flies at 7 m/s there and turns by 50° a second.
+/// In these three ticks the pilot sees the planets go round by 7.5°, and they stand where System 7 puts them when it
+/// speaks again. Before, the whole sky stood still for that time, and then it jumped.
+///
+/// ★ A ROW GOES ON WHERE IT IS READ (F8-17b, stage S6, ruling PH83; the step 1 plan's §3.128, rule (q)), so a picture takes that step for the rows alone that it has.
+/// **Example.** A thousand pilots fly in System 7 in wings of twenty, all at one gateway, and System 7's computer hangs for a moment. The picture of each pilot moves the twenty ships of the wing on.
+/// Before, it moved all thousand.
+#[derive(Clone, Copy, Debug)]
+pub struct GoesOn<'a> {
+    /// The author's words on both sides of the level.
+    pub beside: Beside<'a>,
+    pub to: UniverseTick,
+    /// How far apart two words can stand that tell a turn ([`Beside::spin_of`]), in ticks, and how many ticks a second has.
+    pub hold: u64,
+    pub tick_hz: u32,
+}
+
+impl GoesOn<'_> {
+    /// `row` of the level as it stands in the tick.
     #[must_use]
-    pub fn gone_on(
+    pub fn row(&self, row: &RealmSnap) -> RealmSnap {
+        crate::tally::made("a row that goes on");
+        let spin = self.beside.spin_of(row, self.hold, self.tick_hz);
+        gone_on(row, spin, self.to, self.tick_hz)
+    }
+}
+
+/// A whole level gone on, for the gates of [`GoesOn`].
+#[cfg(test)]
+impl WindowLevel {
+    pub(crate) fn gone_on(
         &self,
         beside: Beside<'_>,
         to: UniverseTick,
         hold: u64,
         tick_hz: u32,
     ) -> WindowLevel {
-        let rows = self.rows.iter();
-        let rows = rows.map(|row| gone_on(row, beside.spin_of(row, hold, tick_hz), to, tick_hz));
-        let dt_s = secs_between(self.at, to, tick_hz);
-        let hop = self.hop.map(|HopRow { child, placement }| {
-            let (facing, spin) = (placement.orientation, placement.angular_velocity);
-            HopRow {
-                child,
-                placement: FramePlacement {
-                    origin: placement.origin + placement.velocity * dt_s,
-                    orientation: kinematics::turned(facing, spin, dt_s),
-                    ..placement
-                },
-            }
-        });
+        let on = GoesOn {
+            beside,
+            to,
+            hold,
+            tick_hz,
+        };
         WindowLevel {
             at: to,
-            hop,
-            rows: rows.collect(),
+            hop: self.hop.map(|hop| hop_gone_on(hop, self.at, to, tick_hz)),
+            rows: self.rows.iter().map(|row| on.row(row)).collect(),
         }
+    }
+}
+
+/// The place `hop` of the tick `from` gone on to the tick `to`, or back to it, by the speed and the turn that its author states with it
+/// ([`GoesOn`]).
+pub(crate) fn hop_gone_on(
+    hop: HopRow,
+    from: UniverseTick,
+    to: UniverseTick,
+    tick_hz: u32,
+) -> HopRow {
+    let HopRow { child, placement } = hop;
+    let dt_s = secs_between(from, to, tick_hz);
+    let (facing, spin) = (placement.orientation, placement.angular_velocity);
+    HopRow {
+        child,
+        placement: FramePlacement {
+            origin: placement.origin + placement.velocity * dt_s,
+            orientation: kinematics::turned(facing, spin, dt_s),
+            ..placement
+        },
     }
 }
 
@@ -118,6 +159,37 @@ pub fn row_in(rows: &[RealmSnap], realm: RealmId) -> Option<&RealmSnap> {
     found.map(|i| &rows[i])
 }
 
+/// The two halves of a ring, for the tests ([`crate::window::WindowIngest::halves`]).
+#[cfg(test)]
+impl Words {
+    /// Its ticks with their hops: no row, and nobody who left.
+    pub(crate) fn hops_alone(&self) -> Words {
+        let levels = self.levels.iter().map(|level| WindowLevel {
+            at: level.at,
+            hop: level.hop,
+            rows: Vec::new(),
+        });
+        Words {
+            levels: levels.collect(),
+            left: BTreeMap::new(),
+            came: BTreeMap::new(),
+            began: self.began,
+        }
+    }
+
+    /// Every tick that is held, ascending.
+    pub(crate) fn ticks(&self) -> impl Iterator<Item = UniverseTick> {
+        self.levels.iter().map(|level| level.at)
+    }
+
+    /// All but the hops.
+    pub(crate) fn rows_alone(&self) -> Words {
+        let mut words = self.clone();
+        words.levels.iter_mut().for_each(|level| level.hop = None);
+        words
+    }
+}
+
 /// ★ A CHILD THAT AN AUTHOR'S WORDS NAME NO MORE (F8-16a, rule 17), with what was said of it last.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Leaver {
@@ -130,6 +202,47 @@ pub struct Leaver {
     /// Its words in the two levels before that one, the nearer one first, where the ring held them. (Two of them: the last word can be the
     /// first one behind a silence, and then these two tell how the thing turns.)
     pub before: [Option<RealmSnap>; 2],
+}
+
+/// ★ ABOUT WHOM A PICTURE ASKS WHO LEFT (F8-17b, stage S6, ruling PH83; the step 1 plan's §3.128, rule (q)): these, which stand in their order. The words of a computer know for all players
+/// of the gateway who left them, and no picture makes a step for a thing that other players saw leave.
+///
+/// **Example.** Five hundred ships fly out of System 7 in one tick. A pilot at the other end of System 7 never had one of them in range. Before, each picture of that pilot looked at the last
+/// words of all five hundred for three seconds, and so did the picture of each other pilot.
+#[derive(Clone, Copy, Debug)]
+pub enum Whom<'a> {
+    /// Each realm: a picture of the unit tests that goes on from no picture ([`Last`]).
+    Each,
+    These(&'a [RealmId]),
+}
+
+impl<'a> Whom<'a> {
+    /// These, or each realm where none are named.
+    #[must_use]
+    pub fn of(these: Option<&'a [RealmId]>) -> Whom<'a> {
+        these.map_or(Whom::Each, Whom::These)
+    }
+
+    /// Whether `realm` is one of them.
+    #[must_use]
+    pub fn names(self, realm: RealmId) -> bool {
+        match self {
+            Whom::Each => true,
+            Whom::These(these) => these.binary_search(&realm).is_ok(),
+        }
+    }
+
+    /// The places in `listed` of those of them that stand there.
+    fn places_in(self, listed: Listed<'_>) -> Vec<usize> {
+        match self {
+            Whom::Each => (0..listed.count).collect(),
+            Whom::These(these) => {
+                let at = |i: usize| these[i];
+                let count = these.len();
+                places_in_both(listed, Listed { count, at: &at })
+            }
+        }
+    }
 }
 
 /// What one ring holds on the two sides of a tick: each list stands in the order of the realms.
@@ -163,10 +276,11 @@ impl<'a> Sides<'a> {
     }
 }
 
-/// The author's words on the two sides of one tick, in each of the two rings.
+/// The author's words on the two sides of one tick, in each of the rings.
 #[derive(Clone, Copy, Debug)]
 pub struct Beside<'a> {
     at: UniverseTick,
+    /// Those of the author's own ring, and of the one that the window above relays. (The other ones are looked up where somebody asks: nearly each author has none.)
     rings: [Sides<'a>; 2],
     /// All words that they are of.
     words: History<'a>,
@@ -181,7 +295,10 @@ impl<'a> Beside<'a> {
     /// tick 233. The turn of the ship at tick 203 stands in the levels of tick 202 and 203.
     #[must_use]
     pub fn of(&self, realm: RealmId) -> Option<&'a RealmSnap> {
-        let words = self.rings.into_iter().flat_map(|ring| ring.of(realm));
+        let others = self.words.others.iter();
+        let others = others.map(|words| words.sides(self.at));
+        let rings = self.rings.into_iter().chain(others);
+        let words = rings.flat_map(|ring| ring.of(realm));
         // (The note can hold the word of the tick itself.)
         let words = words.filter(|row| row.pose.universe_tick != self.at);
         words.min_by_key(|row| row.pose.universe_tick.0.abs_diff(self.at.0))
@@ -217,8 +334,10 @@ impl<'a> Beside<'a> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Words {
     levels: VecDeque<WindowLevel>,
-    /// Who left, by the tick of the level that names each one no more. Empty but for some ticks behind a leaving.
+    /// Who left, by the tick of the level that names each one no more, in the order of the realms. Empty but for some ticks behind a leaving.
     left: BTreeMap<UniverseTick, Vec<Leaver>>,
+    /// ★ Who came, by the tick of the level that names each one, where the level before it does not ([`Words::came_between`]). Empty but for some ticks behind a coming.
+    came: BTreeMap<UniverseTick, Vec<RealmId>>,
     /// The first tick that was ever heard here, whatever the ring let go of since.
     began: Option<UniverseTick>,
 }
@@ -300,14 +419,13 @@ impl Words {
         if named.eq(level.rows.iter().map(|row| row.realm)) {
             let at = level.at;
             self.left.remove(&at);
+            self.came.remove(&at);
             return;
         }
         crate::tally::made("a search for who left");
-        let mut now = level.rows.iter().peekable();
-        let gone = last.iter().filter(|row| {
-            while now.next_if(|n| n.realm < row.realm).is_some() {}
-            now.peek().is_none_or(|n| n.realm != row.realm)
-        });
+        let came = named_by_one_alone(&level.rows, last);
+        let came: Vec<RealmId> = came.map(|row| row.realm).collect();
+        let gone = named_by_one_alone(last, &level.rows);
         let gone = gone.map(|row| Leaver {
             last: *row,
             at: self.levels[place - 1].at,
@@ -319,6 +437,10 @@ impl Words {
         if !gone.is_empty() {
             self.left.insert(at, gone);
         }
+        self.came.remove(&at);
+        if !came.is_empty() {
+            self.came.insert(at, came);
+        }
     }
 
     /// ★ LET GO OF WHAT NO PICTURE ASKS FOR: the levels after the tick `from` stay, the newest one at or before it, and one
@@ -327,6 +449,16 @@ impl Words {
         while self.levels.get(2).is_some_and(|level| level.at <= from) {
             self.drop_the_first();
         }
+    }
+
+    /// ★ THE WORDS BEGIN WITH THE TICK `from` (F8-17b, rule (o)): each older level goes, as if it had never been heard. So nobody left with the first one that
+    /// stays. Where nothing older was ever heard, nothing changes, also where the ring let go of its first levels since.
+    pub(crate) fn begins_with(&mut self, from: UniverseTick) {
+        self.levels.retain(|level| level.at >= from);
+        self.left.retain(|at, _| *at > from);
+        self.came.retain(|at, _| *at > from);
+        let first = self.levels.front().map(|first| first.at);
+        self.began = self.began.filter(|began| *began >= from).or(first);
     }
 
     /// Hold the newest `most` levels.
@@ -360,6 +492,7 @@ impl Words {
         {
             self.left.pop_first();
         }
+        self.came = self.came.split_off(&UniverseTick(until.0 + 1));
     }
 
     /// The oldest level that is held.
@@ -374,9 +507,36 @@ impl Words {
         self.levels.back()
     }
 
-    /// Every tick that is held, ascending.
-    pub fn ticks(&self) -> impl Iterator<Item = UniverseTick> + '_ {
-        self.levels.iter().map(|level| level.at)
+    /// Every level that is held, the newest one first.
+    pub fn from_the_newest(&self) -> impl Iterator<Item = &WindowLevel> {
+        self.levels.iter().rev()
+    }
+
+    /// Every level that is held of the tick `at` or of one before it, the newest one first.
+    pub fn back_from(&self, at: UniverseTick) -> impl Iterator<Item = &WindowLevel> {
+        let known = self.levels.partition_point(|level| level.at <= at);
+        self.levels.range(..known).rev()
+    }
+
+    /// The first tick that was ever heard here, whatever the ring let go of since.
+    #[must_use]
+    pub fn began(&self) -> Option<UniverseTick> {
+        self.began
+    }
+
+    /// The tick of the first word behind the tick `at`, as far as these words know it still.
+    fn next_behind(&self, at: UniverseTick) -> Option<UniverseTick> {
+        let began = self.began.filter(|began| *began > at);
+        began.or_else(|| {
+            let next = self.levels.partition_point(|level| level.at <= at);
+            self.levels.get(next).map(|level| level.at)
+        })
+    }
+
+    /// The tick of the first level from the tick `at` on, as far as it is held.
+    pub(crate) fn first_from(&self, at: UniverseTick) -> Option<UniverseTick> {
+        let first = self.levels.partition_point(|level| level.at < at);
+        self.levels.get(first).map(|level| level.at)
     }
 
     /// The level of exactly the tick `at`.
@@ -384,29 +544,6 @@ impl Words {
     pub fn level_at(&self, at: UniverseTick) -> Option<&WindowLevel> {
         let found = self.levels.binary_search_by_key(&at, |level| level.at);
         found.ok().map(|place| &self.levels[place])
-    }
-
-    /// ★ THE LEVEL THAT SPEAKS FOR THE TICK `at` (F8-16a, rule 16): the newest one that is not after it. In a
-    /// silence the level after the tick speaks where it is nearer than the one before, and no more than `reach` ticks off;
-    /// and for a tick before the first level that one does. None where no level is held.
-    ///
-    /// **Example.** The galaxy's computer hangs between the ticks 373 and 400, and the pilot's own hull is late: its newest
-    /// tick is 384. The picture of that tick shows the galaxy's word of tick 373, gone on by 11 ticks, and six ticks later
-    /// the word of tick 400, gone back by 10. Before, the first word after the silence took the one before it away.
-    #[must_use]
-    pub fn nearest(&self, at: UniverseTick, reach: u64) -> Option<&WindowLevel> {
-        let after = self.levels.partition_point(|level| level.at <= at);
-        let off = |place: usize| {
-            self.levels
-                .get(place)
-                .map(|level| level.at.0.abs_diff(at.0))
-        };
-        let Some(before) = after.checked_sub(1) else {
-            return self.levels.front();
-        };
-        let comes = off(after).filter(|off| *off <= reach);
-        let is_nearer = comes.is_some_and(|comes| Some(comes) < off(before));
-        self.levels.get(before + usize::from(is_nearer))
     }
 
     /// The newest level that is not after the tick `at`, else the oldest one that is held.
@@ -441,18 +578,85 @@ impl Words {
         notes.map(|leaver| leaver.last.realm)
     }
 
+    /// ★ Who came into these words behind the tick `after` and up to the tick `until` (F8-17b, rule (q)): the tick of each level that names somebody new, and those realms in their
+    /// order. Whether one of them is there still says its row. In the steady state nobody. Of the first level of all nobody knows who came with it.
+    pub fn came_between(
+        &self,
+        after: UniverseTick,
+        until: UniverseTick,
+    ) -> impl Iterator<Item = (UniverseTick, &[RealmId])> + '_ {
+        let came = self.came.range(UniverseTick(after.0 + 1)..);
+        let came = came.take_while(move |(at, _)| **at <= until);
+        came.map(|(at, came)| (*at, came.as_slice()))
+    }
+
     /// Whether these words know still that `realm` left them ([`Words::forget`]).
     #[must_use]
     pub fn know_who_left(&self, realm: RealmId) -> bool {
-        let mut gone = self.left.values().flatten();
-        gone.any(|gone| gone.last.realm == realm)
+        self.last_out(realm, UniverseTick(u64::MAX)).is_some()
     }
 
-    /// Who left with a level that is not after the tick `until`. One who left twice stands there twice.
-    pub fn left_until(&self, until: UniverseTick) -> impl Iterator<Item = Leaver> + '_ {
-        let left = self.left.range(..=until);
-        left.flat_map(|(_, gone)| gone.iter().copied())
+    /// ★ The last word about `realm`, where these words know it as one that moves, with the tick of its level: the newest level names it, or they know still that it left them.
+    #[must_use]
+    pub fn last_word_of(&self, realm: RealmId) -> Option<(UniverseTick, RealmSnap)> {
+        let newest = self.newest();
+        let named = newest.and_then(|newest| Some((newest.at, *row_in(&newest.rows, realm)?)));
+        named.or_else(|| {
+            let mut left = self.left.values().rev();
+            left.find_map(|gone| {
+                let place = gone.binary_search_by_key(&realm, |gone| gone.last.realm);
+                place.ok().map(|i| (gone[i].at, gone[i].last))
+            })
+        })
     }
+
+    /// The tick of the first level that named `realm` no more when it left last, up to the tick `until`, as far as these words know it still.
+    #[must_use]
+    pub fn last_out(&self, realm: RealmId, until: UniverseTick) -> Option<UniverseTick> {
+        self.outs(realm, UniverseTick(0), until).next_back()
+    }
+
+    /// Each such tick from `since` up to `until`, the oldest one first. (`until` is not before `since`.)
+    pub fn outs(
+        &self,
+        realm: RealmId,
+        since: UniverseTick,
+        until: UniverseTick,
+    ) -> impl DoubleEndedIterator<Item = UniverseTick> + '_ {
+        let named = move |gone: &[Leaver]| {
+            let place = gone.binary_search_by_key(&realm, |gone| gone.last.realm);
+            place.is_ok()
+        };
+        let left = self.left.range(since..=until);
+        left.filter(move |(_, gone)| named(gone))
+            .map(|(out, _)| *out)
+    }
+
+    /// Who left with a level that is not after the tick `until`, of those that `whom` names. One who left twice stands there twice.
+    pub fn left_until<'a>(
+        &'a self,
+        until: UniverseTick,
+        whom: Whom<'a>,
+    ) -> impl Iterator<Item = Leaver> + 'a {
+        let left = self.left.range(..=until);
+        left.flat_map(move |(_, gone)| {
+            let (at, count) = (|i: usize| gone[i].last.realm, gone.len());
+            let places = whom.places_in(Listed { count, at: &at }).into_iter();
+            places.map(move |i| gone[i])
+        })
+    }
+}
+
+/// The rows of `one` that `other` has not. Both stand in the order of the realms, so it is one step through the two.
+fn named_by_one_alone<'a>(
+    one: &'a [RealmSnap],
+    other: &'a [RealmSnap],
+) -> impl Iterator<Item = &'a RealmSnap> {
+    let mut other = other.iter().peekable();
+    one.iter().filter(move |row| {
+        while other.next_if(|o| o.realm < row.realm).is_some() {}
+        other.peek().is_none_or(|o| o.realm != row.realm)
+    })
 }
 
 /// ★ WHEN NOBODY SPOKE (F8-16a, ruling PH83; the step 1 plan's §3.124 item 3b, rule 16): the last silence of all computers
@@ -464,10 +668,13 @@ impl Words {
 /// ★ THE CLOCK CAN STAND IN A SILENCE (FOUND by a review): the ticks are the orchestrator's word, so where its program hangs
 /// no tick passes, and everybody pauses. So the gateway's own ticks count too.
 ///
+/// ★ AND A SHORTER SILENCE IS KNOWN TICK BY TICK (F8-17b, ruling PH86; the step 1 plan's §3.128; FOUND by a random story with the dev cluster's numbers): in a tick in which nobody spoke the
+/// computer of a new window did not speak either ([`Spoken::silent_ticks`]).
+///
 /// **Example.** The orchestrator is out for five seconds, and each computer pauses. A player steps out of a hull onto the
 /// third planet right behind it, and the window on the planet opens in that tick. System 8's computer still stands still, and
 /// its ships stand in the player's picture where they stood before the five seconds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Spoken {
     /// The gateway's own tick.
     now: u64,
@@ -475,6 +682,8 @@ pub struct Spoken {
     newest: Option<(UniverseTick, u64)>,
     /// The last silence that was longer than one hold.
     silence: Option<Silence>,
+    /// ★ The newest ticks in which somebody spoke, ascending, each one once: one more than the longest age that is asked for ([`WindowTuning::silent_ttl_ticks`]), as in each window.
+    heard: VecDeque<UniverseTick>,
 }
 
 /// A time in which nobody spoke.
@@ -519,7 +728,9 @@ impl Spoken {
     }
 
     /// A window heard the level of the tick `at`.
-    pub fn hear(&mut self, at: UniverseTick, hold: u64) {
+    pub fn hear(&mut self, at: UniverseTick, tuning: &WindowTuning) {
+        self.remembers(at, tuning);
+        let hold = tuning.hold_ttl_ticks;
         let (newest, came) = self.newest.unwrap_or((at, self.now));
         if at <= newest {
             self.silence = self.silence.map(|held| held.cut(at));
@@ -534,6 +745,34 @@ impl Spoken {
         let is_one = silence.is_behind(newest, hold);
         self.silence = is_one.then_some(silence).or(self.silence);
         self.newest = Some((at, self.now));
+    }
+
+    /// Somebody spoke in the tick `at`. (Each tick is said by many: the newest one stands last.)
+    fn remembers(&mut self, at: UniverseTick, tuning: &WindowTuning) {
+        if self.heard.back() == Some(&at) {
+            return;
+        }
+        let i = self.heard.partition_point(|heard| *heard < at);
+        if self.heard.get(i) != Some(&at) {
+            self.heard.insert(i, at);
+        }
+        if self.heard.len() as u64 > tuning.silent_ttl_ticks + 1 {
+            self.heard.pop_front();
+        }
+    }
+
+    /// ★ IN HOW MANY OF THE TICKS behind the tick `word` and up to the tick `at` NOBODY SPOKE, however short each silence was (F8-17b, ruling PH86). The ticks before the oldest one that is
+    /// remembered count as said: somebody spoke in more ticks since than an age can have.
+    #[must_use]
+    pub fn silent_ticks(&self, word: UniverseTick, at: UniverseTick) -> u64 {
+        let first = self
+            .heard
+            .front()
+            .map_or(at.0, |first| first.0.saturating_sub(1));
+        let from = UniverseTick(word.0.max(first));
+        let said = |up_to: UniverseTick| self.heard.partition_point(|heard| *heard <= up_to) as u64;
+        let said = said(at).saturating_sub(said(from));
+        at.0.saturating_sub(from.0).saturating_sub(said)
     }
 
     /// ★ Whether somebody said a tick more than `hold` ticks behind the tick `word` (F8-16c): the computer whose newest word that
@@ -592,9 +831,57 @@ pub struct Beyond<'a> {
     /// ★ Where a realm was at a tick by the orchestrator's notes: in its newest stay that began up to that tick, where one is known. The
     /// orchestrator says it to each gateway in the tick in which it hands a hull over.
     pub went: &'a dyn Fn(RealmId, UniverseTick) -> Option<Went>,
-    /// ★ Whether a picture before had the realm, by no newer word than the last one of this stay (F8-16c, rule 17;
-    /// [`crate::window::Composed::had`]). It is asked of the last picture of each player whose next one this is. A login has none.
-    pub before: &'a dyn Fn(RealmId, Stay) -> bool,
+    /// The pictures from which this one goes on.
+    pub last: Last<'a>,
+}
+
+/// ★ THE PICTURES FROM WHICH THE NEXT ONE GOES ON (F8-16c, rule 17; in one place since F8-17b, rule (q)): the last one of each player whose next one this is, each with the realm that it was
+/// drawn in. A login has none. Where none are named at all, each realm was there and somebody stood in it: so the units of the fold ask nobody.
+#[derive(Clone, Copy)]
+pub struct Last<'a>(pub Option<&'a [(RealmId, Arc<Composed>)]>);
+
+impl Last<'_> {
+    /// Whether `says` holds for one of them, or none are named.
+    fn any(self, says: &dyn Fn(RealmId, &Composed) -> bool) -> bool {
+        let holds = |(drawn_in, picture): &(RealmId, Arc<Composed>)| says(*drawn_in, picture);
+        self.0.is_none_or(|pictures| pictures.iter().any(holds))
+    }
+
+    /// Whether one of them had `realm`, by no newer word than the last one of `stay`, for a next picture of the tick `at` ([`Composed::had`]). The realm in which a player was is there in that
+    /// player's old picture: it is round the player.
+    #[must_use]
+    pub fn had(self, realm: RealmId, stay: Stay, at: UniverseTick) -> bool {
+        self.any(&|drawn_in, picture| (drawn_in == realm) || picture.had(realm, stay, at))
+    }
+
+    /// Whether one of them had somebody in `realm` ([`Composed::has_somebody_in`]).
+    #[must_use]
+    pub fn had_somebody_in(self, realm: RealmId) -> bool {
+        self.any(&|_, picture| picture.has_somebody_in(realm))
+    }
+
+    /// Each realm that one of them had at all, and each one that one of them was drawn in. None where none are named.
+    #[must_use]
+    pub fn realms(self) -> Option<Vec<RealmId>> {
+        let pictures = self.0?.iter();
+        let realms = pictures.flat_map(|(drawn_in, picture)| {
+            let had = picture.realms();
+            std::iter::once(*drawn_in).chain(had)
+        });
+        Some(realms.collect())
+    }
+
+    /// Those of `realms`, which stand in their order, that one of them had at all ([`Composed::those_of`]).
+    #[must_use]
+    pub fn among(self, realms: &[RealmId]) -> BTreeSet<RealmId> {
+        let Some(pictures) = self.0 else {
+            return realms.iter().copied().collect();
+        };
+        let had = pictures
+            .iter()
+            .flat_map(|(_, picture)| picture.those_of(realms));
+        had.collect()
+    }
 }
 
 /// ★ ONE STAY OF A THING IN A REALM THAT IS OVER, as the words of the realm's computer tell it (F8-16c, ruling PH83; the step 1 plan's §3.126,
@@ -620,13 +907,24 @@ pub struct Went {
 /// ★ ALL WORDS OF ONE AUTHOR THAT A PICTURE CAN READ (F8-16a, rules 16 and 17): the ring of the author's own window, and
 /// the ring of its inside that the window above it relays, one hop later. A window that opened some ticks ago knows
 /// nothing before its first level, and the other ring does.
+///
+/// ★ AND THE RING OF EACH FURTHER WINDOW THAT HOLDS SOME (F8-17b, ruling PH86; the step 1 plan's §3.128; FOUND by a wide run of the stories): a realm that crossed two edges within a moment
+/// was with three computers, and each of them relayed its words. **Example.** A shuttle takes off from a carrier beside System 7, and the carrier dives into System 7 and down to a planet. The
+/// galaxy's window alone knows that the shuttle left the hangar. Before, a player on the planet lost the shuttle when the planet's computer first told of the hangar.
 #[derive(Clone, Copy, Debug)]
 pub struct History<'a> {
     pub own: &'a Words,
     pub relayed: Option<&'a Words>,
+    /// The rings of the further windows. Only a realm that changed its computer a moment ago has one.
+    pub others: &'a [&'a Words],
 }
 
 impl<'a> History<'a> {
+    /// The rings beside the own one.
+    fn further(self) -> impl Iterator<Item = &'a Words> {
+        self.relayed.into_iter().chain(self.others.iter().copied())
+    }
+
     /// The words on both sides of the tick `at`.
     #[must_use]
     pub fn beside(self, at: UniverseTick) -> Beside<'a> {
@@ -638,21 +936,35 @@ impl<'a> History<'a> {
         }
     }
 
-    /// ★ WHO LEFT THE AUTHOR'S WORDS UP TO THE TICK `until`: by the notes of both rings. And where the own window opened
-    /// behind the relayed word of that tick, everybody whom that word names: the caller knows whom the own ring names, and
-    /// the others left between the two. (★ A window that was open at that word knows better who left since, and a note that it
-    /// let go of is too old.)
-    pub fn leavers(self, until: UniverseTick) -> impl Iterator<Item = Leaver> + 'a {
-        let rings = [Some(self.own), self.relayed].into_iter().flatten();
-        let noted = rings.flat_map(move |words| words.left_until(until));
-        let there = self.relayed.and_then(|words| words.at_or_before(until));
-        let there = there.zip(self.own.began);
-        let there = there.filter(|(there, began)| there.at < *began);
-        let there = there.into_iter().flat_map(|(level, began)| {
-            level.rows.iter().map(move |row| Leaver {
-                last: *row,
+    /// ★ WHO LEFT THE AUTHOR'S WORDS UP TO THE TICK `until`, of those that `whom` names: by the notes of all rings. And where the own window opened
+    /// behind another ring's word of that tick, everybody whom that word names: the caller knows whom the own ring names, and
+    /// the others left between that word and the author's next one, whichever ring has that. (★ A window that was open at that word knows better who
+    /// left since, and a note that it let go of is too old.)
+    pub fn leavers<'b>(
+        self,
+        until: UniverseTick,
+        whom: Whom<'b>,
+    ) -> impl Iterator<Item = Leaver> + 'b
+    where
+        'a: 'b,
+    {
+        let rings = std::iter::once(self.own).chain(self.further());
+        let noted = rings.flat_map(move |words| words.left_until(until, whom));
+        let there = self.further().filter_map(move |words| {
+            let there = words.at_or_before(until)?;
+            let began = self.own.began.filter(|began| there.at < *began)?;
+            let next = self
+                .further()
+                .filter_map(|words| words.next_behind(there.at));
+            Some((there, next.fold(began, UniverseTick::min)))
+        });
+        let there = there.flat_map(move |(level, out)| {
+            let (at, count) = (|i: usize| level.rows[i].realm, level.rows.len());
+            let places = whom.places_in(Listed { count, at: &at }).into_iter();
+            places.map(move |i| Leaver {
+                last: level.rows[i],
                 at: level.at,
-                out: began,
+                out,
                 before: [None; 2],
             })
         });

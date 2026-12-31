@@ -144,6 +144,8 @@ pub trait MetricsSource: Send + Sync + 'static {
 pub struct MetricValues {
     pub datagrams_dropped_too_large: u64,
     pub datagrams_dropped_send: u64,
+    pub pictures_left_out: u64,
+    pub datagrams_dropped_no_link: u64,
     pub inbound_dropped_unreliable: u64,
     pub stale_incarnation_drop: u64,
     pub stale_epoch_drop: u64,
@@ -166,6 +168,8 @@ impl MetricsSource for MeshMetrics {
         MetricValues {
             datagrams_dropped_too_large: s.datagrams_dropped_too_large,
             datagrams_dropped_send: s.datagrams_dropped_send,
+            pictures_left_out: s.pictures_left_out,
+            datagrams_dropped_no_link: s.datagrams_dropped_no_link,
             inbound_dropped_unreliable: s.inbound_dropped_unreliable,
             stale_incarnation_drop: s.stale_incarnation_drop,
             stale_epoch_drop: s.stale_epoch_drop,
@@ -232,6 +236,8 @@ pub fn render_metrics(values: &MetricValues) -> String {
     let MetricValues {
         datagrams_dropped_too_large,
         datagrams_dropped_send,
+        pictures_left_out,
+        datagrams_dropped_no_link,
         inbound_dropped_unreliable,
         stale_incarnation_drop,
         stale_epoch_drop,
@@ -241,7 +247,7 @@ pub fn render_metrics(values: &MetricValues) -> String {
         reliable_acked,
         client_links_refused,
     } = *values;
-    let live: [(&str, u64); 10] = [
+    let live: [(&str, u64); 12] = [
         (
             metric_names::DATAGRAMS_DROPPED_TOO_LARGE,
             datagrams_dropped_too_large,
@@ -249,6 +255,11 @@ pub fn render_metrics(values: &MetricValues) -> String {
         (
             metric_names::DATAGRAMS_DROPPED_SEND_TOTAL,
             datagrams_dropped_send,
+        ),
+        (metric_names::PICTURES_LEFT_OUT_TOTAL, pictures_left_out),
+        (
+            metric_names::DATAGRAMS_DROPPED_NO_LINK_TOTAL,
+            datagrams_dropped_no_link,
         ),
         (
             metric_names::INBOUND_DROPPED_UNRELIABLE_TOTAL,
@@ -516,6 +527,8 @@ mod tests {
         let out = render_metrics(&MetricValues {
             datagrams_dropped_too_large: 1,
             datagrams_dropped_send: 2,
+            pictures_left_out: 3,
+            datagrams_dropped_no_link: 4,
             inbound_dropped_unreliable: 4,
             stale_incarnation_drop: 5,
             stale_epoch_drop: 6,
@@ -527,6 +540,8 @@ mod tests {
         });
         assert!(out.contains("vd_datagrams_dropped_too_large 1"));
         assert!(out.contains("vd_datagrams_dropped_send_total 2"));
+        assert!(out.contains("vd_pictures_left_out_total 3"));
+        assert!(out.contains("vd_datagrams_dropped_no_link_total 4"));
         assert!(out.contains("vd_inbound_dropped_unreliable_total 4"));
         assert!(out.contains("vd_stale_incarnation_drop_total 5"));
         assert!(out.contains("vd_stale_epoch_drop_total 6"));

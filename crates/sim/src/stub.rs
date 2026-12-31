@@ -62,9 +62,12 @@ pub mod loose;
 mod loose_book;
 /// ★ F8-16c (rule B-13): the children that move, found where their realm wrote them.
 mod movers;
+/// ★ F8-17b (rule (n)): the windows that stand open on this realm, and whom each gateway hears of.
+pub mod open_windows;
 pub mod pause;
 mod placement;
 mod placing;
+pub mod ranges;
 pub mod reach;
 mod realm_head;
 mod regions;
@@ -105,6 +108,7 @@ pub use greeting::*;
 pub use handed::{Handed, HandsOver, WentOn};
 pub use handoff::*;
 pub use loose_book::*;
+pub use open_windows::{OpenWindows, PutRight};
 pub use placement::*;
 pub use placing::PlacingSteps;
 pub use realm_head::*;

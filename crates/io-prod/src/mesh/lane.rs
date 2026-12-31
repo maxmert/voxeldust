@@ -3,8 +3,8 @@
 //! for nothing that is not its own.
 //!
 //! A frame stays in the lane until the peer said that it has it. Where the link ends before that, the frame goes again
-//! over the next one, and the peer drops what it had already. What waits in a lane has one bound, the lane's window,
-//! and the lane's door keeps it ([`Door`]): a frame that passes it comes back to the game. So the lane throws nothing
+//! over the next one, and the peer drops what it had already. What waits in a lane has one bound, the lane's window in
+//! bytes, and the lane's door keeps it ([`Door`]): a frame that passes it comes back to the game. So the lane throws nothing
 //! away. The game keeps the refused frame, as far as its own room goes ([`vd_sim::runtime::OutboundStagingCap`]). A
 //! producer of much data, the ground's tiles, asks first what waits ([`vd_sim::io::Transport::waiting`]).
 //!
@@ -12,95 +12,32 @@
 //! session's words does not: the word that the player stands on the planet now goes out between two parts of a tile.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
+use tokio::time::Instant;
 use vd_core::NodeId;
 use vd_sim::io::{Durability, Inbound, MsgClass, ShedReason};
 
+use super::door::{Door, Given, Waiting};
 use super::peer::{CLOSED_STREAM_BROKE, Owed, ReplyPath, Up, close};
-use super::{MeshNet, ReliableLaneSender, STREAM_KIND_DATA, Unframable, lock, push_notice, weight};
+use super::{MeshNet, ReliableLaneSender, STREAM_KIND_DATA, Unframable, lock, push_notice};
 use crate::outbox::{OutboxSink, SharedOutbox};
 use crate::store::DurabilityHandle;
 use crate::{AckEntry, OutFrame, ReliableFrame, write_reliable_frame};
 
-/// ★ THE DOOR OF ONE LANE, the game's side of it (F8-15a, ruling PH83; the step 1 plan's §3.118 item 3 (n)). THE ONE
-/// BOUND OF A LANE stands here, in bytes: what the game gave and the peer did not take yet, wherever it waits (in the
-/// queue, in the lane or on the line).
-pub(super) struct Door {
-    queue: mpsc::Sender<OutFrame>,
-    /// What waits. The game's side adds a frame's [`weight`] when it gives the frame, and the lane's task takes the
-    /// same weight back when the peer has the frame.
-    waits: Arc<AtomicUsize>,
-    /// The most that may wait.
-    window: usize,
-}
-
-impl Door {
-    /// Open the lane of `class` toward `peer`, with its task.
-    pub(super) fn open(
-        net: &Arc<MeshNet>,
-        peer: NodeId,
-        class: MsgClass,
-        outbox: Option<SharedOutbox>,
-        path: &ReplyPath,
-    ) -> Door {
-        let (given, queue) = mpsc::channel(net.outbound_capacity);
-        let waits = Arc::new(AtomicUsize::new(0));
-        let lane = Lane {
-            net: Arc::clone(net),
-            peer,
-            class,
-            outbox,
-            queue,
-            waits: Arc::clone(&waits),
-            link: path.link.clone(),
-            owed: Arc::clone(&path.owed),
-        };
-        drop(net.handle.spawn(lane.run()));
-        Door {
-            queue: given,
-            waits,
-            window: net.reliability.retry_buffer_max_bytes,
-        }
-    }
-
-    /// Whether the lane still has its task.
-    pub(super) fn is_open(&self) -> bool {
-        !self.queue.is_closed()
-    }
-
-    /// How many bytes wait in this lane.
-    pub(super) fn waits(&self) -> usize {
-        self.waits.load(Ordering::Relaxed)
-    }
-
-    /// Give one frame to the lane. A frame that passes the window comes back, and so does one for which the queue has
-    /// no place. A lane in which nothing waits takes each frame, so no frame waits for ever.
-    pub(super) fn give(&self, frame: OutFrame) -> Result<(), OutFrame> {
-        let (waits, weight) = (self.waits(), weight(frame.bytes.len()));
-        if (waits > 0) & (waits.saturating_add(weight) > self.window) {
-            return Err(frame);
-        }
-        // Counted before the lane's task can have the frame, because that task takes the weight back.
-        let _ = self.waits.fetch_add(weight, Ordering::Relaxed);
-        self.queue.try_send(frame).map_err(|refused| {
-            let _ = self.waits.fetch_sub(weight, Ordering::Relaxed);
-            refused.into_inner()
-        })
-    }
-}
+/// ★ THE MOST FRAMES OF ONE STAGE: so many get their numbers and their rows under one lock of the store, and wait for one
+/// disk round. It bounds no queue. A lane that has more takes its next stage at once.
+const A_STAGE: usize = 1_024;
 
 /// What the task of a lane works with.
-struct Lane {
+pub(super) struct Lane {
     net: Arc<MeshNet>,
     peer: NodeId,
     class: MsgClass,
     outbox: Option<SharedOutbox>,
     /// The frames that the game gave to this lane.
-    queue: mpsc::Receiver<OutFrame>,
-    /// What waits in this lane ([`Door`]).
-    waits: Arc<AtomicUsize>,
+    given: Given,
     /// The link to the peer, as it stands. Its end is the end of the lane.
     link: watch::Receiver<Option<Up>>,
     owed: Arc<Owed>,
@@ -122,9 +59,34 @@ fn number(link: &Option<Up>) -> Option<u64> {
 }
 
 impl Lane {
+    /// Open the lane of `class` toward `peer`, with its task. The game's side of it.
+    pub(super) fn open(
+        net: &Arc<MeshNet>,
+        peer: NodeId,
+        class: MsgClass,
+        outbox: Option<SharedOutbox>,
+        path: &ReplyPath,
+    ) -> Door {
+        let (door, given) = Door::with(net.reliability.retry_buffer_max_bytes);
+        let lane = Lane {
+            net: Arc::clone(net),
+            peer,
+            class,
+            outbox,
+            given,
+            link: path.link.clone(),
+            owed: Arc::clone(&path.owed),
+        };
+        drop(net.handle.spawn(lane.run()));
+        door
+    }
+
     async fn run(mut self) {
         let mut lane = ReliableLaneSender::new(self.peer, self.net.incarnation);
         self.speak(&mut lane).await;
+        // ★ A lane that ended says nothing more, so it owes nothing: nobody makes room for its words (F8-17c, FOUND by an outside
+        // reader). The store of the kept messages can be gone while the link stands and the pictures go on.
+        self.owed.waits(self.class, None);
         if self.owed.ended() {
             self.forget_rows(&lane).await;
         }
@@ -132,7 +94,7 @@ impl Lane {
 
     /// Bring the frames of the game to the peer, until the game has no more use for the peer or its link ends for good.
     async fn speak(&mut self, lane: &mut ReliableLaneSender) {
-        let mut batch: Vec<OutFrame> = Vec::new();
+        let mut batch: Vec<Waiting> = Vec::new();
         let mut up: Option<Up> = None;
         let mut stream: Option<quinn::SendStream> = None;
         let mut game_is_here = true;
@@ -149,9 +111,7 @@ impl Lane {
                 stream = None;
                 up = now;
             }
-            if let Some(ack) = up.as_mut().and_then(|up| up.newest_ack(self.class)) {
-                self.retire(lane, ack);
-            }
+            self.takes_back(lane, &mut up);
             if let (Some(up), Some(frame)) = (&up, lane.unsent()) {
                 if write(up, &mut stream, lane.epoch, frame).await.is_ok() {
                     lane.sent += 1;
@@ -166,16 +126,15 @@ impl Lane {
             if !game_is_here {
                 return;
             }
-            let room = self.net.outbound_capacity;
             tokio::select! {
                 biased;
                 changed = self.link.changed() => if changed.is_err() {
                     return;
                 },
                 () = acknowledged(&mut up) => {}
-                got = self.queue.recv_many(&mut batch, room) => {
+                got = self.given.queue.recv_many(&mut batch, A_STAGE) => {
                     game_is_here = got > 0;
-                    if !self.stage(lane, &mut batch).await {
+                    if !self.stage(lane, &mut up, &mut batch).await {
                         return;
                     }
                 }
@@ -185,8 +144,21 @@ impl Lane {
 
     /// Give the taken frames their numbers, and wait until the disk has the rows of those that must outlive this
     /// process. `false`: the disk takes nothing more, so this lane may say nothing more.
-    async fn stage(&self, lane: &mut ReliableLaneSender, taken: &mut Vec<OutFrame>) -> bool {
-        let needs_a_row = |frame: &OutFrame| matches!(frame.durability, Durability::Retained);
+    ///
+    /// ★ THE DISK's TIME IS NOT THE LINE's (F8-17c). The pictures of the same link leave room for a frame that waits for the line
+    /// too long ([`Pictures`](super::pictures::Pictures)). So these frames wait since the disk has them, and what the peer
+    /// says it took of the older ones counts while the disk works.
+    ///
+    /// **Example.** The disk of System 7's computer is slow and takes half a second for the word that a ship crosses. The line
+    /// is free, and the gateway's picture of System 7 stays whole.
+    async fn stage(
+        &self,
+        lane: &mut ReliableLaneSender,
+        up: &mut Option<Up>,
+        taken: &mut Vec<Waiting>,
+    ) -> bool {
+        let needs_a_row =
+            |waiting: &Waiting| matches!(waiting.frame.durability, Durability::Retained);
         let disk = self
             .outbox
             .as_ref()
@@ -196,11 +168,18 @@ impl Lane {
             Some(_) => self.net.disk_rounds.acquire().await.ok(),
             None => None,
         };
-        match self.number(lane, taken, disk) {
+        let goes = match self.number(lane, taken, disk) {
             DiskRound::None => true,
             DiskRound::Batch(batch, disk) => {
-                disk.wait_durable_through_async(batch).await;
-                true
+                let durable = disk.wait_durable_through_async(batch);
+                tokio::pin!(durable);
+                loop {
+                    tokio::select! {
+                        biased;
+                        () = &mut durable => break true,
+                        () = acknowledged(up) => self.takes_back(lane, up),
+                    }
+                }
             }
             DiskRound::Gone => {
                 tracing::error!(
@@ -211,7 +190,12 @@ impl Lane {
                 );
                 false
             }
+        };
+        if goes {
+            lane.waits_for_the_line(Instant::now());
         }
+        self.owed.waits(self.class, lane.oldest());
+        goes
     }
 
     /// ★ ONE STAGE, ONE DISK ROUND. The rows of all these frames go into the store under one lock and into one batch.
@@ -219,23 +203,29 @@ impl Lane {
     fn number(
         &self,
         lane: &mut ReliableLaneSender,
-        taken: &mut Vec<OutFrame>,
+        taken: &mut Vec<Waiting>,
         disk: Option<&SharedOutbox>,
     ) -> DiskRound {
         let mut disk = disk.map(|disk| lock(disk));
         let mut rows = 0u64;
-        for frame in taken.drain(..) {
+        for Waiting { frame, part, .. } in taken.drain(..) {
             let keep = matches!(frame.durability, Durability::Retained) && disk.is_some();
             let sink = disk.as_deref_mut().filter(|_| keep);
             let sink = sink.map(|disk| &mut **disk as &mut dyn OutboxSink);
             match lane.assign_and_retain(self.net.local, self.class, &frame.bytes, keep, sink) {
                 Ok(_) => {
                     rows += u64::from(keep);
+                    lane.parts.push_back((part, None));
                     self.owed.owe(self.class, frame.msg_id);
                 }
                 Err(Unframable) => self.shed(&frame),
             }
         }
+        debug_assert_eq!(
+            lane.parts.len(),
+            lane.retry.len(),
+            "one part for each kept frame"
+        );
         let Some(disk) = disk.as_deref_mut().filter(|_| rows > 0) else {
             return DiskRound::None;
         };
@@ -254,7 +244,6 @@ impl Lane {
 
     /// A frame that no stream can carry. It is refused here, counted and said: it tells nothing about the peer.
     fn shed(&self, frame: &OutFrame) {
-        self.waits_no_more(weight(frame.bytes.len()));
         self.net.stats.reliable_shed.fetch_add(1, Ordering::Relaxed);
         tracing::warn!(
             "reliable frame (payload {}) would exceed MAX_STREAM_FRAME_BYTES framed; rejected (counted, not retained)",
@@ -271,13 +260,15 @@ impl Lane {
         );
     }
 
-    /// `bytes` of what waited in this lane went, so its door has room for so many again.
-    fn waits_no_more(&self, bytes: usize) {
-        let _ = self.waits.fetch_sub(bytes, Ordering::Relaxed);
+    /// What the peer said last over this link, where it is news.
+    fn takes_back(&self, lane: &mut ReliableLaneSender, up: &mut Option<Up>) {
+        if let Some(ack) = up.as_mut().and_then(|up| up.newest_ack(self.class)) {
+            self.retire(lane, ack);
+        }
     }
 
-    /// The peer said which frames it has. They leave the lane, and their rows leave the store with its next batch: a
-    /// crash before that sends them again, and the game of the peer drops the copies.
+    /// The peer said which frames it has. They leave the lane, so its door has their room again, and their rows leave the
+    /// store with its next batch: a crash before that sends them again, and the game of the peer drops the copies.
     fn retire(&self, lane: &mut ReliableLaneSender, ack: AckEntry) {
         if !lane.concerns(ack.incarnation, ack.epoch, ack.ack_through) {
             return;
@@ -287,15 +278,19 @@ impl Lane {
         let sink = disk
             .as_deref_mut()
             .map(|disk| &mut **disk as &mut dyn OutboxSink);
-        let before = lane.retry_bytes;
         let retired = lane.on_ack(ack.incarnation, ack.epoch, ack.ack_through, sink);
         drop(disk);
-        self.waits_no_more(before - lane.retry_bytes);
+        drop(lane.parts.drain(..retired));
+        debug_assert_eq!(
+            lane.parts.len(),
+            lane.retry.len(),
+            "one part for each kept frame"
+        );
         self.net
             .stats
             .reliable_acked
             .fetch_add(retired as u64, Ordering::Relaxed);
-        self.owed.taken(self.class, lane.owes());
+        self.owed.taken(self.class, lane.oldest());
     }
 
     /// ★ The peer ended for good, so the rows that this lane still has on the disk are for nobody (F8-15b; the step 1
@@ -308,7 +303,7 @@ impl Lane {
         let Some(outbox) = &self.outbox else {
             return;
         };
-        for part in lane.kept_rows().chunks(self.net.outbound_capacity) {
+        for part in lane.kept_rows().chunks(A_STAGE) {
             let _place = self.net.disk_rounds.acquire().await;
             let batch = {
                 let mut disk = lock(outbox);
@@ -372,61 +367,7 @@ async fn write(
 
 #[cfg(test)]
 mod tests {
-    use vd_core::MsgId;
-
     use super::*;
-
-    /// The door of a lane with room for `window` bytes and two frames in its queue, and the lane's end of that queue.
-    fn a_door(window: usize) -> (Door, mpsc::Receiver<OutFrame>) {
-        let (queue, lane) = mpsc::channel(2);
-        let door = Door {
-            queue,
-            waits: Arc::default(),
-            window,
-        };
-        (door, lane)
-    }
-
-    /// Give a frame of `payload` bytes. The frame's payload where it comes back, and what waits in the lane then.
-    fn give(door: &Door, payload: usize) -> (Option<usize>, usize) {
-        let refused = door.give(OutFrame {
-            to: NodeId(2),
-            class: MsgClass::Bulk,
-            bytes: vec![7; payload].into(),
-            msg_id: MsgId(0),
-            durability: Durability::Ephemeral,
-        });
-        (refused.err().map(|frame| frame.bytes.len()), door.waits())
-    }
-
-    /// ★ THE ONE BOUND OF A LANE STANDS AT ITS DOOR. Two parts of a tile fill the window to its last byte, and the next
-    /// message comes back whole. An empty lane takes a message heavier than the window, so none waits for ever.
-    #[test]
-    fn a_frame_that_passes_the_window_comes_back_and_an_empty_lane_takes_each_one() {
-        let (door, mut lane) = a_door(1_000);
-        let given = [give(&door, 436), give(&door, 436), give(&door, 0)];
-        assert_eq!(given, [(None, 500), (None, 1_000), (Some(0), 1_000)]);
-        // The peer took both of them.
-        for _ in 0..2 {
-            let _ = lane.try_recv().expect("the lane has it");
-            let _ = door.waits.fetch_sub(500, Ordering::Relaxed);
-        }
-        let given = [give(&door, 5_000), give(&door, 1)];
-        assert_eq!(given, [(None, 5_064), (Some(1), 5_064)]);
-    }
-
-    /// The queue between the game and the lane's task has a place for each of two frames here. A frame that finds no
-    /// place, and one for a lane whose task ended, comes back and counts nothing.
-    #[test]
-    fn a_frame_that_finds_no_place_in_the_queue_counts_nothing() {
-        let (door, lane) = a_door(usize::MAX);
-        let given = [give(&door, 100), give(&door, 100), give(&door, 100)];
-        assert_eq!(given, [(None, 164), (None, 328), (Some(100), 328)]);
-        assert!(door.is_open());
-        drop(lane);
-        assert!(!door.is_open());
-        assert_eq!(give(&door, 1), (Some(1), 328));
-    }
 
     /// The ground's tiles go behind every other word toward the same peer.
     #[test]

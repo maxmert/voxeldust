@@ -10,15 +10,17 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use vd_core::NodeId;
 use vd_io_prod::mesh::{MeshConfig, MeshControl, MeshTransport, spawn_mesh};
 use vd_io_prod::trust::{ClusterTrust, LinkRole};
-use vd_sim::io::{Inbound, MsgClass, PeerResetCause, SendError, Transport};
-use vd_sim::runtime::BULK_AHEAD_BYTES;
+use vd_node::app::{NodeConfig, build_app};
+use vd_sim::capability::NodeKind;
+use vd_sim::io::{Durability, Inbound, MsgClass, PeerResetCause, SendError, Transport};
+use vd_sim::runtime::{BULK_AHEAD_BYTES, OutboundBox};
 use vd_sim::stub::built_store::RECORD_PART_BYTES;
 
 /// How long a link of these cells lives without a packet.
@@ -195,6 +197,11 @@ impl Program {
         }
         for message in self.mesh.drain_inbound() {
             match message {
+                // (The places come as datagrams. How many of them a cut cable takes is no question of these cells.)
+                Inbound::Wire {
+                    class: MsgClass::RealmSnapshot,
+                    ..
+                } => {}
                 Inbound::Wire { from, bytes, .. } => {
                     let number = u64::from_be_bytes(bytes[..].try_into().expect("a number"));
                     self.heard.push((from, number));
@@ -220,7 +227,7 @@ fn program(
     tune: impl Fn(&mut MeshConfig),
 ) -> Program {
     let book: BTreeMap<_, _> = book.iter().copied().chain([(id, addr)]).collect();
-    let mut cfg = MeshConfig::new(id, addr, book, 256, incarnation, 0);
+    let mut cfg = MeshConfig::new(id, addr, book, incarnation, 0);
     idle(&mut cfg);
     tune(&mut cfg);
     let (mesh, ctl) = spawn_mesh(rt.handle(), trust, &cfg, None).expect("a mesh node");
@@ -261,6 +268,26 @@ fn run<const N: usize>(programs: &mut [&mut Program; N], time: Duration) {
     let _ = run_until(programs, time, |_| false);
 }
 
+/// ★ AT REST NOTHING WAITS BEHIND ANY DOOR (F8-17c, ruling PH86; the step 1 plan's §3.129): each frame gave its room back,
+/// whatever became of it. The peer has it, a newer one took its place while no link was there, or its link ended. What does
+/// not come back makes the door smaller for ever, and one day it takes nothing more.
+fn rests<const N: usize>(programs: &mut [&mut Program; N], pairs: [(usize, NodeId); 2]) {
+    let waits = |p: &[&mut Program; N]| {
+        let classes = [MsgClass::Saga, MsgClass::RealmSnapshot];
+        let doors = pairs
+            .iter()
+            .flat_map(|pair| classes.map(|class| (*pair, class)));
+        let waits = doors.map(|((i, peer), class)| p[i].mesh.waiting(peer, class));
+        waits.collect::<Vec<usize>>()
+    };
+    let _ = run_until(programs, IN_TIME, |p| waits(p) == [0; 4]);
+    assert_eq!(
+        waits(programs),
+        [0; 4],
+        "the bytes that wait behind the doors"
+    );
+}
+
 fn numbers(from: NodeId, range: std::ops::Range<u64>) -> Vec<(NodeId, u64)> {
     range.map(|n| (from, n)).collect()
 }
@@ -289,6 +316,12 @@ fn a_cable_is_cut_and_healed(cut: impl Fn(&Cable), length: Duration) {
     for n in 10..20 {
         a.say(B, n);
         b.say(A, n);
+        // Places, too. In the cut there is no use for them, and they give their room back all the same.
+        for _ in 0..100 {
+            let place = || vec![0; 300].into();
+            let _ = a.mesh.send(B, MsgClass::RealmSnapshot, place());
+            let _ = b.mesh.send(A, MsgClass::RealmSnapshot, place());
+        }
     }
     run(&mut [&mut a, &mut b], length);
     cable.heal();
@@ -300,6 +333,7 @@ fn a_cable_is_cut_and_healed(cut: impl Fn(&Cable), length: Duration) {
         (p[0].heard.len() >= 30) & (p[1].heard.len() >= 30)
     });
     run(&mut [&mut a, &mut b], Duration::from_secs(1)); // a copy that comes late shows here
+    rests(&mut [&mut a, &mut b], [(0, B), (1, A)]);
     let read = (b.heard, a.heard);
     assert_eq!(read, (numbers(A, 0..30), numbers(B, 0..30)));
 }
@@ -794,8 +828,10 @@ const SLOW_LINE_BYTES_PER_S: f64 = 1_250_000.0;
 const ROUTER_BYTES: f64 = 65_536.0;
 
 /// The line of one player behind a home router. What goes toward the player passes at `SLOW_LINE_BYTES_PER_S`, and a
-/// packet that finds the router's queue full is lost. The other direction is free.
-fn slow_line(target: SocketAddr) -> SocketAddr {
+/// packet that finds the router's queue full is lost. The other direction is free. Its door, and the count of the lost packets.
+fn slow_line(target: SocketAddr) -> (SocketAddr, Arc<AtomicUsize>) {
+    let lost = Arc::new(AtomicUsize::new(0));
+    let counts = Arc::clone(&lost);
     let front = UdpSocket::bind("127.0.0.1:0").expect("front");
     let addr = front.local_addr().expect("its address");
     let back = UdpSocket::bind("127.0.0.1:0").expect("back");
@@ -829,6 +865,8 @@ fn slow_line(target: SocketAddr) -> SocketAddr {
             if queued + n as f64 <= ROUTER_BYTES {
                 free_at = starts + Duration::from_secs_f64(n as f64 / SLOW_LINE_BYTES_PER_S);
                 let _ = router.send((free_at, buf[..n].to_vec()));
+            } else {
+                let _ = counts.fetch_add(1, Ordering::Relaxed);
             }
         }
     });
@@ -839,7 +877,306 @@ fn slow_line(target: SocketAddr) -> SocketAddr {
             let _ = toward.send_to(&packet, player);
         }
     });
-    addr
+    (addr, lost)
+}
+
+// ---- G-LINE 11: more than the line carries ----
+
+/// What a gateway says to one player at each tick ([`more_than_the_line_carries`]).
+#[derive(Clone, Copy)]
+struct Says {
+    who: &'static str,
+    /// The picture: so many datagrams of so many bytes.
+    picture: (usize, usize),
+    /// The bytes of each word of a tick.
+    words: fn(usize) -> Vec<usize>,
+    /// Whether the game keeps the ground ahead of the line, as it does while a player lands.
+    ground: bool,
+}
+
+/// What came over the slowest line, where a tick says more than it carries.
+struct Came {
+    /// How old each picture was when its last part came, in seconds, of those that came whole.
+    whole: Vec<f64>,
+    /// The most ticks from one whole picture to the next one, and from one of which a part came to the next one. The start and
+    /// the end of the run count too.
+    gaps: (usize, usize),
+    /// Of how many pictures a part came and another one did not, and how many parts these lack together.
+    broken: (usize, usize),
+    /// The packets that the router threw away, and the datagrams that QUIC pushed out of its own queue.
+    lost: (usize, u64),
+    /// How many pictures stayed at the gateway, by the count of its mesh.
+    stayed: usize,
+    /// Of the hundred small datagrams that are no picture, one with each tick, how many came.
+    others: usize,
+    /// How old each word was when it came, in seconds, and how many were said.
+    words: (Vec<f64>, usize),
+    /// How many bytes of the ground came until the end of the last tick.
+    ground: usize,
+}
+
+/// The gateway's node says all this to a player at each tick, a hundred ticks at twenty a second. It speaks through the
+/// game's own flush. The line toward the player is the slowest one.
+fn more_than_the_line_carries(says: Says) -> Came {
+    const TICK: Duration = Duration::from_millis(50);
+    const TICKS: usize = 100;
+    let rt = runtime();
+    let trust = ClusterTrust::generate("vd-crowd-line").expect("trust");
+    let (mut gate, addr) = gateway(&rt, &trust, 8, &[]);
+    let id = NodeId(900);
+    let (door, lost_packets) = slow_line(addr);
+    let (its_door, book) = ((id, free_port()), [(GATEWAY, door)]);
+    let mut player = program(&rt, &trust, its_door, &book, &[], 1, client);
+    player.say(GATEWAY, 1);
+    let there = run_until(&mut [&mut player, &mut gate], IN_TIME, |p| {
+        p[1].heard.len() == 1
+    });
+    assert!(there, "the login");
+    let cfg = NodeConfig {
+        node_id: GATEWAY,
+        kind: NodeKind::Gateway,
+    };
+    let Program { mesh, ctl, .. } = gate;
+    let mut gate = build_app(cfg, mesh);
+
+    let start = Instant::now();
+    // The player's program reads all the time: which class, of which tick, and when.
+    let mut mesh = player.mesh;
+    let reads = std::thread::spawn(move || {
+        let mut came = Vec::new();
+        while start.elapsed() < TICK * (TICKS as u32 + 40) {
+            for message in mesh.drain_inbound() {
+                let Inbound::Wire { class, bytes, .. } = message else {
+                    panic!("the link stands: {message:?}");
+                };
+                let tick = u64::from_be_bytes(bytes[..8].try_into().expect("a number"));
+                came.push((class, tick as usize, bytes.len(), start.elapsed()));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        came
+    });
+    let numbered = |tick: usize, size: usize| -> vd_sim::io::Bytes {
+        let mut bytes = vec![0u8; size];
+        bytes[..8].copy_from_slice(&(tick as u64).to_be_bytes());
+        bytes.into()
+    };
+    let (parts, part) = says.picture;
+    let (mut said, mut words_said) = (Vec::new(), 0);
+    for tick in 0..TICKS {
+        let mut outbox = gate.world_mut().resource_mut::<OutboundBox>();
+        let place = numbered(tick, part);
+        let places = (0..parts).map(|_| (MsgClass::RealmSnapshot, place.clone()));
+        let words = (says.words)(tick);
+        words_said += words.len();
+        let words = words.into_iter();
+        let words = words.map(|size| (MsgClass::Control, numbered(tick, size)));
+        let other = (MsgClass::SignalDelta, numbered(tick, 20));
+        let news = places.chain(words).chain([other]);
+        let news = news.map(|(class, bytes)| (id, class, bytes, Durability::Ephemeral));
+        outbox.0.extend(news);
+        while says.ground && outbox.bulk_room(id) > 0 {
+            outbox.push_bulk(id, numbered(tick, 32 * 1024));
+        }
+        said.push(start.elapsed());
+        let report = gate.step_tick();
+        assert_eq!(report.staging_shed, 0, "tick {tick}");
+        let next = TICK * (tick as u32 + 1);
+        std::thread::sleep(next.saturating_sub(start.elapsed()));
+    }
+    let came = reads.join().expect("the player's program");
+    let age = |tick: usize, at: Duration| (at - said[tick]).as_secs_f64();
+    let mut pictures: BTreeMap<usize, (usize, Duration)> = BTreeMap::new();
+    let (mut words, mut ground, mut others) = (Vec::new(), 0, 0);
+    for (class, tick, size, at) in came {
+        match class {
+            MsgClass::Control => words.push(age(tick, at)),
+            MsgClass::Bulk => ground += usize::from(at <= TICK * TICKS as u32) * size,
+            MsgClass::SignalDelta => others += 1,
+            _ => {
+                let (count, last) = pictures.entry(tick).or_default();
+                *count += 1;
+                *last = at;
+            }
+        }
+    }
+    // (Counted from one, so that the start is a picture too.)
+    let gap = |pictures: &BTreeMap<usize, (usize, Duration)>| {
+        let ticks = pictures.keys().map(|tick| tick + 1);
+        let ticks: Vec<usize> = [0].into_iter().chain(ticks).chain([TICKS + 1]).collect();
+        let most = ticks.windows(2).map(|two| two[1] - two[0]).max();
+        most.expect("the start and the end")
+    };
+    let some = gap(&pictures);
+    let lacks = pictures.values().map(|(count, _)| parts - count);
+    let lacks: Vec<usize> = lacks.filter(|lacks| *lacks > 0).collect();
+    pictures.retain(|_, (count, _)| *count == parts);
+    let whole = pictures.iter().map(|(tick, (_, at))| age(*tick, *at));
+    let whole: Vec<f64> = whole.collect();
+    Came {
+        whole,
+        gaps: (gap(&pictures), some),
+        broken: (lacks.len(), lacks.iter().sum()),
+        lost: (
+            lost_packets.load(Ordering::Relaxed),
+            ctl.stats().datagrams_dropped_send,
+        ),
+        stayed: ctl.stats().pictures_left_out as usize / parts,
+        others,
+        words: (words, words_said),
+        ground,
+    }
+}
+
+/// What G-LINE 11 asks of what came over one line.
+struct Asks {
+    /// How many parts of its picture fill a packet of the longest size.
+    fill: usize,
+    /// How many pictures of a hundred come whole at least.
+    whole: usize,
+    /// The most ticks from one picture of which a part came to the next one.
+    stands: usize,
+    /// How old nine of ten words are at most, and each one, in seconds.
+    words: (f64, f64),
+    /// How much of the ground comes at least, as a part of all that the line carries in the time.
+    ground: f64,
+}
+
+/// ★ G-LINE 11 (F8-17c, ruling PH86; the step 1 plan's §3.129; written before its run): WHERE A LINE CANNOT CARRY EVERYTHING, THE
+/// PICTURES THAT GO ARE WHOLE AND YOUNG, AND NEITHER THE PICTURE NOR THE WORDS NOR THE GROUND STOP FOR EACH OTHER. The slowest line
+/// carries 62 kB in a tick.
+///
+/// 1. A player stands in a crowd of a thousand ships: 100 kB a tick. The parts are as long as a datagram can be.
+/// 2. The computer of a star system speaks to a gateway over such a line. The parts are the places of its pilots, four of
+///    them fill a packet, and 4 kB of words go with each tick.
+/// 3. The star system has a port full of parked ships, so its words are 16 kB a tick.
+/// 4. A player flies into a port. Their picture is small, a twelfth of the line. At tick 20 the port comes, 1 MiB of words in
+///    one moment.
+/// 5. A player lands in a crowd. Its picture alone fills nine tenths of the line, and the game keeps the ground ahead of it.
+///
+/// Required, of each line: a part of a picture lacks only where the router threw its packet away. Nine of ten pictures are
+/// younger than a quarter of a second when they are whole, and each one is younger than half a second. (It waits for 20 ms at
+/// most, its own way over the line takes 85 ms, and the router's queue 52 ms.) From one whole picture to the next pass ten
+/// ticks at most, half a second. A small datagram that is no picture goes at each tick, and only the router takes some. The
+/// gateway's mesh counts each picture that stayed.
+/// A picture stands for six ticks at most: half of the line carries the crowd's picture in four, and the router's losses
+/// take the line's speed down for one or two more. In the port of line 4 it stands for three at most. Each word comes: nine
+/// of ten within 0.42 s, and each one within half a second. That is the 100 ms and the three round trips, of 60 ms each, that
+/// a word may wait, the tick until it is seen to wait, and the picture that is on the line then. The port's 1 MiB takes 0.84 s
+/// of the whole line, so it may take two seconds. The ground of line 5 gets two fifths of the line at least: its half, less
+/// the start, the heads of the packets and what the router threw away.
+///
+/// Before (RUN), QUIC held all pictures in one queue, and each one was as old as that queue was long: 2.5 s behind five seconds
+/// of such a line, and the oldest 2.9 s. Few words went in what the pictures left of each packet. Beside the port 43 of the 100
+/// words did not come in seven seconds. And with the words strictly before the pictures the player of line 4 saw no picture for
+/// thirteen ticks.
+#[test]
+fn g_line_11_where_a_line_cannot_carry_everything_nothing_stops_for_the_other_things() {
+    let soon = (0.42, 0.5);
+    let into_a_port = |tick: usize| match tick {
+        20 => vec![256 * 1024; 4],
+        _ => vec![100],
+    };
+    let says = |who, picture, words, ground| Says {
+        who,
+        picture,
+        words,
+        ground,
+    };
+    let asks = |fill, (whole, stands), words, ground| Asks {
+        fill,
+        whole,
+        stands,
+        words,
+        ground,
+    };
+    let (crowd, system) = ((91, 1_100), (295, 340));
+    let lines: [(Says, Asks); 5] = [
+        (
+            says("a player in a crowd", crowd, |_| vec![100], false),
+            asks(1, (33, 6), soon, 0.0),
+        ),
+        (
+            says("a star system", system, |_| vec![4_000], false),
+            asks(4, (33, 6), soon, 0.0),
+        ),
+        (
+            says("a star system with a port", system, |_| vec![16_000], false),
+            asks(4, (25, 6), soon, 0.0),
+        ),
+        (
+            says("a player flies into a port", (5, 1_000), into_a_port, false),
+            asks(1, (90, 3), (2.0, 2.0), 0.0),
+        ),
+        (
+            says(
+                "a player lands in a crowd",
+                (51, 1_100),
+                |_| vec![100],
+                true,
+            ),
+            asks(1, (33, 6), soon, 0.4),
+        ),
+    ];
+    let came = std::thread::scope(|scope| {
+        let runs = lines.each_ref().map(|(says, _)| {
+            let says = *says;
+            scope.spawn(move || more_than_the_line_carries(says))
+        });
+        runs.map(|line| line.join().expect("a line"))
+    });
+    let carries = SLOW_LINE_BYTES_PER_S * 5.0; // in the hundred ticks
+    let mut wrong = Vec::new();
+    for ((says, asks), came) in lines.iter().zip(came) {
+        let ages = |ages: &[f64]| {
+            let mut ages = ages.to_vec();
+            ages.sort_by(f64::total_cmp);
+            let at = |part: f64| {
+                let at = (ages.len().saturating_sub(1)) as f64 * part;
+                ages.get(at as usize).copied().unwrap_or(f64::MAX)
+            };
+            (at(0.9), at(1.0))
+        };
+        let ((words, said), whole) = (&came.words, came.whole.len());
+        let (pictures, heard) = (ages(&came.whole), ages(words));
+        let ground = came.ground as f64 / carries;
+        let read = format!(
+            "{}: {whole} pictures of 100 whole, at most {} ticks from one to the next and {} where a part counts, nine of ten within {:.3} s, the oldest {:.3} s; {:?} broken and \
+             their missing parts, {:?} packets lost by the router and datagrams by QUIC, {} stayed; {} others; {} words of {said}, nine of ten within {:.3} s, the \
+             oldest {:.3} s; the ground {:.0} % of the line",
+            says.who,
+            came.gaps.0,
+            came.gaps.1,
+            pictures.0,
+            pictures.1,
+            came.broken,
+            came.lost,
+            came.stayed,
+            came.others,
+            words.len(),
+            heard.0,
+            heard.1,
+            100.0 * ground
+        );
+        println!("[G-LINE 11] {read}");
+        let is_young = |ages: (f64, f64), most: (f64, f64)| (ages.0 <= most.0) & (ages.1 <= most.1);
+        let holds = [
+            (whole >= asks.whole) & (came.gaps.0 <= 10),
+            came.gaps.1 <= asks.stands,
+            (came.broken.1 <= asks.fill * came.lost.0) & (came.lost.1 == 0),
+            came.others >= 90,
+            // (A picture of which the router threw away each part is in no count.)
+            (98..=100).contains(&(whole + came.broken.0 + came.stayed)),
+            is_young(pictures, (0.25, 0.5)),
+            words.len() == *said,
+            is_young(heard, asks.words),
+            ground >= asks.ground,
+        ];
+        if holds != [true; 9] {
+            wrong.push(format!("{holds:?} {read}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// ★ G-SLOW-LINE: A LANDING OVER THE SLOWEST LINE. The gateway has the ground's tiles in parts of 32 KiB, and each
@@ -862,7 +1199,7 @@ fn g_slow_line_the_ground_stops_neither_the_poses_nor_the_words() {
     let trust = ClusterTrust::generate("vd-slow-line").expect("trust");
     let (mut gate, addr) = gateway(&rt, &trust, 8, &[]);
     let id = NodeId(900);
-    let door = slow_line(addr);
+    let (door, _) = slow_line(addr);
     let mut player = program(
         &rt,
         &trust,

@@ -16,7 +16,7 @@ pub(crate) fn made(_what: &'static str) {}
 pub(crate) fn tells(_client: vd_core::NodeId, _shadow: &crate::window::ShadowScene) {}
 
 #[cfg(test)]
-pub(crate) use counted::{RESTS, Words, made, take, take_told, tells};
+pub(crate) use counted::{RESTS, Words, made, take, take_told, tells, uncounted};
 
 #[cfg(test)]
 mod counted {
@@ -28,11 +28,12 @@ mod counted {
 
     use crate::window::ShadowScene;
 
-    /// By which words a client was told a picture: the realm in whose frame it stands, the picture's tick, and the tick of
+    /// By which words a client was told a picture: the realm in whose frame it stands, the authors of the way up that it is made of, the picture's tick, and the tick of
     /// the word that each realm in it stands by.
     #[derive(Clone, Debug)]
     pub(crate) struct Words {
         pub origin: Option<RealmId>,
+        pub way: Vec<RealmId>,
         pub at: UniverseTick,
         pub said: BTreeMap<RealmId, UniverseTick>,
     }
@@ -55,6 +56,7 @@ mod counted {
             let drawn = fold.rows.iter().map(|row| (row.realm, row.said));
             Words {
                 origin: shadow.origin,
+                way: shadow.chain_authors.to_vec(),
                 at: fold.at,
                 said: own.chain(drawn).collect(),
             }
@@ -75,5 +77,13 @@ mod counted {
     /// How often each thing was made in this thread since the last question.
     pub(crate) fn take() -> BTreeMap<&'static str, u64> {
         MADE.take()
+    }
+
+    /// What `asks` says; and nothing that it makes counts.
+    pub(crate) fn uncounted<T>(asks: impl FnOnce() -> T) -> T {
+        let before = MADE.take();
+        let said = asks();
+        MADE.replace(before);
+        said
     }
 }

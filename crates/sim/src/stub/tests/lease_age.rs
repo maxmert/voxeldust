@@ -469,16 +469,16 @@ fn g_late_answer_8_a_realm_beside_the_shards_own_one_is_read_by_the_same_rule() 
 /// ★ G-LATE-ANSWER 10, BEHIND A HANG THE REALM RENEWS ITS LEASE AND READS IT (F8-16c; ruling PH83; the step 1 plan's §3.126, rule
 /// C-5 (f); a reader's finding; written before its run). The lease was renewed in the shard's tick 30, and the shard hangs for 90
 /// periods behind its tick 33. Its line was not cut, so its own words get through. Required, exact, on two shard kinds:
-/// - the realm pauses in the first tick behind the hang, and that tick, which is no beat, says nothing;
-/// - the next one renews the lease at its fence and reads it, the renewal first;
-/// - the answer to that read speaks of that renewal, and it wakes the realm, for the grace behind it.
+/// - the first tick behind the hang renews the lease at its fence and reads it, the renewal first, because nine beats of its own time lie
+///   among its periods, and then the realm pauses (★ RESTATED by F8-17b, rule (m): a beat was ten ticks, so this tick said nothing, and the
+///   next one said both words);
+/// - the next one asks by a read alone, as each paused realm does;
+/// - the answer to the first read speaks of that renewal, and it wakes the realm, for the grace behind it.
 ///
 /// A realm whose line is cut asks by a read alone (G-BEAT-ORDER), because nothing of it may keep its lease alive.
 ///
-/// **Example.** The planet's computer writes a big file for four and a half seconds. Two tenths of a second later the planet lives again.
+/// **Example.** The planet's computer writes a big file for four and a half seconds. A tenth of a second later the planet lives again.
 /// Before, the first answer spoke of the renewal before the file, and the second one came three ticks behind it.
-///
-/// PREDICTED before the rule: FAILS at the next tick: it reads and renews nothing.
 #[test]
 fn g_late_answer_10_behind_a_hang_the_realm_renews_and_reads() {
     for (name, kind) in kinds() {
@@ -488,19 +488,19 @@ fn g_late_answer_10_behind_a_hang_the_realm_renews_and_reads() {
         keeper.until(33);
         let behind = (keeper.behind_a_hang(90), keeper.state());
         let next = keeper.tick(vec![]);
-        let _ = keeper.tick(vec![own_head(124, HELD)]);
+        let _ = keeper.tick(vec![own_head(123, HELD)]);
         assert_eq!(
             (behind, next, keeper.state()),
             (
-                (vec![], (false, false, 0)),
-                vec![renew(HELD), read()],
+                (vec![renew(HELD), read()], (false, false, 0)),
+                vec![read()],
                 (true, false, 0)
             ),
             "[{name}] the first tick behind the hang; the words of the next one; the realm behind the answer"
         );
         assert_eq!(
             keeper.holds_until(),
-            124 + GRACE + 1,
+            123 + GRACE + 1,
             "[{name}] the realm pauses"
         );
     }

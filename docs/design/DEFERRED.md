@@ -17482,6 +17482,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (qqqqqqqqqq) THE WINDOW RELAY COMPARES EVERY CHILD WITH EVERY WINDOW (F8-15c; `stub/relay.rs::emit_window_relays`;
   read in the code, NOT RUN; older; class 4). Example: System 7 holds 1 000 ships and 1 000 windows are open on it; each
   tick it makes a million comparisons. Its cure: the relays by their child, as the gateway's window book does.
+  ★ CURED BY F8-17b's FIRST PART (2026-12-29, PH83's build under PH86; the step 1 plan's §3.128; NOT A RULING; COMMITTED
+  AND PUSHED on PH87's word), rules (l) and (n), and for more than the relay: the interest had the same product. RUN:
+  the interest of a crowd of 1 000 pilots takes 5.9 ms a tick, 742 before; and what a child says of itself goes once to
+  each gateway.
   (rrrrrrrrrr) AN EMPTY LIST OF THE REALMS IN RANGE READS AS "NO LIST CAME YET" (F8-15c; `WindowIngest::name_the_still`;
   read in the code, NOT RUN; older; class 5). When the last realm leaves the list, the window draws all realms that
   stand still again, until the next list. Example: a pilot flies out of the range of the last parked ship, and for a
@@ -17789,6 +17793,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   children draw to its parent. With thousands of children in range such a word is longer than 1 MiB, the lane refuses
   it, and no viewer hears it. Since F8-15e the scenario rigs end at such a word. Its cure: these words go in parts, as
   the levels do.
+  ★ CURED IN TWO OF ITS THREE WORDS BY F8-17b's FIRST PART (2026-12-29, PH83's build under PH86; the step 1 plan's
+  §3.128; NOT A RULING; COMMITTED AND PUSHED on PH87's word), rule (n), stage S4t: who is in range and who stands still
+  go in words of at most 256 KiB, with a first and a last one, so a list of any length arrives (RUN with 20 000 parked
+  ships). LEFT: what a realm tells its parent of its inside, over some 6 000 rows.
   (ffffffffffff) A CROWD THAT LEAVES A PLAYER'S REACH COSTS ONE WORD FOR EACH OF THEM (F8-15e; read in the code by a
   reader, NOT RUN; older; class 4, and class 3 for that player where more than some 4 300 leave in one tick). A planet's
   computer says of each person who leaves a pilot's reach one word to the pilot's gateway, and the gateway says it to
@@ -17947,6 +17955,9 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (uuuuuuuuuuuu) EACH WINDOW ROUND A CHILD CARRIES THE AUTHOR'S WHOLE LIST OF MOVERS (F8-16a; read in the code, NOT RUN;
   older; class 4; for F8-17). Example: 200 piloted ships fly in System 7, each with its own window on System 7, and
   System 7's computer states 40 000 rows a tick. Its cure: one history of the author's words for all windows on it.
+  ★ CURED BY F8-17b's FIRST PART (2026-12-29, PH83's build under PH86; the step 1 plan's §3.128; NOT A RULING; COMMITTED
+  AND PUSHED on PH87's word), rule (n): one window of each gateway carries the realm's shared words, and the window
+  round a ship carries that ship's place and its players' list alone.
   (vvvvvvvvvvvv) A THING THAT NOBODY CAN PLACE TRIES AGAIN AT EACH FIFTH TICK FOR GOOD (F8-16; RUN in the sweep, seed
   0x5eed0007e; class 4; for F8-17). Example: a crate aboard a hull whose place was lost with the only shard that held it
   ((cc), P7) asks 400 times in 2 000 ticks to leave the hull, with about six messages a try. Its cure: a cadence that
@@ -17977,6 +17988,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   small). `COPY_TICKS` is three ticks at each rate: 150 ms at 20 Hz and 60 ms at 50 Hz. Example: at 50 Hz a figure at an
   edge can be gone for some ticks where the new computer's words need 100 ms to the gateway. Its cure: the overlap as a
   time (8 ticks at 50 Hz).
+  ★ CURED BY F8-17b's FIRST PART (2026-12-29, PH83's build under PH86; the step 1 plan's §3.128; NOT A RULING; COMMITTED
+  AND PUSHED on PH87's word), as this item says: 150 ms at each rate (3, 8 and 9 ticks at 20, 50 and 60 ticks a second).
   (iiiiiiiiiiiii) A CRATE THAT FLIES TO A REALM WHOSE LEASE WAS RELEASED STAYS THERE FOR GOOD (F8-16a; read in the code,
   NOT RUN; class 3). The promote is answered "no copy", the source ships the batch once more to the same computer, and
   that one adopts the crate with no lease. Its cure: a computer with no lease of the realm refuses the batch, as F8-10's
@@ -18045,6 +18058,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   before each word that counts. Example: at 10 Mbit/s beside a crowd of over a thousand people the poses come up to 0.84
   s late, and the words starve. Rule B-1's turning order spreads the loss over all figures. Its cure: whole pictures at
   a lower rate where the line is full, or a smaller buffer.
+  ★ CURED BY F8-17c (2026-12-29, PH83's build under PH86; the step 1 plan's §3.129; NOT A RULING; COMMITTED AND PUSHED
+  on PH87's word), in the first of the two ways: whole pictures at a lower rate, and the pictures share a full line with
+  the words and the ground. RUN over a line of 10 Mbit/s: nine of ten pictures of a crowd are at most 0.15 s old, 2.5 s
+  before. AMENDED: the words starve by their volume alone; a few small ones always found room in the packets.
   (ppppppppppppp) A CHILD'S WORDS THAT ITS PARENT DOES NOT TAKE ARE LOST (RUN, red, at the shard and on the real path;
   older; classes 3 and 5). (1) A parent that refused a child's facts, because it did not know the child's computer yet,
   counted them as heard: a ship that starts right behind its star system's computer had a dead engine and no drag for
@@ -18315,6 +18332,134 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   pilot flies along a creek to its mouth, and a step of some metres stands in the bed until the pilot comes there once
   more.
   ⬜ NOT RUN: HR5's coverage of F8-17a, and the cluster gates (B74).
+  ★ ADDED (2026-12-29, PH83's build under PH86; the step 1 plan's §3.128; NOT A RULING; COMMITTED AND PUSHED on PH87's
+  word): F8-17b's FIRST PART, A STAR SYSTEM FULL OF PILOTS. Each looker has one list of who is in range, and the lookers
+  have turns; a wish is said once a beat, and a beat is a beat of the computer's own time; a realm speaks once to each
+  gateway; each word of a list is said once, and a lost one heals by a number; who stands is said once, and the level of
+  a tick names who moves and is heard of; the overlap of two computers is a time; a picture has the rows of its own
+  player's range, and it costs what that player sees; a player whom no computer has reads so. CURED: (qqqqqqqqqq),
+  (uuuuuuuuuuuu), (bbbbbbbbbbbbb), the lists' half of (eeeeeeeeeeee), and the new (iiiiiiiiiiiiiii) to
+  (ooooooooooooooo), (qqqqqqqqqqqqqqq) to (sssssssssssssss), (cccccccccccccccc) and (dddddddddddddddd). REGISTERED:
+  (ppppppppppppppp) and (ttttttttttttttt) to (wwwwwwwwwwwwwww). LEFT FOR ITS NEXT PARTS: (xxxxxxxxxxxxxx), the relay's
+  half of (eeeeeeeeeeee), (iiiiiiii), (jjjjjjjj), (gggggggg), (aaaaaaaaaaaaa).
+  (iiiiiiiiiiiiiii) EACH WISH THAT A REALM STAYS ALIVE WENT TO THE ORCHESTRATOR AT EACH TICK (FOUND by reading; older;
+  class 4; CURED by rule (m)). The comment beside it said twice a second. Example: a thousand pilots, each in a ship of
+  their own, fly in System 7, and its computer sends the orchestrator 20 000 reliable words a second. The orchestrator
+  holds each wish for four seconds, so 2 000 are enough.
+  (jjjjjjjjjjjjjjj) EACH BEAT WAS A NUMBER OF THE COMPUTER'S TICKS (FOUND by reading; older; class 3 for whoever is
+  there; RUN red on the real path; CURED by rule (m)). A computer that is too slow takes fewer ticks than time passes,
+  so all that it says "twice a second" came later and later. Example: a computer that takes one tick in ten renews its
+  lease every five seconds, and a lease lives for two. In 20 seconds its realm paused four times, and so did each player
+  of a gateway that is as slow.
+  (kkkkkkkkkkkkkkk) A PARKED SHIP COST A ROW AT EACH TICK IN EACH WINDOW (FOUND by reading; older; class 4; CURED by
+  rule (o)). Example: a thousand ships are parked at the port of System 7, and a pilot who looks at the port gets their
+  thousand rows 20 times a second, 158 KB a tick (COMPUTED). Now each of them is said once.
+  (lllllllllllllll) A SHIP WITH A PILOT LOOKED TWICE (FOUND by the comparison of the two texts; older; class 4; CURED by
+  rule (l)). A ship with a crew inside and a window round it stood in the list of the lookers two times. Its work was
+  double, and who left its range was held for half of the grace alone.
+  (mmmmmmmmmmmmmmm) OF TWO WINDOWS THE NEARER ONE'S LOOK WON, ALSO WHERE IT WAS OLDER (F49; FOUND by the stories' new
+  claim; older; class 5; RUN red in 10 of 60 stories; CURED by rule (n)). Example: a carrier flies out of System 7 and
+  opens its hangar's doors. A player in System 7 saw them closed for up to a second and a half.
+  (nnnnnnnnnnnnnnn) A STILL CHILD THAT IS TURNED KEPT ITS OLD ROW (FOUND by the gate G-SENDER; older; class 5; RUN red;
+  CURED with rule (n)). `RealmRegions::set_facing` turned the child and did not write its row, so its old attitude stood
+  in every picture until another still child moved. In the game only ships are turned so, and a ship's row went out at
+  each tick, so no player saw it. With rule (o) each player would.
+  (ooooooooooooooo) WHO COMES TO REST STOOD AT ITS BERTH ALSO IN A PICTURE OF A MOMENT BEFORE (FOUND by reading, behind
+  a random story; older, since F8-15e; class 5; RUN red; CURED with rule (q): G-REST-STAYS 5, G-STILL-FIRST-HEARD 5).
+  The word that a ship stands still was taken for one that says it stood there always. Example: a freighter flies into
+  System 7 and lands at a port in the next tick. A player whose picture is two ticks late saw it at the port before it
+  had come.
+  (ppppppppppppppp) WHO IS IN A SHIP IS HELD FOR SO LONG BEHIND THE NEWEST LEVEL, AND NOT BEHIND THE ONE ON WHICH THE
+  PICTURE STANDS (FOUND by thinking a random story to its end; read in the code, partly RUN; older, since F8-16's part
+  C; class 5). A picture stands on an older level where the player's own computer hangs. What a ship said of its inside
+  lives for a look's life, 1.5 s. So the shuttles in a hangar can go out of a picture that stands, for the last half
+  second of a hang of 1.6 to 2.1 s. Its cure: these words are held as the window's own words are, and the question "who
+  was in it" is asked as of the level. It comes with F8-17b's next part.
+  (qqqqqqqqqqqqqqq) WHERE A COMPUTER WAS LATE, OR MANY SHIPS LEFT TOGETHER, EACH PICTURE COST WHAT ALL PLAYERS OF THE
+  GATEWAY SAW (FOUND by a reading and by a reader; older, F8-16's rules 16 and 17; class 4; RUN; CURED with rule (q)).
+  Example: a thousand pilots in wings of twenty fly in System 7 with a thousand other ships, and System 7's computer is
+  some ticks late. Each picture moved all of them on, so the gateway took 608 to 727 ms for a tick of 50 ms. It takes 36
+  now.
+  (rrrrrrrrrrrrrrr) A PLAYER WHOSE REALM'S COMPUTER STARTED AGAIN OR ENDED HAS NO BODY, AND NOBODY TOLD THEM (FOUND by a
+  reader; older, a part of (cc); class 3; RUN; CURED: the gateway looks for a player whom no computer names, and the
+  directory's answer ends the session). Example: a player stands on a planet whose computer crashes. Before, they looked
+  at an empty sky and could not move, for good. Now they read "the place where you stood has stopped; log in again to
+  come back". The body itself comes back with P7.
+  (sssssssssssssss) AN OLDER WORD OF THE SAME COMPUTER BROUGHT AN ENDED SHIP BACK FOR A PICTURE (FOUND by a reader;
+  older; class 5; RUN red; CURED with rule (o)): two windows bring the words of one computer, and the older one could
+  come last. Example: a ship is shot down beside a pilot, and it is there again for one picture.
+  (cccccccccccccccc) WHERE THREE COMPUTERS TOLD OF ONE HANGAR WITHIN A MOMENT, A PICTURE READ THE WORDS OF TWO OF THEM
+  (FOUND by a random story; older, since F8-16's part C; class 5; RUN red; CURED). Example: a shuttle takes off from a
+  carrier beside System 7. The carrier dives into System 7 and down to a planet, and the galaxy's computer is late for a
+  moment. A player on the planet lost the shuttle from the picture when the planet's computer first told of the hangar,
+  and had it back when the galaxy's computer named it.
+  (dddddddddddddddd) A PLAYER WHO WENT THROUGH A DOOR RIGHT BEHIND A SHORT OUTAGE LOST THE STARS FOR A MOMENT (FOUND by
+  a random story with the dev cluster's numbers; older, since F8-16's part A; class 5; RUN red; CURED). Example: the
+  orchestrator is out for a moment, and the galaxy's computer is the last one that goes on. A player on the third planet
+  steps into a freighter from which nobody of the gateway looked before. Each star went out for some ticks, until the
+  galaxy's computer spoke.
+  (ttttttttttttttt) THE INTEREST VISITS EACH CHILD THAT SOMEBODY HAS IN RANGE, AT EACH TICK, AND TWO OF ITS THREE WORDS
+  ABOUT A CHILD GO ALL IN ONE TICK (FOUND by a reader; older; class 4; RUN). Example: one pilot looks at a port of
+  10 000 parked ships. System 7's computer spends 5.9 ms of each tick on the visits, and at each beat it says 11 000
+  questions to the directory in one tick. And where the last looker leaves a realm, "nobody looks in" is not said, so
+  the next looker's word waits for half a second (class 5). Its cure: visit the children whose turn it is, or for which
+  something changed (a trial of the reader says the same words and takes 2.2 ms).
+  (uuuuuuuuuuuuuuu) TWO SMALL SETS OF THE GATEWAY NEVER SHRINK, AND THE CHARTERS ARE LOOKED FOR BY EACH NAME (FOUND by
+  the readers; older; class 4): what a realm said of its look and of its charter stays with a window until it closes;
+  and a realm goes at each tick through each child that a gateway hears of to find the few that have a charter.
+  (vvvvvvvvvvvvvvv) THE RECORD OF A PLAYER WHOSE COMPUTER STARTED AGAIN STAYS IN THE DIRECTORY WHERE NO GATEWAY HAS
+  THEIR SESSION (FOUND by reading; older; class 4). (rrrrrrrrrrrrrrr)'s end gives it back for each player who has one.
+  Its cure: the directory asks the holder about a player's record that nobody renews, as F7-6 does for a session's.
+  (wwwwwwwwwwwwwww) A GATEWAY THAT COMES BACK BEHIND A CUT OF OVER FOUR SECONDS STOPS A STAR SYSTEM FOR A MOMENT (FOUND
+  by a reader; older in its form; class 4 and 5; RUN). Example: a gateway with a thousand pilots in System 7 was cut off
+  for five seconds. All of its windows come back in one tick, and System 7's computer compares and says each list whole:
+  0.12 s, and 0.18 s for a hundred pilots beside 10 000 parked ships. Every player in System 7 sees it stand still. Its
+  cure: the number first, then the whole lists in turns by their cost, and where a gateway's last window ends, what it
+  heard of goes as one thing.
+  ⬜ NOT RUN: HR5's coverage of F8-17b's first part, and the cluster gates (B74).
+  ★ ADDED (2026-12-29, PH83's build under PH86; the step 1 plan's §3.129; NOT A RULING; COMMITTED AND PUSHED on PH87's
+  word): F8-17c, THE LINE BETWEEN TWO COMPUTERS HOLDS A TICK. Each queue on the way is bounded by the bytes that wait in
+  it and never by the number of words, and each one holds one tick of the computer that says the most; in an outage the
+  questions go before the words of a hand-over; the clients have rooms of their own; a tick's pictures go over a slow
+  line together or not at all, and they share the line with the words and the ground. CURED: (ooooooooooooo) and the new
+  (xxxxxxxxxxxxxxx) to (zzzzzzzzzzzzzzz). REGISTERED: (aaaaaaaaaaaaaaaa) and (bbbbbbbbbbbbbbbb).
+  (xxxxxxxxxxxxxxx) THE LINE TOOK 256 WORDS IN A TICK, WHATEVER THEY WEIGHED (FOUND by a reader of F8-17b; older;
+  classes 3 and 5; RUN red; CURED). The game gives the line all words of a tick in one moment, and each queue toward a
+  computer had 256 places. Past 4 096 waiting words the oldest went, whatever they said. The computer that hears had one
+  queue of 2 048 places for the datagrams of everybody. Example: from some 220 pilots of one gateway on, System 7, its
+  ships and the sky went out of the pilots' pictures again and again, for up to 12 s. A star system beside 10 000 parked
+  ships threw words of logins and hand-overs away on a healthy cluster. And one broken client could take System 7 out of
+  each player's picture.
+  (yyyyyyyyyyyyyyy) IN A CUT THE QUESTIONS OF A PORT PUSHED THE WORDS OF THE HAND-OVERS OUT (FOUND by reading; older;
+  class 3; RUN red; CURED). A star system beside 10 000 parked ships says 1.5 MB of questions at each beat, in the class
+  of the hand-overs. Example: the line to the orchestrator is cut for three seconds while a ship crosses. The questions
+  fill the room of what waits, the oldest word goes, and it is the word that the ship crossed. Now a question, a renewal
+  and a wish go first, because each one is said again at the next beat.
+  (zzzzzzzzzzzzzzz) THE OPERATING SYSTEM THREW PACKETS AWAY, AND NO COUNTER OF THE GAME SAW IT (FOUND by a gate under
+  load; older; class 5; RUN: the system's own counter rose by as many packets as were lost; CURED where the system gives
+  the room). A program's network has one buffer for all packets that it did not read yet: 768 KiB on a Mac, 208 KiB on
+  Linux. Example: a gateway's computer is busy for some milliseconds, and up to a tenth of the pilots' places of that
+  tick is lost. Each node asks for 4 MiB now and says in its log what it got. ⬜ OWED at the cluster session: on Linux
+  the machine's setting `net.core.rmem_max` bounds it, and a pod cannot raise it.
+  (aaaaaaaaaaaaaaaa) A CLIENT THAT WANTS TO DO HARM CAN MAKE ITS GATEWAY HOLD UNFINISHED WORDS (FOUND by a reader of
+  F8-17c; older; class 4; READ, NOT RUN). A word can have 1 MiB, and the gateway holds the part of it that came.
+  Example: a client starts sixteen long words and never ends them. So the gateway holds up to 16 MiB of them, and QUIC
+  keeps up to 1.25 MB of each stream that nobody reads: some 36 MB for one client until its line is silent for 20 s.
+  Before F8-17c it was 256 words, 588 MB. Its cure: a bound for the longest word of a client, which says some hundred
+  bytes, and a window for its whole connection. QUIC fixes that window at the greeting, before the gateway knows who
+  calls, so it needs a door of its own for the clients.
+  (bbbbbbbbbbbbbbbb) A CROWD IN WHICH EVERYBODY SEES EVERYBODY COSTS ONE GATEWAY A ROW FOR EACH PAIR (FOUND by F8-17b's
+  readings; older; class 4; RUN, NOT CURED). The gateway makes the picture of each player row by row, half a microsecond
+  a row. Example: 300 pilots of one gateway fight in one place, and each of them sees all others. The picture pass takes
+  34 to 51 ms of a tick of 50 ms, and 99 ms in the one tick in which all these ships are seen for the first time; 1 000
+  of them half a second. A thousand pilots in wings of twenty cost some 20 ms. More gateways help: ten of them with a
+  hundred pilots each need 50 ms each beside a thousand ships. Its cure: the pilots of one crowd read the same rows of
+  the same star system, so the gateway makes that part once, and each picture takes it as a whole where the player's
+  list has all of it. But the rows go out for each player all the same: a thousand such players are 100 MB in each tick
+  (COMPUTED), more than the network of one computer carries. So a ship that is far away must be said less often too. It
+  has a design of its own, behind this part.
+  ⬜ NOT RUN: HR5's coverage of F8-17c, and the cluster gates (B74): a node's buffer in a pod on Linux, and one full tick
+  over a real network.
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

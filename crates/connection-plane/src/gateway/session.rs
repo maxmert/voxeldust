@@ -30,7 +30,7 @@ use vd_sim::runtime::OutboundBox;
 use vd_wire::channels::{ServerControlMsg, SubId};
 use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 use vd_wire::seams::transfer_control::TransferControlAck;
-use vd_wire::session_flow::{CopyStatement, GatewayToShard, peek_input_seq};
+use vd_wire::session_flow::{CopyStatement, GatewayToShard, WindowId, peek_input_seq};
 
 /// The WRITE-plane route a session's input follows (authority + the transfer cut).
 ///
@@ -496,6 +496,8 @@ pub(crate) struct SessionEye {
     pub(crate) vel: [f64; 3],
     /// Whether the next frame that holds the avatar is read (set once a beat, at the session's turn at the ground).
     pub(crate) wanted: bool,
+    /// ★ For how long nobody said where the avatar is (F8-17b, [`super::seek`]).
+    pub(crate) missed: super::seek::Missed,
 }
 
 /// One session's cold record (the hot part is the shared `Arc<SessionHot>`).
@@ -677,7 +679,7 @@ pub(crate) struct SlotWord {
     pub(crate) resume_from_seq: u64,
     /// The player's record in the directory.
     pub(crate) subject: DirectoryKey,
-    /// The gateway's own tick of the move, from which the repeats count: the pass that says them writes it.
+    /// The moment of the gateway's own time at the move, from which the repeats count: the pass that says them writes it.
     pub(crate) since: Option<TickId>,
 }
 
@@ -822,9 +824,8 @@ pub struct GatewaySessions {
     /// ★ EACH DISTINCT LOOK ONCE (the physics track's F8-15c): the windows and the sessions share them; swept at the
     /// keep-alive beat.
     pub(crate) looks: LookTable,
-    /// The monotone [`WindowId`] mint for `windows` (starts at 1 — id 0 is never issued, so a
-    /// zero-initialized forgery is never a live window).
-    pub(crate) next_window: u64,
+    /// The number of the last window that this gateway opened ([`GatewaySessions::mint_window`]).
+    pub(crate) last_window: u64,
     /// THE WINDOW LANE's realm→node answers (Slice B — `docs/design/window_lane.md` §2.6.2; ★ `heads.rs` since F8-16a: the
     /// newest fence says it): which node currently heads each realm the Active sessions' LINEAGES name. Fed from the
     /// gateway's OWN routing state (every Active sub's `(node, frame)`) and from the directory's
@@ -865,7 +866,7 @@ pub(crate) struct HomeWait {
     /// coord through [`demand_for_home`] — never a fresh forest descend (O(1) per re-drive), and never a
     /// demand naming a different realm than the one being waited on.
     pub(crate) coord: RealmCoord,
-    /// The gateway LOCAL tick this wait OPENED: the re-drive cadence anchor, and the anchor a member's
+    /// The moment of the gateway's own time at which this wait OPENED: the re-drive cadence anchor, and the anchor a member's
     /// DYNAMIC attach retry rides ([`GatewaySessions::attach_anchor`]). TOTAL (every entry has one — no
     /// unreachable `Option` arm) and PER-REALM, so a mass login across MANY homes spreads its re-drives over
     /// the cadence window instead of spiking them on one tick.
@@ -888,19 +889,36 @@ pub(crate) struct HomeWait {
     pub(crate) resolved: bool,
 }
 
+/// From how many numbers a life of the gateway draws the one behind which its windows begin. Such a number has four bytes on
+/// the line, and each word about a window says it.
+const WINDOW_NUMBERS: u64 = 1 << 28;
+
 impl GatewaySessions {
     /// ★ THE BOOK OF A LIFE whose draw is `life`: the copies of the grounds that this life opens have numbers that no
-    /// earlier life gave (F8-15d; as [`SessionMint`]). The numbers go up from the first one of a stream that the draw
-    /// seeds, so two lives' numbers meet by chance alone.
+    /// earlier life gave (F8-15d; as [`SessionMint`]), and so have its windows (F8-17b). The numbers go up from where a
+    /// stream that the draw seeds says, so two lives' numbers meet by chance alone.
     ///
     /// **Example.** The gateway's computer restarts, and the pilots over the home planet are back after a second. The
     /// planet's computer still remembers what it sent to the first life's copy. The new copy has another number, so the
     /// whole ground goes to it.
+    ///
+    /// **Example** (FOUND by a reader). The same pilots' windows opened at the planet's computer under the numbers 1 and 2
+    /// in each life. So that computer took them for the windows of the first life, said again, and for up to four seconds
+    /// the ships that are parked at the port were missing in the pilots' pictures.
     pub(crate) fn of(life: LifeDraw) -> GatewaySessions {
+        let mut draws = SplitMix64::new(life.0);
         GatewaySessions {
-            artifact_lives: SplitMix64::new(life.0).next_u64() % CopyStatement::NUMBERS,
+            artifact_lives: draws.next_u64() % CopyStatement::NUMBERS,
+            last_window: draws.next_u64() % WINDOW_NUMBERS,
             ..GatewaySessions::default()
         }
+    }
+
+    /// The number of the next window that this gateway opens. It goes up with each one, so none of a life comes again, and
+    /// 0 is no window's number.
+    pub(crate) fn mint_window(&mut self) -> WindowId {
+        self.last_window += 1;
+        WindowId(self.last_window)
     }
 
     /// The number of the next copy of a ground that this gateway opens.

@@ -18,6 +18,7 @@ use super::*;
 use crate::io::{Bytes, Store};
 use crate::stub::built_store::{StoredRest, decode_rest, encode_rest, rest_key, rest_prefix};
 use crate::stub::exterior::RealmStore;
+use crate::stub::ranges::Ranges;
 use crate::stub::rest_rows::derive_dormant_after_ticks;
 use crate::stub::stand::Patch;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -245,32 +246,41 @@ fn hull_and_crate(kind: NodeKind, boot: Boot) -> (LooseRig, DVec3) {
     (rig, place)
 }
 
-/// One tick's reading of PH52's realm: whether the crate rests, whether it is awake, the verbs of the demands for the
-/// hull (the realm's one child), the `Empty` reports, and the module's commits in the tick.
+/// One tick's reading of PH52's realm: whether the crate rests, whether it is awake, whether the realm wants the
+/// hull (its one child), the `Empty` reports, whether the tick is a beat, and the module's commits in the tick. (★ CORRECTED by F8-17b, rule (m): a
+/// wish and the word "empty" are said once in a beat; before, the reading held the verb of each tick's word.)
 #[derive(Clone, Debug, PartialEq)]
 struct TickReading {
     rests: bool,
     awake: bool,
-    hull: Vec<DemandVerb>,
+    wants_hull: bool,
     empties: usize,
+    is_beat: bool,
     commits: u64,
+}
+
+/// Whether the tick that `world` just went through is a beat of its realm.
+fn is_a_beat(world: &World) -> bool {
+    let beat = crate::stub::config::aoi_recheck_cadence(world.resource::<StubConfig>());
+    let now = world.resource::<ClockSample>().local_tick;
+    now.0.is_multiple_of(beat)
 }
 
 /// One tick of PH52's realm at `now`, read for the crate `thing`.
 fn read_tick(rig: &mut LooseRig, now: u64, thing: EntityId) -> TickReading {
     let commits_before = rig.stats().rest_rows_commits;
     let sent = rig.tick(now);
-    let demanded = demands(&sent);
-    let still = rig.rig.world.resource::<OwnedTransients>().still();
+    let world = &rig.rig.world;
+    let still = world.resource::<OwnedTransients>().still();
     TickReading {
         rests: still.get(&thing).is_some(),
         awake: still.is_awake(&thing),
-        hull: demanded
-            .iter()
-            .filter(|d| d.verb != DemandVerb::Empty)
-            .map(|d| d.verb)
-            .collect(),
+        wants_hull: world
+            .resource::<Ranges>()
+            .wanted()
+            .contains(&parked_hull(0)),
         empties: empties(&sent),
+        is_beat: is_a_beat(world),
         commits: rig.stats().rest_rows_commits - commits_before,
     }
 }
@@ -294,9 +304,10 @@ fn dwell_run(kind: NodeKind, boot: Boot, last: u64) -> (Vec<(u64, TickReading)>,
 
 /// ★ G-DORMANT-DWELL (ruling PH52; the step 1 plan's §3.83 item 11; written before its run), on both shard kinds (HR4).
 /// A crate falls and rests 60 m beside a parked hull with a live band, and no player is in the realm. While the crate
-/// is awake, the realm demands the hull at each tick and sends no `Empty`. From the tick rest + T on, it sends no
-/// demand for the hull and one `Empty` at each tick. Exact, and the same readings on both kinds. Predicted: FAILS on
+/// is awake, the realm wants the hull at each tick and sends no `Empty`. From the tick rest + T on, it wants
+/// no hull and says `Empty` in that tick and at each beat. Exact, and the same readings on both kinds. Predicted: FAILS on
 /// F5's build (the demand lasts to the end of the run, and no `Empty` comes), PASSES after PH52's build.
+/// ★ CORRECTED by F8-17b (rule (m)): the words go once in a beat; before, one went at each tick.
 #[test]
 fn g_dormant_dwell_a_crate_stops_looking_after_its_dwell_and_its_realm_reports_itself_empty() {
     let runs: Vec<(Vec<(u64, TickReading)>, u64)> = [system_kind(), planet_kind()]
@@ -306,13 +317,13 @@ fn g_dormant_dwell_a_crate_stops_looking_after_its_dwell_and_its_realm_reports_i
     for (seen, rested) in &runs {
         let first = seen
             .iter()
-            .find(|(_, s)| !s.hull.is_empty())
+            .find(|(_, s)| s.wants_hull)
             .map(|(now, _)| *now)
             .expect("the moving crate demands the hull");
         let last = seen
             .iter()
             .rev()
-            .find(|(_, s)| !s.hull.is_empty())
+            .find(|(_, s)| s.wants_hull)
             .map(|(now, _)| *now);
         let empty_from = seen
             .iter()
@@ -333,17 +344,16 @@ fn g_dormant_dwell_a_crate_stops_looking_after_its_dwell_and_its_realm_reports_i
                     s.awake, s.rests,
                     "tick {now}: a crate at rest is awake in its dwell"
                 );
-                if *now >= first {
-                    assert_eq!(
-                        s.hull.len(),
-                        1,
-                        "tick {now}: the realm demands the hull while the crate is awake"
-                    );
-                }
-            } else {
                 assert_eq!(
-                    (s.rests, s.awake, s.hull.clone(), s.empties),
-                    (true, false, vec![], 1),
+                    s.wants_hull,
+                    *now >= first,
+                    "tick {now}: the realm demands the hull while the crate is awake"
+                );
+            } else {
+                let says_so = (*now == rested + T) | s.is_beat;
+                assert_eq!(
+                    (s.rests, s.awake, s.wants_hull, s.empties),
+                    (true, false, false, usize::from(says_so)),
                     "tick {now}: the crate is dormant, the realm demands no hull and reports itself empty"
                 );
             }
@@ -822,7 +832,7 @@ fn g_dormant_refence_a_crate_read_back_after_a_self_fence_waits_for_its_rows_pro
 }
 
 /// ★ G-DORMANT-NO-STORE (ruling PH52; the step 1 plan's §3.83 items 3 and 11; written before its run), on both shard
-/// kinds. The dwell armed and no store: the crate stays awake for 3 T after its rest, the realm demands the hull at
+/// kinds. The dwell armed and no store: the crate stays awake for 3 T after its rest, the realm wants the hull in
 /// each of those ticks, and no `Empty` comes. Predicted: PASSES on F5's build and after PH52's (a guard).
 #[test]
 fn g_dormant_no_store_a_crate_with_no_file_never_goes_dormant() {
@@ -838,8 +848,8 @@ fn g_dormant_no_store_a_crate_with_no_file_never_goes_dormant() {
         for now in rested + 1..=rested + 3 * T {
             let s = read_tick(&mut rig, now, thing);
             assert_eq!(
-                (s.rests, s.awake, s.hull.len(), s.empties, s.commits),
-                (true, true, 1, 0, 0),
+                (s.rests, s.awake, s.wants_hull, s.empties, s.commits),
+                (true, true, true, 0, 0),
                 "{kind:?}, tick {now}: awake, the hull demanded, no Empty, no commit"
             );
         }
@@ -862,9 +872,9 @@ fn tick_at(rig: &mut Rig, t: u64) -> Vec<(NodeId, MsgClass, Vec<u8>)> {
 
 /// One run of G-PLAYER-STAYS on `kind`: G-OCCUPIED's planet under its parent, the dwell armed on a file, a player with
 /// no input when `player`, and two crates put to rest by the book's own call at local tick 5 (this rig has no ground).
-/// For each tick from 6 to 6 + 3 T: the `Empty` reports, whether the beats came at the cadence, and whether the crates
-/// are awake.
-fn player_run(kind: NodeKind, player: bool) -> Vec<(u64, usize, bool, [bool; 2])> {
+/// For each tick from 6 to 6 + 3 T: the `Empty` reports, whether the beats came at the cadence, whether the crates
+/// are awake, and whether the tick is a beat.
+fn player_run(kind: NodeKind, player: bool) -> Vec<(u64, usize, bool, [bool; 2], bool)> {
     let mut rig = parented_on(kind);
     let file = TestFile::instant();
     rig.world
@@ -901,7 +911,6 @@ fn player_run(kind: NodeKind, player: bool) -> Vec<(u64, usize, bool, [bool; 2])
         }
     }
     let _ = tick_at(&mut rig, 5);
-    let cadence = crate::stub::config::aoi_recheck_cadence(&cfg);
     (6..=6 + 3 * T)
         .map(|t| {
             let sent = tick_at(&mut rig, t);
@@ -910,11 +919,13 @@ fn player_run(kind: NodeKind, player: bool) -> Vec<(u64, usize, bool, [bool; 2])
                 .filter(|(to, _)| *to == OCCUPIED_PARENT)
                 .count();
             let still = rig.world.resource::<OwnedTransients>().still();
+            let is_beat = is_a_beat(&rig.world);
             (
                 t,
                 empties(&sent),
-                beats == usize::from(crate::directory::due_this_tick(cadence, t)),
+                beats == usize::from(is_beat),
                 [still.is_awake(&crates[0]), still.is_awake(&crates[1])],
+                is_beat,
             )
         })
         .collect()
@@ -923,7 +934,7 @@ fn player_run(kind: NodeKind, player: bool) -> Vec<(u64, usize, bool, [bool; 2])
 /// ★ G-PLAYER-STAYS (ruling PH52's second message; the step 1 plan's §3.83 items 7 and 11; written before its run), on
 /// both shard kinds. A player with no input for 3 T beside two crates at rest: the crates go dormant at rest + T, and
 /// the realm sends no `Empty` at any tick and a beat at each tick of the cadence. Its control, the same run with no
-/// player: the realm reports `Empty` at each tick from rest + T. Predicted: the gate PASSES on F5's build and after
+/// player: the realm reports `Empty` at rest + T and at each beat behind it. Predicted: the gate PASSES on F5's build and after
 /// PH52's (a guard); the control FAILS on F5's build (the crates never go dormant) and PASSES after PH52's.
 #[test]
 fn g_player_stays_a_player_keeps_its_realm_occupied_beside_dormant_crates() {
@@ -931,7 +942,7 @@ fn g_player_stays_a_player_keeps_its_realm_occupied_beside_dormant_crates() {
         let with = player_run(kind, true);
         let without = player_run(kind, false);
         println!("G-PLAYER-STAYS, {kind:?}: with the player {with:?}; with no player {without:?}");
-        for (t, empty, beat_on_cadence, awake) in &with {
+        for (t, empty, beat_on_cadence, awake, _) in &with {
             let dormant = *t >= 5 + T;
             assert_eq!(
                 (*empty, *beat_on_cadence, *awake),
@@ -939,11 +950,12 @@ fn g_player_stays_a_player_keeps_its_realm_occupied_beside_dormant_crates() {
                 "{kind:?}, tick {t}: no Empty, the beat on the cadence, the crates dormant from rest + T"
             );
         }
-        for (t, empty, _, awake) in &without {
+        for (t, empty, _, awake, is_beat) in &without {
             let dormant = *t >= 5 + T;
+            let says_so = (*t == 5 + T) | (dormant & is_beat);
             assert_eq!(
                 (*empty, *awake),
-                (usize::from(dormant), [!dormant, !dormant]),
+                (usize::from(says_so), [!dormant, !dormant]),
                 "{kind:?}, tick {t}: with no player, Empty from rest + T (the control)"
             );
         }

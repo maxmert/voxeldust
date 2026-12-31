@@ -3,7 +3,7 @@
 //! Owns: the reply arms for the three obligations that ride this seam — the `Session` head that
 //! confirms or denies a mint and re-confirms a live lease, the `Realm` head that resolves where
 //! a session's home is currently running, and ★ the `Entity` head that says where a re-home took a
-//! player (F4; `transfer::on_player_head` acts on it).
+//! player (F4; `transfer::on_player_head` acts on it), or that nobody has the player any more (F8-17b; `seek`).
 //!
 //! Does NOT own: the directory's decision. A reply is believed on its fence, never on its
 //! plausibility; a stale or refused record leaves the gateway exactly where it was.
@@ -227,7 +227,7 @@ pub(crate) fn on_directory_reply(
         // Captured while the `session` borrow is live — the per-realm index insert below needs them once it
         // has ended.
         let account = session.account;
-        let since = clock.local_tick;
+        let since = clock.own_time();
         // The DYNAMIC arm hands the descended lineage out here so the index insert can own it (the demand
         // consumes its own copy). `None` for a static login.
         let wait_seed: Option<(RealmId, RealmCoord)> = match home {

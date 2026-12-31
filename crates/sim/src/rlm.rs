@@ -32,6 +32,8 @@ use vd_wire::seams::directory::{DirectoryKey, OwnerRecord};
 use crate::directory::DirectoryCore;
 
 mod pace;
+#[cfg(test)]
+pub(crate) use pace::tests as played;
 mod place;
 pub use pace::{PaceCounts, SweepFacts};
 pub use place::Launched;
@@ -66,7 +68,8 @@ pub struct RlmTuning {
     /// A realm stays demand-desired for this many ticks after its last SpinUp/KeepAlive/spawn demand.
     pub demand_ttl_ticks: u64,
     /// How recent a realm's `Empty` self-report must be to count as confirmed-empty (tolerates a dropped
-    /// `Empty` datagram — the realm may skip one report without being mistaken for crashed).
+    /// `Empty` datagram — the realm may skip one report without being mistaken for crashed). ★ F8-17b (rule (m)): a realm says it
+    /// once in a beat, so this is TWO BEATS AND A TICK; and a realm that is not empty any more says so at once.
     pub empty_grace_ticks: u64,
     /// A LIVE realm must remain continuously teardown-eligible for this cooldown before a kill can fire.
     pub teardown_cooldown_ticks: u64,
@@ -218,7 +221,7 @@ impl RlmTuning {
     #[must_use]
     pub fn cloud_with_boot(tick_hz: u32, boot_ticks_p99: u64, settle: u64) -> RlmTuning {
         let hz = u64::from(tick_hz).max(1);
-        // ~1s demand freshness, ~0.5s empty-report tolerance, a drain + cooldown that together stay well
+        // ~4s demand freshness, two beats of empty-report tolerance (F8-17b), a drain + cooldown that together stay well
         // inside the demand TTL so a re-asserted demand always aborts a drain before a kill fires.
         let drain = (hz / 2).max(1);
         let cooldown = hz.max(1);
@@ -229,7 +232,7 @@ impl RlmTuning {
         let demand_ttl = (hz * 4).max(drain + cooldown + 1);
         RlmTuning {
             demand_ttl_ticks: demand_ttl,
-            empty_grace_ticks: (hz / 2).max(1),
+            empty_grace_ticks: 2 * (hz / 2).max(1) + 1,
             teardown_cooldown_ticks: cooldown,
             teardown_drain_ticks: drain,
             spinup_cooldown_ticks: spinup_cooldown,
@@ -257,11 +260,11 @@ impl RlmTuning {
             .saturating_add(self.launch_ttl_ticks)
     }
 
-    /// ★ F8-16c (rule B-6): how long a held demand waits for the next look at its parent: one beat of the shards' words, the
-    /// same half second as the grace of an `Empty`.
+    /// ★ F8-16c (rule B-6): how long a held demand waits for the next look at its parent: one beat of the shards' words, half of the
+    /// grace of an `Empty`.
     #[must_use]
     pub fn look_again_ticks(&self) -> u64 {
-        self.empty_grace_ticks
+        (self.empty_grace_ticks / 2).max(1)
     }
 
     /// Reject a mis-tuned budget at boot (fail-loud like `DirectoryTuning::validate`). ALL checks are gated
@@ -748,7 +751,7 @@ pub fn is_held(cell: &LedgerCell, hold: Option<Hold>) -> bool {
 }
 
 /// The realm has AFFIRMATIVELY gone empty: a RECENT `Empty` report (`now - last_empty <= grace` — so a
-/// continuously-empty realm re-asserting `Empty` every tick STAYS confirmed, while grace tolerates a single
+/// continuously-empty realm re-asserting `Empty` once a beat STAYS confirmed, while grace tolerates a single
 /// dropped datagram) AND the realm's LATEST signal is that `Empty`, not a demand (arm C:
 /// `last_demand_tick < last_empty_tick`). Both terms key on `max`-tracked ticks, so the result is
 /// ORDER-INDEPENDENT: a parent's `KeepAlive` and the child's `Empty` on the SAME coord in the SAME tick from

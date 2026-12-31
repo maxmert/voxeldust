@@ -565,7 +565,7 @@ impl DemandLedger {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use vd_core::entity_kind::EntityKind;
     use vd_core::realm_path::{RealmKindTag, RealmLevel};
@@ -578,21 +578,21 @@ mod tests {
     use crate::drawn::{draw, once_in};
 
     type Launches = BTreeMap<RealmPath, BTreeMap<NodeId, UniverseTick>>;
-    type Answer = (Vec<LifecycleAction>, LedgerDelta);
+    pub(crate) type Answer = (Vec<LifecycleAction>, LedgerDelta);
 
     /// What a sweep reads outside the ledger.
-    struct Outside {
-        dir: DirectoryCore,
+    pub(crate) struct Outside {
+        pub(crate) dir: DirectoryCore,
         dead: BTreeSet<NodeId>,
         launches: Launches,
         arriving: BTreeSet<RealmId>,
         quiesced_until: UniverseTick,
         tuning: RlmTuning,
-        now: UniverseTick,
+        pub(crate) now: UniverseTick,
     }
 
     impl Outside {
-        fn new(tuning: RlmTuning, now: u64) -> Outside {
+        pub(crate) fn new(tuning: RlmTuning, now: u64) -> Outside {
             Outside {
                 dir: DirectoryCore::new(DirectoryTuning::default()),
                 dead: BTreeSet::new(),
@@ -617,7 +617,7 @@ mod tests {
         }
 
         /// `node` holds `realm` from now on, at the fence after the head's.
-        fn grant(&mut self, realm: RealmId, node: u64) {
+        pub(crate) fn grant(&mut self, realm: RealmId, node: u64) {
             let key = DirectoryKey::Realm(realm);
             let fence = self
                 .dir
@@ -630,7 +630,7 @@ mod tests {
 
         /// The realm manager's part of a sweep on this world: the heads that moved are told, the paced sweep decides,
         /// and its change of the ledger is applied. Returns its answer and the specification's.
-        fn sweep(&mut self, ledger: &mut DemandLedger) -> (Answer, Answer) {
+        pub(crate) fn sweep(&mut self, ledger: &mut DemandLedger) -> (Answer, Answer) {
             ledger.note_heads(&mut self.dir);
             let dead = |node: NodeId| self.dead.contains(&node);
             let facts = self.facts(&dead);
@@ -1010,7 +1010,7 @@ mod tests {
     }
 
     /// Carry `action` out on the world as the realm manager does. Returns its kind.
-    fn carry_out(
+    pub(crate) fn carry_out(
         ledger: &mut DemandLedger,
         world: &mut Outside,
         action: &LifecycleAction,
@@ -1164,7 +1164,8 @@ mod tests {
     /// - (a) THE DEMAND'S END: System 7 runs, its keep-alive comes at 100, its empty report at 110 (it marks nothing):
     ///   the drain opens at 181, the first tick past the demand;
     /// - (b) THE GRACE'S END: a planet of System 7 runs and reports empty at 200, and the quiesce holds each teardown:
-    ///   at 211 the report is not fresh, so the planet is desired and System 7, which has no head, spins up;
+    ///   at 222 the report is not fresh (★ RESTATED by F8-17b, rule (m): two beats and a tick; it was 211, one beat), so the planet is
+    ///   desired and System 7, which has no head, spins up;
     /// - (c) THE DWELL: System 7 was spun up at 300 and reports empty at 300: the drain opens at 380 (its spin-up
     ///   cooldown ends at 320, a decision with no answer);
     /// - (d) THE SPIN-UP COOLDOWN: System 7 is demanded and was spun up at 400, and its launch is gone: it spins up at
@@ -1215,7 +1216,7 @@ mod tests {
         let (mut l, mut w) = world(tuning, Some(&p71));
         w.quiesced_until = at(10_000);
         l.record_demand(&p71, DemandVerb::Empty, at(200), Fence(1));
-        let (acts, decides) = quiet_run(&mut l, &mut w, 200, 211);
+        let (acts, decides) = quiet_run(&mut l, &mut w, 200, 222);
         got.push(("b", acts, decides));
 
         let (mut l, mut w) = world(long_grace, Some(&s7));
@@ -1259,7 +1260,7 @@ mod tests {
         let required = vec![
             ("a, before its report", vec![], vec![100]),
             ("a", vec![181], vec![181, 182]),
-            ("b", vec![211], vec![200, 211]),
+            ("b", vec![222], vec![200, 222]),
             ("c", vec![380], vec![300, 320, 380, 381]),
             ("d", vec![420], vec![400, 420]),
             ("e", vec![520], vec![500, 520, 521]),
@@ -1284,8 +1285,9 @@ mod tests {
     }
 
     /// ★ F8-16c (rule B-6): a star system and its one planet, each at its own computer at 20 Hz. A player flies beside the
-    /// planet and nobody is on it, so the planet says at each tick that it is empty. In each beat of ten ticks both
-    /// computers renew their realm's lease, and System 7 says that it wants the planet.
+    /// planet and nobody is on it, so the planet says that it is empty. In each beat of ten ticks both
+    /// computers renew their realm's lease, System 7 says that it wants the planet, and the planet says that it is empty (★ CORRECTED by
+    /// F8-17b, rule (m): before, at each tick).
     struct InRange {
         ledger: DemandLedger,
         world: Outside,
@@ -1295,6 +1297,11 @@ mod tests {
         wants: Range<u64>,
         /// The ticks in which nobody hears System 7's computer.
         silent: Range<u64>,
+        /// ★ F8-17b (rule (m)): the ticks in which somebody is on the planet, and whether it says so when they come.
+        people: Range<u64>,
+        says_so: bool,
+        /// How many ticks a word is on its way. It names the tick in which it was said.
+        way: u64,
     }
 
     /// The first tick of a cut in the gates of rule B-6: the words of tick 200 came, and the lease lasts until 240.
@@ -1321,6 +1328,9 @@ mod tests {
                 p71,
                 wants,
                 silent,
+                people: 0..0,
+                says_so: true,
+                way: 0,
             }
         }
 
@@ -1334,19 +1344,25 @@ mod tests {
         /// The words of the tick `now`, and its sweep, which both kernels answer alike. Returns whether it stops the planet.
         fn stops_at(&mut self, now: u64) -> bool {
             self.world.now = UniverseTick(now);
-            let at = self.world.now;
             if now.is_multiple_of(10) {
                 self.renews(self.p71.lowered());
                 if !self.silent.contains(&now) {
                     self.renews(self.s7.lowered());
-                    if self.wants.contains(&now) {
-                        let verb = DemandVerb::KeepAlive;
-                        self.ledger.record_demand(&self.p71, verb, at, Fence(1));
-                    }
                 }
             }
-            self.ledger
-                .record_demand(&self.p71, DemandVerb::Empty, at, Fence(1));
+            let said = now - self.way;
+            let is_beat = said.is_multiple_of(10);
+            let is_wish = is_beat & !self.silent.contains(&said) & self.wants.contains(&said);
+            let somebody_came = self.says_so & (said == self.people.start);
+            let is_empty = !self.people.contains(&said) & (is_beat | (said == self.people.end));
+            let words = [
+                (is_wish | somebody_came, DemandVerb::KeepAlive),
+                (is_empty, DemandVerb::Empty),
+            ];
+            for (_, verb) in words.into_iter().filter(|(is_said, _)| *is_said) {
+                let said = UniverseTick(said);
+                self.ledger.record_demand(&self.p71, verb, said, Fence(1));
+            }
             let (paced, specified) = self.world.sweep(&mut self.ledger);
             assert_eq!(paced, specified, "(tick {now}: the specification's answer)");
             let stop = LifecycleAction::Kill {
@@ -1417,7 +1433,8 @@ mod tests {
     /// ★ G-DEMAND-CUT 2 (rule B-6): the silence holds only a demand that still stood when the lease ended, at tick 240.
     /// Required, exact: with a last wish at tick 160 (80 ticks before the end of the lease, the longest life of a demand)
     /// the planet is held, and it stops 92 ticks behind the return at 400. With a last wish at 150 the demand ends at 231 by
-    /// its age, and the planet stops at 241. A planet that nobody ever wanted stops as soon as its drain ends, at 111.
+    /// its age, and the planet stops at 241. A planet that nobody ever wanted stops as soon as its drain ends, at 120 (★ RESTATED by F8-17b,
+    /// rule (m), before its run: its first word "empty" comes at 110; it was 111).
     ///
     /// PREDICTED on the text before the rule: FAILS at the first story alone (it stops at 251).
     ///
@@ -1431,7 +1448,7 @@ mod tests {
         });
         assert_eq!(
             stops,
-            [Some(492), Some(241), Some(111)],
+            [Some(492), Some(241), Some(120)],
             "[G-DEMAND-CUT 2] (the last wish at 160, at 150, never)"
         );
     }
@@ -1501,6 +1518,39 @@ mod tests {
             (None, 0, false, 1),
             "[G-DEMAND-CUT 7] (the stop up to tick 280, the corrections until then, the stop at 281, the corrections)"
         );
+    }
+
+    /// ★ G-WISH 3 (F8-17b, rule (m); ruling PH83; the step 1 plan's §3.128): the reconciler hears each word once in a beat, two ticks behind the tick in
+    /// which it was said. Required, exact:
+    /// - (a) an empty planet that a player has in range is never stopped;
+    /// - (b) one that nobody wants any more is stopped 91 ticks behind the last wish (81 of the demand, 10 of the drain), as with a word at each
+    ///   tick;
+    /// - (c) where somebody comes onto it in the last twenty ticks of that time, and it says so at once, it is never stopped. Where it does not say so, its
+    ///   last word "empty" still counts, and it is stopped with them on it;
+    /// - (d) when they are gone it says that it is empty, and it is stopped as soon as that word came and the drain ended.
+    ///
+    /// PREDICTED on the text before the rule, where a word "empty" counts for one beat: FAILS at (b): each beat has a tick in which no word counts, so
+    /// the drain begins anew in each beat, and the planet is never stopped.
+    ///
+    /// **Example.** A pilot flies away from a moon that nobody is on. Four and a half seconds later its computer is free for another realm. Where the pilot
+    /// turns round and lands in the last second, the moon stays.
+    #[test]
+    fn g_wish_3_the_reconciler_does_the_same_with_one_word_in_a_beat() {
+        let stopped = |last_wish: u64, people: Range<u64>, says_so: bool| {
+            let wants = 0..last_wish.saturating_add(1);
+            let mut story = InRange::new(DirectoryTuning::cloud(20), wants, 0..0);
+            (story.people, story.says_so, story.way) = (people, says_so, 2);
+            story.stopped(102, 1_100)
+        };
+        let (never, for_good) = (0..0, u64::MAX);
+        assert_eq!(stopped(for_good, never.clone(), true), None, "(a)");
+        assert_eq!(stopped(200, never, true), Some(291), "(b)");
+        for comes in 271..=288 {
+            let there = comes..for_good;
+            assert_eq!(stopped(200, there.clone(), true), None, "(c) at {comes}");
+            assert_eq!(stopped(200, there, false), Some(291), "(c) at {comes}");
+        }
+        assert_eq!(stopped(200, 285..503, true), Some(515), "(d)");
     }
 
     /// A settled world: `parents` star systems with ten planets each. Each realm runs, and each planet has a row that

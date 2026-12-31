@@ -28,7 +28,8 @@
 //! derivation, admission and composer · `artifact` the realms' grounds, asked for and kept · `ground`
 //! those grounds served by places · `early` the rows that come before the word that opens their picture · `weather` the realms' weather · `parents` who stands in whom ·
 //! `home` the dynamic-home derivation · `directory` the directory replies · `liveness` the self-fence,
-//! the retries and the bounded bootstrap · `register` the world build and the inbound dispatch.
+//! the retries and the bounded bootstrap · `seek` who has a player whom nobody names any more · `register` the world build and
+//! the inbound dispatch.
 //!
 //! The whole surface is re-exported here, so `vd_connection_plane::gateway::X` resolves exactly as
 //! it did when this was one file.
@@ -45,6 +46,7 @@ mod liveness;
 mod parents;
 mod register;
 mod routing;
+mod seek;
 mod session;
 mod shard;
 mod stats;

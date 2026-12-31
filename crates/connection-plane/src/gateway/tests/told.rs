@@ -9,14 +9,14 @@
 //! had it, and is turned as the world had it turned, round a player whose hull turns too ([`Eye`], F8-16a).
 
 use super::story::{
-    BEAT, Cast, GALAXY, HOLD, Line, NEAR, OUTAGE, Place, STAR_SYSTEMS, Said, Stood, Story, THIRD,
-    TOLD_BY, World, flies, frame_in, said_to, ship,
+    BEAT, COPY_TICKS, CUTS, Cast, GALAXY, HOLD, HZ, Line, NEAR, OUTAGE, Place, RING, STANDS_FOR,
+    STAR_SYSTEMS, Said, Stood, Story, THIRD, TOLD_BY, World, flies, frame_in, lag_ticks, lands,
+    said_to, ship,
 };
 use super::*;
 use std::borrow::Cow;
 use vd_core::glam::DQuat;
 use vd_core::pose::LatticePos;
-use vd_sim::stub::COPY_TICKS;
 
 /// ★ The hull that crosses between the two star systems in a story, with its pilot aboard. No player beside it loses it.
 fn crosses() -> RealmId {
@@ -25,6 +25,18 @@ fn crosses() -> RealmId {
 
 /// A realm as a client is told it: the realm that it stands in, and its look.
 type Told = (Option<RealmId>, Vec<u8>);
+
+/// ★ THE NUMBER OF A LOOK: in a story each look that a realm states later has a higher one ([`Story::look`]). That of its ground, then its size.
+type Number = (u64, u64);
+
+fn number_of(bag: &[u8]) -> Number {
+    let ground = vd_core::look::artifact_of_bag(bag).expect("a look's own bag");
+    let look = vd_core::look::look_of(bag).expect("a look's own bag");
+    (
+        ground.map_or(0, |[_, ground]| ground),
+        look.finite_extent() as u64,
+    )
+}
 
 /// A ship that went out of a picture: the number of the first picture without it and its tick, and the windows of that picture.
 type WentOut = ([u64; 2], Vec<(WindowId, RealmId)>);
@@ -60,9 +72,16 @@ struct Client {
     /// ([`WentOut`]); and the tick of the last picture in which a ship stood in another one and nobody told who was in that.
     way: Vec<(WindowId, RealmId)>,
     made_since: u64,
+    /// ★ The ships in which the last judged picture had somebody, and all that it had, both with the realms of its way up ([`Story::full`], [`Story::had`]).
+    full: BTreeSet<RealmId>,
+    drew: BTreeSet<RealmId>,
     stood: BTreeMap<RealmId, Stood>,
+    /// ★ Since when each ship moves as the last picture had it ([`Eye::moves_since`]).
+    moves: BTreeMap<RealmId, [u64; 2]>,
     out: BTreeMap<RealmId, WentOut>,
     untold: BTreeMap<RealmId, u64>,
+    /// The tick of the last judged picture.
+    judged: u64,
     /// The poses of the newest picture, in the order that they came in, and their tick.
     poses: Vec<RealmSnap>,
     tick: u64,
@@ -74,10 +93,13 @@ struct Client {
     /// realm's frame, until its first poses, the tick of the old picture's last ones (F8-16a).
     shown: Option<u64>,
     old: Option<u64>,
+    /// ★ The newest look that the client was told of each realm, with its number ([`number_of`]).
+    looks: BTreeMap<RealmId, (Vec<u8>, Number)>,
     /// How often the picture changed to another realm's frame, and how often the new one began behind the old one's last
-    /// tick, so there was no tick that both of them show.
+    /// tick, so there was no tick that both of them show; and for how many ticks the picture stood at the last change.
     turns: u64,
     apart: u64,
+    stood_for: u64,
     /// ★ The pictures that the client was shown (F8-16a): a tick in which the picture turns shows two.
     pictures: window::PictureClock,
     /// Where the last tick that was heard turned the picture, and said the old one in that same tick: the realm that the
@@ -123,6 +145,23 @@ impl Client {
     fn told_with_a_look(&self) -> BTreeSet<RealmId> {
         let looks = self.told.iter().filter(|(_, (_, bag))| !bag.is_empty());
         looks.map(|(realm, _)| *realm).collect()
+    }
+
+    /// ★ The realms that the client keeps something of and whose look is an older one now than the client was told before (F49), each with both numbers.
+    fn looks_that_go_back(&mut self) -> Vec<(RealmId, [Number; 2])> {
+        let kept = &self.kept;
+        self.looks.retain(|realm, _| kept.contains_key(realm));
+        let lit = self.told.iter().filter(|(_, (_, bag))| !bag.is_empty());
+        let looks = &mut self.looks;
+        let back = lit.filter_map(|(realm, (_, bag))| {
+            let held = looks.entry(*realm).or_default();
+            let (before, is_new) = (held.1, held.0 != *bag);
+            if is_new {
+                *held = (bag.clone(), number_of(bag));
+            }
+            (held.1 < before).then_some((*realm, [before, held.1]))
+        });
+        back.collect()
     }
 
     /// A word on the reliable lane.
@@ -195,7 +234,12 @@ impl Client {
         self.pictures.passes(part.universe_tick);
         (self.tick, self.is_posed) = (part.universe_tick.0, true);
         self.shown = Some(self.tick);
-        self.apart += u64::from(self.old.take().is_some_and(|old| self.tick > old));
+        let behind = self
+            .old
+            .take()
+            .map_or(0, |old| self.tick.saturating_sub(old));
+        self.apart += u64::from(behind > 0);
+        self.stood_for = behind;
     }
 
     /// The realms that the client still keeps and that its picture, now the `now`-th one, lacks for longer than `hold`
@@ -231,40 +275,50 @@ fn unlike(
 
 /// The way up from a player's realm, as the world had it at one tick: that realm and each one above it, up to the first
 /// one whose level of that tick the gateway does not hold, or whose still children it did not hear yet. Each with the
-/// window that holds the level.
+/// window of its lookers: those in the player's own realm, and those in the realm below it.
 type Way = BTreeMap<RealmId, WindowId>;
+
+/// The window of the realm `author` for those who look out of `child`: a realm of a way up says to them what they need beside its words to everybody (F8-17b, rule
+/// (n)). For those who stand in the realm itself the two are one.
+fn window_for(sessions: &GatewaySessions, author: RealmId, child: RealmId) -> Option<WindowId> {
+    let place = (Some(author), WindowScope::Child(child));
+    let mut windows = sessions.windows.all();
+    let found = windows.find(|(_, held)| (held.author(), held.scope()) == place);
+    found.map(|(id, _)| id)
+}
+
+/// Each realm of the way up `up` with the one whose lookers its window is for, leaf first.
+fn looked_out_of(
+    up: impl Iterator<Item = RealmId> + Clone,
+) -> impl Iterator<Item = (RealmId, RealmId)> {
+    let own = up.clone().take(1);
+    up.clone().zip(own.chain(up))
+}
 
 /// The way up from `origin` at tick `t`.
 fn way_up(story: &Story, rig: &Rig, origin: RealmId, t: u64) -> Way {
     let (world, sessions) = (story.stood(t), rig.world.resource::<GatewaySessions>());
     let up = std::iter::successors(Some(origin), |realm| world[realm].parent);
-    let (mut way, mut scope) = (Way::new(), WindowScope::Occupants);
-    for author in up {
-        let level = sessions
-            .windows
-            .all()
-            .filter(|(id, _)| story.is_served(*id))
-            .filter(|(_, held)| (held.author() == Some(author)) & (held.scope() == scope))
-            .find(|(_, held)| held.ingest.level_at(UniverseTick(t)).is_some());
-        let Some((window, _)) = level else { break };
-        way.insert(author, window);
-        scope = WindowScope::Child(author);
-    }
-    way
+    let has_it = |window: &WindowId| {
+        let mut ticks = sessions.windows.view(*window).ticks();
+        story.is_served(*window) && ticks.any(|at| at == UniverseTick(t))
+    };
+    let way = looked_out_of(up).map_while(|(author, child)| {
+        let window = window_for(sessions, author, child).filter(has_it);
+        window.map(|window| (author, window))
+    });
+    way.collect()
 }
 
 /// The windows that the picture of `client` is made of, leaf first, each with its author.
 fn made_of(rig: &Rig, client: NodeId) -> Vec<(WindowId, RealmId)> {
     let sessions = rig.world.resource::<GatewaySessions>();
     let scene = &sessions.by_session[&sessions.by_client[&client]].shadow;
-    let authors = || scene.chain_authors.iter().copied();
-    let scopes = std::iter::once(WindowScope::Occupants).chain(authors().map(WindowScope::Child));
     let parts = scene.fold.as_ref().map_or(0, |fold| fold.fresh_levels);
-    let hops = authors().zip(scopes).take(parts);
-    let made_of = hops.filter_map(|(author, scope)| {
-        let mut windows = sessions.windows.all();
-        let held = windows.find(|(_, held)| (held.author(), held.scope()) == (Some(author), scope));
-        held.map(|(id, _)| (id, author))
+    let hops = looked_out_of(scene.chain_authors.iter().copied()).take(parts);
+    let made_of = hops.filter_map(|(author, child)| {
+        let window = window_for(sessions, author, child);
+        window.map(|window| (window, author))
     });
     made_of.collect()
 }
@@ -278,25 +332,31 @@ fn round_it(story: &Story, rig: &Rig, origin: RealmId, t: u64) -> Vec<WindowId> 
     let tuning = window_tuning(rig.world.resource::<GatewayConfig>());
     let (world, sessions) = (story.stood(t), rig.world.resource::<GatewaySessions>());
     let up = std::iter::successors(Some(origin), |realm| world[realm].parent);
-    let scopes = std::iter::once(WindowScope::Occupants).chain(up.clone().map(WindowScope::Child));
-    let speaks = up.map(Some).zip(scopes).map_while(|round| {
-        let mut windows = sessions.windows.all();
-        let window = windows.find(|(_, held)| (held.author(), held.scope()) == round);
-        let speaks = window.filter(|(_, held)| held.ingest.confirmed(&tuning));
-        speaks.map(|(id, _)| id)
+    let speaks = |window: &WindowId| sessions.windows.view(*window).confirmed(&tuning);
+    let round = looked_out_of(up);
+    let round = round.map_while(|(author, child)| {
+        let window = window_for(sessions, author, child);
+        window.filter(speaks)
     });
-    speaks.collect()
+    round.collect()
 }
 
 /// ★ WHAT THE WORLD ITSELF ASKS FOR in a picture of tick `t`: each realm that was at that tick a child of a realm of
-/// `way`. A child that stands still is asked for where the gateway heard so, and that it is in range
-/// ([`Story::stands_there`]).
+/// `way`, and that the realm's level of the tick names. A child that stands still is asked for where the gateway heard so, and that it is in range
+/// ([`Story::stands_there`]). (★ RESTATED by F8-17b, stage S5: a level named each child that moves. Now it names whom one of the gateway's players has in
+/// range there, and who came to rest a moment ago. ★ AND BY STAGE S6: of those it asks for the ones that these players have in range, [`Story::names_at`].) ★ And one
+/// that flies is asked for where the players' own list names it, whatever the level says ([`Story::is_listed_at`]).
 fn due(story: &Story, way: &Way, origin: RealmId, t: u64) -> BTreeSet<RealmId> {
     let there = story.stood(t).iter();
     let there = there.filter(|(realm, _)| **realm != origin);
     let asked = there.filter(|(realm, place)| {
         let window = place.parent.and_then(|parent| way.get(&parent));
-        window.is_some_and(|window| place.moves | story.stands_there(*window, **realm, t))
+        window.is_some_and(|window| {
+            let [_, is_named] = story.names_at(*window, **realm, t);
+            is_named
+                | story.stands_there(*window, **realm, t)
+                | story.is_listed_at(*window, **realm, t)
+        })
     });
     asked.map(|(realm, _)| *realm).collect()
 }
@@ -321,8 +381,8 @@ struct Eye<'a> {
     tick: u64,
     /// The words by which the picture has each ship with a push, and each one that docks and takes off.
     words: BTreeMap<RealmId, Vec<(RealmId, u64)>>,
-    /// By how many ticks the part of the computer of each realm stands ahead of its world; and each number of ticks that
-    /// would be right for all that stays with that computer, the nearest first.
+    /// By how many ticks the part of the computer of each realm stands ahead of its world: the number that suits best all that stays with that computer; and each number of
+    /// ticks that would be right for it, the nearest first.
     ahead: BTreeMap<RealmId, i64>,
     may: BTreeMap<RealmId, Vec<i64>>,
     /// The realms whose turn the gateway cannot know now, each with the oldest and the newest tick of its words: a window
@@ -331,6 +391,8 @@ struct Eye<'a> {
     /// The ships with something in them ([`Story::hangars`]), and their rows.
     holders: BTreeSet<RealmId>,
     ships: BTreeMap<RealmId, StampedPose>,
+    /// Whom a level of the tick names in the windows that the picture is made of and that hold the tick ([`Story::holds`]).
+    named: BTreeSet<RealmId>,
 }
 
 /// What is wrong in a picture: each realm that it lacks, and each one that it draws at another place than the world had it
@@ -351,7 +413,7 @@ impl<'a> Eye<'a> {
         let world = story.stood(tick);
         let judge = |world: Cow<'a, World>| {
             let eye = Eye::of(story, world, (origin, tick), way, rows);
-            let wrong = eye.misplaced(story, asked, rows);
+            let wrong = eye.misplaced(story, way, asked, rows);
             (eye, wrong)
         };
         let (eye, wrong) = judge(Cow::Borrowed(world));
@@ -393,16 +455,26 @@ impl<'a> Eye<'a> {
         others.sort_by_key(|realm| up(*realm).count());
         let docks = |realm: &RealmId| story.hangars.iter().any(|(_, inside)| inside == realm);
         let drawn: BTreeSet<RealmId> = rows.iter().map(|row| row.realm).collect();
-        // (And of each ship that ended, where the picture has it still.)
+        // (And of each ship that ended, where the picture has it still. ★ And of each one that lands and flies off: CORRECTED with stage S5 of F8-17b, FOUND by two
+        // wide runs. System 7's computer hung, and so did the one of the player's ship, for 34 ticks. In the first picture behind that a ship stood by
+        // System 7's last word on the third planet still, and it had flown off since.)
         let is_over =
             |realm: &RealmId, place: &Place| place.parent.is_none() & drawn.contains(realm);
         let pushed = world.iter();
-        let pushed = pushed
-            .filter(|(realm, place)| (place.swing_m > 0.0) | docks(realm) | is_over(realm, place));
-        let words = pushed.map(|(realm, _)| (*realm, story.words_for(way, *realm, tick)));
+        let pushed = pushed.filter(|(realm, place)| {
+            let is_pushed = (place.swing_m > 0.0) | story.can_rest(**realm);
+            is_pushed | docks(realm) | lands(**realm) | is_over(realm, place)
+        });
+        let words = pushed.map(|(realm, _)| {
+            let mut words = story.words_for(way, *realm, tick);
+            words.extend(story.stands_by(way, *realm, tick));
+            (*realm, words)
+        });
         let words = words.collect();
         let holders: BTreeSet<RealmId> = story.hangars.iter().map(|(holder, _)| *holder).collect();
         let ships = rows.iter().filter(|row| holders.contains(&row.realm));
+        let windows = way.iter().filter(|(window, _)| story.holds(*window, tick));
+        let windows: Way = windows.map(|(window, of)| (*of, *window)).collect();
         let mut eye = Eye {
             world,
             origin,
@@ -410,38 +482,64 @@ impl<'a> Eye<'a> {
             words,
             ahead: BTreeMap::new(),
             may: BTreeMap::new(),
-            unknown: story.heard_once(tick),
+            unknown: story.heard_once(way, tick),
             ships: ships.map(|row| (row.realm, row.pose)).collect(),
             holders,
+            named: due(story, &windows, origin, tick),
         };
+        let holds_the_player: BTreeSet<RealmId> = round.iter().skip(1).copied().collect();
         for computer in round.into_iter().chain(others) {
             let mut tries: Vec<i64> = story.instants_about(computer, tick).collect();
             if tries.len() == 1 {
                 continue;
             }
             tries.sort_by_key(|ahead| ahead.abs());
-            // (One that crossed a moment ago can be there by the word of the other computer.)
+            // (One that crossed a moment ago can be there by the word of the other computer. And one that the computer names no more is there by a word of its own:
+            // [`Story::went_ahead`].)
+            // (★ And one that landed or took off near the tick can stand there as it moved before or since: [`Eye::misplaced`]. So it tells no instant of the computer; FOUND by the
+            // wide runs of the busy casts.)
             let stays = |row: &&RealmSnap| {
                 let ways = story.ways_of(row.realm, tick, &[]);
-                ways.iter().all(|way| way.parent == Some(computer))
+                let moves_alike = (ways.len() == 1) | eye.named.contains(&row.realm);
+                (moves_alike & ways.iter().all(|way| way.parent == Some(computer)))
+                    && story.went_ahead(way, row.realm, tick).is_empty()
             };
             let own: Vec<&RealmSnap> = rows.iter().filter(stays).collect();
-            tries.retain(|ahead| {
-                eye.ahead.insert(computer, *ahead);
-                let mut parts = own
+            // (★ Where the player's own realm stands in the computer's one is a word of that computer too, and the row of the computer's realm shows it. FOUND by a
+            // wide run at the game's own beat of 25 ticks: the player's ship was all that the picture had of System 8, whose computer paused.)
+            let round_the_player = rows.iter().find(|row| row.realm == computer);
+            let round_the_player =
+                round_the_player.filter(|_| holds_the_player.contains(&computer));
+            // (★ CORRECTED; FOUND by the wide runs of the busy casts: the number was the first one that is right, and a row far away is right to a kilometre only. **Example.** A
+            // ship flies a tenth of a light year away from System 8. Its planets are right where they stand and two ticks before that, and System 7, which is near, is not.)
+            let mut suits: Vec<(i64, f64)> = Vec::new();
+            for ahead in tries {
+                eye.ahead.insert(computer, ahead);
+                let parts = own
                     .iter()
-                    .map(|row| eye.off(row, &eye.world[&row.realm], *ahead));
-                parts.all(|(_, is_right)| is_right)
-            });
+                    .map(|row| eye.off(row, &eye.world[&row.realm], ahead));
+                let round = round_the_player.map(|row| {
+                    let way = &eye.world[&row.realm];
+                    eye.off(row, way, eye.ahead_of(way))
+                });
+                let off_m = parts
+                    .chain(round)
+                    .try_fold(0.0, |all, (off, is_right)| is_right.then_some(all + off[0]));
+                suits.extend(off_m.map(|off_m| (ahead, off_m)));
+            }
+            let best = suits
+                .iter()
+                .min_by(|(_, one), (_, other)| one.total_cmp(other));
             eye.ahead
-                .insert(computer, tries.first().copied().unwrap_or(0));
-            eye.may.insert(computer, tries);
+                .insert(computer, best.map_or(0, |(ahead, _)| *ahead));
+            let may = suits.iter().map(|(ahead, _)| *ahead);
+            eye.may.insert(computer, may.collect());
         }
         eye
     }
 
-    /// The ticks of the words by which the picture can have `realm`, whoever says them: none for a thing that nobody pushes and
-    /// that flies on in its realm.
+    /// The ticks of the words by which the picture can have `realm`, whoever says them, also of the one that it stands still: none for a thing that nobody pushes
+    /// and that flies on in its realm.
     fn said_of(&self, realm: RealmId) -> Vec<u64> {
         let words = self.words.get(&realm).into_iter().flatten();
         words.map(|(_, said)| *said).collect()
@@ -493,10 +591,29 @@ impl<'a> Eye<'a> {
         }
     }
 
+    /// The same of the ship `own` round the player, as it moves now. ★ Where the gateway has no word of its new computer yet, the last word of the one before speaks (F8-17b, ruling
+    /// PH86; CORRECTED, FOUND by the first wide run at 20 ticks a second).
+    ///
+    /// **Example.** A ship flies from System 8 into System 7 while its pilot pushes, and the player stands in a shuttle in its hangar. Two ticks later the gateway has no window at
+    /// System 7 for them yet. So the ship goes on by System 8's last word, which says a speed and no push: it is 22 cm behind, and the whole sky round the player with it.
+    fn words_round(&self, own: RealmId) -> Vec<u64> {
+        let now = self.world[&own].parent;
+        let words = self.words.get(&own).into_iter().flatten();
+        let is_told = words.clone().any(|(by, _)| Some(*by) == now);
+        let words = words.filter(|(by, _)| !is_told | (Some(*by) == now));
+        let words: Vec<u64> = words.map(|(_, said)| *said).collect();
+        if words.is_empty() {
+            vec![self.tick]
+        } else {
+            words
+        }
+    }
+
     /// Where `realm` stands round the player's realm in metres and in the axes of the world, if it moves as `way` says and stands
     /// `ahead` ticks ahead of its world, and how exact that is: both are counted up to the first realm that holds the two. The player's
-    /// realm stands there by the word of the tick `by[0]`, and `realm` by the one of `by[1]`.
+    /// realm, or the ship round it that somebody pushes, stands there by the word of the tick `by[0]`, and `realm` by the one of `by[1]`.
     fn round(&self, realm: RealmId, way: &Place, ahead: i64, by: [u64; 2]) -> (DVec3, f64) {
+        let pushed_round = self.is_pushed_round();
         let goes = |below: RealmId| {
             if below == realm {
                 way
@@ -514,7 +631,7 @@ impl<'a> Eye<'a> {
                 } else {
                     self.ahead_of(place)
                 };
-                let said = [(self.origin, by[0]), (realm, by[1])];
+                let said = [(pushed_round, by[0]), (realm, by[1])];
                 let said = said.iter().find(|(pushed, _)| *pushed == below);
                 let said = said.filter(|_| place.swing_m > 0.0);
                 let stands = said.map_or_else(
@@ -542,6 +659,17 @@ impl<'a> Eye<'a> {
             return (here - in_the_sky_m, row.pose.orient);
         }
         (self.facing() * here, self.facing() * row.pose.orient)
+    }
+
+    /// ★ The ship round the player that somebody pushes: the player's own one, or the one in whose hangar the player's shuttle stands (F8-17b, ruling PH86; CORRECTED, FOUND by a
+    /// reader: the words of the player's own realm alone were asked). Without one it is the player's realm.
+    ///
+    /// **Example.** A player goes through the door of a shuttle in the hangar of the ship that they steer. System 7's line is cut, so each picture has the ship by a word of half a
+    /// second ago. What is round the player stands by that word before the door and behind it.
+    fn is_pushed_round(&self) -> RealmId {
+        let mut up = std::iter::successors(Some(self.origin), |realm| self.world[realm].parent);
+        up.find(|realm| self.world[realm].swing_m > 0.0)
+            .unwrap_or(self.origin)
     }
 
     /// ★ Where a told row stands in the ship that holds it, and how it is turned there (F8-16c, rule C-6): by the row of that ship
@@ -582,10 +710,8 @@ impl<'a> Eye<'a> {
             return (off, (off[0] <= within_m) & (off[1] <= ASKEW));
         }
         let (here, facing) = self.sees(row);
-        let (owns, theirs) = (
-            self.words_of(self.origin, &self.world[&self.origin]),
-            self.words_of(row.realm, way),
-        );
+        let own = self.is_pushed_round();
+        let (owns, theirs) = (self.words_round(own), self.words_of(row.realm, way));
         let all = owns
             .iter()
             .flat_map(|own| theirs.iter().map(|their| [*own, *their]));
@@ -620,15 +746,37 @@ impl<'a> Eye<'a> {
         askew.map(|row| row.realm).collect()
     }
 
+    /// ★ Since when a ship moves as the picture has it in `row`: of all the ways in which it moved lately, the oldest one that the row fits and the newest one. (In the tick in which it takes off it
+    /// fits two.) None where it fits none: that is judged above.
+    fn moves_since(&self, story: &Story, row: &RealmSnap) -> Option<[u64; 2]> {
+        let ways = story.ways_of(row.realm, self.tick, &self.said_of(row.realm));
+        let fits = ways
+            .iter()
+            .filter(|way| way.parent.is_some() && self.off(row, way, self.ahead_of(way)).1);
+        let since: BTreeSet<u64> = fits.map(|way| way.since).collect();
+        Some([*since.first()?, *since.last()?])
+    }
+
     /// The realms of `asked` that the picture `rows` lacks, and each one that it draws at another place than the world had it
     /// or turned another way, with how far off that is.
     ///
     /// A hull that parked or flew off near this tick, and that no level of the tick names to the player, can stand where a word
-    /// from before or from behind that says ([`Story::ways_of`]); and one that crossed near it, where the last word of the
-    /// computer on the other side has it. That word can be older than what the same computer says now, so near an outage it
-    /// stands at an instant of its own ([`Story::instants_about`]). (★ CORRECTED; FOUND by a wide run: so it is with the last
+    /// from before or from behind that says ([`Story::ways_of`]). (★ No level of the windows that the picture is made of: CORRECTED with stage S5 of F8-17b, FOUND by
+    /// a wide run. The player's ship had flown into System 7 four ticks before, whose window had three levels yet, so the picture went up by System 8 still, and by
+    /// the galaxy's last word, 22 ticks old. In that word a ship was parked that had flown to another place since, as System 7's own level said.)
+    ///
+    /// And one that crossed near it can stand where the last word of the computer on the other side has it. That word can be older than what the same computer
+    /// says now, so near an outage it stands at an instant of its own ([`Story::instants_about`]). (★ CORRECTED; FOUND by a wide run: so it is with the last
     /// word of a hull that went out and came back in, on the side where it is now.)
-    fn misplaced(&self, story: &Story, asked: &BTreeSet<RealmId>, rows: &[RealmSnap]) -> Wrong {
+    ///
+    /// And one that no level names to the player any more, behind a pause of its computer, stands where its last word goes on to ([`Story::went_ahead`]).
+    fn misplaced(
+        &self,
+        story: &Story,
+        way: &[(WindowId, RealmId)],
+        asked: &BTreeSet<RealmId>,
+        rows: &[RealmSnap],
+    ) -> Wrong {
         let drawn: BTreeSet<RealmId> = rows.iter().map(|row| row.realm).collect();
         let lacks = asked.difference(&drawn).map(|realm| (*realm, None));
         let wrong = rows.iter().filter_map(|row| {
@@ -641,19 +789,22 @@ impl<'a> Eye<'a> {
             let crossed = ways.iter().any(|way| way.parent != here.parent);
             let mut ways = ways
                 .iter()
-                .filter(|_| crossed | !asked.contains(&row.realm));
-            let is_right = ways.any(|way| {
-                // (The universe stands in no other realm. Where the eye itself is wrong, it is off too.)
-                let Some(parent) = way.parent else {
-                    return false;
-                };
-                if crossed {
-                    let mut all = story.instants_about(parent, self.tick);
-                    return all.any(|ahead| self.off(row, way, ahead).1);
-                }
-                let may = self.may.get(&parent).map_or(&[0][..], Vec::as_slice);
-                may.iter().any(|ahead| self.off(row, way, *ahead).1)
-            });
+                .filter(|_| crossed | !self.named.contains(&row.realm));
+            let went = || story.went_ahead(way, row.realm, self.tick).into_iter();
+            let is_right = went().any(|ahead| self.off(row, here, ahead).1);
+            let is_right = is_right
+                || ways.any(|way| {
+                    // (The universe stands in no other realm. Where the eye itself is wrong, it is off too.)
+                    let Some(parent) = way.parent else {
+                        return false;
+                    };
+                    if crossed {
+                        let mut all = story.instants_about(parent, self.tick);
+                        return all.any(|ahead| self.off(row, way, ahead).1);
+                    }
+                    let may = self.may.get(&parent).map_or(&[0][..], Vec::as_slice);
+                    may.iter().any(|ahead| self.off(row, way, *ahead).1)
+                });
             (!is_right).then_some((row.realm, Some(off)))
         });
         lacks.chain(wrong).collect()
@@ -676,9 +827,8 @@ fn askew(one: DQuat, other: DQuat) -> f64 {
 }
 
 /// The naive shelf of one client: each realm's last look with the picture that it was seen in, and how many pictures the
-/// client was shown. (★ CORRECTED by F8-15e part (i): it counted the ticks before.) And the charter that
-/// was stated last of each realm that the client keeps: a window that opens anew says the looks before the charters. With the
-/// picture in which the client kept the realm last: the charter stays known for one hold behind that (F8-16a).
+/// client was shown. (★ CORRECTED by F8-15e part (i): it counted the ticks before.) And what was stated last of each realm that the client
+/// keeps ([`Known`]).
 ///
 /// ★ A look that no window states ages only in a picture that has a new word of its realm (F8-16a, rule 17): the tick of the
 /// word that each realm stood by in the last picture that showed it, and the tick of the last picture. One that a window
@@ -688,26 +838,50 @@ fn askew(one: DQuat, other: DQuat) -> f64 {
 struct Shelf {
     looks: BTreeMap<RealmId, (Vec<u8>, u64)>,
     live: BTreeSet<RealmId>,
-    charters: BTreeMap<RealmId, (Vec<u8>, u64)>,
+    known: BTreeMap<RealmId, Known>,
     now: u64,
     said: BTreeMap<RealmId, UniverseTick>,
     at: Option<UniverseTick>,
 }
 
-/// The authors of a chain, leaf first, with what each one's window heard.
-type Chained<'a> = (Vec<RealmId>, Vec<&'a window::WindowIngest>);
+/// ★ WHAT A CLIENT WAS TOLD OF A REALM: the newest look that it stated of itself and the newest charter that was stated of it, each with its tick. A window
+/// that opens anew says the looks before the charters, and it can be some ticks behind the one that closed (F49). With the picture in which the client kept the
+/// realm last: what was told of it stays known for one hold behind that (F8-16a).
+#[derive(Clone, Debug, Default)]
+struct Known {
+    own: Option<(UniverseTick, Vec<u8>)>,
+    charter: Option<(UniverseTick, Vec<u8>)>,
+    kept: u64,
+}
+
+/// The authors of a chain, leaf first, each with its realm as the looker of its window reads it.
+type Chained<'a> = (Vec<RealmId>, Vec<window::View<'a>>);
 
 impl Shelf {
-    /// The look of `realm` as the windows of `chain` state it now ([`window::scene_bag`]), with the charter that was stated
-    /// of it last.
-    fn states(&mut self, realm: RealmId, (authors, ingests): &Chained<'_>) -> Option<Vec<u8>> {
-        if let Some(stated) = ingests.iter().find_map(|held| held.charter_of(realm)) {
-            self.charters.insert(realm, (stated.to_vec(), self.now));
+    /// The look of `realm` where the windows of `chain` state one now ([`window::scene_bag`]): the newest own look and the newest charter that they
+    /// state, or that the client knows.
+    fn states(&mut self, realm: RealmId, (authors, views): &Chained<'_>) -> Option<Vec<u8>> {
+        let is_drawn = !window::scene_bag(realm, authors, views).is_empty();
+        // (Of two windows that hold one the newest speaks, and of two of one tick the nearer window's.)
+        let looks = views.iter().rev().filter_map(|view| view.look_of(realm));
+        let own = looks.filter(|_| is_drawn).max_by_key(|(at, _)| *at);
+        let charters = views.iter().rev();
+        let charters = charters.filter_map(|view| view.charter_of(realm));
+        let charter = charters.max_by_key(|(at, _)| *at);
+        if own.is_some() | charter.is_some() {
+            let known = self.known.entry(realm).or_default();
+            known.kept = self.now;
+            for (stated, held) in [(own, &mut known.own), (charter, &mut known.charter)] {
+                let before = held.as_ref().map(|(at, _)| *at);
+                let newer = stated.filter(|(at, _)| Some(*at) >= before);
+                let newer = newer.map(|(at, look)| (*at, look.bag().to_vec()));
+                *held = newer.or_else(|| held.take());
+            }
         }
-        let bag = window::scene_bag(realm, authors, ingests);
-        let charter = self.charters.get(&realm);
-        let charter = charter.map(|(bag, _)| bag.as_slice());
-        (!bag.is_empty()).then(|| crate::look::composed_bag(&bag, charter))
+        let known = self.known.get(&realm).filter(|_| is_drawn)?;
+        let (_, own) = known.own.as_ref().expect("a window states it");
+        let charter = known.charter.as_ref().map(|(_, bag)| bag.as_slice());
+        Some(crate::look::composed_bag(own, charter))
     }
 
     /// The client was told a picture that stands by these words. The looks of the last picture are one picture old in it, and
@@ -773,44 +947,49 @@ fn made(
     let session = &sessions.by_session[&sessions.by_client[&client]];
     let scene = &session.shadow;
     let origin = scene.origin.expect("a client that hears a picture has one");
-    let rows: Vec<window::CatalogRow> = sessions
-        .windows
-        .all()
-        .filter(|(_, held)| held.author().is_some())
-        .map(|(id, held)| window::CatalogRow {
+    let lookers = sessions.windows.all();
+    let lookers = lookers.filter_map(|(id, held)| {
+        let round = child_of(held.scope()).zip(held.author());
+        round.map(|(child, author)| (id, child, author))
+    });
+    let rows: Vec<window::CatalogRow> = lookers
+        .map(|(id, child, author)| window::CatalogRow {
             window: id,
-            scope: held.scope(),
-            author: held.author().expect("a window with a name"),
-            confirmed: held.ingest.confirmed(&tuning),
+            child,
+            author,
+            confirmed: sessions.windows.view(id).confirmed(&tuning),
         })
         .collect();
     let catalog = window::Catalog::of(&rows);
     // (Where a hull that crossed has two ways up, F8-16a, rule 15, the one that is asked for.)
-    let taken = |child: RealmId, way: &[window::ChainHop]| {
-        let authors = scene.chain_authors.iter().copied();
-        let above = authors.skip_while(|author| *author != child).skip(1);
-        let is_drawn = way.iter().map(|hop| hop.author).eq(above);
-        let is_asked = by.windows(2).any(|both| both == [child, way[0].author]);
-        (is_asked, is_drawn, std::cmp::Reverse(way[0].window))
-    };
-    let chain_of = |origin: RealmId| -> Chained<'_> {
+    let chain_of = |origin: RealmId, by: &[RealmId], shown: &[RealmId]| -> Chained<'_> {
+        let taken = |child: RealmId, way: &[window::ChainHop]| {
+            let authors = shown.iter().copied();
+            let above = authors.skip_while(|author| *author != child).skip(1);
+            let is_drawn = way.iter().map(|hop| hop.author).eq(above);
+            let is_asked = by.windows(2).any(|both| both == [child, way[0].author]);
+            (is_asked, is_drawn, std::cmp::Reverse(way[0].window))
+        };
         let hops = window::derive_chain(origin, &catalog, &taken).hops;
-        let heard = hops.iter().map(|hop| &sessions.windows[&hop.window].ingest);
+        let heard = hops.iter().map(|hop| sessions.windows.view(hop.window));
         (hops.iter().map(|hop| hop.author).collect(), heard.collect())
     };
     let from = model.turned.as_ref().map(|(before, ..)| *before);
     let (old, new): (Vec<_>, Vec<_>) = told
         .iter()
         .partition(|told| from.is_some() & (told.origin == from));
+    // (★ CORRECTED, FOUND by a reader: the old one was read by the way of the new one. A player leaves a ship right behind the edge, and the ship has two ways up then.)
+    let went_by = old.last().map(|told| told.way.clone());
+    let went_by = went_by.unwrap_or_else(|| scene.chain_authors.to_vec());
     old.into_iter().for_each(|told| shelf.passes(told));
     if let Some((before, shown, now)) = &model.turned {
         assert_eq!(
             shelf.now, *now,
             "the old picture is the one that was told last"
         );
-        shelf.says(shown, &chain_of(*before), *now);
+        shelf.says(shown, &chain_of(*before, &went_by, &went_by), *now);
     }
-    let chain = chain_of(origin);
+    let chain = chain_of(origin, by, &scene.chain_authors);
     // (★ CORRECTED: a picture that turns is told at the tick in which it meets the old one, and behind it at its newest tick.
     // What no window states in the first of the two is not a look of that picture. FOUND by a wide run: a ship's look ended
     // in the tick in which the player landed.)
@@ -899,15 +1078,30 @@ struct Audience {
     carried: usize,
     /// The realms that a picture showed with a look that no window stated then: the shelf of looks held it.
     shelved: BTreeSet<RealmId>,
+    /// ★ How often a level of a picture's own tick named one that moves and that is out of the player's range, and the picture did not have it (F8-17b, rule (q)).
+    far: usize,
+    /// ★ How often a picture turned with no tick that both show because the player's new realm, or one round it, had just flown over an edge ([`Story::crossed_lately`]), and the gateway forced no turn in that tick;
+    /// for how many ticks the picture stood then at most; and how many turns the gateway had forced before.
+    over_an_edge: u64,
+    stood_for: u64,
+    forced: u64,
 }
 
 impl Audience {
     /// Hold each client of `story` against its picture after tick `at`, in which the gateway sent `sent`.
-    fn hear(&mut self, story: &Story, rig: &Rig, at: u64, sent: &[(NodeId, MsgClass, Vec<u8>)]) {
+    fn hear(
+        &mut self,
+        story: &mut Story,
+        rig: &Rig,
+        at: u64,
+        sent: &[(NodeId, MsgClass, Vec<u8>)],
+    ) {
         let hold = window_tuning(rig.world.resource::<GatewayConfig>()).hold_ttl_ticks;
         let mut told_by = crate::tally::take_told();
-        // ★ Whom the pictures before this tick had, by the realm whose next picture goes on from them: the players of one realm share it.
-        let mut had: BTreeMap<RealmId, BTreeSet<RealmId>> = BTreeMap::new();
+        // ★ Whom the pictures before this tick had, and in which realms they had somebody, by the realm whose next picture goes on from them: the players of one
+        // realm share it.
+        let mut drew: BTreeMap<RealmId, BTreeSet<RealmId>> = BTreeMap::new();
+        let mut full: BTreeMap<RealmId, BTreeSet<RealmId>> = BTreeMap::new();
         for (client, realm) in &story.players {
             let model = self.models.get(client).map(|(model, _)| model);
             for (model, origin) in model
@@ -915,15 +1109,27 @@ impl Audience {
                 .into_iter()
                 .flatten()
             {
-                let ships = model.stood.keys();
-                let had = origin.map(|origin| had.entry(origin).or_default());
-                had.into_iter().for_each(|had| had.extend(ships.clone()));
+                let Some(origin) = origin else {
+                    continue;
+                };
+                drew.entry(origin).or_default().extend(&model.drew);
+                full.entry(origin).or_default().extend(&model.full);
             }
         }
-        for (client, realm) in &story.players {
+        let players = story.players.clone();
+        let forced = rig.stats().window_origin_swap_forced;
+        let is_forced = std::mem::replace(&mut self.forced, forced) < forced;
+        for (client, realm) in &players {
             let by_words = told_by.remove(client).unwrap_or_default();
             let (model, shelf) = self.models.entry(*client).or_default();
+            let apart = model.apart;
             let spoken = model.hear(said_to(sent, *client));
+            let turned = (model.apart > apart).then_some(model.origin).flatten();
+            let is_over = turned.is_some_and(|into| story.crossed_lately(into, model.tick));
+            self.over_an_edge += u64::from(is_over & !is_forced);
+            if is_over {
+                self.stood_for = self.stood_for.max(model.stood_for);
+            }
             let t = model.is_posed.then_some(model.tick);
             assert!(
                 !(spoken & story.pauses(*client, at)),
@@ -958,6 +1164,13 @@ impl Audience {
                 "[G-TOLD] tick {at}, {client:?}: the picture shows no look of {dark:?}"
             );
             model.is_whole |= lacks == 0;
+            // ★ NO LOOK GOES BACK (F8-17b, F49; FOUND by the comparison of the two gateways' pictures, since no claim asked for it): a realm that
+            // changed its look keeps the new one in each picture of the player, whoever told it and however late the other words are.
+            let back = model.looks_that_go_back();
+            assert!(
+                back.is_empty(),
+                "[G-TOLD] tick {at}, {client:?}: a look goes back: {back:?}"
+            );
             let way = made_of(rig, *client);
             // ★ A HULL THAT CROSSES IS SEEN FOR AS LONG AS NOBODY SAYS MORE OF IT (FOUND by a second review): one that goes on by its last
             // word has the look of that word too. Before, it went dark one hold behind the word. (A hull whose own computer says no
@@ -985,10 +1198,10 @@ impl Audience {
             let now = model.pictures.passed();
             let before = model.turned.as_ref();
             let before = before.map_or(shelf.now, |(.., last)| *last);
-            shelf.charters.retain(|realm, (_, kept)| {
-                let is_known = *kept + 1 + hold >= before;
+            shelf.known.retain(|realm, known| {
+                let is_known = known.kept + 1 + hold >= before;
                 let is_kept = model.kept.contains_key(realm);
-                *kept = if is_kept { now } else { *kept };
+                known.kept = if is_kept { now } else { known.kept };
                 is_known
             });
             let ways = ways_round(rig, *client, model.levelled & !model.is_posed).into_iter();
@@ -1038,6 +1251,12 @@ impl Audience {
             let Some(t) = t else {
                 continue;
             };
+            story.full = full.get(&origin).cloned().unwrap_or_default();
+            story.had = drew.get(&origin).cloned().unwrap_or_default();
+            let drawn = model.poses.iter().map(|row| row.realm);
+            let up = way.iter().map(|(_, author)| *author);
+            story.drawn = Some(drawn.chain(up).collect());
+            let story: &Story = story;
             let mut asked = due(story, &way_up(story, rig, origin, t), origin, t);
             // (A ship that the picture before had is asked for where a window of this one tells of it: the first of the three limits below, F32.)
             asked.retain(|realm| {
@@ -1051,27 +1270,58 @@ impl Audience {
                 [],
                 "[G-TOLD] tick {at}, {client:?}: the world of tick {t} and the picture"
             );
+            // ★ NO SHIP GOES BACK TO WHERE IT WAS (F8-17b, ruling PH86; ADDED, FOUND by a reader: a ship that took off right at the edge of System 7 stood at its berth again for one
+            // picture, and no claim asked for it): where a player's picture goes on by the same windows, a ship that took off, came to rest or docked in the last one does not move in this one
+            // as it did before that. (Where a computer stops, each part of a picture stands at an instant of its own.)
+            let is_exact = !matches!(story.line(), Line::Bad | Line::Pauses);
+            let moves = model.poses.iter();
+            let moves = moves.filter(|row| matches!(row.realm, RealmId::Ship(_)));
+            let moves: BTreeMap<RealmId, [u64; 2]> = moves
+                .filter_map(|row| Some((row.realm, eye.moves_since(story, row)?)))
+                .collect();
+            let had = model.moves.iter().filter(|_| is_exact & (model.way == way));
+            let back: Vec<(RealmId, [u64; 2])> = had
+                .filter_map(|(realm, [had, _])| Some((*realm, [*had, moves.get(realm)?[1]])))
+                .filter(|(_, [had, now])| now < had)
+                .collect();
+            assert!(
+                back.is_empty(),
+                "[G-TOLD] tick {at}, {client:?}: in the picture of tick {t} these ships move as they did before, and since when they did so in the last one: {back:?}"
+            );
+            model.moves = moves;
             // ★ NOBODY IS THERE BY AN OLD WORD (F8-16c, rules C-6 and 17; [`Story::may_have`]): a ship that landed, docked or ended while a
             // carrier was away does not come back with the carrier. (The players of one realm share its picture. So it can have whom any of
             // their last ones had.)
             let drawn: BTreeSet<RealmId> = model.poses.iter().map(|row| row.realm).collect();
+            let holders = drawn.iter().filter_map(|realm| model.told.get(realm)?.0);
+            let up = way.iter().map(|(_, author)| *author);
+            model.full = holders.chain(up.clone()).collect();
+            model.drew = drawn.iter().copied().chain(up).collect();
             let ships = drawn.iter().copied().filter(|realm| flies(*realm));
             let ships: BTreeSet<RealmId> = ships.collect();
-            let ghosts = ships.iter().filter(|realm| {
-                let was_there = had.get(&origin).is_some_and(|had| had.contains(realm));
+            // ★ NOR DOES ONE STAND THERE THAT IS OUT OF THE PLAYER'S RANGE (F8-17b, stage S6, rule (q); [`Looks::has_row`]): a level names whom any player of the gateway has in
+            // range. (ASKED since then of each realm, and not of the ships that never land alone.)
+            let ghosts = drawn.iter().filter(|realm| {
+                let was_there = story.had.contains(realm);
                 !story.may_have(&way, **realm, t, was_there)
             });
             let ghosts: Vec<RealmId> = ghosts.copied().collect();
             assert!(
                 ghosts.is_empty(),
-                "[G-TOLD] tick {at}, {client:?}: the picture of tick {t} has {ghosts:?} by an old word"
+                "[G-TOLD] tick {at}, {client:?}: the picture of tick {t} has {ghosts:?} by an old word or out of range"
             );
+            let far = way.iter().flat_map(|(window, _)| {
+                let there = story.stood(t).keys();
+                there.filter(|realm| story.names_at(*window, **realm, t) == [true, false])
+            });
+            self.far += far.filter(|realm| !drawn.contains(realm)).count();
             // ★ WHO IS IN THE PICTURE STAYS IN IT (F8-16a and F8-16c, rule 17; [`Story::stays`]): one computer names a ship no more, and the next
             // one's word comes over another line. (One whose last word is of the inside of a ship goes out with that ship.)
             let is_placed =
                 |by: RealmId| drawn.contains(&by) | way.iter().any(|(_, author)| *author == by);
             let lacks = model.stood.iter().filter(|(realm, had)| {
-                let is_out = !ships.contains(realm) & (**realm != origin);
+                let rests = story.can_rest(**realm) & !story.stood(t)[*realm].moves;
+                let is_out = !ships.contains(realm) & (**realm != origin) & !rests;
                 let stays = story.stays(&way, **realm, t, **had);
                 is_out & stays.is_some_and(is_placed)
             });
@@ -1079,6 +1329,19 @@ impl Audience {
             assert!(
                 lacks.is_empty(),
                 "[G-TOLD] tick {at}, {client:?}: the picture of tick {t} lacks {lacks:?}, which the one before had"
+            );
+            // ★ WHO STANDS STILL STAYS UNTIL A LEVEL SAYS WHERE IT IS (ADDED with stage S5 of F8-17b, FOUND by a story whose line is cut; [`Story::must_show`]). (The claim
+            // before asks of the ships that never land.) **Example.** A freighter takes off from a port while System 7's line is cut. The statement that it stands there no
+            // more is here three ticks before the first level. Before, the freighter was out of the picture for these ticks, and the shuttle in its hold with it. (★ In a busy world the ships
+            // that somebody steers rest too, and then this claim asks for them.)
+            let parked = story.stood(t).keys().copied();
+            let parked = parked.filter(|realm| matches!(realm, RealmId::Ship(_)));
+            let gone = parked.filter(|realm| (*realm != origin) & !drawn.contains(realm));
+            let gone = gone.filter(|realm| story.must_show(&way, *realm, t));
+            let gone: Vec<RealmId> = gone.collect();
+            assert!(
+                gone.is_empty(),
+                "[G-TOLD] tick {at}, {client:?}: the picture of tick {t} lacks {gone:?}, which stand still by the level that speaks"
             );
             // ★ NO SHIP BLINKS (F8-16c, rule C-6; ADDED when that claim had found a carrier whose hangar was empty for two ticks): one that
             // goes out of the picture while a window of it tells of the ship is not back within a hold. (Where a computer stops, a part of the
@@ -1097,17 +1360,17 @@ impl Audience {
             // - THE WAY UP IS NOT WHOLE IN THE FIRST TICKS BEHIND A LOGIN: its windows speak one after the other. (FOUND by a wide run.) **Example.** A
             //   freighter flies out of System 7 in the very moment of a login, and System 7's window speaks alone yet. The freighter is out
             //   until the galaxy's window says where it is.
+            //
+            // (One that no player of the gateway has in range any more is out by that word, and it is back when a list names it again: a story's lists change
+            // by a draw, and a shard's range lets go of a ship far behind the place where it let the ship in. RESTATED with stage S5 of F8-17b: before, a
+            // level named each child that moves.)
             if model.way != way {
                 model.made_since = t;
             }
             model.way.clone_from(&way);
-            let places = story.stood(t).iter().filter(|(realm, _)| flies(**realm));
-            let untold = places.filter(|(_, place)| {
-                let holder = place.parent;
-                let holder = holder.filter(|holder| matches!(holder, RealmId::Ship(_)));
-                holder.is_some_and(|holder| !story.tells_who_is_in(&way, holder, t))
-            });
-            model.untold.extend(untold.map(|(realm, _)| (*realm, t)));
+            let seen = std::mem::replace(&mut model.judged, t);
+            let untold = story.untold_since(&way, seen, t);
+            model.untold.extend(untold);
             let stands = ships.iter().map(|realm| {
                 let told = model.told.get(realm).and_then(|(parent, _)| *parent);
                 let words = story.words_for(&way, *realm, t).into_iter();
@@ -1117,11 +1380,15 @@ impl Audience {
                 (*realm, (told, said.max().unwrap_or(t)))
             });
             let stands: BTreeMap<RealmId, Stood> = stands.collect();
+            // (★ A line that is cut loses the levels of that time alone, and no ship blinks there either: ASKED since stage S5 of F8-17b.)
             let is_whole = !matches!(story.line(), Line::Bad | Line::Pauses);
             let now = model.pictures.passed();
             let goes = model.stood.iter();
             let goes = goes.filter(|(realm, _)| !ships.contains(realm) & (**realm != origin));
-            let goes = goes.filter(|(realm, had)| story.is_heard_of(&way, **realm, t, **had));
+            let goes = goes.filter(|(realm, had)| {
+                story.is_heard_of(&way, **realm, t, **had)
+                    & !story.was_out_of_range(&way, **realm, seen, t)
+            });
             model
                 .out
                 .extend(goes.map(|(realm, _)| (*realm, ([now, t], way.clone()))));
@@ -1135,7 +1402,11 @@ impl Audience {
                 let is_older = (stands[realm].1 < *from) & (model.made_since >= *from);
                 let grew = (way.len() > old.len()) & way.starts_with(old);
                 let is_new = grew && !story.is_named(old, *realm, t);
-                (now - since <= HOLD) & is_told & !is_older & !is_new
+                // ★ A PICTURE OF AN EARLIER TICK SHOWS THE WORLD OF THAT TICK (CORRECTED, FOUND by a random story whose levels come late): the way to the new realm can be later
+                // than the old one. **Example.** A shuttle ends in System 8, and a pilot's picture of tick 45 has it no more. The pilot steps into a ship in the hangar whose
+                // computer is a tick later, so the next picture is of tick 44. The shuttle is in it, as in the old picture of that tick, and the client shows it to the same moment.
+                let is_before = *from > t;
+                (now - since <= HOLD) & is_told & !is_older & !is_new & !is_before
             });
             let blinks: Vec<(RealmId, [u64; 2])> =
                 blinks.map(|(realm, (since, _))| (realm, since)).collect();
@@ -1241,30 +1512,55 @@ impl Audience {
 /// What a run of [`hold_each_client`] read.
 struct Held {
     stats: GatewayStats,
-    /// How often a computer said its still rows.
-    rosters: u64,
+    /// How often the gateway said the number of a list that it holds.
+    numbers: u64,
     /// How often the orchestrator was out, how often a hull turned back at once, and how often a picture turned to another
     /// realm.
     outages: u64,
     quick_turns: u64,
     turns: u64,
-    /// ★ How often a shuttle took off out of the carrier or docked, how many ships ended, and what stood in a ship at some time.
+    /// ★ How often a shuttle took off out of the carrier or docked, how many ships ended, how many landed, and what stood in a ship at some time.
     docked: u64,
     ended: u64,
+    landed: u64,
+    /// ★ How often the line of a computer was cut.
+    cuts: u64,
+    /// ★ How often a ship that somebody steers came to rest, how often the carrier flew onto the planet, and how often somebody went through a door ([`Cast::Third`]).
+    busy: [u64; 3],
     insides: Vec<RealmId>,
     audience: Audience,
 }
 
 /// The most ticks for which a client of a story on `line` hears nothing: the way of the first words of a window to the
 /// gateway and back, how late a computer is heard, and how long one stops. On a bad line a frame can be lost too.
-const fn quiet_ticks(line: Line) -> u64 {
+///
+/// ★ ON THE LATE LINE IT IS WHAT THE GATEWAY'S OWN RULE SAYS: for so many ticks a picture waits for a computer that is late, and then it goes on without that one's newest word
+/// ([`WindowTuning::late_ticks`]). (CORRECTED, FOUND by nine random stories when the stories' beat became longer than an overlap. The bound was four ticks, and it left out that the orchestrator's note of
+/// a crossing comes late too.) **Example.** A ship with a player flies into System 7 with tick 282, and System 7's computer is heard two ticks late. The note of that comes three ticks later. The
+/// gateway asks System 7 for the ship then, and the answer is here with tick 288. So the picture of tick 281 stands for five ticks. With a beat of five ticks pictures stood for as long, and
+/// the gateway said each of them again in the middle: the claim held by that alone.
+fn quiet_ticks(line: Line) -> u64 {
     match line {
         Line::Calm | Line::Script => 2,
-        Line::Late => 2 + 2,
-        Line::Apart => 2 + 2 + 3,
-        Line::Bad => 2 + 60 + 10,
+        // (★ And where a player goes over to a computer that is heard later, that one's newest tick is older by the difference, so the two times add up. FAILED AS WRITTEN at 20 ticks a
+        // second, where a picture waits for one tick alone; FOUND by a reader. At 50 it waits for five, and no story needed more.)
+        Line::Late => {
+            let waits = crate::window::WindowTuning::derive(BEAT, HZ).late_ticks;
+            waits + if HZ < 50 { lag_ticks(2) } else { 0 }
+        }
+        Line::Apart | Line::Behind => 2 + 2 + 3,
+        Line::Bad => 2 + 60 + 2 * BEAT,
+        Line::Cut => 2 + 2 + CUTS.end + 2 * BEAT,
         // The pause itself, and the next beat.
         Line::Pauses => OUTAGE + 3 * BEAT,
+    }
+}
+
+/// For how many ticks a story on `line` runs. (An outage and the quiet behind it take many beats, so over the pauses it is twice as long.)
+const fn story_ticks(line: Line) -> u64 {
+    match line {
+        Line::Pauses => 80 * BEAT,
+        _ => 40 * BEAT,
     }
 }
 
@@ -1272,21 +1568,26 @@ const fn quiet_ticks(line: Line) -> u64 {
 fn hold_each_client(cast: Cast, seed: u64, line: Line) -> Held {
     let (mut story, mut rig) = Story::of(cast, seed, line);
     let mut audience = Audience::default();
-    for at in 1..=400 {
+    for at in 1..=story_ticks(line) {
         let sent = story.tick(&mut rig, at);
-        audience.hear(&story, &rig, at, &sent);
+        audience.hear(&mut story, &rig, at, &sent);
     }
     // ★ No client is left without a word (a review's finding: the gate passed one that heard nothing).
     println!(
         "[G-TOLD] reading: on the {line:?} line a client heard nothing for {} ticks at most, and whole levels owed a word \
-         of who left for {} ticks; {} times a hull was turned another way, and {} times its turn was known",
-        audience.silence, audience.owed, audience.askew, audience.askew_known
+         of who left for {} ticks; {} times a hull was turned another way, and {} times its turn was known; {} times one that a \
+         level names was out of range",
+        audience.silence, audience.owed, audience.askew, audience.askew_known, audience.far
     );
     assert!(audience.silence <= quiet_ticks(line));
     assert!(audience.owed <= 3);
     // ★ THE OLD PICTURE AND THE NEW ONE MEET (F8-16a; the step 1 plan's §3.124 item 10): where a player's realm changes,
     // both show one tick. (On a bad line and over a pause the player's copy in the old realm can end before the new
     // realm's computer is heard. The old picture stands then, and the gateway counts each such change.)
+    // ★ THE COPY GOES ON FOR A TIME AND NOT FOR A NUMBER OF TICKS ((bbbbbbbbbbbbb), cured: [`COPY_TICKS`] are 150 ms). These
+    // stories run at 50 ticks a second, where a picture waits up to five ticks for a late computer. With three ticks at each
+    // rate the copy ended before the old picture was there, where a star system's levels come four or five ticks late: the new
+    // one came up to three ticks behind it (RUN on the line whose levels come behind the words: 351 of 647 turns).
     let of = |count: fn(&Client) -> u64| -> u64 {
         let models = audience.models.values();
         models.map(|(model, _)| count(model)).sum()
@@ -1294,9 +1595,11 @@ fn hold_each_client(cast: Cast, seed: u64, line: Line) -> Held {
     let (turns, apart) = (of(|client| client.turns), of(|client| client.apart));
     let stats = rig.stats();
     println!(
-        "[G-TOLD] reading: {turns} turns, {apart} of them with no tick that both pictures show (the gateway counts {}); {} \
-         waited, {} were forced",
+        "[G-TOLD] reading: {turns} turns, {apart} of them with no tick that both pictures show (the gateway counts {}), {} of these aboard a ship that had just flown over an edge, and a picture stood for {} ticks \
+         at most; {} waited, {} were forced",
         stats.window_origin_swap_apart,
+        audience.over_an_edge,
+        audience.stood_for,
         stats.window_origin_swap_deferred,
         stats.window_origin_swap_forced
     );
@@ -1305,7 +1608,11 @@ fn hold_each_client(cast: Cast, seed: u64, line: Line) -> Held {
          had what stands in a ship, {} of them behind an edge",
         story.carried, story.docked, audience.aboard, audience.carried
     );
-    let is_whole = !matches!(line, Line::Bad | Line::Pauses);
+    println!(
+        "[G-TOLD] reading: a ship that somebody steers came to rest {} times, the carrier flew onto the planet {} times, and somebody went through a door {} times",
+        story.rested, story.flew_down, story.doors
+    );
+    let is_whole = !matches!(line, Line::Bad | Line::Cut | Line::Pauses);
     // ★ A HULL TURNS ON OVER THE EDGE (F8-16a, rule 16; FOUND by M30): where no word is lost and nobody pauses, the words of
     // the computer that it left tell its turn. (★ CORRECTED: right behind a login the gateway has one word alone of a hull,
     // and no other computer ever told of it.)
@@ -1318,28 +1625,41 @@ fn hold_each_client(cast: Cast, seed: u64, line: Line) -> Held {
         apart, stats.window_origin_swap_apart,
         "[G-TOLD] the turns with no tick that both pictures show: as the clients count them, and as the gateway does"
     );
+    // ★ A LIMIT (F8-17b; FOUND by a wide run at the dev cluster's own numbers, 50 ticks a second and a beat of 25): who goes aboard a ship in the very moment in which that ship flies over an edge can have no such tick.
+    // The computer behind the edge hears of the gateway's new windows only behind the orchestrator's note of the ship, and the player's copy in the old realm goes on for 150 ms. The old picture stands for two ticks then
+    // (40 ms), and for five at the most ([`STANDS_FOR`]), inside of the client's buffer. The claim leaves out these turns by their sign, and holds each of them to that bound.
+    let explained = stats.window_origin_swap_forced + audience.over_an_edge;
     assert!(
-        !is_whole | (apart <= stats.window_origin_swap_forced),
-        "[G-TOLD] {apart} of {turns} turns have no tick that both pictures show"
+        !is_whole | (apart <= explained),
+        "[G-TOLD] {apart} of {turns} turns have no tick that both pictures show, and {explained} of them have a reason"
+    );
+    assert!(
+        !is_whole | (audience.stood_for <= STANDS_FOR),
+        "[G-TOLD] a picture stood for {} ticks at a turn aboard a ship that had just flown over an edge",
+        audience.stood_for
     );
     Held {
         stats,
-        rosters: story.rosters,
+        numbers: story.numbers,
         outages: story.outages,
         quick_turns: story.quick_turns,
         turns,
         docked: story.docked,
         ended: story.ended,
+        landed: story.landed,
+        cuts: story.cuts,
+        busy: [story.rested, story.flew_down, story.doors],
         insides: story.hangars.iter().map(|(_, inside)| *inside).collect(),
         audience,
     }
 }
 
-/// ★ G-TOLD, WIDE (F8-16a): a hundred stories on `line`, fifty of each cast, and each draw that fails with what it says.
+/// ★ G-TOLD, WIDE (F8-16a): a hundred stories on `line`, twenty-five of each cast, and each draw that fails with what it says.
 /// `cargo test --release -p vd-connection-plane --lib g_told_wide -- --ignored`
 fn a_hundred_stories(line: Line) {
-    let draws = (1..=50_u64).map(|n| n.wrapping_mul(DRAWS[0]));
-    let draws = draws.flat_map(|draw| [Cast::First, Cast::Second].map(|cast| (cast, draw)));
+    let casts = [Cast::First, Cast::Second, Cast::Third, Cast::Fourth];
+    let draws = (1..=25_u64).map(|n| n.wrapping_mul(DRAWS[0]));
+    let draws = draws.flat_map(|draw| casts.map(|cast| (cast, draw)));
     let fails = draws.filter_map(|(cast, draw)| {
         let told = std::panic::catch_unwind(|| hold_each_client(cast, draw, line));
         let why = told.err()?;
@@ -1378,8 +1698,20 @@ fn g_told_wide_where_the_two_lanes_come_apart() {
 
 #[test]
 #[ignore = "a wide sweep of stories: run in a release build"]
+fn g_told_wide_where_the_levels_come_behind_the_words() {
+    a_hundred_stories(Line::Behind);
+}
+
+#[test]
+#[ignore = "a wide sweep of stories: run in a release build"]
 fn g_told_wide_on_a_bad_line() {
     a_hundred_stories(Line::Bad);
+}
+
+#[test]
+#[ignore = "a wide sweep of stories: run in a release build"]
+fn g_told_wide_where_a_line_is_cut() {
+    a_hundred_stories(Line::Cut);
 }
 
 #[test]
@@ -1388,9 +1720,10 @@ fn g_told_wide_over_the_pauses() {
     a_hundred_stories(Line::Pauses);
 }
 
-/// ★ What [`Audience::carried`] and [`Held::docked`] count (F8-16c, rule C-6).
+/// ★ What [`Audience::carried`] and [`Held::docked`] count (F8-16c, rule C-6), and [`Held::landed`] (F8-17b, stage S5).
 const ABOARD: &str = "times what stands in a ship, a short time behind an edge";
 const DOCKED: &str = "times a shuttle that takes off or docks";
+const LANDED: &str = "ships that landed";
 
 /// The draws of the stories.
 const DRAWS: [u64; 3] = [
@@ -1424,6 +1757,11 @@ fn g_told_a_client_holds_its_picture_on_a_late_line() {
             held.iter().map(|held| held.docked as usize).sum(),
             15,
         ),
+        (
+            LANDED,
+            held.iter().map(|held| held.landed as usize).sum(),
+            15,
+        ),
     ];
     for (what, count, floor) in floors {
         assert!(
@@ -1453,6 +1791,7 @@ fn g_told_a_client_holds_its_picture_where_the_two_lanes_come_apart() {
         ("relayed places", all(|held| held.audience.relayed), 20_000),
         (ABOARD, all(|held| held.audience.carried), 2_000),
         (DOCKED, all(|held| held.docked as usize), 15),
+        (LANDED, all(|held| held.landed as usize), 15),
         (
             "swaps that waited",
             all(|held| held.stats.window_origin_swap_deferred as usize),
@@ -1467,6 +1806,60 @@ fn g_told_a_client_holds_its_picture_where_the_two_lanes_come_apart() {
         );
     }
     let divergence: u64 = held.iter().map(|h| h.stats.window_fold_divergence).sum();
+    assert_eq!(divergence, 0);
+}
+
+/// ★ G-TOLD WHERE THE LEVELS COME BEHIND THE WORDS (F8-17b, stage S5): the other way round. Each computer says who came into
+/// range, who stands still and who left up to three ticks before the level of that tick comes. So a list names a ship that no
+/// level has yet, and a ship that lands stands in the list while older levels still have it in flight. PREDICTED: PASSES, but
+/// for the turns ([`hold_each_client`] says why).
+#[test]
+fn g_told_a_client_holds_its_picture_where_the_levels_come_behind_the_words() {
+    let held = hold_each_client(Cast::Second, DRAWS[0], Line::Behind);
+    let floors = [
+        ("turns", held.turns, 5),
+        ("places", held.audience.places as u64, 25_000),
+        (LANDED, held.landed, 5),
+    ];
+    for (what, count, floor) in floors {
+        println!("[G-TOLD] reading: the story holds {count} {what}");
+        assert!(
+            count >= floor,
+            "[G-TOLD] the story holds {count} {what}, {floor} at least"
+        );
+    }
+    assert_eq!(held.stats.window_fold_divergence, 0);
+}
+
+/// ★ G-TOLD WHERE A LINE IS CUT (F8-17b, stage S5, ruling PH83; the step 1 plan's §3.128): again and again nothing of what one computer says is heard for up to
+/// seventeen ticks, and that computer works on. Then all of its words come in one tick. PREDICTED: PASSES.
+///
+/// **Example.** A cable is out for a third of a second. In that time a freighter takes off in System 7 and lands at another port. When the cable is back, the freighter
+/// stands at the second port in the pilot's sky, and no picture had it at a third place.
+#[test]
+fn g_told_a_client_holds_its_picture_where_a_line_is_cut() {
+    let held: Vec<Held> = std::thread::scope(|scope| {
+        let casts = [(Cast::First, DRAWS[0]), (Cast::Second, DRAWS[1])];
+        let runs =
+            casts.map(|(cast, draw)| scope.spawn(move || hold_each_client(cast, draw, Line::Cut)));
+        let ended = runs.into_iter().map(std::thread::ScopedJoinHandle::join);
+        ended.map(|held| held.expect("each story holds")).collect()
+    });
+    let all = |count: fn(&Held) -> u64| -> u64 { held.iter().map(count).sum() };
+    let floors = [
+        ("lines that were cut", all(|held| held.cuts), 20),
+        ("turns", all(|held| held.turns), 5),
+        ("places", all(|held| held.audience.places as u64), 40_000),
+        (LANDED, all(|held| held.landed), 10),
+    ];
+    for (what, count, floor) in floors {
+        println!("[G-TOLD] reading: the story holds {count} {what}");
+        assert!(
+            count >= floor,
+            "[G-TOLD] the story holds {count} {what}, {floor} at least"
+        );
+    }
+    let divergence = all(|held| held.stats.window_fold_divergence);
     assert_eq!(divergence, 0);
 }
 
@@ -1489,6 +1882,7 @@ fn g_told_a_client_holds_its_picture_over_the_pauses() {
         ("places", all(|held| held.audience.places as u64), 40_000),
         (ABOARD, all(|held| held.audience.carried as u64), 1_000),
         (DOCKED, all(|held| held.docked), 5),
+        (LANDED, all(|held| held.landed), 5),
         (
             "pictures that waited",
             all(|held| held.stats.window_origin_swap_deferred),
@@ -1517,7 +1911,7 @@ fn g_told_a_client_holds_its_picture_over_the_pauses() {
 #[test]
 fn g_told_a_client_holds_its_picture_on_a_calm_line() {
     let held = hold_each_client(Cast::First, DRAWS[0], Line::Calm);
-    let (stats, rosters) = (held.stats, held.rosters);
+    let stats = held.stats;
     assert_eq!(stats.window_fold_divergence, 0);
     assert_eq!(
         held.audience.older, 0,
@@ -1541,6 +1935,12 @@ fn g_told_a_client_holds_its_picture_on_a_calm_line() {
         ("hulls that crossed", stats.exterior_moves_new_parent, 3),
         (ABOARD, held.audience.carried as u64, 800),
         (DOCKED, held.docked, 5),
+        (LANDED, held.landed, 5),
+        // ★ Each of them the number of the list that was told ([`Story::tick`]): so a computer says a list again only where it changed. (F8-17b, stage
+        // S4t; before, this counted how often the still rows came.)
+        ("numbers of lists", held.numbers, 400),
+        // ★ One that a level names is no part of this player's picture (F8-17b, rule (q)).
+        ("times one was out of range", held.audience.far as u64, 200),
     ];
     for (what, count, floor) in floors {
         println!("[G-TOLD] reading: the story holds {count} {what}");
@@ -1549,12 +1949,6 @@ fn g_told_a_client_holds_its_picture_on_a_calm_line() {
             "[G-TOLD] the story holds {count} {what}, {floor} at least"
         );
     }
-    // A keep-alive states the still rows that the gateway holds, so a computer says them again only where they changed.
-    let bound = stats.window_open_sent + 400;
-    assert!(
-        rosters <= bound,
-        "[G-TOLD] the still rows were said {rosters} times, {bound} at most"
-    );
 }
 
 /// ★ G-TOLD WITH THE SECOND CAST (F8-16c, rule C-6; ruling PH83; the step 1 plan's §3.126; written before its run; FOUND by an outside
@@ -1579,6 +1973,7 @@ fn g_told_a_client_of_the_second_cast_holds_its_picture_on_each_line() {
         ("ships that ended", all(|held| held.ended), 20),
         (ABOARD, all(|held| held.audience.carried as u64), 3_000),
         (DOCKED, all(|held| held.docked), 15),
+        (LANDED, all(|held| held.landed), 20),
     ];
     for (what, count, floor) in floors {
         println!("[G-TOLD] reading: the second cast holds {count} {what}");
@@ -1590,10 +1985,54 @@ fn g_told_a_client_of_the_second_cast_holds_its_picture_on_each_line() {
     assert_eq!(all(|held| held.stats.window_fold_divergence), 0);
 }
 
+/// ★ G-TOLD IN A BUSY WORLD (F8-17b, stages S5 and S6, ruling PH86; the step 1 plan's §3.128; FOUND by an outside reader; written before its run): each ship that somebody steers lands, rests and
+/// takes off with people aboard, and so does the carrier with a shuttle in its hangar. The carrier flies onto the third planet and back. And people go through the doors of all these ships ([`Cast::Third`]).
+/// PREDICTED: PASSES behind the cure of a take-off at the door (G-FLIES-OFF); on the text before that some draws FAIL.
+///
+/// **Example.** A carrier rests at the edge of System 7 with two shuttles in its hangar. A player walks out of the carrier, sees it take off and fly over the edge, and the shuttles go with it.
+#[test]
+fn g_told_a_client_holds_its_picture_in_a_busy_world() {
+    let lines = [
+        (Cast::Third, Line::Late),
+        (Cast::Fourth, Line::Apart),
+        (Cast::Third, Line::Behind),
+        (Cast::Fourth, Line::Cut),
+        (Cast::Third, Line::Pauses),
+    ];
+    let held: Vec<Held> = std::thread::scope(|scope| {
+        let runs =
+            lines.map(|(cast, line)| scope.spawn(move || hold_each_client(cast, DRAWS[0], line)));
+        let ended = runs.into_iter().map(std::thread::ScopedJoinHandle::join);
+        ended.map(|held| held.expect("each story holds")).collect()
+    });
+    let all = |count: fn(&Held) -> u64| -> u64 { held.iter().map(count).sum() };
+    let floors = [
+        ("places", all(|held| held.audience.places as u64), 100_000),
+        (
+            "ships with people that rested",
+            all(|held| held.busy[0]),
+            40,
+        ),
+        ("flights onto a planet", all(|held| held.busy[1]), 5),
+        ("doors", all(|held| held.busy[2]), 40),
+        (ABOARD, all(|held| held.audience.carried as u64), 2_000),
+        (DOCKED, all(|held| held.docked), 10),
+    ];
+    for (what, count, floor) in floors {
+        println!("[G-TOLD] reading: the stories hold {count} {what}");
+        assert!(
+            count >= floor,
+            "[G-TOLD] the stories hold {count} {what}, {floor} at least"
+        );
+    }
+    let divergence = all(|held| held.stats.window_fold_divergence);
+    assert_eq!(divergence, 0);
+}
+
 /// ★ G-TOLD, A NEWCOMER WHERE THE STAR SYSTEM WENT OUT (F8-15c's review): the star system's computer dies. The walker on the
 /// third planet sees the star system go on by its last word for two holds, and then the planet alone. Another computer takes
 /// the star system over and says nothing for ten ticks. In that time a second player logs in on that planet. Both read one
-/// fold, and each one is told its own picture. When the next computer speaks, both see the whole of it. PREDICTED: PASSES.
+/// fold, and each one is told its own picture. When the next computer speaks, both see the whole of it, one beat later. PREDICTED: PASSES.
 /// (★ RESTATED by F8-16a, rules 15 to 17: the walker's client had the star system's last picture beside the fold, and a
 /// picture holds nothing beside its fold any more. Before that, by rule 16, the star system's computer was late alone.)
 #[test]
@@ -1621,17 +2060,398 @@ fn g_told_a_newcomer_beside_a_held_part_is_told_its_own_picture() {
     story.keeps(&mut rig, &[walker]);
     run(&mut story, &mut rig, 1..=9);
     assert_eq!(run(&mut story, &mut rig, 10..=29), [Some((4, 4)), None]);
-    story.stops(NEAR, 70);
-    assert_eq!(run(&mut story, &mut rig, 30..=51), [Some((4, 4)), None]);
+    // (Its last word is of tick 29, and it counts for two holds.)
+    let last = 29 + 2 * (2 * BEAT + 1);
+    let speaks = last + 19;
+    story.stops(NEAR, speaks);
+    assert_eq!(run(&mut story, &mut rig, 30..=last), [Some((4, 4)), None]);
     // The star system's part leaves, and with it the ones above it.
-    assert_eq!(run(&mut story, &mut rig, 53..=59), [Some((1, 1)), None]);
+    let alone = run(&mut story, &mut rig, last + 2..=last + 8);
+    assert_eq!(alone, [Some((1, 1)), None]);
     story.is_taken_over(&mut rig, NEAR, NodeId(1_902));
-    assert_eq!(run(&mut story, &mut rig, 60..=62), [Some((1, 1)), None]);
-    story.logs_in(&mut rig, 63, newcomer, THIRD);
-    assert_eq!(run(&mut story, &mut rig, 63..=69), [Some((1, 1)); 2]);
+    let alone = run(&mut story, &mut rig, last + 9..=last + 11);
+    assert_eq!(alone, [Some((1, 1)), None]);
+    story.logs_in(&mut rig, last + 12, newcomer, THIRD);
+    let both = run(&mut story, &mut rig, last + 12..=speaks - 1);
+    assert_eq!(both, [Some((1, 1)); 2]);
     // The next computer speaks, and both see the whole of it.
-    run(&mut story, &mut rig, 70..=74);
-    assert_eq!(run(&mut story, &mut rig, 75..=120), [Some((4, 4)); 2]);
+    run(&mut story, &mut rig, speaks..=speaks + BEAT - 1);
+    let whole = run(&mut story, &mut rig, speaks + BEAT..=speaks + 50);
+    assert_eq!(whole, [Some((4, 4)); 2]);
+}
+
+/// ★ G-TOLD, THE FIRST PICTURE OF A NEWCOMER HAS WHOEVER IS IN RANGE (F8-17b, rule (o), ruling PH83; the step 1 plan's §3.128; written before the cure). The galaxy's
+/// levels come two ticks behind its other words. A freighter flies in the galaxy, and no player of this gateway has it in range any more, so the levels do not name
+/// it. A player logs in with tick 40 who drifts beside it. The galaxy's computer makes that player's first list in tick 41, with the freighter in it, and names the
+/// freighter in its levels from that tick on. Required: the first picture whose poses the player is told has the freighter. It comes with tick 43, in which that level is here.
+/// PREDICTED on the text before: FAILS: the first picture comes with tick 41, of the level of tick 39, which lacks the freighter.
+///
+/// **Example.** The first pilot of the gateway who comes near a freighter sees it in the first picture, and not two ticks later.
+#[test]
+fn g_told_the_first_picture_of_a_newcomer_has_whoever_is_in_range() {
+    let (mut story, mut rig) = Story::new(DRAWS[0], Line::Script);
+    let mut audience = Audience::default();
+    let (freighter, newcomer) = (ship(4), NodeId(100_050));
+    story.keeps(&mut rig, &[NodeId(100_003)]);
+    story.puts(freighter, 0, GALAXY, DVec3::X * 1.0e13, DVec3::Y * 200.0);
+    story.levels_wait(GALAXY, 2);
+    let mut first = None;
+    for at in 1..=50 {
+        match at {
+            30 => story.nobody_sees(freighter),
+            40 => story.logs_in(&mut rig, at, newcomer, GALAXY),
+            _ => {}
+        }
+        let sent = story.tick(&mut rig, at);
+        let poses = said_to(&sent, newcomer).into_iter();
+        let poses = poses.filter_map(|word| match word {
+            Said::Poses(part) => Some(part.realms),
+            _ => None,
+        });
+        let shown: Vec<RealmId> = poses.flatten().map(|row| row.realm).collect();
+        if !shown.is_empty() {
+            first.get_or_insert((at, shown.contains(&freighter)));
+        }
+        audience.hear(&mut story, &rig, at, &sent);
+    }
+    assert_eq!(first, Some((43, true)));
+}
+
+/// How many ticks late System 7's computer is heard, how many more its words, and how many more its levels; and the same three of the galaxy's computer
+/// ([`lands_and_flies_off`]).
+type TwoWays = [[u64; 3]; 2];
+
+/// One story of a ship that lands and flies off ([`lands_and_flies_off`]): the ways of the two computers; whether the ship lands last; and in which ticks the line of
+/// System 7's computer is cut, and in which ones the galaxy's, from the first such tick up to the one in which it is whole again.
+type Landing = (TwoWays, bool, [[u64; 2]; 2]);
+
+/// No line is cut.
+const WHOLE: [[u64; 2]; 2] = [[0; 2]; 2];
+
+/// So many of these stories run side by side.
+const SIDE_BY_SIDE: usize = 8;
+
+/// ★ A SHIP LANDS AND FLIES OFF, AND TWO COMPUTERS TELL OF IT (F8-17b, rule (o)). It stands in System 7, with its pilot aboard and a shuttle in its hangar. It flies off, lands and
+/// stands for a while; it flies off, lands for five ticks, and flies off. And at last it leaves the range of everybody else in the moment in which it takes off, or
+/// where it `lands_last`, in the moment in which it lands. The two computers are late by the ticks of `ways`, and their lines are `cut` in some ticks. ★ And a second ship
+/// with nobody aboard does the same beside it: no window of the gateway looks out of that one, so in the end no list names it at all.
+///
+/// A passenger of a ship near it looks on, a player who floats in System 7, the walker on the third planet, one who drifts in the galaxy, and the pilot. Each picture of
+/// each one is held against the world ([`Audience::hear`]). How many pictures of the others had the ship, and in how many of these no level of System 7 named it.
+fn lands_and_flies_off((ways, lands_last, cut): Landing) -> [u64; 2] {
+    let (mut story, mut rig) = Story::new(DRAWS[0], Line::Script);
+    let mut audience = Audience::default();
+    let (freighter, pilot, drifter) = (ship(10), NodeId(100_050), NodeId(100_051));
+    story.keeps(&mut rig, &[100_000, 100_003, 100_005].map(NodeId));
+    story.is_a_hangar(freighter, ship(9));
+    story.logs_in(&mut rig, 0, pilot, freighter);
+    story.logs_in(&mut rig, 0, drifter, GALAXY);
+    for (realm, [lag, apart, waits]) in [NEAR, GALAXY].into_iter().zip(ways) {
+        story.lags(realm, lag);
+        story.comes_apart(realm, apart);
+        story.levels_wait(realm, waits);
+    }
+    let (mut shown, mut unnamed) = (0, 0);
+    for at in 1..=230 {
+        for (realm, [begins, ends]) in [NEAR, GALAXY].into_iter().zip(cut) {
+            if at == begins {
+                story.is_cut_off(realm, begins..ends);
+            }
+        }
+        let turns = [40, 70, 130, 140, 147, 190].contains(&at);
+        for hull in [freighter, ship(11)] {
+            if turns | ((at == 165) & !lands_last) {
+                story.parks(hull, at);
+            }
+            if at == 190 {
+                story.nobody_sees(hull);
+            }
+        }
+        let sent = story.tick(&mut rig, at);
+        audience.hear(&mut story, &rig, at, &sent);
+        for (client, (model, _)) in &audience.models {
+            let is_drawn = model.poses.iter().any(|row| row.realm == freighter);
+            let is_shown = model.is_posed & is_drawn & (*client != pilot);
+            shown += u64::from(is_shown);
+            unnamed += u64::from(is_shown & !story.is_in_its_level(freighter, model.tick));
+        }
+    }
+    [shown, unnamed]
+}
+
+/// Each of these stories side by side, and what it reads. None where one of the judge's claims fails in it.
+fn side_by_side<S: Copy + Sync, R: Send>(stories: &[S], runs: fn(S) -> R) -> Vec<Option<R>> {
+    let some = |some: &[S]| {
+        std::thread::scope(|scope| {
+            let begun = some.iter().map(|story| scope.spawn(|| runs(*story)));
+            let begun: Vec<_> = begun.collect();
+            let ended = begun.into_iter().map(|run| run.join().ok());
+            ended.collect::<Vec<_>>()
+        })
+    };
+    stories.chunks(SIDE_BY_SIDE).flat_map(some).collect()
+}
+
+/// Each of these stories ([`lands_and_flies_off`]). None of them fails, and in each one 200 pictures at least have the ship by no level.
+fn each_way(stories: &[Landing]) {
+    let runs = side_by_side(stories, lands_and_flies_off);
+    for (story, read) in stories.iter().zip(&runs) {
+        println!("[G-TOLD] reading: {story:?}: pictures with the ship, and by no level: {read:?}");
+    }
+    let fails = stories.iter().zip(&runs).filter(|(_, run)| run.is_none());
+    let fails: Vec<&Landing> = fails.map(|(story, _)| story).collect();
+    assert_eq!(fails, Vec::<&Landing>::new());
+    let least = runs.iter().flatten().map(|[_, unnamed]| *unnamed).min();
+    assert!(
+        least >= Some(200),
+        "[G-TOLD] the fewest by no level: {least:?}"
+    );
+}
+
+/// ★ G-TOLD, ONE COMPUTER ON TWO WAYS (F8-17b, rule (o), ruling PH83; the step 1 plan's §3.128; a review asked for it; written before its run). The gateway hears of System
+/// 7's children on two ways, and since that rule the two say different things of one ship. System 7's own levels name the ships that move, and a parked one is a row
+/// of its list. The galaxy relays System 7's inside, which names each ship at each tick. Required: whatever the lines do, in each picture the ship stands once,
+/// where it is, with the shuttle in its hangar ([`lands_and_flies_off`]). PREDICTED: PASSES.
+///
+/// **Example.** A freighter lands at a port, and a pilot flies past it. System 7's computer says it once and then no more, and the freighter stays in the pilot's sky.
+#[test]
+fn g_told_a_ship_that_lands_and_flies_off_stands_where_it_is_on_both_ways() {
+    each_way(&[
+        ([[0, 3, 0], [0, 0, 0]], true, WHOLE),
+        ([[0, 20, 0], [0, 0, 0]], false, WHOLE),
+        ([[1, 7, 0], [2, 3, 0]], false, WHOLE),
+        ([[0, 0, 2], [2, 7, 0]], true, WHOLE),
+    ]);
+}
+
+/// ★ G-TOLD, A SHIP TAKES OFF WHILE ITS STAR SYSTEM'S LINE IS CUT (F8-17b, stage S5, ruling PH83; the step 1 plan's §3.128; FOUND by 3 024 scripted stories; written before the
+/// cure). That a ship stands still no more comes with the words, and where it flies comes with the levels, on another lane. Behind the cut the first level comes three ticks
+/// after the first words here. Required: in each of these ticks the ship is in the picture, and the shuttle in its hangar. PREDICTED on the text before: the first two stories
+/// FAIL, in which the ship takes off in the cut: it was out of the picture for six ticks. The third one, in which it lands in the cut, PASSES, and so does the fourth one, on
+/// lines whose levels are no later than the words.
+///
+/// **Example.** A freighter takes off from a port while System 7's line is cut for a tenth of a second. A pilot beside the port sees it stand at its berth, and then it flies.
+#[test]
+fn g_told_a_ship_that_takes_off_behind_a_cut_line_stays_in_the_picture() {
+    let late = [[0, 0, 3], [0, 0, 0]];
+    let near = |begins: u64, ends: u64| [[begins, ends], [0, 0]];
+    each_way(&[
+        (late, false, near(40, 46)),
+        (late, true, near(127, 141)),
+        (late, false, near(68, 74)),
+        ([[1, 0, 0], [0, 3, 0]], false, [[145, 151]; 2]),
+    ]);
+}
+
+/// The same on six pairs of lines, with System 7's line cut or the galaxy's, round each turn of the ship, for a moment and for up to 14 ticks.
+#[test]
+#[ignore = "a wide sweep of stories: run in a release build"]
+fn g_told_wide_a_ship_that_takes_off_behind_a_cut_line() {
+    let ways: [TwoWays; 6] = [
+        [[0, 0, 0], [0, 0, 0]],
+        [[0, 3, 0], [0, 0, 0]],
+        [[0, 7, 0], [0, 0, 0]],
+        [[0, 0, 3], [0, 0, 0]],
+        [[1, 0, 0], [0, 3, 0]],
+        [[0, 0, 0], [2, 0, 2]],
+    ];
+    let mut stories: Vec<Landing> = Vec::new();
+    for way in ways {
+        for turn in [40, 70, 130, 147, 165] {
+            for (before, lasts) in [2, 0].into_iter().flat_map(|b| [3, 6, 14].map(|l| (b, l))) {
+                let cut = [turn - before, turn - before + lasts];
+                stories.extend([(way, false, [cut, [0; 2]]), (way, false, [[0; 2], cut])]);
+            }
+        }
+    }
+    each_way(&stories);
+}
+
+/// The same on 15 pairs of lines, with both ends.
+#[test]
+#[ignore = "a wide sweep of stories: run in a release build"]
+fn g_told_wide_a_ship_that_lands_and_flies_off() {
+    let ways: [TwoWays; 15] = [
+        [[0, 0, 0], [0, 0, 0]],
+        [[2, 0, 0], [0, 0, 0]],
+        [[0, 0, 0], [2, 0, 0]],
+        [[0, 3, 0], [0, 0, 0]],
+        [[0, 7, 0], [0, 0, 0]],
+        [[0, 20, 0], [0, 0, 0]],
+        [[0, 0, 0], [0, 3, 0]],
+        [[0, 0, 0], [0, 7, 0]],
+        [[0, 0, 0], [0, 20, 0]],
+        [[1, 7, 0], [2, 3, 0]],
+        [[0, 0, 2], [0, 0, 0]],
+        [[0, 0, 0], [0, 0, 2]],
+        [[0, 0, 3], [0, 0, 1]],
+        [[2, 7, 0], [0, 0, 2]],
+        [[0, 0, 2], [2, 7, 0]],
+    ];
+    let stories = ways
+        .into_iter()
+        .flat_map(|ways| [(ways, false, WHOLE), (ways, true, WHOLE)]);
+    let stories: Vec<Landing> = stories.collect();
+    each_way(&stories);
+}
+
+/// One flight over an edge ([`rests_behind_a_broken_way`]): from which realm into which one; by how many ticks the first one's computer is late, as in [`TwoWays`]; the tick
+/// in which a ship comes to rest there; and in which ticks the line of the next one's computer is cut.
+type Broken = ((RealmId, RealmId), [u64; 3], u64, [u64; 2]);
+
+/// ★ A SHIP COMES TO REST BEHIND A WAY THAT BROKE (F8-17b, stage S5). A carrier flies out of one realm into the next one with tick 100. One player is aboard it, and one sits
+/// in the shuttle in its hangar. The line of the next realm's computer is cut in that moment. So nobody says where the carrier is now, and the pictures stand on the last word
+/// about it from before. In the realm that it left two ships near it come to rest, the second one three ticks behind the first one, which has a shuttle in its hold. Each
+/// picture is held against the world ([`Audience::hear`]). How many times a picture lacks one of the two ships, and how many pictures go on over the way that broke.
+fn rests_behind_a_broken_way(((from, into), late, rests, cut): Broken) -> [u64; 2] {
+    let (mut story, mut rig) = Story::new(DRAWS[0], Line::Script);
+    let mut audience = Audience::default();
+    let (carrier, ships) = (story.carrier, [10, 11].map(ship));
+    story.keeps(&mut rig, &[]);
+    story.logs_in(&mut rig, 0, NodeId(100_050), carrier);
+    story.logs_in(&mut rig, 0, NodeId(100_051), ship(7));
+    story.is_a_hangar(ships[0], ship(9));
+    let (here, _) = story.stands_at(carrier, 10);
+    let here = match from {
+        NEAR => here,
+        GALAXY => here + story.stands_at(NEAR, 10).0,
+        _ => here - story.stands_at(from, 10).0,
+    };
+    for (hull, x_m) in ships.into_iter().zip([1.0e4, 2.0e4]) {
+        story.puts(hull, 0, from, here + DVec3::X * x_m, DVec3::ZERO);
+    }
+    let [lag, apart, waits] = late;
+    story.lags(from, lag);
+    story.comes_apart(from, apart);
+    story.levels_wait(from, waits);
+    let (mut lacks, mut goes_on) = (0, 0);
+    for at in 1..=150 {
+        match at {
+            10 if from != NEAR => story.crosses_into(carrier, from, at),
+            100 => story.crosses_into(carrier, into, at),
+            _ => {}
+        }
+        if at == cut[0] {
+            story.is_cut_off(into, cut[0]..cut[1]);
+        }
+        for (hull, stops) in ships.into_iter().zip([rests, rests + 3]) {
+            if [30, stops].contains(&at) {
+                story.parks(hull, at);
+            }
+        }
+        let sent = story.tick(&mut rig, at);
+        audience.hear(&mut story, &rig, at, &sent);
+        let models = audience.models.values();
+        for (model, _) in models.filter(|(model, _)| model.is_posed & (at >= 40)) {
+            let has = |hull: &&RealmId| model.poses.iter().any(|row| row.realm == **hull);
+            lacks += (ships.len() - ships.iter().filter(has).count()) as u64;
+            goes_on += u64::from((model.tick > 100) & (at < cut[1]));
+        }
+    }
+    [lacks, goes_on]
+}
+
+/// Each of these flights ([`rests_behind_a_broken_way`]). None of them fails, no picture lacks one of the two ships, and in each flight a picture goes on over the way that broke.
+fn each_broken_way(flights: &[Broken]) {
+    let runs = side_by_side(flights, rests_behind_a_broken_way);
+    for (flight, read) in flights.iter().zip(&runs) {
+        println!(
+            "[G-TOLD] reading: {flight:?}: a ship lacks, and pictures over the broken way: {read:?}"
+        );
+    }
+    let is_right =
+        |read: &Option<[u64; 2]>| read.is_some_and(|[lacks, goes_on]| (lacks == 0) & (goes_on > 0));
+    let fails = flights
+        .iter()
+        .zip(&runs)
+        .filter(|(_, read)| !is_right(read));
+    let fails: Vec<(&Broken, &Option<[u64; 2]>)> = fails.collect();
+    assert!(
+        fails.is_empty(),
+        "[G-TOLD] {} of {} flights fail: {fails:?}",
+        fails.len(),
+        flights.len()
+    );
+}
+
+/// ★ G-TOLD, A SHIP COMES TO REST BEHIND A WAY THAT BROKE (F8-17b, stage S5, ruling PH83; the step 1 plan's §3.128; FOUND by two random stories with a cut line; written before
+/// the cure). A ship that comes to rest is named by its realm's levels no more, because it is a row of the still children from then on. Where an older level speaks for the
+/// picture, that must not count as a leaving. Three flights: out of System 7 into the galaxy, from the galaxy into System 7, and from the third planet into System 7. Required:
+/// each picture has both ships ([`rests_behind_a_broken_way`]). PREDICTED on the text before: each of the three FAILS: a ship is out of some pictures.
+///
+/// ★ Each cut is longer than a looker's own half of the words is held ([`RING`]), so the pictures stand on a word that the realm alone still has. (CORRECTED: the cuts were 16 ticks,
+/// longer than the ring at a beat of five and shorter than it at one of ten. FOUND by a mutation that failed nowhere.)
+///
+/// **Example.** A carrier flies out of System 7 with a player, and in that moment the galaxy's line is cut for half a second. A freighter comes to rest at a port there,
+/// and the player sees it stand there.
+#[test]
+fn g_told_a_ship_that_comes_to_rest_behind_a_broken_way_stays_in_the_picture() {
+    each_broken_way(&[
+        ((NEAR, GALAXY), [0, 0, 0], 98, [100, 105 + RING]),
+        ((GALAXY, NEAR), [1, 0, 0], 98, [99, 104 + RING]),
+        ((THIRD, NEAR), [0, 3, 0], 98, [101, 106 + RING]),
+    ]);
+}
+
+/// The same on four lines, for five ticks in which the ship comes to rest and four cuts.
+#[test]
+#[ignore = "a wide sweep of stories: run in a release build"]
+fn g_told_wide_a_ship_that_comes_to_rest_behind_a_broken_way() {
+    let mut flights: Vec<Broken> = Vec::new();
+    for flight in [(NEAR, GALAXY), (GALAXY, NEAR), (THIRD, NEAR)] {
+        for late in [[0, 0, 0], [2, 0, 0], [0, 3, 0], [0, 0, 3]] {
+            for rests in [92, 95, 98, 101, 104] {
+                let cuts = [[99, 107], [99, 104 + RING], [101, 109], [101, 106 + RING]];
+                flights.extend(cuts.map(|cut| (flight, late, rests, cut)));
+            }
+        }
+    }
+    each_broken_way(&flights);
+}
+
+/// ★ G-TOLD, A CARRIER IS BACK BEFORE THE LIST THAT NAMES IT (F8-17b, rule (o), ruling PH83; the step 1 plan's §3.128; ADDED: a mutation of the gateway's own answer to
+/// "who was in the picture before" failed nowhere). A player drifts in the galaxy beside a carrier with a shuttle parked in its hangar. The galaxy's words come `apart`
+/// ticks behind its levels. The carrier came out of System 7 with tick 10, flies into it with tick 60 and is back some ticks later. So for some ticks the levels name it, and the list of who is in
+/// range does not yet.
+/// - Back with tick 64: from the tick 40 on each picture of that player has the carrier and the shuttle.
+/// - Back one tick later than the shuttle's last word goes on ([`COPY_TICKS`]): each picture has both from that return on. (Nobody tells the galaxy who is in a ship in System 7, so the shuttle is
+///   out for a moment before it.)
+///
+/// PREDICTED: PASSES; the second flight FAILS where the gateway says that nobody was in the carrier in the picture before: the shuttle comes back with the carrier, it is out two ticks later, and it
+/// comes back again with the list. (★ The second flight is ADDED with the overlap of 150 ms, F8-17b: FOUND by that mutation, which failed nowhere any more. The edge of a list covers each absence that
+/// is not longer than the overlap.)
+///
+/// **Example.** A carrier cuts through the edge of System 7 beside a pilot. Its shuttle stays in the hangar in each picture.
+#[test]
+fn g_told_a_carrier_that_is_back_before_its_list_has_its_shuttle_with_it() {
+    let later = 61 + COPY_TICKS;
+    for (back, is_claimed_from) in [(64, 40), (later, later)] {
+        for apart in 0..=3 {
+            let (mut story, mut rig) = Story::new(DRAWS[0], Line::Script);
+            let mut audience = Audience::default();
+            let (drifter, carrier) = (NodeId(100_050), story.carrier);
+            story.keeps(&mut rig, &[NodeId(100_003)]);
+            story.logs_in(&mut rig, 0, drifter, GALAXY);
+            story.comes_apart(GALAXY, apart);
+            for at in 1..=90 {
+                if at == 60 {
+                    story.crosses_into(carrier, NEAR, at);
+                }
+                if (at == 10) | (at == back) {
+                    story.crosses_into(carrier, GALAXY, at);
+                }
+                let sent = story.tick(&mut rig, at);
+                audience.hear(&mut story, &rig, at, &sent);
+                let (model, _) = &audience.models[&drifter];
+                let has = |realm: RealmId| model.poses.iter().any(|row| row.realm == realm);
+                let both = [carrier, ship(7)].map(has);
+                assert!(
+                    (at < is_claimed_from) | (both == [true; 2]),
+                    "tick {at}, {apart} apart, back with tick {back}: {both:?}"
+                );
+            }
+        }
+    }
 }
 
 /// ★ G-TOLD ON A BAD LINE: frames are lost, late and cut in two, computers stop, so a part of a picture goes on by its last
@@ -1646,6 +2466,8 @@ fn g_told_a_client_holds_its_picture_on_a_bad_line() {
     );
     let docked: u64 = held.iter().map(|held| held.docked).sum();
     assert!(docked >= 10, "[G-TOLD] the story holds {docked} {DOCKED}");
+    let landed: u64 = held.iter().map(|held| held.landed).sum();
+    assert!(landed >= 15, "[G-TOLD] the story holds {landed} {LANDED}");
     let held = held.map(|held| held.stats);
     let all = |count: fn(&GatewayStats) -> u64| -> u64 { held.iter().map(count).sum() };
     assert_eq!(all(|stats| stats.window_fold_divergence), 0);

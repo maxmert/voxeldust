@@ -3375,7 +3375,6 @@ fn a_parent_adopts_a_child_region_at_runtime_and_releases_it_with_every_table_in
     assert_eq!(regions.depths[planet_ix].2, planet_ix);
     assert!(regions.direct_child(OWN_REALM, far).is_some());
     assert!(regions.child_index().answers_for(far));
-    assert!(regions.aoi_index().answers_for(far));
     // Releasing a realm not on the roster is a no-op (a re-driven release).
     regions.release_child(hull);
     assert_eq!(regions.regions.len(), 3);
@@ -3760,16 +3759,6 @@ fn a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_d
     // Rows this parent keeps per child, planted for the hull AND for another child that must survive.
     let other = RealmId::Planet(9);
     {
-        let observer = crate::stub::aoi::ObserverId::Dot(SessionId(1));
-        let mut aoi = rig.world.resource_mut::<crate::stub::aoi::AoiMembership>();
-        aoi.0
-            .insert((observer, hull), crate::stub::aoi::AoiState::default());
-        aoi.0.insert(
-            (crate::stub::aoi::ObserverId::Child(hull), other),
-            crate::stub::aoi::AoiState::default(),
-        );
-        aoi.0
-            .insert((observer, other), crate::stub::aoi::AoiState::default());
         let mut latch = rig
             .world
             .resource_mut::<crate::stub::relay::InterestEmitLatch>();
@@ -3837,17 +3826,12 @@ fn a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_d
     assert_eq!(rig.world.resource::<StubStats>().exterior_released, 1);
     // The hull's rows are gone from every per-child table; the other child's rows survive.
     {
-        let aoi = rig.world.resource::<crate::stub::aoi::AoiMembership>();
-        let watched_or_watching_hull = aoi
-            .0
-            .keys()
-            .filter(|(o, r)| (*r == hull) | (*o == crate::stub::aoi::ObserverId::Child(hull)))
-            .count();
-        assert_eq!(
-            watched_or_watching_hull, 0,
-            "no area-of-interest row names the hull"
+        // (F8-17b, rule (l): the lists of who has whom in range follow the roster by themselves, `range_spec`.)
+        let ranges = rig.world.resource::<crate::stub::ranges::Ranges>();
+        assert!(
+            ranges.lookers().all(|o| o.child() != Some(hull)),
+            "the hull looks no more"
         );
-        assert_eq!(aoi.0.len(), 1, "the other child's row survives");
         // The latch and the verdict are re-derived from the live roster every pass, so the planted
         // `other` row (no rostered child) is pruned by the fold itself; only the hull's absence is theirs.
         let latch = rig

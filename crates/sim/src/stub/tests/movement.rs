@@ -761,10 +761,11 @@ fn window_control_registers_refreshes_and_closes_the_registry_idempotently() {
         .count();
     // ★ RE-BASED IN S10: a window open now DOES draw one reliable reply — the static roster, stated
     // once instead of riding every tick's frame. The point this guarded (a window open mints nothing
-    // and starts no session) is asserted directly below and is untouched.
+    // and starts no session) is asserted directly below and is untouched. (★ RESTATED by F8-17b, stage S4t: the whole list has a beginning and an end, and
+    // nobody is in it here.)
     assert_eq!(
-        control_replies, 1,
-        "exactly one Control reply from a window open: the static roster, sent once"
+        control_replies, 2,
+        "the static roster, said once: its beginning and its end"
     );
     assert_eq!(rig.world.resource::<Dots>().0.len(), 0, "no dot minted");
     {
@@ -775,11 +776,9 @@ fn window_control_registers_refreshes_and_closes_the_registry_idempotently() {
         assert_eq!(stats.undecodable, 0, "window control is NOT garbage");
     }
     let held = rig.world.resource::<OpenWindows>();
-    assert_eq!(held.0.len(), 1);
-    assert_eq!(
-        held.0.get(&(GATEWAY, WindowId(1))).map(|w| w.scope),
-        Some(WindowScope::Occupants)
-    );
+    assert_eq!(held.len(), 1);
+    let place = (GATEWAY, WindowId(1));
+    assert_eq!(held.scope_of(place), Some(WindowScope::Occupants));
     // A re-used id under a NEW scope replaces the window (fresh baselines, counted as opened).
     let rescope = GatewayToShard::WindowOpen {
         window: WindowId(1),
@@ -788,14 +787,10 @@ fn window_control_registers_refreshes_and_closes_the_registry_idempotently() {
     };
     let _ = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &rescope)]);
     assert_eq!(rig.world.resource::<StubStats>().windows_opened, 2);
-    assert_eq!(
-        rig.world
-            .resource::<OpenWindows>()
-            .0
-            .get(&(GATEWAY, WindowId(1)))
-            .map(|w| w.scope),
-        Some(WindowScope::Child(RealmId::Planet(9)))
-    );
+    let held = rig.world.resource::<OpenWindows>();
+    let round = WindowScope::Child(RealmId::Planet(9));
+    assert_eq!(held.scope_of(place), Some(round));
+    assert_eq!(held.len(), 1, "the older window is gone");
     // Close removes it; a second close of the now-unknown id is a counted no-op.
     let close = GatewayToShard::WindowClose {
         window: WindowId(1),
@@ -804,7 +799,8 @@ fn window_control_registers_refreshes_and_closes_the_registry_idempotently() {
         wire_msg(GATEWAY, MsgClass::Control, &close),
         wire_msg(GATEWAY, MsgClass::Control, &close),
     ]);
-    assert_eq!(rig.world.resource::<OpenWindows>().0.len(), 0);
+    let held = rig.world.resource::<OpenWindows>();
+    assert_eq!((held.len(), held.scope_of(place)), (0, None));
     {
         let stats = rig.world.resource::<StubStats>();
         assert_eq!(stats.window_close_unknown, 1, "the second close counted");

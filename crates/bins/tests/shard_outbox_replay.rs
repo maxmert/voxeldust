@@ -229,7 +229,6 @@ fn plant_one_retained_notice(rig: &Rig) {
             SHARD,
             reserve_udp_addr(),
             peers,
-            DEV.outbound_cap as usize,
             1, // this planting process's own incarnation; the shard re-frames at its own on replay
             vd_bins::world_generation(),
         );

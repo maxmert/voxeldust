@@ -1395,8 +1395,8 @@ impl InterShardFlow {
     }
 }
 
-/// The lifecycle verb a [`RealmDemand`] carries. LEVEL-TRIGGERED: re-asserted every tick; a dropped
-/// verb self-heals on the next re-assertion (⇒ `ReDriven`). `Empty` is the child self-reporting
+/// The lifecycle verb a [`RealmDemand`] carries. LEVEL-TRIGGERED: said in the tick in which it changes, and again once in each beat of half a
+/// second (F8-17b, rule (m); at each tick before); a dropped verb self-heals on the next re-assertion (⇒ `ReDriven`). `Empty` is the child self-reporting
 /// upward that it holds no occupants (it is the occupancy authority — a sealed parent cannot see
 /// inside it). APPEND-only after `TearDown` (frozen postcard discriminants).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

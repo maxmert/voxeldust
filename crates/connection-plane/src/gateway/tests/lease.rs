@@ -35,9 +35,10 @@ fn playing(rig: &Rig) -> usize {
 /// ★ G-LEASE-AGES. Two players are logged in, their leases confirmed at the gateway's tick 1, and the gateway holds a lease
 /// that nobody confirms for five ticks. Its computer hangs, and its first tick behind the hang is its tick 3. In some of the
 /// stories the directory's answer for both waited in the line through the hang. Required:
-/// 1. A hang after which the lease is five ticks old: both play on, and nobody is asked for.
+/// 1. A hang after which the lease is five ticks old: both play on. (Both are asked for in that tick, because each of these hangs covers a beat
+///    of the gateway's own time. ★ RESTATED by F8-17b, rule (m): a beat was a number of its ticks, and nobody was asked for.)
 /// 2. A longer one: neither plays in that tick, and the gateway asks for both of them in that same tick (its line was not
-///    cut, so it does not wait for its next recheck, nor send one read as a probe).
+///    cut, so it does not send one read as a probe).
 /// 3. An answer that waited in the line is as old as the hang: nobody knows when it came.
 /// 4. The next answers give both back, and the stick of the first one goes to the shard again.
 ///
@@ -63,7 +64,7 @@ fn g_lease_ages_a_gateway_that_hung_asks_for_each_of_its_players_at_once() {
         let back = (playing(&rig), input_routed(&sent, first, 1));
         read.push(((passed, answered), then, asked, back));
     }
-    let lives = |story| (story, 2, 0, (2, true));
+    let lives = |story| (story, 2, 2, (2, true));
     let asks = |story| (story, 0, 2, (2, true));
     assert_eq!(
         read,
@@ -81,8 +82,9 @@ fn g_lease_ages_a_gateway_that_hung_asks_for_each_of_its_players_at_once() {
 
 /// ★ G-LEASE-AGES, A LOGIN (ADDED after a control showed no red gate): a player logs in, and the word of the planet's computer
 /// that it holds the player waits in the gateway's line through the hang. The login is as old as the hang. Required: behind
-/// one of six periods the player plays, and nobody is asked for; behind a longer one the gateway asks for the player in
-/// that same tick, and the player plays at the answer.
+/// one of six periods the player plays; behind a longer one the gateway asks for the player in
+/// that same tick, and the player plays at the answer. (★ RESTATED by F8-17b, rule (m): each of these hangs covers a beat of the gateway's own
+/// time, so the player is asked for behind the short one too.)
 ///
 /// PREDICTED: PASSES; with the login counted from the tick that reads its word: FAILS behind the longer ones.
 ///
@@ -111,7 +113,7 @@ fn g_lease_ages_a_login_is_as_old_as_the_hang_that_its_answer_waited_through() {
     });
     assert_eq!(
         read,
-        [(1, 0, 1), (0, 1, 1), (0, 1, 1)],
+        [(1, 1, 1), (0, 1, 1), (0, 1, 1)],
         "(who plays then, the sessions asked for, who plays behind the answer), by the length of the hang"
     );
 }

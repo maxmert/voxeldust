@@ -467,7 +467,6 @@ pub fn auth_keypair_hex_from_seed(seed: &[u8; 32]) -> (String, String) {
 #[derive(Clone, Copy, Debug)]
 pub struct DevClusterParams {
     pub tick_hz: u32,
-    pub outbound_cap: u32,
     pub epoch: u64,
     pub lease_ttl: u64,
     pub session_seed: u64,
@@ -494,13 +493,12 @@ pub struct DevClusterParams {
 /// The standard dev-cluster parameters (fast ticks for snappy bring-up).
 pub const DEV: DevClusterParams = DevClusterParams {
     tick_hz: 50,
-    outbound_cap: 256,
     epoch: 1,
     lease_ttl: 10_000,
     session_seed: 23,
     max_sessions: 8,
-    // The canonical cut-window-sized default (kept below the transport per-tick caps — the
-    // drain-burst invariant); sourced from the ONE config struct, never an inline literal.
+    // The canonical cut-window-sized default (one lane of the mesh holds it — the drain-burst
+    // invariant); sourced from the ONE config struct, never an inline literal.
     max_buffered_inputs: vd_connection_plane::gateway::TransportTuning::DEFAULT_MAX_BUFFERED_INPUTS
         as u32,
     realm_seed: vd_core::worldgen::HOME_SYSTEM_SEED,
@@ -627,36 +625,44 @@ pub fn validate_tick_pair(tick_hz: u32, tick_dt: f64) -> Result<(), TickPairErro
     Ok(())
 }
 
-/// DRAIN-BURST (compile-time): the gateway cut-buffer drain (`apply_commit`) pushes up to
-/// `max_buffered_inputs` frames to the dest in ONE tick; it MUST stay within the dest
-/// `BoundedInbox` floor or a full drain plus any co-arriving frame sheds a conserved (unreliable)
-/// input (1c.5 / DEFERRED D-8). The floor formula lives ONCE in `vd_io_prod::mesh`; this asserts
-/// the shipped DEV config honors it (enforce, don't just document — the only previously
-/// convention-only half of the invariant). A retune that violates it fails the BUILD.
+/// What one buffered input of a player weighs while it waits for a line, by the budget of one datagram: that is what the
+/// player's program sent it in. (The input that the game's program says is a tenth of that. A strange program can say one that is
+/// as long as its path carries, and the gateway puts some bytes round it. The lane holds many times the shipped number of
+/// inputs, so neither matters.)
+const A_BUFFERED_INPUT_BYTES: usize =
+    vd_sim::io::waiting_weight(vd_wire::channels::CONSERVATIVE_DATAGRAM_BUDGET);
+
+/// How many buffered inputs one lane of the mesh holds, whatever they are.
+const BUFFERED_INPUTS_A_LANE: usize =
+    vd_io_prod::mesh::DEFAULT_RETRY_BUFFER_MAX_BYTES / A_BUFFERED_INPUT_BYTES;
+
+/// DRAIN-BURST (compile-time): at the commit of a hand-over the gateway says all buffered inputs of the player to the next
+/// computer in ONE tick (`apply_commit`), up to `max_buffered_inputs` of them. They ride one lane, and that lane holds
+/// them all (1c.5 / DEFERRED D-8). This asserts it for the shipped DEV config (enforce, don't just document): a retune
+/// that violates it fails the BUILD.
+///
+/// (In bytes since F8-17c, ruling PH86, the step 1 plan's §3.129. Before, the bound was the number of places in the inbox of
+/// that computer.)
 const _: () = assert!(
-    DEV.max_buffered_inputs as usize
-        <= vd_io_prod::mesh::inbound_capacity_for(DEV.outbound_cap as usize),
-    "DEV.max_buffered_inputs must stay within the dest inbox floor inbound_capacity_for(outbound_cap) — the drain-burst invariant (D-8)",
+    DEV.max_buffered_inputs as usize <= BUFFERED_INPUTS_A_LANE,
+    "DEV.max_buffered_inputs must fit into one lane of the mesh — the drain-burst invariant (D-8)",
 );
 
-/// The DRAIN-BURST invariant violated at RUNTIME: the gateway's cut-buffer drain (`max_buffered_inputs`
-/// frames in one tick) exceeds the dest shard's `BoundedInbox` floor `inbound_capacity_for(outbound_cap)`,
-/// so a full drain plus a co-arriving frame sheds a CONSERVED (unreliable) input at the transfer-commit
-/// moment (D-8). Carries the offending pair + the computed floor for the boot log.
+/// The DRAIN-BURST invariant violated at RUNTIME: the inputs that the gateway says in one tick at a commit
+/// (`max_buffered_inputs`) are more than one lane of the mesh holds. Carries both numbers for the boot log.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DrainBurstError {
-    pub outbound_cap: usize,
     pub max_buffered_inputs: usize,
-    pub floor: usize,
+    pub most: usize,
 }
 
 impl std::fmt::Display for DrainBurstError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "DRAIN-BURST invariant violated (D-8): VD_MAX_BUFFERED_INPUTS={} exceeds the dest inbox floor \
-             inbound_capacity_for(VD_OUTBOUND_CAP={})={} — a full cut-buffer drain would shed a conserved input",
-            self.max_buffered_inputs, self.outbound_cap, self.floor
+            "DRAIN-BURST invariant violated (D-8): VD_MAX_BUFFERED_INPUTS={} is more than the {} inputs that one \
+             lane of the mesh holds — a full cut-buffer drain could lose an input",
+            self.max_buffered_inputs, self.most
         )
     }
 }
@@ -664,24 +670,17 @@ impl std::fmt::Display for DrainBurstError {
 impl std::error::Error for DrainBurstError {}
 
 /// DRAIN-BURST (RUNTIME): the runtime twin of the compile-time [`DEV`] assert above, mirroring
-/// [`validate_tick_pair`]. The const assert covers only the DEV pair; a cloud ConfigMap can lower
-/// `VD_OUTBOUND_CAP` (shrinking the dest inbox floor) WITHOUT lowering the gateway's
-/// `VD_MAX_BUFFERED_INPUTS`, which silently sheds a conserved resume-input at the transfer-commit moment
-/// (no crash). This cross-checks the env-supplied pair at gateway boot. The floor formula stays ONCE in
-/// `vd_io_prod::mesh` (enforce, don't just document — the previously convention-only runtime half).
+/// [`validate_tick_pair`]. The const assert covers only the DEV value; a cloud ConfigMap can raise the gateway's
+/// `VD_MAX_BUFFERED_INPUTS`. The gateway checks it at its boot.
 ///
 /// # Errors
-/// [`DrainBurstError`] when `max_buffered_inputs` exceeds `inbound_capacity_for(outbound_cap)`.
-pub fn validate_drain_burst(
-    outbound_cap: usize,
-    max_buffered_inputs: usize,
-) -> Result<(), DrainBurstError> {
-    let floor = vd_io_prod::mesh::inbound_capacity_for(outbound_cap);
-    if max_buffered_inputs > floor {
+/// [`DrainBurstError`] when `max_buffered_inputs` is more than one lane holds.
+pub fn validate_drain_burst(max_buffered_inputs: usize) -> Result<(), DrainBurstError> {
+    let most = BUFFERED_INPUTS_A_LANE;
+    if max_buffered_inputs > most {
         return Err(DrainBurstError {
-            outbound_cap,
             max_buffered_inputs,
-            floor,
+            most,
         });
     }
     Ok(())
@@ -1534,7 +1533,6 @@ pub fn boot_mesh_and_replay(
                 local,
                 env.parse("VD_BIND")?,
                 peers.clone(),
-                env.parse("VD_OUTBOUND_CAP")?,
                 new_incarnation,
                 world_generation(),
             )
@@ -1632,7 +1630,6 @@ pub fn common_env(trust_dir: &str, p: &DevClusterParams) -> Vec<(&'static str, S
     let mut env = vec![
         ("VD_TRUST_DIR", trust_dir.to_owned()),
         ("VD_REALM_STORE_DIR", realm_store_dir),
-        str_pair("VD_OUTBOUND_CAP", p.outbound_cap),
         str_pair("VD_TICK_HZ", p.tick_hz),
         str_pair("VD_PROCESS_INCARNATION", launch_incarnation()),
         // Step 5 slice B — every shard of THE (armed) world must carry the hand-off hold budget or
@@ -1761,7 +1758,7 @@ pub fn stop_times(env: &EnvConfig) -> Result<proc_launch::StopTimes, ConfigError
 /// params a forked shard consumes inside `spawn_realm` (a shard refuses to boot without them). The
 /// orchestrator's [`spawn_anchors_from_env`] harvest forwards each to every demand-spawned child. In a static
 /// cluster these already ride each shard's [`shard_env`]; a demand orchestrator has NO static shard, so it
-/// must carry them itself. (`VD_TRUST_DIR`/`VD_TICK_HZ`/`VD_OUTBOUND_CAP` already ride [`common_env`], and the
+/// must carry them itself. (`VD_TRUST_DIR`/`VD_TICK_HZ` already ride [`common_env`], and the
 /// seed + boot horizon ride the demand orchestrator arm directly — see [`orchestrator_env`].)
 #[must_use]
 pub fn shard_spawn_anchor_env(p: &DevClusterParams) -> Vec<(&'static str, String)> {
@@ -2932,7 +2929,6 @@ pub fn spawn_anchor_keys() -> &'static [&'static str] {
         "VD_SPEED",
         "VD_SNAPSHOT_BUDGET",
         "VD_UNIVERSE_SEED",
-        "VD_OUTBOUND_CAP",
         // A forked shard's must-parse boot params (consumed only inside `spawn_realm`).
         "VD_MINT_SEED",
         "VD_INPUT_LOG_CAP",
@@ -5244,27 +5240,20 @@ mod incarnation_tests {
     }
 
     #[test]
-    fn validate_drain_burst_accepts_the_floor_rejects_overshoot() {
-        // The shipped DEV pair is within the dest inbox floor (the runtime twin of the const assert).
+    fn validate_drain_burst_accepts_what_one_lane_holds_and_no_more() {
+        // The shipped DEV value fits (the runtime twin of the const assert), and so does the last one that does: 4 MiB hold
+        // 3 318 inputs of one whole datagram each.
+        assert_eq!(BUFFERED_INPUTS_A_LANE, 3_318);
+        for fits in [DEV.max_buffered_inputs as usize, BUFFERED_INPUTS_A_LANE] {
+            assert_eq!(validate_drain_burst(fits), Ok(()));
+        }
+        // A ConfigMap that raises the gateway's burst past that is refused at the boot.
         assert_eq!(
-            validate_drain_burst(DEV.outbound_cap as usize, DEV.max_buffered_inputs as usize),
-            Ok(())
-        );
-        let floor = vd_io_prod::mesh::inbound_capacity_for(DEV.outbound_cap as usize);
-        // A ConfigMap lowering VD_OUTBOUND_CAP (shrinking the floor) without the gateway's drain burst is the
-        // D-8 silent-shed footgun → loud (usize::MAX inputs overshoot ANY floor).
-        assert_eq!(
-            validate_drain_burst(DEV.outbound_cap as usize, usize::MAX),
+            validate_drain_burst(BUFFERED_INPUTS_A_LANE + 1),
             Err(DrainBurstError {
-                outbound_cap: DEV.outbound_cap as usize,
-                max_buffered_inputs: usize::MAX,
-                floor,
+                max_buffered_inputs: 3_319,
+                most: 3_318,
             })
-        );
-        // Exactly AT the floor is accepted — the boundary is inclusive (`>` floor is the reject).
-        assert_eq!(
-            validate_drain_burst(DEV.outbound_cap as usize, floor),
-            Ok(())
         );
     }
 

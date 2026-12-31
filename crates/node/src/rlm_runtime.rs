@@ -1397,12 +1397,6 @@ pub fn revoke_holder_keys(
     (attempts, read)
 }
 
-/// Does a beat of the sweep lie in the ticks that this pass stands for (F8-16b; ruling PH83; the step 1 plan's §3.124 part
-/// A2, rule 1)? Behind a hang the universe goes on by several ticks at once, and a beat among them counts.
-fn sweep_is_due(now: UniverseTick, elapsed: u64, interval: u64) -> bool {
-    now.0.is_multiple_of(interval) | (now.0 / interval > now.0.saturating_sub(elapsed) / interval)
-}
-
 /// Slice 3e — the orchestrator's realm-lifecycle reconcile SWEEP, chained BETWEEN `drive_sagas_core` (the
 /// reaper + rehome-arm) and `commit_barrier` (the ONE fsync). Reads this tick's post-CAS directory heads +
 /// the D-3 liveness latch, runs the pure kernel decision, and executes it — staging any grant/revoke into
@@ -1456,7 +1450,9 @@ pub fn reconcile_realm_lifecycle(
         let _ = runtime.liveness.take_changed(now, horizon);
         return;
     }
-    if !sweep_is_due(now, clock.elapsed, interval) {
+    // Behind a hang the universe goes on by several ticks at once, and a beat of the sweep among them counts (F8-16b; ruling
+    // PH83; the step 1 plan's §3.124 part A2, rule 1).
+    if !vd_sim::directory::due_within(interval, now.0, clock.elapsed) {
         return; // scale cadence: sweep only every `interval` ticks.
     }
     let deaths = runtime.liveness.take_changed(now, horizon);

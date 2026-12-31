@@ -1478,7 +1478,8 @@ fn g_controls_a_pilot_whose_first_step_waits_for_the_ships_own_ground_pushes_not
     let dot = walker(&mut rig);
     dot.last_stick = Some((DVec3::NEG_Z, [0.0; 3]));
     dot.walker_mut().arrive(UniverseTick(promote));
-    let stands = needs + vd_wire::channels::COPY_TICKS + 1;
+    // (This rig runs at the game's fifty ticks a second.)
+    let stands = needs + vd_wire::channels::copy_ticks(50) + 1;
     let is: Vec<_> = (0..stands + 5)
         .map(|k| pushed(&one_with(&mut rig, promote + k, vec![])))
         .collect();

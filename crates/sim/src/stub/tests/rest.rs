@@ -1238,11 +1238,9 @@ fn g_final_8_a_hull_the_field_moves_before_its_ground_comes_is_in_the_law_and_do
 }
 
 /// ★ G-FINAL 9, A WAITING HULL IS NOT A MOVER (PH22; §3.26, written before the run). While a child waits (G-FINAL 7's
-/// order (a)), it is not among the realm's moving children, nor in the book's children or its iteration, and the book is
-/// empty. At the tick the stand enters it, it is among them. ★ THE FIRST RUN FAILED its first clause for hull 15: a ship
-/// is always among the moving children by the 2026-09-05 placement rule (`RealmRegions`: a ship's row is always the
-/// overlay's, at rest too), which the cure does not change. So the first clause is checked on station 5 (a lawful driven
-/// child, as the pad's test does), and the book's clauses on both.
+/// order (a)), it is not among the realm's children that move, nor in the book's children or its iteration, and the book is
+/// empty. At the tick the stand enters it, it is among them. ★ RESTATED with F8-17b (rule (o)): the question is `RealmRegions::moving_now` now, and
+/// it answers so for hull 15 as for station 5. (The older question named every ship, parked or not, so the first clause was checked on the station alone.)
 #[test]
 fn g_final_9_a_waiting_hull_is_not_a_mover() {
     const PAD: RealmId = RealmId::Station(5);
@@ -1251,21 +1249,19 @@ fn g_final_9_a_waiting_hull_is_not_a_mover() {
         let mut rig = Rig::home(&[(child, DVec3::X * (r_f + 200.0))]);
         rig.ball.hold_not_final(1);
         let movers = |rig: &Rig| {
-            rig.world
-                .resource::<RealmRegions>()
-                .moving_children_of(PLANET, rig.book())
+            let regions = rig.world.resource::<RealmRegions>();
+            let moving = regions.moving_now(PLANET, rig.book()).map(|r| r.realm);
+            moving.collect::<BTreeSet<RealmId>>()
         };
         let first = 1_000_u64;
         admit_child(&mut rig, child, first - 1);
         for now in first..first + 120 {
             rig.tick(now);
             admit_child(&mut rig, child, now);
-            if child == PAD {
-                assert!(
-                    !movers(&rig).contains(&child),
-                    "{child:?}, tick {now}: not a mover"
-                );
-            }
+            assert!(
+                !movers(&rig).contains(&child),
+                "{child:?}, tick {now}: not a mover"
+            );
             assert_eq!(
                 rig.book().children().count(),
                 0,
@@ -1468,7 +1464,7 @@ fn admit_child(rig: &mut Rig, child: RealmId, at: u64) {
 }
 
 /// ★ ONE LANE AT EACH TICK (S1.5): the window lane's two lanes are chosen by one set, the orbit's movers and the awake
-/// children (`RealmRegions::moving_children_of`); both window systems read it after the tick's inbound. A station's pad
+/// children (`RealmRegions::moving_now`); both window systems read it after the tick's inbound. A station's pad
 /// parked on its floor is in it while the law holds it awake, and leaves it at the tick it rests; then its static row
 /// stands at its rest place.
 #[test]
@@ -1477,9 +1473,9 @@ fn a_pad_at_rest_leaves_the_movers_and_its_static_row_stands_where_it_rests() {
     let r_f = floor_along(DVec3::X);
     let mut rig = Rig::home(&[(PAD, DVec3::X * (r_f - 1.0))]);
     let movers = |rig: &Rig| {
-        rig.world
-            .resource::<RealmRegions>()
-            .moving_children_of(PLANET, rig.book())
+        let regions = rig.world.resource::<RealmRegions>();
+        let moving = regions.moving_now(PLANET, rig.book()).map(|r| r.realm);
+        moving.collect::<BTreeSet<RealmId>>()
     };
     rig.tick(1_000);
     assert!(movers(&rig).contains(&PAD), "awake: a mover");

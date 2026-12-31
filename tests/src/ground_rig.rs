@@ -25,7 +25,7 @@ use vd_core::pose::{FrameRef, LatticePos, RealmId, Tier};
 use vd_harness::client::ScriptedClient;
 use vd_harness::fabric::{FaultFabric, LinkPolicy};
 use vd_harness::topology::{Topology, TraceEvent};
-use vd_sim::io::Bytes;
+use vd_sim::io::{Bytes, waiting_weight};
 use vd_sim::runtime::OutboundStagingCap;
 use vd_sim::stub::artifact_ship::{ArtifactSource, ArtifactWants, TileSource};
 use vd_sim::stub::fine_ship::{FineSource, FineTiles};
@@ -256,6 +256,9 @@ enum Part {
     Far,
 }
 
+/// How long a view of a ground is on the line, about (bytes): what a gateway says to a planet's computer.
+const A_VIEW: usize = 70;
+
 /// The tile of a question that names none.
 const NO_TILE: GroundTile = (0, 0, 0, 0);
 
@@ -340,24 +343,26 @@ impl<G: Ground> Rig<G> {
         self.clients.clear();
     }
 
-    /// The gateway's node holds `words` words for a computer that takes none; past that it throws the oldest ones away.
-    pub fn holds_words(&mut self, words: usize) {
-        world_of(&mut self.topo, GATEWAY).insert_resource(OutboundStagingCap(words));
+    /// The gateway's node has room for `views` views of a ground, for a computer that takes none; past that it throws the
+    /// oldest ones away.
+    pub fn has_room_for(&mut self, views: usize) {
+        let bytes = views * waiting_weight(A_VIEW);
+        world_of(&mut self.topo, GATEWAY).insert_resource(OutboundStagingCap { bytes });
     }
 
-    /// How many words waited at the gateway's node after the last tick, for any computer that took none.
+    /// How many words the gateway's node threw away in the last tick, because too many waited for one computer.
     #[must_use]
-    pub fn words_wait(&self) -> usize {
+    pub fn threw_away(&self) -> u64 {
         let mut steps = self.topo.trace().iter().rev();
         let last = steps.find_map(|step| match step {
             TraceEvent::Stepped {
                 node: GATEWAY,
-                backpressured,
+                shed,
                 ..
-            } => Some(*backpressured),
+            } => Some(*shed),
             _ => None,
         });
-        last.unwrap_or_default() as usize
+        last.unwrap_or_default()
     }
 
     /// The player of `client` logs out.

@@ -574,15 +574,15 @@ pub struct StubStats {
     /// (a fresh open, or a live id re-used under a new scope). THROUGHPUT.
     pub windows_opened: u64,
     /// THE WINDOW LANE (Slice A, docs/design/window_lane.md §2.3/§2.9) — GAUGE, not a counter:
-    /// how many windows this shard currently holds open (refreshed each tick by the emitter,
-    /// post-TTL-prune). The diagnosis surface's "windows_open"; `0` at zero subscribers is the
+    /// how many windows this shard currently holds open (refreshed each tick, right behind the
+    /// close of the silent ones). The diagnosis surface's "windows_open"; `0` at zero subscribers is the
     /// structural teardown truth (zero sessions ⇒ zero windows).
     pub windows_open: u64,
-    /// EGRESS — `WindowFramePart` messages shipped (one per part per tick per open window; the
-    /// per-realm egress meter the owner-approved design names in §4.5 Topic 1).
+    /// EGRESS — `WindowFramePart` messages shipped (each tick: one per part to each gateway, and one to each window of lookers whose
+    /// realm is a child of this one; the per-realm egress meter the owner-approved design names in §4.5 Topic 1).
     pub window_frames_sent: u64,
     /// EGRESS — authored child rows shipped inside `WindowFramePart`s (the row-volume meter beside
-    /// the message meter: rows/tick is O(direct children), bounded by the lattice — §2.13).
+    /// the message meter: each child that moves once a tick to each gateway — §2.13).
     pub window_frame_rows_sent: u64,
     /// EGRESS — `WindowBody` statements shipped (send-on-change + on-open, NEVER per-tick; a
     /// steady non-zero rate here means a look/marker source is flapping).
@@ -608,10 +608,21 @@ pub struct StubStats {
     /// A shard produces bulk for the gateway and never receives it, so a non-zero count is a mis-route
     /// or a peer ahead of this build. Expected to stay 0 forever.
     pub bulk_unrouted: u64,
-    /// THE STATIC ROSTER's sends (slice S10). Expected to reach a small number and STOP: a realm whose
-    /// children do not move states them once per subscriber, then only on a keep-alive re-assert. A
-    /// counter that keeps climbing on a static world means the send-on-change baseline is not holding.
+    /// THE STATIC ROSTER's sends (slice S10; F8-17b, stage S4t): how often a gateway was told of who stands still, the whole list or a change of it. A realm whose
+    /// children do not move states them once per subscriber, and then who comes into its range and who leaves it. A
+    /// counter that keeps climbing on a quiet world means that a change is told which is none.
     pub window_static_rows_sent: u64,
+    /// ★ THE WHOLE LISTS THAT ENDED (F8-17b, rule (n) and stage S4t): the windows of lookers that heard everything that belongs to their whole list, and with the first one
+    /// their opening ended. It follows the openings of such windows; a window that stays open and never hears an end has lookers who never came here.
+    pub window_openings_ended: u64,
+    /// ★ How many whole lists were said again, because a gateway held a list that this realm did not tell it (stage S4t;
+    /// [`crate::stub::open_windows::PutRight`]). A few behind each cut of the line; one that climbs without a cut means that the two ends count differently.
+    pub window_lists_again: u64,
+    /// ★ How many windows got a word only because the truth was read again. `0` on a healthy cluster: each one shows a change of this realm that told nobody.
+    pub window_changes_untold: u64,
+    /// ★ GAUGE: how many children are in the levels though they stand, because their gateway did not say yet that it holds their row (F8-17b, stage S5;
+    /// [`crate::stub::OpenWindows`]). `0` in the steady state, and half a second behind each landing.
+    pub window_rows_settling: u64,
     /// EGRESS — `WindowMembership` verdicts shipped (diffs of the parent's SL7 fold, on the
     /// fold's own change rhythm).
     pub window_memberships_sent: u64,
@@ -631,23 +642,22 @@ pub struct StubStats {
     /// disagree — nothing is emitted for it, never guessed at. FAULT if it persists; a hull that flew out of this realm
     /// leaves some of them, because its gateway keeps the window until the new realm shows the hull (F8-16a, rule 15).
     pub window_child_unrostered: u64,
-    /// ★ GAUGE (owner ruling 2026-09-02 R8 item 1; SL9): the direct children the range fold VISITED
-    /// this tick — the candidates the lookups returned plus the latched — against the roster it
-    /// used to walk. On the galaxy with one occupant this must read a handful, not 279,380.
-    pub aoi_candidates_visited: u64,
+    /// ★ GAUGE (owner ruling 2026-09-02 R8 item 1; SL9; F8-17b, rule (l)): the children whose place the interest read this
+    /// tick: the ones that move, the ones on a ramp, and each looker that nobody can have in range by a band of its own. On the
+    /// galaxy with one occupant this must read a handful, not 279,380.
+    pub aoi_rows_read: u64,
+    /// ★ GAUGES (F8-17b, rule (l)): the pairs of a looker and a child that the interest judged this tick, and the lookers that wait
+    /// for their next turn.
+    pub aoi_pairs_judged: u64,
+    pub aoi_lookers_waiting: u64,
     /// GAUGES for the pace line (measured, never argued — the fifth flight's galaxy at 61 ms): the
-    /// fold's own table sizes this tick — the membership ledger rows, the liveness rows, the interest
+    /// fold's own table sizes this tick — the pairs of a looker and a child in its range, the liveness rows, the interest
     /// latch, the open windows and the observers folded.
     pub aoi_membership_rows: u64,
     pub aoi_liveness_rows: u64,
     pub aoi_latch_rows: u64,
     pub aoi_windows_open: u64,
     pub aoi_observers: u64,
-    /// Index queries RUN for an observer this tick (the observer moved past its lead, its reach or the
-    /// roster changed, or it is new) and queries REUSED from the observer's memo — the second idea of
-    /// 2026-09-03: a star system that never moves in the galaxy asks once.
-    pub aoi_queries_run: u64,
-    pub aoi_queries_reused: u64,
     /// A `Child(c)` window whose hop child had NO row in the book this tick authored — the frame
     /// is withheld, counted and said. Pinned zero on every fixture: a rostered direct child always
     /// has a row (2026-09-02).
@@ -665,8 +675,8 @@ pub struct StubStats {
     /// Q2 relay — batches RECEIVED from a live direct child and HELD, unopened (forward-or-drop:
     /// the parent never decodes the seal).
     pub window_relays_received: u64,
-    /// Q2 relay — EGRESS OUT: held batches FORWARDED verbatim to a window subscriber
-    /// (send-on-change per (window, child); a fresh window is served everything held once).
+    /// Q2 relay — EGRESS OUT: a child's batches FORWARDED verbatim to a gateway that hears of the child, each once
+    /// (F8-17b, rule (n); a fresh window is served everything held of the children that it hears of).
     pub window_relays_forwarded: u64,
     /// Q2 relay — batches DROPPED as mis-routed (the sender's parent link does not lower to this
     /// realm). Never normal.

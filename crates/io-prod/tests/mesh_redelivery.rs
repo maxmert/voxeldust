@@ -46,7 +46,7 @@ fn node(
     book: &BTreeMap<NodeId, SocketAddr>,
     incarnation: u64,
 ) -> (MeshTransport, MeshControl) {
-    let cfg = MeshConfig::new(id, addr, book.clone(), 256, incarnation, 0);
+    let cfg = MeshConfig::new(id, addr, book.clone(), incarnation, 0);
     spawn_mesh(handle, trust, &cfg, None).expect("mesh node")
 }
 
@@ -356,7 +356,7 @@ fn a_full_window_makes_the_sender_wait_and_never_confirms_the_peer_dead() {
     // window, and the next one is refused until B has the first one.
     const FRAMES: u8 = 6;
     let min_window = vd_wire::framing::MAX_STREAM_FRAME_BYTES as usize + std::mem::size_of::<u32>();
-    let mut cfg_a = MeshConfig::new(A, addr_a, book.clone(), 1, 1, 0);
+    let mut cfg_a = MeshConfig::new(A, addr_a, book.clone(), 1, 0);
     cfg_a.reliability.retry_buffer_max_bytes = min_window;
     let (mut a, ctl_a) = spawn_mesh(rt.handle(), &trust, &cfg_a, None).expect("mesh A");
     let (mut b, ctl_b) = node(rt.handle(), &trust, B, addr_b, &book, 1);

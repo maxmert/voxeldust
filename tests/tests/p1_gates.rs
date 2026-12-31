@@ -368,9 +368,9 @@ fn p1_bye_releases_the_avatar_and_authority_stays_unique() {
 
 /// ★ G-WORD-LOST end to end (F8-15e, ruling PH83; the step 1 plan's §3.123 item 4 (e); written before its run): A PLAYER
 /// WHOSE LINE TAKES NO WORD IS LOGGED OUT, AND EVERYBODY ELSE PLAYS ON. Two players walk in System 7, and the line of the
-/// first one takes nothing any more. The gateway's node holds twelve frames for one computer here. When a word goes, the
-/// gateway ends that session: the player's body leaves the star system, the other player walks on and hears nothing, and
-/// the first client reads why as soon as its line is free.
+/// first one takes nothing any more. The gateway's node has room for twelve small words for one computer here. When a word
+/// goes, the gateway ends that session: the player's body leaves the star system, the other player walks on and hears
+/// nothing, and the first client reads why as soon as its line is free.
 ///
 /// PREDICTED on the text before: FAILS at the first claim (the session stands for ever, and its client never hears what
 /// it lost).
@@ -390,7 +390,9 @@ fn p1_a_player_whose_line_takes_no_word_is_logged_out_and_the_others_play_on() {
     let bodies = |topo: &mut Topology| shard_report(&topo.inspect_all()).held_entities.len();
     assert_eq!(bodies(&mut topo), 2);
     let gateway = vd_tests::rigs::world_of(&mut topo, GATEWAY);
-    gateway.insert_resource(vd_sim::runtime::OutboundStagingCap(12));
+    gateway.insert_resource(vd_sim::runtime::OutboundStagingCap {
+        bytes: 12 * vd_sim::io::waiting_weight(64),
+    });
     let line = |send_reject_p: f64| LinkPolicy {
         send_reject_p,
         ..LinkPolicy::default()

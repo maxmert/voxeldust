@@ -508,6 +508,23 @@ pub const PROTO_MINOR: u16 = 54;
 /// minor-49 charter decodes one word short. The ledger entry above names it.
 pub const PROTO_MINOR_FLOOR: u16 = 50;
 
+/// ★ THE NUMBER OF WHAT THE MESH'S WORDS MEAN (the physics track's F8-17b, rule (n); ruling PH83; the step 1 plan's §3.128).
+///
+/// The programs of a cluster run one build and negotiate no minor. They compare one tag before the first word
+/// ([`crate::admin::coordinate_unit_tag`]), and this number stands at its head. It goes up where the messages stay as they are
+/// and what they SAY changes: an older and a newer program would read each other with no error, and be wrong. With another
+/// number the transport itself refuses the connection.
+///
+/// - **1**: the first one.
+/// - **2**: a window for everybody ([`crate::session_flow::WindowScope::Occupants`]) carries all that a realm says to a gateway, once, and a
+///   window of lookers ([`crate::session_flow::WindowScope::Child`]) carries what these lookers need beside it. Before, each window carried
+///   everything. No arm, no field and no minor is new.
+///
+/// **Example.** A star system's computer runs the older build and says where its ships are on each window, one for each pilot. The
+/// gateway of the newer build looks for them on the window for everybody, so its players would see an empty sky. With two numbers
+/// the dial is refused, and the log and the admin page of each program name its own tag.
+pub const MESH_MEANING: u16 = 2;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProtoVersion {
     pub major: u16,

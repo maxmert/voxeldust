@@ -125,6 +125,11 @@ pub enum GatewayToShard {
     /// gateway derives + opens the MINIMAL per-session chain windows (own-realm `Occupants`, and
     /// `Child(c)` on the parent where its own routing state already names it — the FULL chain
     /// derivation is Slice B), and the shard-side registry consumes it (`vd-sim` `OpenWindows`).
+    ///
+    /// ★ ONE WINDOW FOR EVERYBODY, AND ONE FOR EACH REALM WITH LOOKERS IN IT (the physics track's F8-17b, rule (n); ruling PH83; the step 1
+    /// plan's §3.128): a gateway opens one [`WindowScope::Occupants`] on each realm on the way up of one of its players, and beside it one
+    /// [`WindowScope::Child`] for each realm there in which its players are. [`WindowScope`] says what each of them carries. No byte of
+    /// this message changed.
     WindowOpen {
         window: WindowId,
         scope: WindowScope,
@@ -141,6 +146,10 @@ pub enum GatewayToShard {
         /// Today's roster is 189 bytes, so nothing shows. At the S12 census it is 14.2 MB, which is
         /// **28.4 MB/s per window** on the RELIABLE lane. This field is what lets the census rise.
         ///
+        /// ★ EACH WINDOW STATES THE LIST THAT IT HOLDS (the physics track's F8-17b, stage S4t): the one for everybody who stands still, and one of lookers
+        /// whom they have in range. The number is [`crate::held::ListDigest`]'s, so both ends move it by what changes. `None` until a whole list came. The
+        /// realm says a list whole at the open, and again where this number is of no list that it told in the last seconds.
+        ///
         /// ★ WHY THE SHARD CANNOT WORK IT OUT ITSELF. It cannot know what a gateway holds. That is the
         /// same lesson the sky lane learned when `SkyStatedTo` was deleted: **the sender is not the
         /// party that knows.** Clearing the memory guesses "nothing"; keeping it guesses "everything".
@@ -149,6 +158,9 @@ pub enum GatewayToShard {
         /// It also closes a hole a bare deletion would open: a gateway that restarts and re-opens the
         /// same window inside the shard's timeout looks exactly like a keep-alive, and would never be
         /// served the roster. A fresh ingest states `None` and is served everything.
+        ///
+        /// ★ It speaks for a window for everybody ([`WindowScope::Occupants`]). A window of lookers carries no list of still children, and
+        /// the shard does not read this field there: a keep-alive of it asks for the lookers' whole list (F8-17b).
         static_held: Option<u64>,
     },
     /// THE WINDOW LANE's subscription close (gateway → shard, mesh minor 16; same SL6 approval as
@@ -392,8 +404,8 @@ pub enum ShardToGateway {
     /// the composer (`window_rows_ingested`) that serves the client's one scene feed.
     ///
     /// Since minor 35 the shard sends [`ShardToGateway::WindowFramePart`] instead, which names
-    /// its part and the tick's part count. The gateway still reads this arm, as a whole one-part
-    /// frame.
+    /// its part and the tick's part count, and says which window carries the rows and which one the hop.
+    /// The gateway still reads this arm, as a whole one-part frame.
     WindowFrame {
         realm_fence: Fence,
         /// The subscription id the receiving side minted at [`GatewayToShard::WindowOpen`].
@@ -427,6 +439,9 @@ pub enum ShardToGateway {
     /// patched. APPENDED variant (postcard-safe additive shape). The emitter is LIVE since
     /// Slice A (send-on-change + on-open; the look from the realm's OWN boot extent, the marker
     /// bags from the boot roster's photometrics); the receiving engine is Slice B.
+    ///
+    /// ★ It goes to a gateway's window for everybody alone (F8-17b): the realm's own look, and the charter of each child that a window of
+    /// that gateway names.
     WindowBody {
         realm_fence: Fence,
         window: WindowId,
@@ -447,12 +462,18 @@ pub enum ShardToGateway {
     /// session-reply lane like [`ShardToGateway::WindowBody`]. Attestation (fail-closed): sender
     /// must be the roster head for the stating realm ([`window_sender_is_head`]). APPENDED
     /// variant (postcard-safe additive shape). The emitter is LIVE since Slice A (the verdict
-    /// diffed per window out of the ONE existing `aoi_decide` fold — per-dot for `Occupants`,
-    /// the occupied-child proxy fold for `Child` scopes); the receiving engine is Slice B.
+    /// diffed per window out of the ONE existing `aoi_decide` fold); the receiving engine is Slice B.
     ///
-    /// ★ AT THE OPEN AND AT EACH KEEP-ALIVE `added` IS THE WHOLE LIST, and `removed` names who left since the last
-    /// statement (the physics track's F8-15e, ruling PH83; the step 1 plan's §3.123 item 3 (d)). A statement with both
-    /// empty says that nobody is in range. No byte of the message changed.
+    /// ★ A LIST BELONGS TO THE LOOKERS OF ONE REALM (F8-17b, rule (n)), so it goes to their [`WindowScope::Child`]. The players of a gateway who
+    /// stand in the stating realm itself are `Child(that realm)`. A window for everybody has no lookers and gets no list.
+    ///
+    /// ★ THE WHOLE LIST ONCE, AND THEN WHAT CHANGES (F8-17b, stage S4t; before, each keep-alive brought the whole list): a statement
+    /// says who came into the range and who left it. ★ ONE THAT NAMES NOBODY SAYS THAT THE WHOLE LIST COMES NOW: the statements behind
+    /// it name everybody, in parts of [`crate::framing::NAMES_A_WORD`], and a [`ShardToGateway::WindowStaticRows`] with no rows says that
+    /// this was all. Whoever was not named between the two has left.
+    ///
+    /// ★ ON A WINDOW FOR EVERYBODY the same two words are about the children that stand still, and `removed` names those who stand still
+    /// no more, or whom no window of that gateway names any more: each of them up to the tick of the rows that come next.
     WindowMembership {
         window: WindowId,
         added: Vec<RealmId>,
@@ -476,6 +497,9 @@ pub enum ShardToGateway {
     /// [`ShardToGateway::WindowBody`]: **ReDriven, reliable** (the child re-drives from live
     /// state; a lost relay is an invisible realm at exactly the no-flicker moment G-HANDOVER
     /// measures). APPENDED variant (postcard-safe additive shape).
+    ///
+    /// ★ ONCE TO EACH GATEWAY (F8-17b, rule (n)): it goes to the window for everybody, each time the child says it, where a window of that gateway
+    /// names the child; and once more where one names it from now on. A keep-alive does not bring it again.
     WindowRelayed {
         /// The FORWARDING parent's realm fence (the window's author — the hop the relay rode);
         /// the receiver's usual stale-fence zombie guard for the forwarder itself.
@@ -535,6 +559,14 @@ pub enum ShardToGateway {
     /// Attestation (fail-closed): the sender must be the roster head for the stating realm, the same
     /// predicate every other window arm runs.
     /// APPENDED variant (postcard-safe additive shape).
+    ///
+    /// ★ EACH ROW ONCE (F8-17b, rule (n), and stage S4t). On a window for everybody it names the children that stand still since now, or elsewhere, of those that a
+    /// window of that gateway names; at most [`crate::framing::ROWS_A_WORD`] in one word. The whole list comes at the open, and where the gateway holds another
+    /// one ([`GatewayToShard::WindowOpen`], `static_held`); it begins with a [`ShardToGateway::WindowMembership`] that names nobody.
+    ///
+    /// ★ WITH NO ROWS IT IS THE END OF A WHOLE LIST, on either window: whoever was not named since the beginning is not in it. (Behind a statement of who
+    /// stands still no more it is their tick, and nothing else.) On a window of lookers it comes behind each word to everybody that their list asks for. So a
+    /// gateway that heard it has all that these lookers need for their first picture.
     WindowStaticRows {
         realm_fence: Fence,
         window: WindowId,
@@ -654,8 +686,13 @@ pub enum ShardToGateway {
     /// Carriage, cadence and attestation are the frame's own: one message per part per tick per
     /// open window, **FireAndForget / Unreliable** (full state, latest-wins), the sender the
     /// roster head. `part < parts` always, and every part of one tick states the same count; the
-    /// gateway drops and counts a part that breaks either rule. Every part carries the hop.
+    /// gateway drops and counts a part that breaks either rule.
     /// APPENDED (discriminant 17, minor 35).
+    ///
+    /// ★ THE ROWS AND THE HOP GO APART (F8-17b, rule (n)). The window for everybody gets the children that move, in as many parts as they need,
+    /// and no hop. A window of lookers in a direct child gets one part with that child's hop and no row. Example: a thousand ships with a
+    /// pilot each fly in System 7, and all pilots play through one gateway. It hears the thousand places once in a tick, and for each pilot one short word
+    /// that says where the pilot's own ship is. Before, it heard the thousand places a thousand times.
     WindowFramePart {
         realm_fence: Fence,
         /// The subscription id the receiving side minted at [`GatewayToShard::WindowOpen`].
@@ -666,8 +703,8 @@ pub enum ShardToGateway {
         part: u32,
         /// How many parts the tick's frame is. The same on every part of one tick.
         parts: u32,
-        /// As on [`ShardToGateway::WindowFrame`]: the hop row on a [`WindowScope::Child`] window,
-        /// on every part.
+        /// The hop row on a [`WindowScope::Child`] window around a direct child, which has this one part; `None` on
+        /// [`WindowScope::Occupants`].
         hop: Option<Box<HopRow>>,
         /// This part's share of the author's rows, in the author's own frame.
         rows: Vec<RealmSnap>,
@@ -755,9 +792,9 @@ impl ShardToGateway {
 // `docs/design/owner_decisions_2026-08-15.md`, 2026-08-16 addendum) ==========================
 
 /// A window subscription id, minted by the SUBSCRIBING side at [`GatewayToShard::WindowOpen`]
-/// (monotone per subscriber, never reused — the [`crate::channels::SubId`] discipline): every
-/// window-lane row names the subscription it answers, so a straggler from a closed window is
-/// dropped by id mismatch, never guessed at.
+/// (monotone per subscriber, never reused, also not by a later life of it — the
+/// [`crate::channels::SubId`] discipline): every window-lane row names the subscription it answers,
+/// so a straggler from a closed window is dropped by id mismatch, never guessed at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct WindowId(pub u64);
 
@@ -772,12 +809,19 @@ pub struct WindowId(pub u64);
 /// ledgered per-realm upgrade taken ONLY on a measured G-HANDOVER failure, via a fresh SL6 ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowScope {
-    /// Serve the picture for MY OWN occupants (the observer's-own-level window; frames carry
-    /// `hop: None`). Information-equivalent to the occupancy bit that already crosses (SL2).
+    /// ★ ALL THAT THE REALM SAYS TO EVERYBODY OF THE GATEWAY (the physics track's F8-17b, rule (n); ruling PH83; the step 1 plan's §3.128): where its children
+    /// are, who of them stands still, how the realm looks, what its children are and what they say of themselves. One of them serves
+    /// all players of the gateway. It has no looker, so it has no list of who is in range and no hop. Information-equivalent to the
+    /// occupancy bit that already crosses (SL2).
     Occupants,
-    /// Serve the picture for the occupants under my DIRECT child (frames carry the hop row for
-    /// that child). Same occupancy-bit equivalence as `Occupants` — the child realm itself is
+    /// ★ WHAT THE LOOKERS IN ONE REALM NEED BESIDE IT: whom they have in range, where that realm is at each tick (the hop), and that their
+    /// opening ended. The named realm is a DIRECT child, for whoever is in it or deeper; or it is THE STATING REALM ITSELF, for this
+    /// gateway's players who stand there, and then there is no hop. Same occupancy-bit equivalence as `Occupants`: the named realm is
     /// told nothing.
+    ///
+    /// **Example.** Ann walks in System 7, and Bob flies there in his ship. Their gateway has three windows on System 7: `Occupants`, on which it hears
+    /// where the planets and the ships are; `Child(System 7)` with whom Ann has in range; `Child(Bob's ship)` with whom Bob has in range, and
+    /// where his ship is.
     Child(RealmId),
 }
 

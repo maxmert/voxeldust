@@ -398,8 +398,18 @@ fn g_parent_wrong_a_realm_that_only_a_crossing_placed_is_asked_for_until_a_path_
 /// beat asks for one player of each of 32 star systems, and never for the login. ★ The next beat asks by the next player
 /// (a review's finding): the directory's record of one player can name a computer that left, and then that player's key
 /// gets no answer. PREDICTED on the text before: FAILS at the second beat (the first player of each asked again).
+///
+/// ★ F8-17b, rule (m): and the same beats of the same moments ask by the same players where one tick of the gateway covers a whole beat. PREDICTED on
+/// the text before it: FAILS there at the second beat (the turn counted the gateway's ticks).
 #[test]
 fn g_parent_unheard_crowd_one_player_of_each_star_system_asks() {
+    for slow in [1, window_keepalive_cadence(&config())] {
+        one_player_of_each_star_system_asks(slow);
+    }
+}
+
+/// The gate's three beats at a gateway whose ticks cover `slow` periods each.
+fn one_player_of_each_star_system_asks(slow: u64) {
     let mut rig = Rig::new();
     let (session, _) = rig.login();
     let far = |n: u128| RealmId::System(10_000 + u64::try_from(n).expect("a small number"));
@@ -419,7 +429,10 @@ fn g_parent_unheard_crowd_one_player_of_each_star_system_asks() {
     let _ = sessions.by_session.insert(SessionId(1), waits);
     let beat = window_keepalive_cadence(&config());
     let mut asked = |at: u64| {
-        set_tick(&mut rig, at * beat);
+        let own = at * beat;
+        set_tick(&mut rig, own / slow);
+        let mut clock = rig.world.resource_mut::<ClockSample>();
+        (clock.passed, clock.hung) = (slow, own - own / slow);
         asked_keys(&rig.tick(vec![]))
     };
     let players = |of: std::ops::Range<u128>, nth: u128| {

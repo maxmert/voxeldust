@@ -396,9 +396,10 @@ pub struct GatewayView {
 /// The same string the transport puts on the wire, so an operator comparing two nodes' admin views is
 /// comparing exactly what the handshake compared — not a second rendering of it that could differ.
 ///
-/// ★ IT CARRIES TWO THINGS, AND THE SECOND WAS MISSING. The unit says how a position is COUNTED. The
-/// world generation says how big the world IS. Two builds can agree on the first and disagree on the
-/// second — and then they connect, decode every message cleanly, and place the same player somewhere
+/// ★ IT CARRIES THREE THINGS. The number at its head says what the words of the mesh MEAN
+/// ([`crate::version::MESH_MEANING`], since F8-17b). The unit says how a position is COUNTED. The world
+/// generation says how big the world IS; it was missing at first. Two builds can agree on the unit and
+/// disagree on the world — and then they connect, decode every message cleanly, and place the same player somewhere
 /// else. Nothing crashes and nothing is logged, which is why it had to move into the handshake rather
 /// than into a check somebody remembers to run.
 ///
@@ -407,7 +408,8 @@ pub struct GatewayView {
 #[must_use]
 pub fn coordinate_unit_tag(world_generation: u64) -> String {
     format!(
-        "vd-intershard/1+unit-{:016x}+world-{world_generation:016x}",
+        "vd-intershard/{}+unit-{:016x}+world-{world_generation:016x}",
+        crate::version::MESH_MEANING,
         vd_core::store_stamp::coordinate_generation()
     )
 }
@@ -545,6 +547,13 @@ pub mod metric_names {
     /// Counter: snapshot datagrams dropped on a failed transport send (the mesh datagram
     /// hot path could not hand the frame to quinn) — distinct from the MTU-too-large drop.
     pub const DATAGRAMS_DROPPED_SEND_TOTAL: &str = "vd_datagrams_dropped_send_total";
+    /// Counter (F8-17c): parts of a tick's picture that stayed at their sender, because the line carries less than a tick
+    /// says. The picture of the next tick replaces them. A steady climb on a gateway names players with a slow line, and
+    /// between two computers of the cluster it is the ALERT that their line is too slow.
+    pub const PICTURES_LEFT_OUT_TOTAL: &str = "vd_pictures_left_out_total";
+    /// Counter (F8-17c): datagrams for a computer to which no link stands. They wait for the dial, the newest ones, and the
+    /// older ones go. A climb names the seconds in which a computer of the cluster cannot be reached.
+    pub const DATAGRAMS_DROPPED_NO_LINK_TOTAL: &str = "vd_datagrams_dropped_no_link_total";
     /// Counter: UNRELIABLE inbound messages evicted to bound the inbox — by-design
     /// latest-wins back-pressure, not an alert.
     pub const INBOUND_DROPPED_UNRELIABLE_TOTAL: &str = "vd_inbound_dropped_unreliable_total";
@@ -583,6 +592,8 @@ pub mod metric_names {
         TRANSFERS_IN_FLIGHT,
         DATAGRAMS_DROPPED_TOO_LARGE,
         DATAGRAMS_DROPPED_SEND_TOTAL,
+        PICTURES_LEFT_OUT_TOTAL,
+        DATAGRAMS_DROPPED_NO_LINK_TOTAL,
         INBOUND_DROPPED_UNRELIABLE_TOTAL,
         STALE_INCARNATION_DROP_TOTAL,
         STALE_EPOCH_DROP_TOTAL,
@@ -611,23 +622,21 @@ mod unit_tag {
         // other: a tag that printed the unit twice would fail this.
         const WORLD: u64 = 0xfeed_face_dead_beef;
         assert_eq!(
-            coordinate_unit_tag(WORLD).into_bytes(),
-            vd_io_prod_tag(WORLD),
-            "the tag an operator reads must be the tag the handshake compares"
+            coordinate_unit_tag(WORLD),
+            the_tags_text(WORLD),
+            "what an operator reads, and what the handshake compares (`vd_io_prod::trust`)"
         );
         // AND IT MOVES WITH THE WORLD, not only with the unit — the half that was missing.
         assert_ne!(coordinate_unit_tag(WORLD), coordinate_unit_tag(WORLD + 1));
     }
 
-    /// The transport's own tag, reproduced here from its own inputs rather than imported: `vd-wire`
-    /// sits BELOW `vd-io-prod` and may not depend on it. Reproducing the format is exactly the drift
-    /// this test exists to catch, so the test above is the thing that keeps the two in step.
-    fn vd_io_prod_tag(world_generation: u64) -> Vec<u8> {
+    /// The tag's text, written out: who changes a part of it, the number at its head too, changes it here as well.
+    /// (★ Since F8-17b the transport asks for the tag here, so there is one rendering of it and no second one to drift.)
+    fn the_tags_text(world_generation: u64) -> String {
         format!(
-            "vd-intershard/1+unit-{:016x}+world-{world_generation:016x}",
+            "vd-intershard/2+unit-{:016x}+world-{world_generation:016x}",
             vd_core::store_stamp::coordinate_generation()
         )
-        .into_bytes()
     }
 
     #[test]
@@ -635,8 +644,9 @@ mod unit_tag {
         // NON-VACUITY: a tag that ignored the unit would satisfy the test above and refuse nobody.
         let ours = coordinate_unit_tag(0);
         let theirs = format!(
-            "vd-intershard/1+unit-{:016x}",
-            vd_core::store_stamp::coordinate_generation() ^ 1
+            "vd-intershard/2+unit-{:016x}+world-{:016x}",
+            vd_core::store_stamp::coordinate_generation() ^ 1,
+            0
         );
         assert_ne!(ours, theirs);
         // And the unit is READABLE in it — the whole point, since the refusal carries no message.

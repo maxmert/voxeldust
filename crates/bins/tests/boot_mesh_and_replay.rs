@@ -31,7 +31,6 @@ fn boot_mesh_and_replay_wires_a_live_outbox_and_returns() {
         ("VD_NODE_ID".to_owned(), "1".to_owned()),
         ("VD_BIND".to_owned(), addr_a.to_string()),
         ("VD_PEERS".to_owned(), book(&[(a, addr_a), (b, addr_b)])),
-        ("VD_OUTBOUND_CAP".to_owned(), "64".to_owned()),
         ("VD_PROCESS_INCARNATION".to_owned(), "1".to_owned()),
         (
             "VD_OUTBOX_PATH".to_owned(),

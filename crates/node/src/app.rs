@@ -24,7 +24,9 @@ use bevy_ecs::prelude::{Schedule, World};
 use bevy_ecs::schedule::SystemKey;
 use vd_core::{NodeId, TickId};
 use vd_sim::capability::NodeKind;
-use vd_sim::io::{Bytes, Durability, Inbound, MsgClass, Reliability, SendError, Transport};
+use vd_sim::io::{
+    Bytes, Durability, Inbound, MsgClass, Reliability, SendError, Transport, waiting_weight,
+};
 // The per-tick runtime resources live in vd-sim (shared with feature systems and
 // the connection plane); re-exported here so node-level callers keep one path.
 pub use vd_sim::runtime::{
@@ -318,7 +320,7 @@ fn drain_phase(transport: &mut dyn Transport, world: &mut World) -> (usize, usiz
 /// the ships around the player and the words of the gateway still go in the same tick.
 ///
 /// The carried-over staging is bounded PER PEER by [`OutboundStagingCap`] (SCALE-F4, made
-/// per-peer 2026-09-05): past the cap a peer's OLDEST staged frames are shed with a loud counted
+/// per-peer 2026-09-05, in bytes since F8-17c): past the cap a peer's OLDEST staged frames are shed with a loud counted
 /// drop, so sustained congestion toward an unreachable peer can never grow the buffer without
 /// limit — and can never spend another peer's share. The cap used to be ONE number for the whole
 /// box: a dead client's backlog filled it, and the shed then took every LIVE client's reliable
@@ -342,7 +344,7 @@ fn flush_phase(transport: &mut dyn Transport, world: &mut World) -> Flushed {
         transport.forget_peer(node);
     }
     let book = world.resource::<PeerBook>();
-    let cap = world.resource::<OutboundStagingCap>().0;
+    let cap = world.resource::<OutboundStagingCap>().bytes;
     let mut sent = 0usize;
     // The lanes that back-pressured THIS tick; their remaining frames requeue untried.
     let mut full: BTreeSet<(NodeId, MsgClass)> = BTreeSet::new();
@@ -425,7 +427,7 @@ fn passes(class: MsgClass, durability: Durability) -> bool {
     (class.reliability() == Reliability::Unreliable) | (durability == Durability::Passing)
 }
 
-/// Bound the carried-over staging to `cap` PER PEER, shedding OLDEST-first but the frames that PASS first
+/// Bound the carried-over staging to `cap` bytes PER PEER ([`waiting_weight`]), shedding OLDEST-first but the frames that PASS first
 /// (the ROB-2 reliability-aware discipline, matching `BoundedInbox`): latest-wins
 /// Snapshot/Input frames and passing words ([`passes`]) are the disposable casualties; a RELIABLE Saga/Control/
 /// Membership frame is sacrificed ONLY when shedding every droppable frame
@@ -444,20 +446,18 @@ fn shed_over_cap(
     requeued: &mut Vec<(NodeId, MsgClass, Bytes, Durability)>,
     cap: usize,
 ) -> (usize, usize, BTreeSet<NodeId>) {
-    // Per peer: how many frames it holds, and how many of those pass.
+    // Per peer: what its frames weigh, and what the passing ones of them weigh.
     let mut held: BTreeMap<NodeId, (usize, usize)> = BTreeMap::new();
     let words = requeued
         .iter()
         .filter(|(_, class, ..)| *class != MsgClass::Bulk);
-    for (to, class, _, durability) in words {
+    for (to, class, bytes, durability) in words {
         let e = held.entry(*to).or_insert((0, 0));
-        e.0 += 1;
-        e.1 += usize::from(passes(*class, *durability));
+        e.0 += waiting_weight(bytes.len());
+        e.1 += waiting_weight(bytes.len()) * usize::from(passes(*class, *durability));
     }
-    // Per peer: how many passing and how many reliable frames to drop (oldest first).
+    // Per peer: how many bytes of passing and how many of reliable frames to drop (oldest first).
     let mut budgets: BTreeMap<NodeId, (usize, usize)> = BTreeMap::new();
-    let mut passing_shed = 0usize;
-    let mut reliable_shed = 0usize;
     for (to, (total, passing_total)) in held {
         let over = total.saturating_sub(cap);
         if over == 0 {
@@ -465,8 +465,6 @@ fn shed_over_cap(
         }
         let pd = over.min(passing_total);
         let rd = over - pd;
-        passing_shed += pd;
-        reliable_shed += rd;
         budgets.insert(to, (pd, rd));
     }
     if budgets.is_empty() {
@@ -474,16 +472,23 @@ fn shed_over_cap(
     }
     let lose_a_word = budgets.iter().filter(|(_, (_, reliable))| *reliable > 0);
     let lost = lose_a_word.map(|(peer, _)| *peer).collect();
-    // Drop each peer's oldest `pd` passing + oldest `rd` reliable frames (front-to-back walk =
-    // oldest-first); retain keeps the rest in FIFO order.
-    requeued.retain(|(to, class, _, durability)| {
+    // Drop each peer's oldest passing frames until `pd` bytes of them went, and its oldest reliable ones until `rd` bytes
+    // went (front-to-back walk = oldest-first); retain keeps the rest in FIFO order.
+    let mut passing_shed = 0usize;
+    let mut reliable_shed = 0usize;
+    requeued.retain(|(to, class, bytes, durability)| {
         let budget = budgets.get_mut(to);
         let Some((pd, rd)) = budget.filter(|_| *class != MsgClass::Bulk) else {
             return true;
         };
-        let left = if passes(*class, *durability) { pd } else { rd };
+        let (left, shed) = if passes(*class, *durability) {
+            (pd, &mut passing_shed)
+        } else {
+            (rd, &mut reliable_shed)
+        };
         let goes = *left > 0;
-        *left -= usize::from(goes);
+        *left = left.saturating_sub(waiting_weight(bytes.len()));
+        *shed += usize::from(goes);
         !goes
     });
     if passing_shed > 0 {
@@ -563,6 +568,9 @@ mod tests {
 
     const A: NodeId = NodeId(1);
     const B: NodeId = NodeId(2);
+
+    /// What a word of one byte weighs while it waits.
+    const WORD: usize = waiting_weight(1);
 
     fn stub_cfg(id: NodeId) -> NodeConfig {
         NodeConfig {
@@ -1030,8 +1038,9 @@ mod tests {
 
         let (transport, _state) = PerPeerLanes::with_caps(A, &[(X, 0)]);
         let mut node = build_app(stub_cfg(A), transport);
-        // Tighten the staging cap to 2 so the test does not need thousands of frames.
-        node.world_mut().insert_resource(OutboundStagingCap(2));
+        // Tighten the staging cap to two words so the test does not need thousands of frames.
+        node.world_mut()
+            .insert_resource(OutboundStagingCap { bytes: 2 * WORD });
         {
             let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
             // All UNRELIABLE (Input) — the disposable class; oldest-first shed.
@@ -1047,12 +1056,12 @@ mod tests {
         let report = node.step_tick();
 
         assert_eq!(report.sent, 0); // cap-0 lane accepts nothing
-        assert_eq!(report.staging_shed, 3); // 5 staged, cap 2 ⇒ 3 oldest shed
+        assert_eq!(report.staging_shed, 3); // 5 staged, room for 2 ⇒ 3 oldest shed
         assert_eq!(
             report.reliable_shed, 0,
             "an all-unreliable shed surfaces ZERO reliable_shed — the disposable-class drop is NOT an alert",
         );
-        assert_eq!(report.backpressured, 2); // exactly the cap carries over
+        assert_eq!(report.backpressured, 2); // exactly what the cap holds carries over
         // The OLDEST (0,1,2) are shed; the NEWEST (3,4) survive, in order.
         assert_eq!(
             node.world_mut().resource::<OutboundBox>().0,
@@ -1083,7 +1092,8 @@ mod tests {
         const LIVE: NodeId = NodeId(11);
         let (transport, _state) = PerPeerLanes::with_caps(A, &[(DEAD, 0), (LIVE, 0)]);
         let mut node = build_app(stub_cfg(A), transport);
-        node.world_mut().insert_resource(OutboundStagingCap(4));
+        node.world_mut()
+            .insert_resource(OutboundStagingCap { bytes: 4 * WORD });
         {
             let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
             for n in 0..6u8 {
@@ -1104,7 +1114,7 @@ mod tests {
             }
         }
         let report = node.step_tick();
-        // 9 staged under a cap of 4: a shared cap would shed 5, and 2 of those would be LIVE's
+        // 9 staged under a cap of 4 words: a shared cap would shed 5, and 2 of those would be LIVE's
         // reliable frames. Per peer: DEAD sheds 6 - 4 = 2, LIVE sheds nothing.
         assert_eq!(report.staging_shed, 2);
         assert_eq!(report.reliable_shed, 0);
@@ -1196,12 +1206,13 @@ mod tests {
     #[test]
     fn staging_shed_sacrifices_unreliable_before_any_reliable_frame() {
         // SCALE-F4 / SHED-CLASS-BLIND: a RELIABLE frame must outlive a disposable one.
-        // Stage Saga(reliable), Input, Input, Saga(reliable), Input under cap 2 ⇒ 3 to
+        // Stage Saga(reliable), Input, Input, Saga(reliable), Input under a cap of 2 words ⇒ 3 to
         // shed; all three Inputs go and BOTH Saga frames survive in FIFO order.
         const X: NodeId = NodeId(10); // cap 0 — everything stages
         let (transport, _state) = PerPeerLanes::with_caps(A, &[(X, 0)]);
         let mut node = build_app(stub_cfg(A), transport);
-        node.world_mut().insert_resource(OutboundStagingCap(2));
+        node.world_mut()
+            .insert_resource(OutboundStagingCap { bytes: 2 * WORD });
         {
             let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
             outbox.0.push((
@@ -1266,11 +1277,12 @@ mod tests {
     fn staging_shed_sacrifices_reliable_only_when_no_unreliable_remain() {
         // When the backlog is ALL reliable and still over cap, reliable frames ARE shed
         // (oldest-first) — the distinct error-level ALERT path. Stage 3 Saga frames under
-        // cap 1 ⇒ 2 oldest reliable shed, the newest survives.
+        // a cap of 1 word ⇒ 2 oldest reliable shed, the newest survives.
         const X: NodeId = NodeId(10); // cap 0 — everything stages
         let (transport, _state) = PerPeerLanes::with_caps(A, &[(X, 0)]);
         let mut node = build_app(stub_cfg(A), transport);
-        node.world_mut().insert_resource(OutboundStagingCap(1));
+        node.world_mut()
+            .insert_resource(OutboundStagingCap { bytes: WORD });
         {
             let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
             for n in 0..3u8 {
@@ -1284,7 +1296,7 @@ mod tests {
         }
         let report = node.step_tick();
 
-        assert_eq!(report.staging_shed, 2); // 3 reliable staged, cap 1 ⇒ 2 shed
+        assert_eq!(report.staging_shed, 2); // 3 reliable staged, room for 1 ⇒ 2 shed
         assert_eq!(
             report.reliable_shed, 2,
             "the reliable shed is surfaced DISTINCTLY (== staging_shed here) — a transfer/control \
@@ -1310,7 +1322,8 @@ mod tests {
         frames: &[(MsgClass, vd_sim::io::Durability, u8)],
     ) -> (usize, usize, Vec<u8>) {
         const X: NodeId = NodeId(10);
-        node.world_mut().insert_resource(OutboundStagingCap(cap));
+        node.world_mut()
+            .insert_resource(OutboundStagingCap { bytes: cap * WORD });
         let staged = frames
             .iter()
             .map(|(class, durability, n)| (X, *class, vec![*n].into(), *durability));
@@ -1320,6 +1333,168 @@ mod tests {
         let outbox = node.world_mut().resource::<OutboundBox>();
         let left = outbox.0.iter().map(|(_, _, bytes, _)| bytes[0]).collect();
         (report.staging_shed, report.reliable_shed, left)
+    }
+
+    /// ★ G-LINE 7 (F8-17c, ruling PH86; the step 1 plan's §3.129; written before its run): WHAT WAITS FOR A PEER IS BOUNDED BY
+    /// ITS BYTES, NEVER BY THE NUMBER OF WORDS. Example: beside ten thousand parked ships System 7's computer asks in one tick
+    /// who serves each of them. The lane toward the orchestrator takes nothing in that tick. All ten thousand questions
+    /// wait, 1.4 MB of them. In the next tick they go, in their order.
+    ///
+    /// PREDICTED on the text before: FAILS (4 096 words waited at the most, so 5 904 questions were lost).
+    #[test]
+    fn g_line_7_ten_thousand_words_of_one_tick_wait_and_none_is_lost() {
+        const ORCHESTRATOR: NodeId = NodeId(10);
+        const QUESTIONS: u32 = 10_000;
+        let (transport, state) = PerPeerLanes::with_caps(A, &[]);
+        let mut node = build_app(stub_cfg(A), transport);
+        let question = |n: u32| {
+            let mut bytes = vec![0; 75];
+            bytes[..4].copy_from_slice(&n.to_le_bytes());
+            let durability = vd_sim::io::Durability::Ephemeral;
+            (ORCHESTRATOR, MsgClass::Saga, bytes.into(), durability)
+        };
+        let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
+        outbox.0.extend((0..QUESTIONS).map(question));
+        let report = node.step_tick();
+        assert_eq!((report.staging_shed, report.reliable_shed), (0, 0));
+        assert_eq!(report.backpressured, QUESTIONS as usize);
+        state.borrow_mut().caps = BTreeMap::from([(ORCHESTRATOR, usize::MAX)]);
+        let report = node.step_tick();
+        assert_eq!((report.sent, report.backpressured), (QUESTIONS as usize, 0));
+        let went = lane_bytes(&state, ORCHESTRATOR);
+        let numbers = went.iter().map(|bytes| {
+            let n = bytes[..4].try_into().expect("four bytes");
+            u32::from_le_bytes(n)
+        });
+        assert!(numbers.eq(0..QUESTIONS), "each one once, in its order");
+    }
+
+    /// ★ G-LINE 9 (F8-17c, ruling PH86; the step 1 plan's §3.129; written before its run): IN AN OUTAGE THE QUESTIONS GO, AND THE
+    /// WORDS OF THE HAND-OVERS STAY. Example: a hundred pilots fly beside a port. At each beat the computer of their star
+    /// system asks the orchestrator who serves each of 1 000 ships, it renews 1 000 leases, and it wishes that the ships'
+    /// computers stay. The cable toward the orchestrator is cut for ten beats, and in each tick of them one word of a hand-over
+    /// is said. Each of those hundred words is there at the end, in its order, though the box has room for one beat alone.
+    ///
+    /// PREDICTED on the text before: FAILS (the oldest words went, whatever they said).
+    #[test]
+    fn g_line_9_in_an_outage_the_questions_go_and_the_words_of_the_hand_overs_stay() {
+        use vd_core::pose::RealmId;
+        use vd_core::realm_coord::RealmCoord;
+        use vd_core::realm_path::{RealmKindTag, RealmLevel, RealmPath};
+        use vd_core::{EntityId, Fence, TransferId, UniverseTick};
+        use vd_wire::intershard::{DemandVerb, InterShardFlow, RealmDemand, TransientHandoff};
+        use vd_wire::seams::directory::{DirectoryKey, DirectoryOp};
+        const ORCHESTRATOR: NodeId = NodeId(10);
+        const SHIPS: u64 = 1_000;
+        let (transport, _state) = PerPeerLanes::with_caps(A, &[]);
+        let mut node = build_app(stub_cfg(A), transport);
+        let system = RealmLevel {
+            kind: RealmKindTag::System,
+            seed: 7,
+        };
+        let beat = (0..SHIPS).flat_map(|n| {
+            let ship = RealmLevel {
+                kind: RealmKindTag::Ship,
+                seed: u128::from(n),
+            };
+            let coord = RealmCoord::from_path(RealmPath::from_levels(vec![system, ship]));
+            let key = DirectoryKey::Realm(RealmId::Ship(EntityId(u128::from(n))));
+            let fence = Fence(1);
+            [
+                InterShardFlow::Directory(DirectoryOp::HeadRead { key }),
+                InterShardFlow::Directory(DirectoryOp::LeaseRenew { key, fence }),
+                InterShardFlow::RealmDemand(RealmDemand {
+                    child: coord.expect("a path with two levels"),
+                    parent_fence: fence,
+                    verb: DemandVerb::KeepAlive,
+                    universe_tick: UniverseTick(n),
+                }),
+            ]
+        });
+        let beat: Vec<InterShardFlow> = beat.collect();
+        let word = |tick: u64| {
+            InterShardFlow::ReleaseComplete(TransientHandoff {
+                transfer: TransferId(u128::from(tick)),
+                step_id: 1,
+                fence: Fence(1),
+            })
+        };
+        let weighs = |flow: &InterShardFlow| {
+            let bytes =
+                postcard::to_allocvec(flow).expect("closed wire enums serialize infallibly");
+            waiting_weight(bytes.len())
+        };
+        let room = beat.iter().map(weighs).sum();
+        node.world_mut()
+            .insert_resource(OutboundStagingCap { bytes: room });
+        let (mut went, mut counted) = (0, 0);
+        for tick in 0..100 {
+            let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
+            let questions = beat.iter().filter(|_| tick % 10 == 0);
+            questions.for_each(|flow| outbox.push_flow(ORCHESTRATOR, MsgClass::Saga, flow));
+            outbox.push_flow(ORCHESTRATOR, MsgClass::Saga, &word(tick));
+            let report = node.step_tick();
+            went += report.staging_shed;
+            counted += report.reliable_shed;
+        }
+        assert_eq!(counted, 0, "how many words went that count");
+        assert!(
+            went > 9 * beat.len(),
+            "{went}: the box had room for more than one beat"
+        );
+        let waits = &node.world_mut().resource::<OutboundBox>().0;
+        let weight: usize = waits
+            .iter()
+            .map(|(_, _, bytes, _)| waiting_weight(bytes.len()))
+            .sum();
+        assert!(weight <= room, "{weight} of {room} bytes");
+        let flows = waits.iter().map(|(_, _, bytes, _)| {
+            postcard::from_bytes::<InterShardFlow>(bytes).expect("a flow of this test")
+        });
+        let words: Vec<InterShardFlow> = flows
+            .filter(|flow| matches!(flow, InterShardFlow::ReleaseComplete(_)))
+            .collect();
+        assert_eq!(words, (0..100).map(word).collect::<Vec<_>>());
+    }
+
+    /// ★ THE OLDEST WORDS GO UNTIL THE REST FITS (F8-17c): what goes is counted by its weight, the passing words first. Example:
+    /// the box holds a thousand bytes for one computer. A word of 400 bytes, a view of 300, a word of 100 and a view of 100 wait
+    /// for it, 1 156 bytes with their frames. The older view goes. Then a word of 500 comes: the other view goes too, and it is
+    /// not enough, so the oldest word goes.
+    #[test]
+    fn the_oldest_words_go_until_the_rest_fits_by_weight() {
+        use vd_sim::io::Durability::{Ephemeral, Passing};
+        const X: NodeId = NodeId(10);
+        let (transport, _state) = PerPeerLanes::with_caps(A, &[]);
+        let mut node = build_app(stub_cfg(A), transport);
+        node.world_mut()
+            .insert_resource(OutboundStagingCap { bytes: 1_000 });
+        let mut tick = |words: &[(usize, vd_sim::io::Durability)]| {
+            let words = words.iter();
+            let words = words.map(|(len, as_what)| {
+                let bytes = vec![0; *len].into();
+                (X, MsgClass::Control, bytes, *as_what)
+            });
+            let mut outbox = node.world_mut().resource_mut::<OutboundBox>();
+            outbox.0.extend(words);
+            let report = node.step_tick();
+            let outbox = node.world_mut().resource::<OutboundBox>();
+            let left: Vec<usize> = outbox
+                .0
+                .iter()
+                .map(|(_, _, bytes, _)| bytes.len())
+                .collect();
+            (report.staging_shed, report.reliable_shed, left)
+        };
+        let first = [
+            (400, Ephemeral),
+            (300, Passing),
+            (100, Ephemeral),
+            (100, Passing),
+        ];
+        assert_eq!(tick(&first), (1, 0, vec![400, 100, 100]));
+        assert_eq!(tick(&[(500, Ephemeral)]), (2, 1, vec![100, 500]));
+        assert_eq!(tick(&[]), (0, 0, vec![100, 500]));
     }
 
     /// ★ G-PASSING (F8-15d, ruling PH83; the step 1 plan's §3.122; written before its run): WHERE TOO MUCH WAITS FOR A

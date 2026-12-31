@@ -15,15 +15,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::{Notify, OnceCell, Semaphore, mpsc, watch};
+use tokio::sync::{Notify, OnceCell, Semaphore, watch};
 use tokio::task::JoinSet;
 use vd_core::NodeId;
 use vd_sim::io::{Inbound, MsgClass, PeerResetCause};
 
+use super::inbox::{Queued, Room, Speaker};
 use super::peer::{CLOSED_PEER_RESTARTED, Owed, ReplyPath, Up, close};
 use super::{
-    MeshNet, PeerRecv, Queued, RecvState, STREAM_KIND_ACK, StreamKind, Verdict, classify_reliable,
-    lock, peer_restarted, push_notice, push_unreliable, stream_kind,
+    MeshNet, PeerRecv, RecvState, STREAM_KIND_ACK, StreamKind, Verdict, classify_reliable, lock,
+    peer_restarted, push_notice, stream_kind,
 };
 use crate::trust::{LinkRole, dialed_by};
 use crate::{
@@ -130,7 +131,7 @@ async fn serve_client(net: Arc<MeshNet>, connection: quinn::Connection, number: 
         hearing.speaks_in_time(limit),
     );
     if let Some(Some(caller)) = hearing.caller.get() {
-        net.end_session_of_client(caller.node).await;
+        net.end_session_of_client(caller.node);
     }
     drop(gone);
 }
@@ -167,6 +168,8 @@ struct Seat {
 pub(super) struct Hearing {
     net: Arc<MeshNet>,
     connection: quinn::Connection,
+    /// Whose rooms its frames need.
+    speaker: Speaker,
     /// Its first frame says who speaks. `None` inside: the speaker was refused.
     caller: OnceCell<Option<Caller>>,
     /// A client that dialed this node.
@@ -187,9 +190,15 @@ impl Hearing {
         seat: Option<Seat>,
         acked: Option<watch::Sender<Option<AckFrame>>>,
     ) -> Hearing {
+        // (The door's tag said it before the first frame: a client sits in a seat.)
+        let speaker = match seat {
+            Some(_) => net.inbox.a_client(),
+            None => Speaker::Computer,
+        };
         Hearing {
             net: Arc::clone(net),
             connection: connection.clone(),
+            speaker,
             caller,
             seat,
             acked,
@@ -270,11 +279,13 @@ impl Hearing {
                 return;
             }
             // ★ WAIT FOR ROOM: this is the back-pressure. While this task waits it does not read its stream, so QUIC
-            // slows the sender of this class and of no other one. No lock is held here. An error: the node shuts down.
-            let Ok(place) = self.net.inbox.reliable_tx.reserve().await else {
+            // slows the sender of this class and of no other one. No lock is held here.
+            let bytes = frame.bytes.len();
+            let room = self.net.inbox.room(&self.speaker, frame.class, bytes);
+            let Some(room) = room.await else {
                 return;
             };
-            deliver(place, &self.net, caller, &frame);
+            deliver(room, &self.net, caller, &frame);
             let _ = lock(&self.heard).insert(frame.class);
             self.due.notify_one();
         }
@@ -302,7 +313,6 @@ impl Hearing {
         seat.spoke.store(true, Ordering::Relaxed);
         let order = (process, seat.number);
         loop {
-            let place = self.net.inbox.reliable_tx.reserve().await.ok()?;
             let held = {
                 let mut clients = lock(&self.net.clients);
                 let held = clients
@@ -328,7 +338,8 @@ impl Hearing {
                         ended: seat.ended.clone(),
                     };
                     let _ = clients.insert(node, link);
-                    place.send(Queued::ClientUp(node, seat.path.clone()));
+                    let came = Queued::ClientUp(node, seat.path.clone());
+                    self.net.inbox.link(came);
                     return Some(Caller {
                         node,
                         book: Arc::default(),
@@ -336,7 +347,6 @@ impl Hearing {
                 };
                 held
             };
-            drop(place);
             let (_, connection, mut ended) = held;
             close(&connection, REPLACED);
             self.net
@@ -384,14 +394,14 @@ impl Hearing {
                     .fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            push_unreliable(
-                &self.net,
-                Inbound::Wire {
-                    from: frame.from,
-                    class: frame.class,
-                    bytes: vd_sim::io::bytes(frame.bytes),
-                },
-            );
+            let gone = self
+                .net
+                .inbox
+                .datagram(&self.speaker, frame.from, frame.class, frame.bytes);
+            self.net
+                .stats
+                .inbound_dropped_unreliable
+                .fetch_add(gone, Ordering::Relaxed);
         }
     }
 
@@ -476,9 +486,9 @@ async fn read_ack_stream(mut stream: quinn::RecvStream, acked: &watch::Sender<Op
     }
 }
 
-/// Take one frame, or count why it is dropped. The place in the game's queue was taken before, so the frame cannot be
+/// Take one frame, or count why it is dropped. Its room among the words of the game was taken before, so the frame cannot be
 /// lost behind the lock, and nothing waits under it.
-fn deliver(place: mpsc::Permit<'_, Queued>, net: &MeshNet, caller: &Caller, frame: &ReliableFrame) {
+fn deliver(room: Room, net: &MeshNet, caller: &Caller, frame: &ReliableFrame) {
     let mut book = lock(&caller.book);
     // ★ THE COMPUTER RESTARTED: a new process speaks under this name. The game hears it once, before the first frame of
     // the new process: the notice goes first, and `drain_inbound` keeps that order. This node's own link still leads to
@@ -501,11 +511,12 @@ fn deliver(place: mpsc::Permit<'_, Queued>, net: &MeshNet, caller: &Caller, fram
     });
     let dropped = match classify_reliable(state, frame.incarnation, frame.epoch, frame.seq) {
         Verdict::Accept | Verdict::Reset => {
-            place.send(Queued::Frame(Inbound::Wire {
+            let word = Inbound::Wire {
                 from: frame.from,
                 class: frame.class,
                 bytes: vd_sim::io::bytes(frame.bytes.clone()),
-            }));
+            };
+            net.inbox.frame(room, word);
             return;
         }
         Verdict::StaleIncarnation => &net.stats.stale_incarnation_drop,
@@ -561,13 +572,9 @@ impl MeshNet {
 
     /// The end of a client's link. The table gives the place back in the moment in which the word of the end stands in
     /// the game's queue, so the next connection of the same client stands behind it.
-    async fn end_session_of_client(&self, client: NodeId) {
-        let _ = lock(&self.inbox.unreliable).forget(client);
-        let place = self.inbox.reliable_tx.reserve().await;
+    fn end_session_of_client(&self, client: NodeId) {
         let mut clients = lock(&self.clients);
-        if let Ok(place) = place {
-            place.send(Queued::LinkDown(client, None));
-        }
+        self.inbox.end_session(client, None);
         let _ = clients.remove(&client);
     }
 }

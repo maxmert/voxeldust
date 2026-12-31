@@ -784,6 +784,7 @@ struct HolderWord {
 ///   after `ReleaseSubscribe` releases the crossing one — without it a demand-spawned dest left the
 ///   roster the instant the demote tail landed and the player went blind again. Before this, `home_shard` was never
 ///   re-pointed at commit, so a post-crossing `Bye` detached at the SOURCE and leaked the dest's `SessionTable` entry.
+/// - ★ What the gateway missed of the player before the move counts no more (F8-17b, [`super::seek`]).
 /// - (b3) ★ THE PLAYER STANDS WHERE ITS STICK GOES (F8-15e; ruling PH83; the step 1 plan's §3.123 item 3 (a)): where the
 ///   holder's picture is open already, the player stands in it from this move on ([`avatar_stands_in`]); else the
 ///   holder's own word opens the picture, when the input slot reaches the holder. Before, a commit did not look: the
@@ -818,6 +819,7 @@ fn move_to_holder(
     store_holder(&session.hot, holder, cut);
     session.holder_fence = fence;
     session.is_there = false; // until that computer says so (F8-16a)
+    session.eye.missed = Default::default(); // (F8-17b)
     let open = session.subs.get(&holder);
     let open = open.filter(|record| record.state == SubState::Active);
     let stands = open.copied().zip(subject.transfer_subject_entity());
@@ -846,6 +848,7 @@ fn move_to_holder(
 ///   picture delivered before this move do not count for the wait: the holder can be a new process with the number of the
 ///   old one (★ ADDED, §3.80).
 /// - The picture of the shard that the player leaves closes, where one is open.
+/// - ★ Where the gateway looks for the player, and the head says that nobody has them, the session ends, and the player reads why (F8-17b, [`super::seek`]).
 ///
 /// The inputs that went to the dead shard are lost with it; the input slot resumes at the newest input that this gateway
 /// sent away. ★ Where a cut stands, that is the cut's own marker (F8-15e, a review's finding): the inputs behind the cut
@@ -863,6 +866,12 @@ pub(crate) fn on_player_head(
     outbox: &mut OutboundBox,
 ) {
     let named = sessions.by_entity.get(&entity).copied();
+    let held = named.and_then(|id| sessions.by_session.get(&id));
+    let lost = held.filter(|session| super::seek::nobody_has(session, record, config));
+    if let Some(client) = lost.map(|session| session.client) {
+        super::seek::ends_with_no_body(client, (entity, record), config, sessions, stats, outbox);
+        return;
+    }
     let session = named.and_then(|id| sessions.by_session.get_mut(&id));
     let (Some(session_id), Some(session), Some(record)) = (named, session, record) else {
         stats.player_heads_idle += 1; // no session of the player is here, or no shard holds it

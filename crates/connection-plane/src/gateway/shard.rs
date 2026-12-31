@@ -195,6 +195,7 @@ pub(crate) fn on_shard_control(
             // ★ THE AVATAR, for the eye the ground's pieces are chosen from (ruling B88): read off the next frame.
             session.eye.entity = Some(entity);
             session.eye.wanted = true;
+            session.eye.missed = Default::default(); // the player is there (F8-17b)
             announce_own_entity(
                 outbox,
                 session.client,

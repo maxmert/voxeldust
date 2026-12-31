@@ -27,7 +27,7 @@ use vd_wire::session_flow::ShardToGateway;
 
 /// EMIT-eligibility (1d.5b.3b → slice F): a dot's pose is emitted if it SIMULATES (Owned — the
 /// authority truth) OR is a retained source ghost WHOSE HAND-OFF HOLD IS STILL OPEN — the fill
-/// covers the demote→take-over window ★ and the [`COPY_TICKS`](super::COPY_TICKS) behind it (F8-16a), and the
+/// covers the demote→take-over window ★ and the [`copy_ticks`](super::copy_ticks) behind it (F8-16a), and the
 /// leaver VANISHES from bystanders' screens at the hold's end (the remove message), never freezing at the boundary. The
 /// DERIVED union rides BITWISE `&`/`|` (never `&&`/`||`, so each operand's false arm stays
 /// coverable; HR5). Authority/input/oracle truth remains `simulates()` ALONE — a ghost emits its
@@ -150,7 +150,7 @@ fn restate_for_own_clients(
 ///
 /// ★ NOBODY IS TOLD THAT AN OCCUPANT LEFT AN OBSERVER'S HOLD (F8-16c, ruling PH83; the step 1 plan's §3.125, rule B-2; it amends
 /// D-9's slice 2). The occupant is about one pixel large there, and the client sees by itself that the pictures leave it
-/// out (`vd_client`'s view, `LEFT_OUT_S`). A word for each occupant and each observer is a product.
+/// out (`vd_client`'s view, `LEFT_OUT_MS`). A word for each occupant and each observer is a product.
 ///
 /// **Example.** A thousand players fly away from a festival of five thousand people. Before, the station's computer said five
 /// million words in one tick; and for one player five thousand were already more than may wait for one client, so the

@@ -10,10 +10,7 @@
 //! cannot consult a value it never sees (HR1). No occupant pose is in any of it (SL2), and every
 //! new datum on this path is an ASK before it is code (SL6).
 
-use super::{
-    ChildRealmNodes, OpenWindows, ParentRealmNode, StubConfig, StubStats, push_session_reply,
-    relay_ttl_ticks, ttl_alive,
-};
+use super::{ChildRealmNodes, ParentRealmNode, StubConfig, StubStats, ttl_alive};
 use crate::io::MsgClass;
 use crate::runtime::{ClockSample, OutboundBox};
 use bevy_ecs::prelude::Resource;
@@ -25,7 +22,6 @@ use vd_core::{Fence, NodeId, TickId, UniverseTick};
 use vd_wire::channels::RealmSnap;
 use vd_wire::intershard::InterShardFlow;
 use vd_wire::seams::directory::{DirectoryKey, DirectoryOp};
-use vd_wire::session_flow::ShardToGateway;
 
 /// THE Q2 RELAY MEMO (window lane Slice C1, mesh minor 17; owner-approved 2026-08-16 —
 /// docs/design/owner_decisions_2026-08-15.md addendum + docs/design/window_lane.md §5 RULINGS):
@@ -83,10 +79,11 @@ impl RelaySent {
         }
     }
 
-    /// Whether the relay is due again at `now`, one `cadence` of the universe clock after this one. The shard's own
-    /// beat says so too, at the usual rate; this one holds where the shard runs slower than the clock, because the
-    /// parent drops a relay that is older than three beats. Example: a planet's shard runs at a third of its rate; its
-    /// parent still hears of the planet's parked ships each half second.
+    /// Whether the relay is due again at `now`, one `cadence` of the universe's clock behind this one: the gateway counts the age of a picture by
+    /// that clock. The shard's own beat says so too where both clocks go on alike; ★ this one acts where the universe's clock LEAPS (F8-17b, rule
+    /// (m): a beat of own time counts a tick as one period, however far the universe went on in it). Example: the cable between the orchestrator
+    /// and a planet's computer was out for five seconds. The planet's clock goes on by fifty ticks at once, and in that tick the planet says its
+    /// picture, so a player who floats down to it sees it again at once.
     pub(crate) fn is_over(&self, now: UniverseTick, cadence: u64) -> bool {
         self.at.0.saturating_add(cadence) <= now.0
     }
@@ -97,12 +94,50 @@ impl RelaySent {
 /// store-merge, no read, no re-state; this crate deliberately never calls
 /// `open_relay_statements`, so a parent structurally cannot consult a value it never sees).
 /// Pruned on its own derived TTL ([`relay_ttl_ticks`](super::relay_ttl_ticks): 3 cadences + 1 — owner law 3(a) asks for
-/// at least two, and a picture at rest comes once in each cadence); forwarded to every open
-/// window's subscriber send-on-change (a fresh window is served everything currently held once).
+/// at least two, and a picture at rest comes once in each cadence).
+///
+/// ★ EACH WORD OF A CHILD GOES ON ONCE TO EACH GATEWAY THAT HEARS OF THE CHILD (F8-17b, rule (n); [`super::window::emit_window_rosters`]): in the tick in
+/// which it came, and it is said again where the child says it again, once in each beat of its own. Before, each window heard it, and once more each time
+/// that a gateway said a window again: a thousand ships in one place were 80 000 such words a tick.
 #[derive(Resource, Debug, Default)]
-pub struct RelayHeld(pub(crate) BTreeMap<RealmId, RelayHeldEntry>);
+pub struct RelayHeld {
+    held: BTreeMap<RealmId, RelayHeldEntry>,
+    /// The children that said something since their words went on last.
+    news: BTreeSet<RealmId>,
+}
 
 impl RelayHeld {
+    /// The word of `child`, the newest one.
+    pub(crate) fn hear(&mut self, child: RealmId, word: RelayHeldEntry) {
+        self.held.insert(child, word);
+        self.news.insert(child);
+    }
+
+    /// `child` is a child of this realm no more.
+    pub(crate) fn forget(&mut self, child: RealmId) {
+        self.held.remove(&child);
+        self.news.remove(&child);
+    }
+
+    /// Let go of each word that its child did not say again within `ttl` ticks.
+    pub(crate) fn prune(&mut self, now: TickId, ttl: u64) {
+        self.held.retain(|_, word| ttl_alive(word.seen, now, ttl));
+    }
+
+    pub(crate) fn word_of(&self, child: RealmId) -> Option<&RelayHeldEntry> {
+        self.held.get(&child)
+    }
+
+    /// The children whose word is held.
+    pub(crate) fn children(&self) -> impl Iterator<Item = RealmId> + '_ {
+        self.held.keys().copied()
+    }
+
+    /// The children that said something since this was asked last.
+    pub(crate) fn take_news(&mut self) -> BTreeSet<RealmId> {
+        std::mem::take(&mut self.news)
+    }
+
     /// The sealed OWN statement blob currently held for `child`, if any — a READ-ONLY view for
     /// harnesses and gates. The blob stays SEALED: this hands back the bytes, and only
     /// `vd_wire::session_flow::open_relay_statements` can look inside them. Production code in
@@ -111,7 +146,7 @@ impl RelayHeld {
     /// `docs/design/window_lane.md` §5 RULINGS; two hops since look_horizon.md §2 ASK A).
     #[must_use]
     pub fn statements_for(&self, child: RealmId) -> Option<Vec<u8>> {
-        self.0.get(&child).map(|e| e.own.clone())
+        self.word_of(child).map(|word| word.own.clone())
     }
 
     /// The held INTERIOR half for `child` (look horizon slice 3 — the grandchild batches the
@@ -119,7 +154,7 @@ impl RelayHeld {
     /// as [`RelayHeld::statements_for`]: bytes out, never values.
     #[must_use]
     pub fn interior_for(&self, child: RealmId) -> Option<Vec<vd_wire::intershard::InteriorRelay>> {
-        self.0.get(&child).map(|e| e.interior.clone())
+        self.word_of(child).map(|word| word.interior.clone())
     }
 }
 
@@ -128,17 +163,13 @@ impl RelayHeld {
 /// child's own fence (zombie ordering — a deposed incarnation's batch is refused). THE FORWARD
 /// READS ONLY THE OWN HALF for this realm's own up-relay statement (`build_relay_interior`);
 /// the interior half is forwarded SEALED to the gateway and never rides further up — there is
-/// no field it could ride in (`InteriorRelay` carries no `interior`). `digest` is the §5.4
-/// send-on-change baseline over (fence, own, interior), computed ONCE at receive so a
-/// grandchild's picture change is never invisible to send-on-change even when the child's own
-/// statements are unchanged.
+/// no field it could ride in (`InteriorRelay` carries no `interior`).
 #[derive(Debug, PartialEq)]
 pub(crate) struct RelayHeldEntry {
     pub(crate) seen: TickId,
     pub(crate) fence: Fence,
     pub(crate) own: Vec<u8>,
     pub(crate) interior: Vec<vd_wire::intershard::InteriorRelay>,
-    pub(crate) digest: u64,
 }
 
 /// THE REALM-SIDE SHARED IN-BAND VERDICT (look_horizon.md §3.4.5 — the forward gate IS the
@@ -148,8 +179,8 @@ pub(crate) struct RelayHeldEntry {
 /// up-relay ship: a held child's sealed batch joins the `interior` forward ONLY while that child
 /// is in this verdict, so the arrival of a grandchild's picture at the grandparent's gateway is
 /// already conditioned on the middle realm's own membership decision — one fewer boundary
-/// crossing than shipping any verdict upward. One tick of staleness (the emitter runs before
-/// the fold on the schedule) is absorbed by the band's own hysteresis and grace.
+/// crossing than shipping any verdict upward. The emitter runs behind the fold (F8-17b, rule (o)), so
+/// the gate is the one of this tick.
 #[derive(Resource, Debug, Default)]
 pub struct InBandVerdict(pub(crate) BTreeSet<RealmId>);
 
@@ -188,80 +219,6 @@ pub(crate) struct InterestEntry {
 #[derive(Resource, Debug, Default)]
 pub struct InterestEmitLatch(pub(crate) BTreeSet<RealmId>);
 
-/// THE Q2 RELAY FORWARD (Slice C1 — the parent half; owner-approved 2026-08-16, cited on
-/// [`RelayHeld`]): prune the holder on its derived TTL, then forward every held sealed
-/// batch to every open window's subscriber, send-on-change per (window, child) — a fresh window
-/// is served everything currently held once. The bytes go out EXACTLY as received
-/// (forward-or-drop): same seal, same child fence; this shard adds only its own envelope fence.
-/// ReDriven/reliable — the session-reply lane, mirroring `WindowBody`'s reasoning (a lost relay
-/// is an invisible realm at exactly the no-flicker moment G-HANDOVER measures).
-pub(crate) fn emit_window_relays(
-    config: &StubConfig,
-    clock: &ClockSample,
-    realm_fence: Fence,
-    held: &mut RelayHeld,
-    windows: &mut OpenWindows,
-    stats: &mut StubStats,
-    outbox: &mut OutboundBox,
-) {
-    let ttl = relay_ttl_ticks(config);
-    held.0
-        .retain(|_, e| ttl_alive(e.seen, clock.local_tick, ttl));
-    for ((gateway, window), w) in &mut windows.0 {
-        // A held entry that vanished (TTL / teardown) clears its baseline so a re-held child
-        // re-ships to this window rather than being remembered as already-served.
-        w.sent_relays.retain(|c, _| held.0.contains_key(c));
-        for (child, entry) in &held.0 {
-            if w.sent_relays.get(child) == Some(&entry.digest) {
-                continue; // unchanged — send-on-change holds its tongue
-            }
-            push_session_reply(
-                outbox,
-                *gateway,
-                &ShardToGateway::WindowRelayed {
-                    realm_fence,
-                    window: *window,
-                    child: *child,
-                    child_fence: entry.fence,
-                    statements: entry.own.clone(),
-                    // The interior half, forwarded SEALED and verbatim (look horizon slice 3
-                    // — G-VERBATIM pins the byte-identity). The gateway is the first opener.
-                    interior: entry.interior.clone(),
-                },
-            );
-            w.sent_relays.insert(*child, entry.digest);
-            stats.window_relays_forwarded += 1;
-        }
-    }
-}
-
-/// The 8-byte send-on-change baseline digest over a held relay's (fence, own sealed statements,
-/// interior batches) — look_horizon.md §5.4's improvement to the per-(window, child) blob
-/// compare, with the slice-3 interior JOINED as the third component: a grandchild's picture
-/// change with the child's own statements unchanged re-keys the baseline, so it can never be
-/// invisible to send-on-change (the silent staleness bug §5.4 names). FNV-1a 64: deterministic,
-/// dependency-free, branchless (one fold expression over the concatenated parts; each interior
-/// entry contributes its child id via the closed postcard codec, its fence bytes and its sealed
-/// bytes). Computed ONCE at receive (stored on [`RelayHeldEntry::digest`]), never per tick. A
-/// (astronomically unlikely) collision costs one deferred re-send healed by the keep-alive
-/// re-assert (`reset_baselines`), never a wrong byte on the wire.
-pub(crate) fn relay_entry_digest(
-    fence: Fence,
-    own: &[u8],
-    interior: &[vd_wire::intershard::InteriorRelay],
-) -> u64 {
-    let h = fnv1a_from(FNV_OFFSET, &fence.0.to_le_bytes());
-    let h = fnv1a_from(h, own);
-    interior.iter().fold(h, |h, e| {
-        let h = fnv1a_from(
-            h,
-            &postcard::to_allocvec(&e.child).expect("closed wire enums serialize infallibly"),
-        );
-        let h = fnv1a_from(h, &e.child_fence.0.to_le_bytes());
-        fnv1a_from(h, &e.own)
-    })
-}
-
 // ★ THE FOLD ITSELF MOVED TO THE CORE (slice S11). It existed here AND in the saved-data label's
 // generation — two copies of one arithmetic, which is two chances for them to stop being the same
 // arithmetic. `vd_core::digest` is now the only definition in the tree.
@@ -275,10 +232,8 @@ use vd_core::digest::{FNV_OFFSET, fnv1a as fnv1a_from};
 /// 150,000 comparisons per tick, and 150,000 frees plus 150,000 allocations on every keep-alive beat,
 /// because the beat clears the baselines by design.
 ///
-/// The relay lane one field below already solved this exact problem this exact way, and its own note
-/// carries the safety argument verbatim: a collision "costs one deferred re-send healed by the
-/// keep-alive re-assert, never a wrong byte on the wire". The keep-alive that made the old form
-/// expensive is the same beat that heals the new form's one failure mode.
+/// A collision (astronomically unlikely) costs one deferred re-send that the next keep-alive heals, never a wrong byte on
+/// the wire. The keep-alive that made the old form expensive is the same beat that heals the new form's one failure mode.
 pub fn statement_digest(bytes: &[u8]) -> u64 {
     fnv1a_from(FNV_OFFSET, bytes)
 }
@@ -310,25 +265,20 @@ pub(crate) fn on_window_relay(
         return;
     }
     if held
-        .0
-        .get(&child)
-        .is_some_and(|e| wr.realm_fence.is_stale_against(e.fence))
+        .word_of(child)
+        .is_some_and(|word| wr.realm_fence.is_stale_against(word.fence))
     {
         stats.window_relay_stale += 1;
         return;
     }
     stats.window_relays_received += 1;
-    let digest = relay_entry_digest(wr.realm_fence, &wr.own, &wr.interior);
-    held.0.insert(
-        child,
-        RelayHeldEntry {
-            seen: clock.local_tick,
-            fence: wr.realm_fence,
-            own: wr.own,
-            interior: wr.interior,
-            digest,
-        },
-    );
+    let word = RelayHeldEntry {
+        seen: clock.local_tick,
+        fence: wr.realm_fence,
+        own: wr.own,
+        interior: wr.interior,
+    };
+    held.hear(child, word);
 }
 
 /// THE INTEREST BYTE's receive (look horizon slice 4; Q1 APPROVED, owner-approved 2026-08-17 —
@@ -402,7 +352,7 @@ pub(crate) fn build_relay_interior(
     held: &RelayHeld,
     verdict: &BTreeSet<RealmId>,
 ) -> Vec<vd_wire::intershard::InteriorRelay> {
-    held.0
+    held.held
         .iter()
         .filter(|(child, _)| verdict.contains(*child))
         .map(|(child, e)| vd_wire::intershard::InteriorRelay {

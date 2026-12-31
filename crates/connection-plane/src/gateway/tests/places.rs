@@ -24,7 +24,7 @@ use crate::gateway::ground::{
 use crate::gateway::routing::push_to_shard;
 use crate::gateway::window_lane::holders_turn;
 use vd_core::ground_place::GroundTile;
-use vd_sim::io::{Bytes, Durability, LifeDraw};
+use vd_sim::io::{Bytes, Durability, LifeDraw, waiting_weight};
 use vd_sim::runtime::{BULK_AHEAD_BYTES, OutboundStagingCap, bulk_weight};
 use vd_terrain::fine::place::{PlaceName, PlaceRules};
 use vd_wire::channels::BulkMsg;
@@ -107,9 +107,11 @@ struct Field {
     /// The planet's computer stands still until this tick: it hears nothing and says nothing.
     still: u64,
     /// Whether the cable toward the planet's computer is cut, so that the gateway's words for it wait at the gateway.
-    /// Past the staging's number the oldest of the passing ones go, as the node of a gateway does it
+    /// Past what the staging holds the oldest of the passing ones go, as the node of a gateway does it
     /// (`vd_node::app::shed_over_cap`).
     cut: bool,
+    /// How many bytes the staging holds for one computer.
+    staging: usize,
     /// How many ticks a word and a part take, and how many parts the computer says in one tick.
     way: u64,
     pace: usize,
@@ -130,6 +132,14 @@ fn small_look(gravity_mm_s2: u32) -> Vec<u8> {
         ..charter
     });
     crate::look::composed_bag(&planet_look_bag(7, RADIUS_M, DIGEST), Some(&charter))
+}
+
+/// What the words weigh together that wait at the gateway.
+fn weighs(outbox: &OutboundBox) -> usize {
+    let words = outbox.0.iter().filter(|frame| frame.1 != MsgClass::Bulk);
+    words
+        .map(|(_, _, bytes, _)| waiting_weight(bytes.len()))
+        .sum()
 }
 
 impl Field {
@@ -162,6 +172,7 @@ impl Field {
             beat,
             still: 0,
             cut: false,
+            staging: OutboundStagingCap::default().bytes,
             way: 1,
             pace: PACE,
             loses_pyramid: false,
@@ -289,14 +300,11 @@ impl Field {
             ask_for_artifacts(&self.config, &clock, &drawn, sessions, stats, outbox);
         }
         serve_grounds(&self.config, &clock, sessions, stats, outbox);
-        let words = outbox.0.iter().filter(|frame| frame.1 != MsgClass::Bulk);
-        let mut over = words
-            .count()
-            .saturating_sub(OutboundStagingCap::default().0);
-        outbox.0.retain(|(_, class, _, durability)| {
+        let mut over = weighs(outbox).saturating_sub(self.staging);
+        outbox.0.retain(|(_, class, bytes, durability)| {
             let passes = (*class != MsgClass::Bulk) & (*durability == Durability::Passing);
             let goes = (over > 0) & passes;
-            over -= usize::from(goes);
+            over = over.saturating_sub(waiting_weight(bytes.len()) * usize::from(goes));
             !goes
         });
         let mut said = Vec::new();
@@ -1378,8 +1386,9 @@ fn g_ground_again_a_stream_that_is_sent_again_is_not_asked_for_again() {
 }
 
 /// ★ G-GROUND-CUT: A CUT CABLE COSTS NO WORD THAT COUNTS. Nine hundred players stand round one landing field when the
-/// cable toward the planet's computer is cut, and it stays cut for ten seconds. Each beat adds nine hundred views, so
-/// the fifth one passes the number of words that may wait. A view is worth nothing after the next one, and it says so
+/// cable toward the planet's computer is cut, and it stays cut for ten seconds. Each beat adds nine hundred views. The
+/// gateway holds half a megabyte for one computer here, so the fifth beat passes it (★ RESTATED by F8-17c: the game's
+/// gateway holds 4 MiB, and before 4 096 words). A view is worth nothing after the next one, and it says so
 /// of itself ([`Durability::Passing`]): the oldest views go, and the words that count stay. The cable is back: the
 /// newest views are enough, and everybody has the ground.
 ///
@@ -1388,7 +1397,7 @@ fn g_ground_again_a_stream_that_is_sent_again_is_not_asked_for_again() {
 fn g_ground_cut_a_cut_cable_costs_no_word_that_counts() {
     const CROWD: u64 = 900;
     let mut field = Field::with_one_player(60);
-    field.cut = true;
+    (field.cut, field.staging) = (true, 512 * 1024);
     // (A word that counts, said as the cable was cut: a want of the head.)
     let want = GatewayToShard::ArtifactWant {
         realm: PLANET,
@@ -1400,13 +1409,14 @@ fn g_ground_cut_a_cut_cable_costs_no_word_that_counts() {
     for k in 1..=CROWD {
         field.puts(k, over(THERE, 2.0), DVec3::ZERO);
     }
-    let cap = OutboundStagingCap::default().0;
     let mut most = 0;
     for _ in 0..200 {
         field.tick();
-        most = most.max(field.outbox.0.len());
+        most = most.max(weighs(&field.outbox));
     }
-    assert_eq!(most, cap, "[G-GROUND-CUT] the words that wait");
+    // The box is full to the last view.
+    let room = field.staging - waiting_weight(200)..=field.staging;
+    assert!(room.contains(&most), "[G-GROUND-CUT] {most} bytes wait");
     let kept = field.outbox.0.iter().filter(|frame| **frame == counts);
     assert_eq!(kept.count(), 1, "[G-GROUND-CUT] the word that counts");
     assert_eq!(field.lacks(0), [0; 3]);

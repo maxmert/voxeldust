@@ -364,6 +364,7 @@ pub(crate) fn on_gateway_msg(
                 window,
                 scope,
                 static_held,
+                ctx.config,
                 ctx.clock.local_tick,
                 stats,
             );

@@ -36,9 +36,9 @@ pub struct TransportTuning {
     /// where the cut goes back to the record both lists together hold no more.
     ///
     /// INVARIANT (drain-burst bound): `apply_commit` drains the WHOLE buffer to the dest in ONE
-    /// tick, so this cap also bounds that single-tick burst. It MUST stay well below the
-    /// transport's per-tick capacity (the dest `BoundedInbox` capacity and the sender
-    /// `OutboundStagingCap`). ★ The burst goes behind the slot's word on that word's own lane, as passing
+    /// tick, so this cap also bounds that single-tick burst. One lane of the mesh MUST hold it, and a
+    /// gateway checks that at its boot (`vd_bins::validate_drain_burst`; in bytes since F8-17c).
+    /// ★ The burst goes behind the slot's word on that word's own lane, as passing
     /// words (F8-16a, rule 18; before, as datagrams), so where a line is cut it goes before any other word. The
     /// durable watermark is owed 1d/P3 (D-8); until then keep this at
     /// [`Self::DEFAULT_MAX_BUFFERED_INPUTS`]-scale.
@@ -84,16 +84,7 @@ impl TransportTuning {
     /// Default `max_buffered_inputs`. Sized by the CUT WINDOW (freeze → directory CAS →
     /// commit = a handful of ticks of 20 Hz input, sub-second even under tick-skew), not by the
     /// transport caps: 256 inputs ≈ 12 s of input — a generous margin over any realistic cut
-    /// window — while staying below the `OutboundStagingCap` (4096) and the dest `BoundedInbox`
-    /// capacity. The dest inbox is `outbound_capacity × 8` with a **`.max(256)` floor**
-    /// (`io_prod::mesh`): at the shipped DEV `outbound_cap = 256` that is 2048 (8× headroom), but
-    /// the order-of-magnitude margin holds only while `outbound_cap ≥ 256` — below ~32 the inbox
-    /// floors at 256 == this drain burst, reintroducing the foot-gun. So treat
-    /// `DEFAULT_MAX_BUFFERED_INPUTS ≤ dest_inbound_floor` as a deployment INVARIANT until the
-    /// reliable-carrier / durable-watermark redesign removes the unreliable-drain fragility
-    /// (D-8, 1d/P3). The earlier 2048 default exactly EQUALLED the DEV dest inbox capacity — a
-    /// foot-gun where one full drain plus any co-arriving frame shed a conserved (unreliable)
-    /// input.
+    /// window. One lane of the mesh holds thirteen times as many of the longest ones.
     pub const DEFAULT_MAX_BUFFERED_INPUTS: usize = 256;
 }
 
@@ -199,13 +190,13 @@ impl SeedInjectorConfig {
     /// reduction at 10–40 Hz. Mirrors the reconciler's own back-off-never-hammer discipline
     /// (`exec_spinup`'s cooldown), which is what kept the co-hosting THRASH from recurring.
     ///
-    /// That same headroom absorbs the LOCAL-vs-UNIVERSE tick skew: the cadence is counted in the gateway's
-    /// own local ticks while the reconciler measures demand freshness in UNIVERSE ticks, so under a CPU
-    /// throttle one cadence spans more than `demand_ttl / 4` universe ticks. Even at the tick-skew ceiling the
-    /// re-seed still lands well inside `demand_ttl` — the margin is why the divisor is 4 and not 2.
+    /// ★ F8-17b (rule (m); ruling PH83; the step 1 plan's §3.128): the cadence is counted in the gateway's OWN TIME
+    /// ([`home_redrive_due`]), so under a CPU throttle a re-seed comes one tick of the gateway late at most. Before, it was
+    /// counted in the gateway's ticks: a gateway at less than a quarter of its rate re-seeded too late, and the realm that a
+    /// login waited for was stopped.
     pub const REDRIVE_DIVISOR: u64 = 4;
 
-    /// RLM 5f-3d — the home-bootstrap RE-DRIVE cadence in gateway LOCAL ticks: `demand_ttl / 4`, floored at
+    /// RLM 5f-3d — the home-bootstrap RE-DRIVE cadence, in periods of the gateway: `demand_ttl / 4`, floored at
     /// 1 (a zero cadence would divide by zero in [`home_redrive_due`]). STRICTLY less than `demand_ttl`
     /// whenever the TTL is > 1, so the re-seed always lands before arm-A goes stale.
     #[must_use]
@@ -334,16 +325,16 @@ pub struct GatewayConfig {
     /// session (`target: "vd_trace"`) with its composed pose, velocity, distance, source (fresh or
     /// held) and the chain's state. `None` (the default; `VD_TRACE_REALM` unset) logs nothing.
     pub trace_realm_kind: Option<vd_core::realm_path::RealmKindTag>,
-    /// D-3 lease-liveness heartbeat cadence (the gateway's LOCAL ticks): how often it re-sends
+    /// D-3 lease-liveness heartbeat cadence (periods of the gateway's own time): how often it re-sends
     /// `LeaseRenew` for every Active session's `Session` key, keeping the session lease alive against
     /// the orchestrator's reaper. `0` = INERT (no heartbeat — the pre-D-3 default). The gateway's local
     /// copy of `DirectoryTuning::lease_renew_interval_ticks` (same env knob), so the producer gates on
-    /// `local_tick` without reaching across the directory seam.
+    /// its own time without reaching across the directory seam.
     pub lease_renew_interval_ticks: u64,
     /// ★ F8-16c (ruling PH83; the step 1 plan's §3.126, rule C-5): how long a lease lives behind a renewal, the gateway's own copy
     /// of `DirectoryTuning::lease_ttl_ticks`, in ticks of the universe ([`GatewayConfig::lease_terms`]).
     pub lease_ttl_ticks: u64,
-    /// D-3 Slice 5b — how often (the gateway's LOCAL ticks) to re-read each Active session's `Session`
+    /// D-3 Slice 5b — how often (periods of the gateway's own time) to re-read each Active session's `Session`
     /// head: the ROUND-TRIP confirmation channel that re-arms `Session.confirmed_at` (the partition
     /// detector). `0` = INERT (no recheck — the pre-D-3 default); mirrors the shard's
     /// `realm_recheck_interval`. The proactive self-fence is inert without it (no round-trip to measure).

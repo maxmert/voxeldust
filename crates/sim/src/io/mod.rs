@@ -172,6 +172,14 @@ impl MsgClass {
             | MsgClass::Bulk => Reliability::Reliable,
         }
     }
+
+    /// ★ WHETHER A FRAME OF THIS CLASS IS A PART OF A PICTURE (F8-17c, ruling PH86; the step 1 plan's §3.129): its sender says all
+    /// of it anew at the next tick, so a whole tick of it can be left out. A player's input, the pose of a copy and a word of a
+    /// child are none: each of them is small, and an input counts once.
+    #[must_use]
+    pub fn is_a_picture(self) -> bool {
+        (self == MsgClass::Snapshot) | (self == MsgClass::RealmSnapshot)
+    }
 }
 
 /// The only SYNCHRONOUS transport failure: the bounded outbound queue is saturated.
@@ -481,6 +489,13 @@ pub enum PeerLink {
 /// `n` times this number of bytes wait, fewer than `n` frames wait.
 pub const WAITING_FRAME_BYTES: usize = 64;
 
+/// ★ WHAT A FRAME WEIGHS WHILE IT WAITS, wherever it waits: its payload and [`WAITING_FRAME_BYTES`]. Each queue between two computers is
+/// bounded by what its frames weigh together, and never by their number (F8-17c, ruling PH86; the step 1 plan's §3.129).
+#[must_use]
+pub const fn waiting_weight(payload: usize) -> usize {
+    payload.saturating_add(WAITING_FRAME_BYTES)
+}
+
 /// The message-I/O half of `ShardIo`.
 ///
 /// Contract (enforced by the SPIKE-0a tests against BOTH implementations):
@@ -544,6 +559,10 @@ pub trait Transport {
     }
 
     /// Drain everything delivered to this node since the last drain.
+    ///
+    /// ★ WHAT A PROGRAM SAYS BETWEEN TWO OF THESE CALLS IS ONE TICK OF IT (F8-17c, ruling PH86; the step 1 plan's §3.129). A
+    /// line that cannot carry each tick's pictures leaves those of whole ticks out ([`MsgClass::is_a_picture`]). So a
+    /// program that says pictures calls this once in each tick, as each program of the game does.
     fn drain_inbound(&mut self) -> Vec<Inbound>;
 
     /// This node's identity.
@@ -875,6 +894,17 @@ mod tests {
                 "byte {b} must decode to {c:?}"
             );
         }
+    }
+
+    /// ★ The two pictures alone can be left out for a tick (F8-17c).
+    #[test]
+    fn two_classes_are_pictures() {
+        let all = (0..10).map(|n| postcard::from_bytes::<MsgClass>(&[n]).expect("a class"));
+        let pictures = all.filter(|class| class.is_a_picture());
+        assert_eq!(
+            pictures.collect::<Vec<_>>(),
+            [MsgClass::Snapshot, MsgClass::RealmSnapshot]
+        );
     }
 
     #[test]

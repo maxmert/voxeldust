@@ -79,10 +79,17 @@ pub fn register_gateway(
 /// from the launcher that started the shard, so no shard that runs is ever forgotten here.
 ///
 /// **Example.** Fifty ships land in an hour, and their computers end. The gateway held their fifty numbers for ever.
-fn forget_ended_shards(ended: Res<EndedPeers>, mut sessions: ResMut<GatewaySessions>) {
+///
+/// ★ And the body of each player who stood there is lost with it (F8-17b, [`super::seek`]).
+fn forget_ended_shards(
+    ended: Res<EndedPeers>,
+    config: Res<GatewayConfig>,
+    mut sessions: ResMut<GatewaySessions>,
+) {
     for node in &ended.0 {
         let _ = sessions.announced_shards.remove(node);
     }
+    super::seek::hears_who_ended(&ended.0, &config, &mut sessions);
 }
 
 /// ---------------------------------------------------------------------------

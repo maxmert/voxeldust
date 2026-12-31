@@ -120,7 +120,7 @@ impl GhostColliderRegistration {
 
 /// SOURCE-side ghost lifecycle consumer (1d.5b.3b → slice F): the dest (new owner) drives
 /// `GhostFlow` to this shard (the ghost-host) — `SpawnV2` is the pose-free take-over proof (the hold
-/// ends [`crate::stub::COPY_TICKS`] later, at the prune, which stops the retained ghost's emit and evicts the
+/// ends [`crate::stub::copy_ticks`] ticks later, at the prune, which stops the retained ghost's emit and evicts the
 /// bystanders' figures: F8-16a) and `Despawn` ends the lifecycle (1d.5b.3c band-exit tears the retained DOT
 /// out). NOTHING here ever writes a pose:
 /// `refresh_source_ghost` — the §4u corruption's LAST writer, the fn that painted a foreign-frame
@@ -133,7 +133,7 @@ pub(crate) fn on_ghost_flow(
     realm_fence: Option<Fence>,
     dots: &mut Dots,
     in_flight: &mut RequestInFlight,
-    (holds, hold_ticks): SourceHolds<'_>,
+    (holds, hold): SourceHolds<'_>,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
@@ -166,7 +166,7 @@ pub(crate) fn on_ghost_flow(
             ..
         } => {
             let at = (source_fence, clock.local_tick);
-            let source = (&mut *holds, hold_ticks);
+            let source = (&mut *holds, hold);
             ends_at_the_new_owners_word(entity, at, in_flight, source, dots, stats);
             let key = (entity, HoldRole::Source);
             let _ = note_take_over(holds, key, source_fence, clock.local_tick);
@@ -186,7 +186,7 @@ pub(crate) fn on_ghost_flow(
             // open the copy still stands in this realm's picture, and it goes with the hold (`handoff::note_delete`).
             // ★ A delete that comes before the order to demote opens that hold itself, as the take-over's word does.
             let at = (source_fence, clock.local_tick);
-            let source = (&mut *holds, hold_ticks);
+            let source = (&mut *holds, hold);
             ends_at_the_new_owners_word(entity, at, in_flight, source, dots, stats);
             if note_delete(holds, entity, source_fence, clock.local_tick) {
                 return;

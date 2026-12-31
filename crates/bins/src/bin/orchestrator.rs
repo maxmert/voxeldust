@@ -125,7 +125,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             local,
             env.parse("VD_BIND")?,
             env.peer_book("VD_PEERS")?,
-            env.parse("VD_OUTBOUND_CAP")?,
             // R-2b: per-process incarnation stamped on reliable frames (default 0; R-6 durable counter).
             // R-6a: the DURABLE MONOTONE process incarnation (VD_PROCESS_INCARNATION explicit wins for dev/test;
             // else the VD_BOOT_STATE_DIR boot-counter that survives a CrashLoop / clock rewind).

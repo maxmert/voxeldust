@@ -15,7 +15,14 @@ use bevy_ecs::prelude::Resource;
 use std::collections::BTreeMap;
 use vd_core::{EntityId, Fence, TickId};
 
-pub use vd_wire::channels::COPY_TICKS;
+/// How long the hold of a source lives ([`crate::stub::source_hold`]), in ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HoldLife {
+    /// In all, from its beginning on. With none no hold ever opens.
+    pub(crate) ticks: u32,
+    /// Behind the word of the take-over ([`vd_wire::channels::copy_ticks`]).
+    pub(crate) copy: u64,
+}
 
 /// WHICH END of a hand-off this shard is holding — never a shard KIND (HR3). The compound key
 /// `(EntityId, HoldRole)` is what lets a SAME-NODE re-home hold BOTH ends at once; a bare entity key
@@ -40,7 +47,7 @@ pub enum HoldRole {
 ///
 /// ARMED BY `handoff_hold_ttl_ticks`: every helper below returns immediately at `0`, so a shard with an
 /// unarmed budget behaves exactly as it did before the ledger existed. ★ F8-16a: an armed hold lasts for
-/// [`crate::stub::source_hold_ticks`], as long as the hand-over's rows live.
+/// [`crate::stub::source_hold`], as long as the hand-over's rows live.
 ///
 /// NO POSE HERE (FG-2). The subject's pose is the retained ghost dot's, full stop — the dot is the single
 /// pose truth (slice F deleted its last cross-shard writer, `refresh_source_ghost`, with the whole fed-ghost
@@ -60,7 +67,7 @@ pub struct HandoffHold {
     /// untouched, so a saga re-drive heartbeat can never keep a realm alive forever.
     pub opened_at: TickId,
     /// ★ F8-16a: the local tick in which the take-over's word came, or a head that names a later owner. The hold ends
-    /// [`COPY_TICKS`] later.
+    /// [`HoldLife::copy`] ticks later.
     pub taken_at: Option<TickId>,
     /// ★ F8-16a: the new owner deleted this shard's copy at this fence while the hold was open. The copy goes with the
     /// hold ([`note_delete`]).
@@ -101,9 +108,9 @@ pub(crate) fn open_hold(
     key: (EntityId, HoldRole),
     takeover_fence: Fence,
     now: TickId,
-    ttl: u32,
+    life: HoldLife,
 ) -> HoldOutcome {
-    if ttl == 0 {
+    if life.ticks == 0 {
         return HoldOutcome::Inert; // the disarmed arm: nothing is ever inserted
     }
     let opened = HandoffHold {
@@ -134,7 +141,7 @@ pub(crate) fn open_hold(
 /// there. After 24 ticks the orchestrator lands the player from its record at fence 4. System 7's copy waited for a
 /// take-over at fence 3 and stood in the picture until its rows' life ended, 13 s later.
 ///
-/// ★ F8-16a (the step 1 plan's §3.124 item 3): THE HOLD ENDS [`COPY_TICKS`] LATER, at the prune, which tells each client
+/// ★ F8-16a (the step 1 plan's §3.124 item 3): THE HOLD ENDS [`HoldLife::copy`] TICKS LATER, at the prune, which tells each client
 /// once that the copy went. Before, the hold ended here, so the last row of the old realm stood one tick before the first
 /// row of the new one, and a player's picture had no tick at which it could change without a jump. Example: a player
 /// floats out of the third planet at 30 km/s. The planet's picture still shows the player in the tick of System 7's first
@@ -157,7 +164,7 @@ pub(crate) fn note_take_over(
 
 /// ★ THE DELETE OF THE COPY WHILE ITS HOLD IS OPEN (F8-16a; the step 1 plan's §3.124 item 3; found by a review): whether
 /// the copy goes with the hold, and not now. The delete is a word of the new owner, so it proves the take-over too, and
-/// the copy has its last [`COPY_TICKS`] in the picture. A delete with no open hold, or one of an older hand-over, is not
+/// the copy has its last ticks ([`HoldLife::copy`]) in the picture. A delete with no open hold, or one of an older hand-over, is not
 /// this rule's.
 ///
 /// **Example.** A player floats out of the planet while the star system's computer is cut off for a moment, so the player
@@ -185,11 +192,11 @@ pub(crate) fn close_hold(holds: &mut HandoffHolds, key: (EntityId, HoldRole)) ->
 }
 
 /// Whether a hold is still inside its budget, ★ and, once the take-over's word came, inside the copy's last
-/// [`COPY_TICKS`] (F8-16a). `saturating_sub` makes a BACKWARDS clock read as age zero (still live) rather than
+/// ticks ([`HoldLife::copy`], F8-16a). `saturating_sub` makes a BACKWARDS clock read as age zero (still live) rather than
 /// wrapping to a colossal age and expiring everything at once.
-pub(crate) fn hold_live(h: &HandoffHold, now: TickId, ttl: u32) -> bool {
+pub(crate) fn hold_live(h: &HandoffHold, now: TickId, life: HoldLife) -> bool {
     let age = |at: TickId| now.0.saturating_sub(at.0);
-    (age(h.opened_at) < u64::from(ttl)) & h.taken_at.is_none_or(|at| age(at) < COPY_TICKS)
+    (age(h.opened_at) < u64::from(life.ticks)) & h.taken_at.is_none_or(|at| age(at) < life.copy)
 }
 
 /// Drop every expired hold, returning the DROPPED KEYS, ★ each with the delete that waited for its end
@@ -199,15 +206,15 @@ pub(crate) fn hold_live(h: &HandoffHold, now: TickId, ttl: u32) -> bool {
 /// moment (slice F): the retained ghost stops emitting the instant the hold dies, and the
 /// bystanders' clients must be told — the TTL backstop covers the take-over proof that never
 /// arrives (a logout mid-crossing kills the dest dot before it can send one). ★ F8-16a: a hold whose
-/// take-over's word came ends here too, [`COPY_TICKS`] behind that word.
+/// take-over's word came ends here too, [`HoldLife::copy`] ticks behind that word.
 pub(crate) fn prune_holds(
     holds: &mut HandoffHolds,
     now: TickId,
-    ttl: u32,
+    life: HoldLife,
 ) -> Vec<((EntityId, HoldRole), Option<Fence>)> {
     let mut dropped = Vec::new();
     holds.0.retain(|key, h| {
-        let live = hold_live(h, now, ttl);
+        let live = hold_live(h, now, life);
         if !live {
             dropped.push((*key, h.deleted_at));
         }
@@ -226,11 +233,16 @@ pub(crate) fn prune_holds(
 /// inbound and this runs during the authoring pass — a hold that aged out between them must read expired
 /// at the moment it is USED, never one tick late.
 #[must_use]
-pub(crate) fn handing_over(holds: &HandoffHolds, entity: EntityId, now: TickId, ttl: u32) -> bool {
+pub(crate) fn handing_over(
+    holds: &HandoffHolds,
+    entity: EntityId,
+    now: TickId,
+    life: HoldLife,
+) -> bool {
     holds
         .0
         .get(&(entity, HoldRole::Source))
-        .is_some_and(|h| hold_live(h, now, ttl))
+        .is_some_and(|h| hold_live(h, now, life))
 }
 
 /// Does this shard still SPEAK FOR this occupant — because it owns them, or because it is mid-hand-off
@@ -250,6 +262,6 @@ pub(crate) fn handing_over(holds: &HandoffHolds, entity: EntityId, now: TickId, 
 /// Bitwise `|`, never `||` — both operands' false arms stay coverable (HR5). At a disarmed budget the
 /// right operand is constant-false and this reduces to the copies that this shard holds.
 #[must_use]
-pub(crate) fn speaks_for(holds: &HandoffHolds, d: &Dot, now: TickId, ttl: u32) -> bool {
-    d.authority.holds() | handing_over(holds, d.entity, now, ttl)
+pub(crate) fn speaks_for(holds: &HandoffHolds, d: &Dot, now: TickId, life: HoldLife) -> bool {
+    d.authority.holds() | handing_over(holds, d.entity, now, life)
 }

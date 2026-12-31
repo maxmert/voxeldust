@@ -42,6 +42,7 @@ pub mod look;
 pub mod occupant;
 pub mod placement;
 pub mod pose;
+pub mod range_index;
 pub mod realm_coord;
 pub mod realm_path;
 pub mod registry;

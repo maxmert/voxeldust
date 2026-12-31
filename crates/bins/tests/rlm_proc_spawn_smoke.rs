@@ -160,7 +160,6 @@ impl Harness {
                 NodeId(1),
                 reserve_udp_addr(),
                 std::collections::BTreeMap::new(),
-                64,
                 0,
                 vd_bins::world_generation(),
             ),
@@ -853,7 +852,6 @@ fn g_ports_proc_the_ports_of_an_ended_shard_serve_the_next_one() {
         NodeId(7),
         reserve_udp_addr(),
         std::collections::BTreeMap::from([(NodeId(1_000), door)]),
-        64,
         0,
         vd_bins::world_generation(),
     );

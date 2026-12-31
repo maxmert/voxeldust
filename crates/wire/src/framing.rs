@@ -16,6 +16,22 @@ use serde::{Serialize, de::DeserializeOwned};
 /// into `TransportTuning` when it lands (P1).
 pub const MAX_STREAM_FRAME_BYTES: u32 = 1 << 20;
 
+/// ★ HOW MANY BYTES OF A LIST ONE WORD HOLDS (the physics track's F8-15e, a review's finding, for the picture of a client; F8-17b, stage S4t, for the lists that a
+/// shard says to a gateway; ruling PH83; the step 1 plan's §3.123 item 3 (e) and §3.128): a quarter of the longest frame that a stream carries. A longer
+/// frame never leaves its computer, and no law bounds the number of children of a realm (SL9), so a longer list goes in parts.
+///
+/// **Example.** Seven thousand ships are parked at a port of the home planet, and a pilot lands there. Their rows take more than 1 MiB. In one word they
+/// never left the planet's computer, and the gateway never heard who is parked there.
+pub const LIST_WORD_BYTES: usize = MAX_STREAM_FRAME_BYTES as usize / 4;
+
+/// The most bytes that a realm's row takes (a client's row: beside its look), and that the name of a realm takes alone, with each number in them at its longest.
+pub const REALM_ROW_BYTES: usize = 256;
+pub const REALM_NAME_BYTES: usize = 32;
+
+/// How many rows, and how many names, one word of a list holds.
+pub const ROWS_A_WORD: usize = LIST_WORD_BYTES / REALM_ROW_BYTES;
+pub const NAMES_A_WORD: usize = LIST_WORD_BYTES / REALM_NAME_BYTES;
+
 /// v1: postcard, uncompressed.
 pub const CODEC_FLAGS_V1: u8 = 0;
 

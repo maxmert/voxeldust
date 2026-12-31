@@ -857,15 +857,39 @@ pub enum EventMsg {
 /// 20 Hz jitter and datagram reorder (connection_plane.md latency budget); never extrapolation.
 pub const INTERP_BUFFER_MS: f64 = 120.0;
 
-/// ★ HOW LONG BOTH REALMS SHOW A THING PAST THE TAKE-OVER'S WORD, in ticks — a CONTRACT between the shard, the gateway and the
-/// client (F8-16a; the step 1 plan's §3.124 item 3): one tick for the picture that opens, one for two computers whose clocks
-/// differ by a tick, and one for a row that the line loses. The source's copy goes on for this long, the gateway lets a
+/// ★ HOW LONG BOTH REALMS SHOW A THING PAST THE TAKE-OVER'S WORD, in milliseconds — a CONTRACT between the shard, the gateway and the
+/// client (F8-16a; the step 1 plan's §3.124 item 3): at 20 ticks a second one tick for the picture that opens, one for two computers
+/// whose clocks differ by a tick, and one for a row that the line loses. The source's copy goes on for this long, the gateway lets a
 /// player's old and new picture overlap by no more, and the client tells a copy's last rows from a new stay by it.
+///
+/// ★ IT IS A TIME (F8-17b, ruling PH83; the step 1 plan's §3.128; D-PHYS-1 (bbbbbbbbbbbbb)): what makes a word late, a line and a hang, does
+/// not wait for a tick. Before, it was three ticks at each rate, so 60 ms at 50 ticks a second. There a picture waits for a late computer
+/// for up to five ticks, and the old picture had ended before the new one began.
 ///
 /// **Example.** A player floats out of the third planet. System 7 says the player's first row one tick after it took the
 /// player over, and the line loses that row. At the tick of the next row the planet's copy still stands in the old
 /// picture, so the picture changes where both rows say one place.
-pub const COPY_TICKS: u64 = 3;
+pub const COPY_MS: u64 = 150;
+
+/// [`COPY_MS`] in the ticks of a universe that makes `tick_hz` of them in a second, rounded up: 3 at 20, and 8 at 50.
+#[must_use]
+pub const fn copy_ticks(tick_hz: u32) -> u64 {
+    (COPY_MS * tick_hz as u64).div_ceil(1_000)
+}
+
+/// ★ FOR HOW LONG THE PICTURES OF ITS REALM LEAVE A FIGURE OUT BEFORE IT IS NOT THERE, in milliseconds — a CONTRACT between the gateway and the client (ruling PH86): the time after
+/// which the game's network takes a silent computer for gone. Each end counts by what comes of the realm, and never by a silence, so a computer that says nothing loses nobody. The
+/// client counts so for each figure that it draws, and the gateway for its own player's one (F8-17b, the step 1 plan's §3.128).
+///
+/// **Example.** A walker stands in System 7, and System 7's computer starts again without the walker. It says at each tick where the ships are, and it names no walker. Five seconds later
+/// the gateway asks who has the walker.
+pub const LEFT_OUT_MS: u64 = 5_000;
+
+/// [`LEFT_OUT_MS`] in the ticks of a universe that makes `tick_hz` of them in a second: 100 at 20, and 250 at 50.
+#[must_use]
+pub const fn left_out_ticks(tick_hz: u32) -> u64 {
+    (LEFT_OUT_MS * tick_hz as u64).div_ceil(1_000)
+}
 
 /// One entity's state inside a snapshot frame.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -1320,6 +1344,13 @@ mod tests {
 
     fn eid() -> EntityId {
         EntityId::pack(EntityKind::Player, 1, 1, 1)
+    }
+
+    /// ★ G-COPY-TIME, the contract (F8-17b, ruling PH83; the step 1 plan's §3.128): 150 ms at each rate, and never less than one tick.
+    #[test]
+    fn the_overlap_of_two_computers_is_a_time() {
+        let ticks = [1, 5, 10, 20, 50, 60].map(copy_ticks);
+        assert_eq!(ticks, [1, 1, 2, 3, 8, 9]);
     }
 
     #[test]

@@ -3075,14 +3075,11 @@ fn two_players_in_two_realms_are_each_drawn_only_by_their_own_realm() {
         "the area stated a reach of {reach_m} m, farther than the traveller stands",
     );
     let in_band: BTreeSet<RealmId> = with_shard(&mut topo, CHAIN_MID, |s| {
-        s.world_mut()
-            .resource::<vd_sim::stub::AoiMembership>()
-            .0
-            .iter()
-            .filter(|((obs, _), st)| matches!(obs, vd_sim::stub::ObserverId::Dot(_)) & st.in_band())
-            // ★ S10: the latch is keyed by the child's own id, so no lineage lookup is needed here.
-            .map(|((_, realm), _)| *realm)
-            .collect()
+        // ★ F8-17b (rule (l)): each looker has a list of its own.
+        let ranges = s.world_mut().resource::<vd_sim::stub::ranges::Ranges>();
+        let dots = ranges.lookers();
+        let dots = dots.filter(|obs| matches!(obs, vd_sim::stub::ObserverId::Dot(_)));
+        dots.flat_map(|obs| ranges.list_of(obs)).collect()
     });
     assert_eq!(
         in_band,
@@ -3313,7 +3310,7 @@ fn ms(ticks: u64) -> f64 {
 /// THE BUDGET IS DERIVED, NOT FITTED. `Topology::step` pumps deliveries at tick start and then steps
 /// nodes, so a message sent during tick N is delivered no earlier than N+1; and the shard schedule folds
 /// an arriving relay in the SAME tick it lands (`process_inbound` opens group A, `evaluate_realm_aoi`
-/// closes the tick after `emit_realm_frames`), so a re-relay leaves on the tick it arrived. One tick per
+/// runs behind it), so a re-relay leaves on the tick it arrived. One tick per
 /// hop, therefore, and the budget is the hop count: [`CHAIN_LEVELS_ABOVE_LEAF`] for the up leg, plus
 /// [`GATEWAY_EDGE_HOPS`] for the leg that reaches the gateway edge. If a level ever starts holding a relay for a
 /// tick — a cadence gate, a batching buffer, a schedule reorder — this fails with the hop it cost.

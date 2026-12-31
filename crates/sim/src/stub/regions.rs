@@ -127,12 +127,6 @@ pub struct RealmRegions {
     /// Each parent's MOVING children (indices), so a tick's overlay walks the movers and not the
     /// roster.
     movers_of: BTreeMap<RealmId, Vec<usize>>,
-    /// ★ THE RANGE INDEX (owner ruling 2026-09-02 R8 item 1): this realm's static direct children
-    /// with a live band, spanned by their tear-down radius plus the widest child extent (a child
-    /// proxy reaches out to its own surface). A looker finds the children whose band can hold it
-    /// by walking its lead through this grid — one lookup per cell of length, never a walk of the
-    /// roster. EMPTY until `with_own_realm`, like `child_index`.
-    aoi_index: ChildIndex,
     // ★ THE REACH (owner ruling 2026-09-02 R3/R6; built 2026-09-04 under the owner's rule *"brightness
     // counts only when no ancestor already draws that light"*).
     /// Each direct child's STATED reach — (by size, by light), whole metres — the datum the child
@@ -162,11 +156,6 @@ pub struct RealmRegions {
     radial: BTreeMap<u64, Vec<RealmId>>,
     /// The widest tear-down band among the indexed children, in metres.
     widest_band_m: f64,
-    /// The widest circumscribed extent among the indexed children, in metres — the pad every
-    /// interest-index entry carries. Kept as a number so an adoption never folds over every child to
-    /// learn it (SL9, measured: that fold was one of the three walks). It only grows: a released
-    /// child leaves the pad conservative, which changes no verdict.
-    widest_child_extent_m: f64,
     /// The rows that are none of this realm's direct children — the ancestors, this realm (★ F8-16c: and no longer the
     /// movers) — the only rows a subject evaluation must always ask. ★ SL9, MEASURED on the fifth flight
     /// (2026-09-03): the evaluation asked every row and asked the index whether it answered for each,
@@ -188,11 +177,15 @@ pub struct RealmRegions {
     /// names. Example: a hull flies out of the home planet's realm, and in the next tick the realm lets go of the
     /// ground under its last berth.
     left: BTreeSet<RealmId>,
-    /// Bumped on every change to the child roster (an adoption, a release, a re-parenting, the
-    /// movers named), so a reader that remembers an answer about the children knows when it is stale.
-    /// Drawn from ONE process-wide counter, so a table built later never repeats an earlier table's
-    /// number — a memo taken against a forest that was then replanted is stale too.
-    roster_generation: u64,
+    /// ★ F8-17b (rule (l)): the direct children whose place or band was written since the interest took their names, and the ones
+    /// that left. The interest keeps its own rows of the children that stand ([`super::ranges`]), and it reads these alone.
+    retold: BTreeSet<RealmId>,
+    /// ★ F8-17b (stage S4t): the direct children whose place or attitude was written since the words to everybody took their names, and the ones that left
+    /// ([`super::window::emit_window_rosters`]). ★ A set of its own and not [`Self::retold`], because each of the two has one reader who empties it, and a lift is news here alone.
+    placed: BTreeSet<RealmId>,
+    /// Which table this is: drawn from ONE process-wide counter where a table is built, so a reader that keeps rows of the
+    /// children knows a table that was planted in its place.
+    forest: u64,
     /// The realm this shard hosts, once stated. `None` on a rig that never named one.
     own_realm: Option<RealmId>,
 }
@@ -263,9 +256,9 @@ fn region_depths(
 
 /// ONE realm's depth — the hop count `region_depth` returns, monomorphic so both stops are covered
 /// once (HR5): a realm the forest does not name, and the ambient root's absent parent.
-/// The process-wide roster change counter (see `RealmRegions::roster_generation`): every table's
+/// The process-wide counter of the tables (see `RealmRegions::forest`): every table's
 /// every change draws the next number, so no two rosters ever share one. A counter, never a clock.
-fn next_roster_generation() -> u64 {
+fn next_forest() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
@@ -362,7 +355,6 @@ impl RealmRegions {
             child_index: ChildIndex::default(),
             static_rows: BTreeMap::new(),
             movers_of: BTreeMap::new(),
-            aoi_index: ChildIndex::default(),
             reach_stated: BTreeMap::new(),
             reach_at: BTreeMap::new(),
             child_light: BTreeMap::new(),
@@ -372,14 +364,15 @@ impl RealmRegions {
             reach_terms_of: BTreeMap::new(),
             radial: BTreeMap::new(),
             widest_band_m: 0.0,
-            widest_child_extent_m: 0.0,
             // Nothing is indexed until a realm is named, so EVERY row is asked (the fixtures that
             // plant a forest without naming a realm are exactly the pre-index behaviour).
             unindexed: unindexed_at_start,
             new_built: built_at_start.clone(),
             left: BTreeSet::new(),
             built_children: built_at_start,
-            roster_generation: next_roster_generation(),
+            retold: BTreeSet::new(),
+            placed: BTreeSet::new(),
+            forest: next_forest(),
             own_realm: None,
         };
         // The static rows exist from construction: a store with no movers named and no realm named
@@ -401,15 +394,44 @@ impl RealmRegions {
             .unwrap_or(EMPTY)
     }
 
-    /// Register the shard's DIRECT MOVING children (FA-2b): the `(realm, motion)` roster the BOOT
-    /// composition derives for the hosted realm and injects as opaque [`MotionFn`]s. A builder (not a
-    /// `new` arg) so the many `RealmRegions::new` call sites stay unchanged and byte-identical (the
-    /// walk roster passes an empty map). Only registered realms' rows author live; every other region
-    /// stays static.
-    /// The roster's change counter (see the field).
+    /// Which table this is (see the field).
     #[must_use]
-    pub(crate) fn roster_generation(&self) -> u64 {
-        self.roster_generation
+    pub(crate) fn forest(&self) -> u64 {
+        self.forest
+    }
+
+    /// The names of the children that were told anew or left since the last call.
+    pub(crate) fn take_retold(&mut self) -> BTreeSet<RealmId> {
+        std::mem::take(&mut self.retold)
+    }
+
+    /// Whether the interest did not hear yet that `child` was told anew, or left.
+    pub(crate) fn is_retold(&self, child: RealmId) -> bool {
+        self.retold.contains(&child)
+    }
+
+    /// ★ `child` stands at another place from now, though this table did not write it (stage S4t; FOUND by a reader): the realm asks how it stands, and says it.
+    ///
+    /// **Example.** Hull 12 is parked at a berth between two micrometres, and its computer says what the hull weighs. So the hull has a motion of its own from now, and
+    /// that one has its places on whole micrometres. Before, the hull's row was another one, and only the slow second reading of the lists found it.
+    pub(crate) fn stands_anew(&mut self, child: RealmId) {
+        self.placed.insert(child);
+    }
+
+    /// The names of the children whose place was written since the last call, and of the ones that left.
+    pub(crate) fn take_placed(&mut self) -> BTreeSet<RealmId> {
+        std::mem::take(&mut self.placed)
+    }
+
+    /// The same, for the harness's check: nobody takes them by it.
+    pub(crate) fn placed(&self) -> &BTreeSet<RealmId> {
+        &self.placed
+    }
+
+    /// The children that this realm stands by a lift now, and not at their centre: the ones on a ramp.
+    pub(crate) fn lifted(&self) -> impl Iterator<Item = RealmId> + '_ {
+        let lifted = self.lifts.iter().filter(|(_, lift)| **lift != DVec3::ZERO);
+        lifted.map(|(child, _)| *child)
     }
 
     /// How this realm moves its child `child` by a function of the time alone, where it does (F8-16b; [`crate::stub::beside`]).
@@ -419,8 +441,13 @@ impl RealmRegions {
     }
 
     #[must_use]
+    /// Register the shard's DIRECT MOVING children (FA-2b): the `(realm, motion)` roster the BOOT
+    /// composition derives for the hosted realm and injects as opaque [`MotionFn`]s. A builder (not a
+    /// `new` arg) so the many `RealmRegions::new` call sites stay unchanged and byte-identical (the
+    /// walk roster passes an empty map). Only registered realms' rows author live; every other region
+    /// stays static.
     pub fn with_moving_children(mut self, moving: BTreeMap<RealmId, MotionFn>) -> RealmRegions {
-        self.roster_generation = next_roster_generation();
+        self.forest = next_forest();
         self.moving = moving;
         self.rebuild_child_index();
         self
@@ -442,9 +469,22 @@ impl RealmRegions {
         self.facings.get(&child).copied().unwrap_or(DQuat::IDENTITY)
     }
 
-    /// Record the attitude an adopted child now stands in: its berth's facing.
+    /// Record the attitude an adopted child now stands in: its berth's facing. Its static row carries it from now on.
     pub(crate) fn set_facing(&mut self, child: RealmId, facing: DQuat) {
         self.facings.insert(child, facing);
+        self.placed.insert(child);
+        self.write_static_row_of(child);
+    }
+
+    /// ★ A CHILD WAS LIFTED OR TURNED (F8-17b, stage S4t): where its row is a static row, one that this realm does not author in every tick, its parent's static
+    /// rows are authored again, so the row carries it. **Example.** A station at a port is turned by a quarter, and the next tick's level has it turned.
+    fn write_static_row_of(&mut self, child: RealmId) {
+        let is_static = !(self.moving.contains_key(&child) | matches!(child, RealmId::Ship(_)));
+        let parent = self.region_of(child).filter(|_| is_static);
+        let parent = parent.and_then(|region| region.parent);
+        parent
+            .into_iter()
+            .for_each(|parent| self.rebuild_static_rows_for(parent));
     }
 
     /// ★ THE LIFT this realm stands a parked child on its ground with (ruling B81 Q6), metres in this realm's own
@@ -470,12 +510,12 @@ impl RealmRegions {
         (centre.translated(self.lift_of(child), tier), tier)
     }
 
-    /// Author a parked child's lift ([`crate::stub::stand`] alone writes it). A child whose row is a static row (one
-    /// this realm does not author every tick) has its parent's static rows authored again, so the row carries it. ★ F8-16c
+    /// Author a parked child's lift ([`crate::stub::stand`] alone writes it); its static row carries it from now on. ★ F8-16c
     /// (rule B-13): the child index finds the child where it stands from this tick on. Example: the fine ground carries a
     /// parked ship 420 m up; a pilot who stands beside it steps aboard, also while it goes up.
     pub(crate) fn set_lift(&mut self, child: RealmId, lift: DVec3) {
         self.lifts.insert(child, lift);
+        self.placed.insert(child);
         let Some(&ix) = self.ix_of.get(&child) else {
             return;
         };
@@ -484,11 +524,7 @@ impl RealmRegions {
             let (leaf, tier) = self.standing_leaf(&r);
             self.child_index.insert(&leaf, tier);
         }
-        let static_row =
-            !(self.moving.contains_key(&r.realm) | matches!(r.realm, RealmId::Ship(_)));
-        if let (true, Some(parent)) = (static_row, r.parent) {
-            self.rebuild_static_rows_for(parent);
-        }
+        self.write_static_row_of(child);
     }
 
     /// The leaf of a child that stands: the place where this realm stands it ([`Self::stood_place`]) and its ball, with the tier of
@@ -589,6 +625,7 @@ impl RealmRegions {
     #[must_use]
     pub fn with_own_realm(mut self, own_realm: RealmId) -> RealmRegions {
         self.own_realm = Some(own_realm);
+        self.forest = next_forest();
         self.rebuild_child_index();
         self.refresh_reach();
         self
@@ -636,7 +673,7 @@ impl RealmRegions {
             let next = self.regions[ix].aoi.with_spin_up(radius);
             self.regions[ix].aoi = next;
         }
-        self.rebuild_aoi_index(own);
+        self.rebuild_radial(own);
         self.reach_size_terms.clear();
         self.reach_light_terms.clear();
         self.reach_terms_of.clear();
@@ -695,7 +732,7 @@ impl RealmRegions {
 
     /// Re-band one child at `radius` and, when the band changed, re-insert its leaf in the range
     /// index. A mover or an inert child keeps its band as it is.
-    fn reband(&mut self, own: RealmId, ix: usize, radius: f64) {
+    fn reband(&mut self, ix: usize, radius: f64) {
         let realm = self.regions[ix].realm;
         let next = self.regions[ix].aoi.with_spin_up(radius);
         if next == self.regions[ix].aoi {
@@ -705,17 +742,8 @@ impl RealmRegions {
         if self.moving.contains_key(&realm) {
             return;
         }
-        let tier = self.own_frame(own).tier();
-        let centre = self.regions[ix].center.in_parents_frame();
         self.widest_band_m = self.widest_band_m.max(next.tear_down_r_m());
-        self.aoi_index.insert(
-            &IndexedChild {
-                realm,
-                centre,
-                radius_m: next.tear_down_r_m() + self.widest_child_extent_m,
-            },
-            tier,
-        );
+        self.retold.insert(realm);
     }
 
     /// The child's `distance + reach` pair, from its placement in this realm's frame. `own` is this
@@ -853,7 +881,7 @@ impl RealmRegions {
             .insert(child, (size_reach_m, light_reach_m));
         self.reach_at.insert(child, at);
         let radius = self.test_radius_of(child);
-        self.reband(own, ix, radius);
+        self.reband(ix, radius);
         self.insert_reach_terms(own, ix);
         ReachOutcome::Applied {
             own_changed: self.children_reach() != before,
@@ -885,11 +913,12 @@ impl RealmRegions {
         if self.ix_of.contains_key(&region.realm) {
             self.release_child(region.realm);
         }
-        self.roster_generation = next_roster_generation();
         let ix = self.regions.len();
         let realm = region.realm;
         self.regions.push(region);
         self.left.remove(&realm);
+        self.retold.insert(realm);
+        self.placed.insert(realm);
         self.ix_of.insert(realm, ix);
         self.children_of.entry(own).or_default().insert(ix);
         let depth = depth_of(&self.regions, &self.ix_of, realm);
@@ -912,21 +941,6 @@ impl RealmRegions {
             let (leaf, tier) = self.standing_leaf(r);
             self.child_index.insert(&leaf, tier);
             if r.aoi.spin_up_r_m() > 0.0 {
-                // The aoi grid's radius carries the widest extent among the live children, as the
-                // boot folded it; a newcomer wider than that widest grows the number, and no fold
-                // over the children happens here (SL9, measured 2026-09-03).
-                self.widest_child_extent_m = self
-                    .widest_child_extent_m
-                    .max(r.shape.circumscribed_extent());
-                let widest = self.widest_child_extent_m;
-                self.aoi_index.insert(
-                    &IndexedChild {
-                        realm,
-                        centre: r.center.in_parents_frame(),
-                        radius_m: r.aoi.tear_down_r_m() + widest,
-                    },
-                    tier,
-                );
                 self.widest_band_m = self.widest_band_m.max(r.aoi.tear_down_r_m());
                 let d = r
                     .center
@@ -967,7 +981,6 @@ impl RealmRegions {
         if let Some(list) = old_parent.and_then(|op| self.children_of.get_mut(&op)) {
             list.remove(&ix);
         }
-        self.roster_generation = next_roster_generation();
         self.regions[ix].parent = Some(new_parent);
         self.children_of.entry(new_parent).or_default().insert(ix);
         self.depths = region_depths(&self.regions, &self.ix_of);
@@ -985,7 +998,8 @@ impl RealmRegions {
         let Some(&ix) = self.ix_of.get(&realm) else {
             return;
         };
-        self.roster_generation = next_roster_generation();
+        self.retold.insert(realm);
+        self.placed.insert(realm);
         let last = self.regions.len() - 1;
         let parent = self.regions[ix].parent;
         // Drop the leaving row from its parent's child list, the grids and the radial list.
@@ -993,7 +1007,6 @@ impl RealmRegions {
             list.remove(&ix);
         }
         self.child_index.remove(realm);
-        self.aoi_index.remove(realm);
         self.remove_reach_terms(realm);
         self.reach_stated.remove(&realm);
         self.reach_at.remove(&realm);
@@ -1104,7 +1117,7 @@ impl RealmRegions {
         let Some(own) = self.own_realm else {
             return; // no realm named ⇒ nothing is known to be a child ⇒ index nothing
         };
-        self.rebuild_aoi_index(own);
+        self.rebuild_radial(own);
         let tier = self.own_frame(own).tier();
         // The index is BUILT AT THE PARENT'S STEP (`tier` is the anchor's own), and each leaf's centre is counted in that same
         // step — which is the pairing this type exists to keep honest.
@@ -1190,30 +1203,17 @@ impl RealmRegions {
         }
     }
 
-    /// The range index and the radial list over this realm's static, live-band direct children.
-    fn rebuild_aoi_index(&mut self, own: RealmId) {
+    /// The radial list over this realm's static, live-band direct children.
+    fn rebuild_radial(&mut self, own: RealmId) {
         let tier = self.own_frame(own).tier();
         let children: Vec<RealmRegion> = self
             .direct_children(own)
             .filter(|r| !self.moving.contains_key(&r.realm) && r.aoi.spin_up_r_m() > 0.0)
             .copied()
             .collect();
-        let widest_extent = children
-            .iter()
-            .fold(0.0_f64, |acc, r| acc.max(r.shape.circumscribed_extent()));
-        self.widest_child_extent_m = widest_extent;
         self.widest_band_m = children
             .iter()
             .fold(0.0_f64, |acc, r| acc.max(r.aoi.tear_down_r_m()));
-        let indexed: Vec<IndexedChild> = children
-            .iter()
-            .map(|r| IndexedChild {
-                realm: r.realm,
-                centre: r.center.in_parents_frame(),
-                radius_m: r.aoi.tear_down_r_m() + widest_extent,
-            })
-            .collect();
-        self.aoi_index = ChildIndex::build(&indexed, tier);
         let mut radial: BTreeMap<u64, Vec<RealmId>> = BTreeMap::new();
         for r in &children {
             let d = r
@@ -1227,12 +1227,6 @@ impl RealmRegions {
             names.sort_unstable();
         }
         self.radial = radial;
-    }
-
-    /// The range index over this realm's static children (see the field).
-    #[must_use]
-    pub(crate) fn aoi_index(&self) -> &ChildIndex {
-        &self.aoi_index
     }
 
     /// Is the range index built for `realm` — did `with_own_realm` name it? A store that never
@@ -1257,7 +1251,9 @@ impl RealmRegions {
             .flat_map(|(_, names)| names.iter().copied())
     }
 
-    /// This realm's direct children that MOVE this tick — the orbiting and the driven — as a set.
+    /// The direct children of `own` that can have another row in each book: the orbiting ones, every ship, parked or not, and the
+    /// driven ones. (What this realm says of its inside to its own parent names all of these: [`super::window::emit_realm_frames`]. Who moves is
+    /// [`Self::moving_now`]'s to say.)
     pub(crate) fn moving_children_of(
         &self,
         own: RealmId,
@@ -1276,15 +1272,26 @@ impl RealmRegions {
         set
     }
 
-    /// ★ F8-16c (rule B-13): this realm's direct children that move now: the ones that a function of the time moves, and the
+    /// ★ F8-16c (rule B-13): the direct children of `own` that move now: the ones that a function of the time moves, and the
     /// ones that this realm moves by their pushes. A ship that is parked or at rest stands, so it is not one of them.
+    ///
+    /// ★ THE ONE ANSWER TO THE QUESTION WHO MOVES (F8-17b, rule (o); ruling PH83; the step 1 plan's §3.128): the scan finds these where the realm wrote them, the
+    /// interest reads them anew at each tick, and each level names them. Every other child stands still, and is said once.
+    ///
+    /// **Example.** A thousand ships are parked at a port of the home planet, and two fly over it. The level of a tick has two rows. Before, it had a thousand and
+    /// two.
     pub(crate) fn moving_now<'a>(
         &'a self,
+        own: RealmId,
         driven: &'a crate::stub::authored::MovingChildren,
     ) -> impl Iterator<Item = &'a RealmRegion> + 'a {
-        let own = self.own_realm;
         let moving = self.moving.keys().copied().chain(driven.children());
-        moving.filter_map(move |child| self.direct_child(own?, child))
+        moving.filter_map(move |child| self.direct_child(own, child))
+    }
+
+    /// The realm whose children this forest holds; none where nobody named one.
+    pub(crate) fn own(&self) -> Option<RealmId> {
+        self.own_realm
     }
 
     /// ONE direct child of `own` by name — a lookup, never a scan.
@@ -1309,14 +1316,22 @@ impl RealmRegions {
         book: &PlacementBook,
         realms: impl IntoIterator<Item = RealmId>,
     ) -> Vec<(&'a RealmRegion, StampedPose)> {
-        realms
-            .into_iter()
-            .filter_map(|realm| {
-                let r = &self.regions[*self.ix_of.get(&realm)?];
-                (r.parent == Some(own)).then_some(r)
-            })
-            .filter_map(|r| book.of(r.frame).map(|at| (r, pose_of_row(book, at))))
+        let rows = realms.into_iter();
+        rows.filter_map(|realm| self.child_row_for(own, book, realm))
             .collect()
+    }
+
+    /// The row of one direct child of `own` in the book of the tick: `None` for a realm that is no child of it, and for one that came
+    /// behind the places of this tick and so has none yet.
+    pub(crate) fn child_row_for(
+        &self,
+        own: RealmId,
+        book: &PlacementBook,
+        realm: RealmId,
+    ) -> Option<(&RealmRegion, StampedPose)> {
+        let region = self.direct_child(own, realm)?;
+        let at = book.of(region.frame)?;
+        Some((region, pose_of_row(book, at)))
     }
 
     /// [`RealmRegions::child_rows_for`], as wire rows.
@@ -1326,14 +1341,25 @@ impl RealmRegions {
         book: &PlacementBook,
         realms: impl IntoIterator<Item = RealmId>,
     ) -> Vec<RealmSnap> {
-        self.child_rows_for(own, book, realms)
-            .into_iter()
-            .map(|(r, pose)| RealmSnap {
-                realm: r.realm,
-                frame: r.frame,
-                pose,
-            })
+        let realms = realms.into_iter();
+        realms
+            .filter_map(|realm| self.snap_for(own, book, realm))
             .collect()
+    }
+
+    /// [`RealmRegions::child_row_for`], as a wire row.
+    pub(crate) fn snap_for(
+        &self,
+        own: RealmId,
+        book: &PlacementBook,
+        realm: RealmId,
+    ) -> Option<RealmSnap> {
+        let (region, pose) = self.child_row_for(own, book, realm)?;
+        Some(RealmSnap {
+            realm: region.realm,
+            frame: region.frame,
+            pose,
+        })
     }
 
     /// The detector short-circuits (inert) when no regions are planted — production through C-3.

@@ -9,23 +9,43 @@
 //! what they do, not which of them exist (HR3, HR4).
 
 use super::{
-    AoiMembership, AppliedSteps, ChildLiveness, ChildLuma, ChildRealmNodes, CoHostedAuthority,
+    AppliedSteps, ChildLiveness, ChildLuma, ChildRealmNodes, CoHostedAuthority,
     ContainmentProgress, CrossingProgress, Dots, EntityMint, FrameCounter, GatewayMsgCtx,
     GhostColliderRegistration, HandoffHolds, HoldRole, InBandVerdict, InputLog, InterestEmitLatch,
     InterestHeld, OpenWindows, OwnedTransients, ParentRealmNode, PendingCrossings, PendingFlushes,
     PendingInputSlots, Placements, RealmAuthority, RealmConfirmedAt, RealmRegions, RelayHeld,
     RelayShip, RequestInFlight, StubConfig, StubStats, WasOccupied, announce_presence,
-    author_placements, emit_frames, emit_realm_frames, emit_transient_batch, emit_window_rosters,
-    evaluate_realm_aoi, evaluate_realm_boundaries, feed_source_ghosts, is_retained_ghost,
-    on_directory_reply, on_gateway_msg, on_ghost_flow, placement_window_ticks, prune_holds,
-    push_entity_removed, readvance_dots, redrive_pending_adoptions, redrive_stranded_crossings,
-    request_pending_grants, retain_child_live, self_fence_lapsed_realm,
+    author_placements, close_silent_windows, emit_frames, emit_realm_frames, emit_transient_batch,
+    emit_window_rosters, evaluate_realm_aoi, evaluate_realm_boundaries, feed_source_ghosts,
+    is_retained_ghost, on_directory_reply, on_gateway_msg, on_ghost_flow, placement_window_ticks,
+    prune_holds, push_entity_removed, readvance_dots, redrive_pending_adoptions,
+    redrive_stranded_crossings, request_pending_grants, retain_child_live, self_fence_lapsed_realm,
 };
 use crate::io::{Inbound, MsgClass};
 use crate::runtime::{ClockSample, InboundBox, LeaseClock, NodeIdentity, OutboundBox};
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Schedule, World};
+use bevy_ecs::schedule::ScheduleConfigs;
+use bevy_ecs::system::ScheduleSystem;
 use vd_core::placement::PlacementLedger;
 use vd_wire::intershard::InterShardFlow;
+
+/// ★ WHAT A REALM SAYS OF ITSELF IN A TICK, IN ITS ORDER (F8-17b, rule (o); ruling PH83; the step 1 plan's §3.128). The windows that went silent close; the realm
+/// judges who has whom in range, and says the lists; then it says where each one is, and then who stands still, what each one says of itself, and the ends of the
+/// openings. So the place of the lookers, their list, the level, the still rows and the end of an opening are all of one tick.
+///
+/// One function, so that a test that runs a realm's words alone runs them in the game's own order.
+///
+/// **Example.** A pilot's hull comes into the range of a second pilot in this tick. The list of this tick names the hull, and the level of this tick has it. Before,
+/// the level went out first, by what the realm had judged one tick before.
+pub(crate) fn a_realm_speaks() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        close_silent_windows,
+        evaluate_realm_aoi,
+        emit_realm_frames,
+        emit_window_rosters,
+    )
+        .chain()
+}
 
 /// Install the stub-shard systems and resources onto a node's world + schedule.
 /// Called EXPLICITLY by the shard bin (RLM Step 5a: for a `NodeKind::Shard(profile)`; was
@@ -145,12 +165,12 @@ pub fn register_stub_shard(
     // RLM Step 2 — the per-CHILD AoI hysteresis ledger. Defaults EMPTY; `evaluate_realm_aoi` is inert
     // (early-returns) until regions are planted AND the shard is clock-synced, so this is byte-identical
     // through walk/canonical scale (inert AoI ⇒ no demand ⇒ never touched).
-    world.insert_resource(AoiMembership::default());
-    world.insert_resource(crate::stub::aoi::AoiQueryMemo::default());
+    world.insert_resource(crate::stub::ranges::Ranges::default());
     world.insert_resource(crate::stub::reach::StatedReach::default());
     world.insert_resource(ParentRealmNode::default());
     world.insert_resource(ChildRealmNodes::default());
     world.insert_resource(WasOccupied::default());
+    world.insert_resource(crate::stub::aoi::SaidEmpty::default());
     // Ruling B91 — the host's word that a first solve has not landed; `false` until the host writes it.
     world.insert_resource(crate::stub::aoi::WorkInHand::default());
     world.insert_resource(ChildLiveness::default());
@@ -304,29 +324,26 @@ pub fn register_stub_shard(
             redrive_pending_adoptions,
             feed_source_ghosts,
             emit_frames,
-            emit_realm_frames.run_if(has_synced),
         )
             .chain()
             .after(readvance_dots),
     );
-    // RLM Step 2 — the demand-driven realm-lifecycle detector, a THIRD chained group (group B is at
-    // Bevy's 8-`.chain()` arity limit). Runs strictly AFTER `emit_realm_frames` (the author tail — the AoI
-    // decision reads the SAME per-tick child placements the observer feed just shipped, H-1) and
-    // `.run_if(has_synced)` (a fresh shard demands nothing pre-sync — determinism).
-    // ★ THE WINDOW ROSTERS AND BODIES RUN AFTER THE FOLD (owner decision 3, 2026-09-02 — R10): they
-    // ship the children in each window's range, and the range is what the fold just decided.
+    // RLM Step 2 — the demand-driven realm-lifecycle detector, and behind it all that a realm says of itself: a THIRD chained
+    // group. The AoI decision reads the SAME per-tick child placements that the observer feed ships behind it (H-1), and
+    // `.run_if(has_synced)` holds both back (a fresh shard demands nothing pre-sync — determinism).
+    // ★ WHATEVER A REALM SAYS OF A RANGE GOES BEHIND THE FOLD (owner decision 3, 2026-09-02 — R10; since F8-17b, rule (o), the
+    // levels too — [`a_realm_speaks`]): the range is what the fold just decided.
     // ★ THE ARTIFACT SHIP (slice 8c stage C4c) runs after the rosters: what an occupant is shipped
     // follows the pose the frames just read.
     schedule.add_systems(
         (
-            evaluate_realm_aoi,
-            emit_window_rosters,
+            a_realm_speaks(),
             crate::stub::artifact_ship::emit_artifact,
             // ★ THE FINE SHIP (B2) after the artifact's: the same occupants, the same pose.
             crate::stub::fine_ship::emit_fine,
         )
             .chain()
-            .after(emit_realm_frames)
+            .after(emit_frames)
             .run_if(has_synced),
     );
     // ★ F8-15e (the step 1 plan's §3.123 item 3 (h)): what goes behind each other word of the tick, in each tick.
@@ -391,7 +408,6 @@ type VuAoiInbound<'w> = (
     ResMut<'w, crate::stub::lineage::PendingLineage>,
     // The per-child tables a release clears (nested: the outer tuple is at bevy's arity limit).
     (
-        ResMut<'w, AoiMembership>,
         ResMut<'w, InterestEmitLatch>,
         ResMut<'w, crate::stub::relay::InBandVerdict>,
         ResMut<'w, ChildLuma>,
@@ -436,6 +452,7 @@ fn took_child_facts(
             // ★ F8-16c, RULE B-4 (ii) (the step 1 plan's §3.125): facts pay no debt (before, they did, also where this realm
             // refused them); facts that came before this realm knew the child's computer stay outstanding.
             let child = cf.child.lowered();
+            let had_one = driven.state_of(child).is_some();
             let came = crate::stub::drive::on_child_facts(
                 cf,
                 from,
@@ -446,6 +463,7 @@ fn took_child_facts(
                 driven,
                 stats,
             );
+            names_an_opened_entry(regions, driven, (child, had_one));
             let is_mine = regions.parent_of(child) == Some(own_realm);
             crate::stub::lineage::facts_came(child, came, is_mine, owed);
             true
@@ -503,6 +521,18 @@ fn integrates_children(identity: &NodeIdentity) -> bool {
         // Every other node kind — a gateway, an orchestrator, the relay, the test stub — holds no
         // realm and therefore integrates nothing. A drive reaching one is a misroute by definition.
         _ => false,
+    }
+}
+
+/// ★ A lane that opens an entry for a child writes the child's place, because an entry has it on the record's grid (stage S4t; FOUND by a reader;
+/// [`crate::stub::regions::RealmRegions::stands_anew`]). `had_one` says whether the child had an entry before the word that came now.
+fn names_an_opened_entry(
+    regions: &mut crate::stub::regions::RealmRegions,
+    driven: &crate::stub::drive::DrivenChildren,
+    (child, had_one): (vd_core::pose::RealmId, bool),
+) {
+    if !had_one & driven.state_of(child).is_some() {
+        regions.stands_anew(child);
     }
 }
 
@@ -578,7 +608,6 @@ pub(crate) fn process_inbound(
         mut owed,
         mut pending_lineage,
         (
-            mut aoi_rows,
             mut interest_latch,
             mut in_band,
             mut luma,
@@ -604,8 +633,8 @@ pub(crate) fn process_inbound(
     // The EVICTION for an expired Source hold fans AFTER the inbound loop below (review-caught): the
     // lease it is gated on may arrive in THIS tick's directory replies, and a one-shot suppressed on a
     // lease that was one message away would strand the phantom it exists to clear.
-    let hold_ticks = crate::stub::source_hold_ticks(&config);
-    let expired_holds = prune_holds(&mut holds, clock.local_tick, hold_ticks);
+    let hold = crate::stub::source_hold(&config);
+    let expired_holds = prune_holds(&mut holds, clock.local_tick, hold);
     // ★ F1b (the step 1 plan's §3.43 (c)): the berth rows that this drain's `Ship` heads re-stamp are staged, and
     // committed once after the loop, so many leases in one drain cost one commit of the realm's store.
     let mut berths_staged = false;
@@ -705,7 +734,6 @@ pub(crate) fn process_inbound(
                     relay: &mut relay_ship,
                 },
                 crate::stub::exterior::ChildTables {
-                    aoi: &mut aoi_rows,
                     interest_latch: &mut interest_latch,
                     in_band: &mut in_band,
                     luma: &mut luma,
@@ -730,7 +758,7 @@ pub(crate) fn process_inbound(
                     authority.0,
                     &mut dots,
                     &mut in_flight,
-                    (&mut *holds, hold_ticks),
+                    (&mut *holds, hold),
                     &mut stats,
                     &mut outbox,
                 );
@@ -766,7 +794,9 @@ pub(crate) fn process_inbound(
                     );
                 }
                 Ok(InterShardFlow::ChildDrive(cd)) => {
-                    let parked = stood_parked(&regions, cd.child.lowered());
+                    let child = cd.child.lowered();
+                    let parked = stood_parked(&regions, child);
+                    let had_one = driven.integrator_book().state_of(child).is_some();
                     crate::stub::drive::on_child_drive(
                         cd,
                         *from,
@@ -777,6 +807,8 @@ pub(crate) fn process_inbound(
                         driven.integrator_mut(),
                         &mut stats,
                     );
+                    let driven = driven.integrator_book();
+                    names_an_opened_entry(&mut regions, driven, (child, had_one));
                 }
                 Ok(InterShardFlow::ChildLive(cl)) => {
                     retain_child_live(

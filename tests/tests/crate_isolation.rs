@@ -202,6 +202,8 @@ const SL1_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-13), before its run: the children that move, found
     // where their realm wrote them
     "crates/sim/src/stub/movers.rs",
+    // ★ ADDED with F8-17b (ruling PH83; the step 1 plan's §3.128, rule (l)), before its run: who has whom in range
+    "crates/sim/src/stub/ranges.rs",
 ];
 
 fn sl1_offending_lines(source: &str) -> Vec<(usize, String)> {
@@ -292,6 +294,8 @@ const LAW_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-13), before its run: the children that move, found
     // where their realm wrote them, whatever moves them
     "crates/sim/src/stub/movers.rs",
+    // ★ ADDED with F8-17b (ruling PH83; the step 1 plan's §3.128, rule (l)), before its run: who has whom in range
+    "crates/sim/src/stub/ranges.rs",
 ];
 
 /// The names the fenced modules may not hold, each a whole identifier. The seam's trait joins the list at step 3.
@@ -501,6 +505,8 @@ const KIND_FENCED_MODULES: &[&str] = &[
     // ★ ADDED with F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-13), before its run: the children that move, by their
     // names only
     "crates/sim/src/stub/movers.rs",
+    // ★ ADDED with F8-17b (ruling PH83; the step 1 plan's §3.128, rule (l)), before its run: who has whom in range
+    "crates/sim/src/stub/ranges.rs",
 ];
 
 /// The names the kinds' fence refuses, each a whole identifier: a kind's own state and its readers, the hull test, the
@@ -1124,6 +1130,41 @@ fn f8_17_each_message_holds_its_bytes_as_a_block() {
             .count();
     }
     assert!(blocks > 30, "the fence read {blocks} blocks");
+}
+
+/// ★ G-BEAT 6 (F8-17b, rule (m); ruling PH83; the step 1 plan's §3.128): NO BEAT IS A NUMBER OF A COMPUTER'S TICKS. A shard and a gateway ask
+/// `ClockSample::{beats, turns, beats_since}`, which count the periods that passed, and never the guard itself nor a multiple of their tick's number.
+///
+/// **Example.** A new lane says a word where `clock.local_tick.0.is_multiple_of(10)`. On a computer that takes one tick in ten periods it speaks once in five
+/// seconds, and whoever waits for it takes the computer for silent. This fence names the file.
+///
+/// PREDICTED before its run: PASSES (on the text before the rule: FAILS in five files).
+#[test]
+fn f8_17b_a_beat_is_a_beat_of_a_computers_own_time() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let crates = root.parent().expect("the workspace").join("crates");
+    let mut read = 0;
+    let mut found = Vec::new();
+    for folder in ["sim/src/stub", "connection-plane/src"] {
+        for path in production_sources(&crates.join(folder)) {
+            let source = std::fs::read_to_string(&path).expect("a source that reads");
+            let source = source.split("#[cfg(test)]\nmod tests").next();
+            let lines = source.expect("a text").lines();
+            let code = lines.map(str::trim).filter(|line| !line.starts_with("//"));
+            let code: String = code.collect();
+            let counts_ticks = [
+                "due_within(",
+                "local_tick.0.is_multiple_of(",
+                "local_tick.0 %",
+            ];
+            read += 1;
+            for wrong in counts_ticks.iter().filter(|wrong| code.contains(**wrong)) {
+                found.push(format!("{}: {wrong}", path.display()));
+            }
+        }
+    }
+    assert!(read > 60, "the fence read {read} files");
+    assert_eq!(found, Vec::<String>::new());
 }
 
 /// ★ G-WORLD-FACTS-ONCE (F8-17a, rule (h); ruling PH83; the step 1 plan's §3.127): WHAT A WORLD SAYS OF ITSELF IS WORKED OUT IN ONE PLACE. The digest

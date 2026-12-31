@@ -191,9 +191,19 @@ fn g_friend_crosses_just_before_the_player_and_stays_beside_the_player() {
 ///
 /// ★ And from the tick of the way back on the player's body stands in the realm where it is, also while the copy's rows come
 /// (written after a control showed that no gate held it): else the view turns with the hull that the player left.
+///
+/// ★ At 20 and at 50 ticks a second (RESTATED with the physics track's F8-17b; the step 1 plan's §3.128): the copy goes on for 150 ms, which are three ticks or eight.
 #[test]
 fn g_way_back_on_the_subscription_that_is_still_open_the_sky_goes_on() {
+    for tick_hz in [20.0, 50.0] {
+        the_sky_goes_on_behind_a_quick_way_back(tick_hz);
+    }
+}
+
+fn the_sky_goes_on_behind_a_quick_way_back(tick_hz: f64) {
     let mut pictures = on_the_planet(20);
+    pictures.set_tick_hz(tick_hz);
+    let the_copy_ends = 25 + copy_ticks(tick_hz as u32);
     let star = [(STAR, 2_000.0), (SYSTEM, -5_000.0)];
     let space = level(SYSTEM, 20, &[(PLANET, 5_000.0)]);
     assert_eq!(pictures.on_level(SYSTEM, 2, &space), Ok(true));
@@ -207,7 +217,7 @@ fn g_way_back_on_the_subscription_that_is_still_open_the_sky_goes_on() {
     for tick in 25..=40 {
         pictures.on_poses(poses(3, PLANET, tick, &star));
         pictures.on_figures(&held(1), figure(0, PLANET, tick, 15.0));
-        if tick <= 28 {
+        if tick <= the_copy_ends {
             pictures.on_figures(&held(1), figure(1, SYSTEM, tick, 5_010.0));
         }
         let body = pictures.drawn_at(tick as f64).body();
@@ -216,7 +226,7 @@ fn g_way_back_on_the_subscription_that_is_still_open_the_sky_goes_on() {
     assert_eq!(
         stands,
         [(PLANET, None); 16],
-        "where the body stands, tick by tick"
+        "where the body stands, tick by tick, at {tick_hz} ticks a second"
     );
     pictures.drop_sub(SubId(1));
     for tick in 41..=60 {

@@ -46,9 +46,6 @@ use vd_io_prod::trust::{ClusterTrust, LinkRole};
 /// distinct gateway sessions; `max_sessions` (8) covers the K=4 client cap.
 const DEV_CLIENT_ACCOUNT_BASE: u64 = 1000;
 
-/// The mesh outbound queue depth (matches the parity client's book; one peer).
-const CLIENT_OUTBOUND_CAP: usize = 64;
-
 /// The bounded dev-command mailbox depth. Past this the listener sheds commands
 /// LOUDLY (`DevError::Busy` + the `dev_commands_dropped` running total) rather than
 /// blocking the deterministic step thread — back-pressure is observable, never a hang.
@@ -284,7 +281,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // off-host).
             std::net::SocketAddr::new(args.bind_ip, args.client_quic),
             peers,
-            CLIENT_OUTBOUND_CAP,
             // R-2b: a fresh process per client launch. The launch stamp (wall-clock ms) is STRICTLY
             // HIGHER on every restart, so of two connections under this name the gateway serves the newer process.
             vd_bins::launch_incarnation(),

@@ -392,14 +392,17 @@ impl LeaseTerms {
     }
 }
 
-/// THE per-tick cadence guard (D-3) — ONE source for "is a `tick`-periodic action due THIS tick", shared
-/// by every lease-liveness producer (the shard's realm-recheck + Realm/Entity heartbeat, the gateway's
-/// Session renew + recheck) so the `interval == 0 ⇒ INERT` convention can never be written two ways. `true`
-/// iff the cadence is ARMED (`interval != 0` — `0` disables, the pre-D-3 default) AND `tick` lands on a
-/// multiple of it. The `&&` short-circuits so `is_multiple_of` is never called with a `0` divisor.
+/// THE cadence guard (D-3) — ONE source for "does something that goes once in `interval` go now", shared by every
+/// producer (the shard's realm recheck and its renewals, the gateway's, the reconciler's sweep), so the
+/// `interval == 0 ⇒ INERT` convention can never be written two ways. `true` iff the cadence is ARMED (`interval != 0`:
+/// `0` disables, the pre-D-3 default) AND a multiple of it lies among the last `covers` periods up to `at`, that one
+/// included. A pass covers one period at least. The `&&` short-circuits, so nothing is divided by `0`.
+///
+/// ★ F8-17b (rule (m); ruling PH83; the step 1 plan's §3.128): a shard and a gateway ask
+/// [`ClockSample::beats`](crate::runtime::ClockSample::beats) and never this function with a number of their ticks.
 #[must_use]
-pub fn due_this_tick(interval: u64, tick: u64) -> bool {
-    interval != 0 && tick.is_multiple_of(interval)
+pub fn due_within(interval: u64, at: u64, covers: u64) -> bool {
+    interval != 0 && at % interval < covers.max(1)
 }
 
 /// A mis-tuned proactive self-fence cadence — rejected LOUD at a NODE's boot (the shard/gateway bin calls
@@ -1491,16 +1494,22 @@ mod tests {
     }
 
     #[test]
-    fn due_this_tick_is_inert_at_zero_and_lands_on_multiples() {
-        // The shared cadence guard (D-3): disarmed at interval 0 (the short-circuit never calls
-        // is_multiple_of with a 0 divisor); otherwise true exactly on multiples of the interval.
-        assert!(!due_this_tick(0, 5), "interval 0 ⇒ INERT, never due");
-        assert!(due_this_tick(2, 4), "on a multiple of the interval ⇒ due");
+    fn due_within_is_inert_at_zero_and_finds_a_multiple_among_the_periods() {
+        // The shared cadence guard (D-3): disarmed at interval 0 (nothing is divided by 0); otherwise true exactly where
+        // one of the covered periods is a multiple of the interval. A pass that covers none counts as one of one period.
+        assert!(!due_within(0, 5, 1), "interval 0 ⇒ INERT, never due");
+        assert!(!due_within(0, 5, 100), "whatever the pass covers");
         assert!(
-            due_this_tick(2, 0),
+            due_within(2, 0, 1),
             "genesis tick 0 is a multiple of everything"
         );
-        assert!(!due_this_tick(2, 5), "off a multiple ⇒ not due");
+        for covers in [0, 1] {
+            assert!(due_within(2, 4, covers), "on a multiple ⇒ due");
+            assert!(!due_within(2, 5, covers), "off a multiple ⇒ not due");
+        }
+        // The periods 11, 12 and 13, and then 10 to 13.
+        assert!(!due_within(10, 13, 3), "10 is not among them");
+        assert!(due_within(10, 13, 4), "10 is among them");
     }
 
     #[test]
