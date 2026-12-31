@@ -93,7 +93,7 @@ impl Ground for Round {
     fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
-    fn keep(&self, _: &[u64]) {}
+    fn keep(&self, _: &[u64], _: &[u64]) {}
 }
 
 /// The walker's floor at `at`, by the one rule the step reads.
@@ -373,7 +373,7 @@ impl Ground for Slope {
     fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
-    fn keep(&self, _: &[u64]) {}
+    fn keep(&self, _: &[u64], _: &[u64]) {}
 }
 
 /// ★ THE WALKER ON A SLOPE, A READING (NOT A GATE; added after S1.6's run, 2026-12-12, at the review's ask: no gate walks
@@ -1046,8 +1046,8 @@ impl Ground for Final<'_> {
     fn changed(&self) -> Vec<Patch> {
         self.inner.changed()
     }
-    fn keep(&self, patches: &[u64]) {
-        self.inner.keep(patches);
+    fn keep(&self, begins: &[u64], ends: &[u64]) {
+        self.inner.keep(begins, ends);
     }
 }
 

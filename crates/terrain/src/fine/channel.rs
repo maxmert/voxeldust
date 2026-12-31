@@ -286,10 +286,40 @@ impl ChannelTile {
         self.sub_bits
     }
 
+    /// ★ HOW FAR FROM A COLUMN THAT THEY CUT THESE CHANNELS READ A BANK'S GROUND (F8-17a, rule (w); ruling PH83; the step 1 plan's §3.127), metres,
+    /// rounded up, where a cell of the level is `cell_m` metres wide: twice the greatest half width ([`Self::around`]). A channel is narrower than a
+    /// cell as a rule. But the last pieces of a creek grow to the width of the river that it opens into.
+    #[must_use]
+    pub fn far_bank_m(&self, cell_m: i64) -> i64 {
+        let widest = self.spans.iter().flat_map(|span| span.half_w).max();
+        ((2 * widest.unwrap_or(0) * cell_m) >> self.sub_bits) + 1
+    }
+
     /// Whether any sub-span's index lists the cell holding `q` (sub-cell units): a column off every listed cell reads no channel.
     #[must_use]
     pub fn reaches(&self, q: [i64; 2]) -> bool {
         !self.spans_at(q).is_empty()
+    }
+
+    /// ★ WHAT THE CHANNELS NEAR SOME CELLS CAN CUT (F8-17a, rule (k); the step 1 plan's §3.127): of the sub-spans that the index lists for the
+    /// level's cells from `lo` to `hi`, how far a bank can lie from a column of one metre that one of them cuts, in the level's cells, rounded
+    /// up, and the greatest peak of the parabola (steps). `None` where it lists none. (A column is cut within the half width of the line,
+    /// and the bank lies the half width beyond the line's foot.)
+    #[must_use]
+    pub fn around(&self, lo: [i64; 2], hi: [i64; 2]) -> Option<(i64, i64)> {
+        let s = self.sub_bits;
+        let cells = (lo[1]..=hi[1]).flat_map(|y| (lo[0]..=hi[0]).map(move |x| [x << s, y << s]));
+        let spans = cells
+            .flat_map(|q| self.spans_at(q))
+            .map(|&id| &self.spans[id as usize]);
+        let each = spans.map(|span| {
+            (
+                span.half_w[0].max(span.half_w[1]),
+                span.peak[0].max(span.peak[1]),
+            )
+        });
+        let widest = each.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)));
+        widest.map(|(half, peak)| (2 + ((2 * half) >> s), peak))
     }
 
     /// The sub-spans the index lists for the cell holding `q` (sub-cell units), or none where the cell is past the index.
@@ -585,6 +615,28 @@ mod tests {
             tile.cut(at(0.0), units(1.0), 500, &none),
             tile.cut(at(0.0), units(1.0), 0, &level_ground)
         );
+    }
+
+    /// ★ HOW FAR A TILE'S CHANNELS READ A BANK (F8-17a, rule (w)): a creek of 6 m reads 6 m away; one that opens into a river of 300 m reads 300,
+    /// although that river itself is not cut here (it is wider than a cell).
+    #[test]
+    fn a_creek_that_opens_into_a_wide_river_reads_the_rivers_far_bank() {
+        let lv = level();
+        let face = Face::PosX;
+        let key = TileKey { face, tx: 3, ty: 3 };
+        let mut links = straight(&lv, 106, 100, 110);
+        let far_bank_m = |links: &[ListLink]| {
+            let tile = ChannelTile::build(links, &lv, key, 32, 3, 16.0);
+            tile.expect("channels").far_bank_m(16)
+        };
+        assert_eq!(far_bank_m(&links), 7);
+        let mut wide = straight(&lv, 106, 110, 112);
+        for link in &mut wide {
+            link.width = class_of(300.0, LENGTH_UNIT_M);
+        }
+        links.extend(wide);
+        let far_m = far_bank_m(&links);
+        assert!((295..=306).contains(&far_m), "{far_m} m");
     }
 
     #[test]

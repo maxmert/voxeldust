@@ -54,6 +54,12 @@ pub(super) const DROP: Over = Over {
     ..FALL
 };
 
+/// The same crate and the same hull, and a walker who flies 40 m over the plain in the suit (F8-17a, rule (k)).
+pub(super) const FLY: Over = Over {
+    walker_m: 40.0,
+    ..FALL
+};
+
 /// The three records, as their own books hold them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Records {
@@ -113,7 +119,7 @@ fn seat_walker(rig: &mut LooseRig, at: DVec3) {
 }
 
 /// The walker's copy.
-fn walker(rig: &mut LooseRig) -> &mut Dot {
+pub(super) fn walker(rig: &mut LooseRig) -> &mut Dot {
     let dots = rig.rig.world.resource_mut::<Dots>().into_inner();
     dots.0.get_mut(&SESSION).expect("the walker's copy")
 }
@@ -181,12 +187,12 @@ pub(super) fn places(records: &Records) -> [DVec3; 3] {
 }
 
 /// How far each of the three stands from the realm's centre, metres.
-fn radii(records: &Records) -> [f64; 3] {
+pub(super) fn radii(records: &Records) -> [f64; 3] {
     places(records).map(DVec3::length)
 }
 
 /// The floors of the three on the ball's own ground, as [`radii`] reads them.
-fn floors(records: &Records) -> [f64; 3] {
+pub(super) fn floors(records: &Records) -> [f64; 3] {
     [
         HOME_LEVEL_M,
         HOME_LEVEL_M + vd_core::occupant::HUMAN_BODY.reach_m,

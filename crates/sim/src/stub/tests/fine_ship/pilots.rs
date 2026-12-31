@@ -105,12 +105,12 @@ impl FineTiles for Arc<Plain> {
     ) -> Vec<(RecordName, Stored)> {
         Vec::new()
     }
-    fn stored(&self, _: Option<&dyn crate::io::Store>, _: RecordName) -> Stored {
+    fn stored(&self, _: Option<&dyn crate::io::Store>, _: RecordName) -> Option<Stored> {
         self.looks.fetch_add(1, Ordering::Relaxed);
-        Stored {
+        Some(Stored {
             finest: 0,
             never: false,
-        }
+        })
     }
     fn read(
         &self,
@@ -118,7 +118,7 @@ impl FineTiles for Arc<Plain> {
         ((level, ..), _): RecordName,
         held: u8,
         to: u8,
-    ) -> Option<(Box<dyn Cargo>, usize)> {
+    ) -> Opened {
         let at = level as usize - 1;
         let mut parts = Vec::new();
         for mean in to..held.min([6, 3][at]) {
@@ -134,7 +134,7 @@ impl FineTiles for Arc<Plain> {
             WHOLE[at]
         };
         self.read.fetch_add(bytes, Ordering::Relaxed);
-        Some((Box::new(Parts(parts)), bytes))
+        Opened::Cargo(Box::new(Parts(parts)), bytes)
     }
     fn forget(&self, _: &[GroundTile]) {}
     fn far_lakes(&self) -> Option<Arc<[Bytes]>> {

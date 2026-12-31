@@ -1059,6 +1059,128 @@ fn f7_9b_no_production_line_writes_a_copys_thing() {
     );
 }
 
+/// Each line of `source`'s types that holds bytes as a list of numbers: a field of `Vec<u8>` with no `vd_core::as_bytes` on the line
+/// before it. The tests of the file, behind its first `#[cfg(test)]` at the left edge, are not read.
+fn bytes_as_a_list(source: &str) -> Vec<(usize, String)> {
+    let is_field = |line: &str| {
+        let (name, of) = line.trim().split_once(": ").unwrap_or_default();
+        let name = ["pub(crate) ", "pub "]
+            .iter()
+            .find_map(|public| name.strip_prefix(public))
+            .unwrap_or(name);
+        let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        (of == "Vec<u8>,") & !name.is_empty() & name.chars().all(ident)
+    };
+    let lines: Vec<&str> = source
+        .lines()
+        .take_while(|line| *line != "#[cfg(test)]")
+        .collect();
+    let fields = lines.iter().enumerate().filter(|(_, line)| is_field(line));
+    fields
+        .filter(|(i, _)| {
+            let before = i.checked_sub(1).map_or("", |i| lines[i]);
+            before.trim() != "#[serde(with = \"vd_core::as_bytes\")]"
+        })
+        .map(|(i, line)| (i + 1, line.trim().to_owned()))
+        .collect()
+}
+
+/// ★ G-BLOCK 5 (F8-17a, ruling PH83; the step 1 plan's §3.127): A MESSAGE HOLDS ITS BYTES AS A BLOCK. No message between two computers and
+/// no frame of the mesh has a field of bytes that the codec writes and reads one by one.
+///
+/// **Example.** A new lane carries a block of a cave to a player. With a plain `bytes: Vec<u8>` each 32 KB cost the shard, the gateway and
+/// the client 17 µs each time that they write or read it, and not half of one. This fence names the line.
+#[test]
+fn f8_17_each_message_holds_its_bytes_as_a_block() {
+    // The control first: the scanner must catch each planted field, or nothing below means anything.
+    for planted in [
+        "    Part {\n        bytes: Vec<u8>,\n    },\n",
+        "    pub bag: Vec<u8>,\n",
+        "    pub(crate) own: Vec<u8>,\n    /// The next.\n",
+        "    #[serde(default)]\n    rows: Vec<u8>,\n",
+    ] {
+        assert_eq!(bytes_as_a_list(planted).len(), 1, "blind to: {planted}");
+    }
+    for lawful in [
+        "    #[serde(with = \"vd_core::as_bytes\")]\n    pub bag: Vec<u8>,\n",
+        "    let rows: Vec<u8> = Vec::new();\n",
+        "fn encoded_onto<T: Serialize>(value: &T, onto: Vec<u8>) -> Vec<u8> {\n",
+        "    // bytes: Vec<u8>,\n",
+        "#[cfg(test)]\nstruct Old {\n    bytes: Vec<u8>,\n}\n",
+    ] {
+        assert_eq!(bytes_as_a_list(lawful), [], "refuses: {lawful}");
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = root.parent().expect("the tests stand in the workspace");
+    let mut sources = production_sources(&root.join("crates/wire/src"));
+    sources.insert(root.join("crates/io-prod/src/lib.rs"));
+    let mut blocks = 0;
+    for path in sources {
+        let source = std::fs::read_to_string(&path).expect("a source that reads");
+        let lists = bytes_as_a_list(&source);
+        assert_eq!(lists, [], "{}: bytes one by one", path.display());
+        blocks += source
+            .matches("#[serde(with = \"vd_core::as_bytes\")]")
+            .count();
+    }
+    assert!(blocks > 30, "the fence read {blocks} blocks");
+}
+
+/// ★ G-WORLD-FACTS-ONCE (F8-17a, rule (h); ruling PH83; the step 1 plan's §3.127): WHAT A WORLD SAYS OF ITSELF IS WORKED OUT IN ONE PLACE. The digest
+/// of a planet's world and the range of its ground are passes over every row of it, 0.1 s and 0.25 s on the home planet. The start of
+/// the planet's computer works them out where the world comes in (`vd_bins::artifact_boot::WorldFacts`), and whoever needs them is told.
+///
+/// **Example.** A new lane of the ground wants the world's digest for its key and calls `artifact.digest()`. Then each start of a planet takes 0.1 s
+/// more in one tick; with nine such places it was a second. This fence names the file.
+///
+/// PREDICTED before its run: PASSES.
+#[test]
+fn f8_17_a_worlds_facts_are_worked_out_in_one_place() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bins = root
+        .parent()
+        .expect("the workspace")
+        .join("crates/bins/src");
+    let mut found = std::collections::BTreeMap::new();
+    let mut sources = production_sources(&bins.join("fine_source"));
+    for name in [
+        "artifact_boot.rs",
+        "artifact_store.rs",
+        "artifact_source.rs",
+        "body_start.rs",
+        "body_ground.rs",
+        "fine_source.rs",
+        "ground.rs",
+        "bin/shard.rs",
+    ] {
+        assert!(sources.insert(bins.join(name)), "{name} once");
+    }
+    assert!(sources.len() > 10, "{sources:?}");
+    for path in sources {
+        let source = std::fs::read_to_string(&path).expect("a source that reads");
+        let source = source
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .expect("a text");
+        let passes =
+            ["artifact.digest()", ".drawn_range_m("].map(|pass| source.matches(pass).count());
+        if passes != [0, 0] {
+            let name = path.file_name().expect("a file").to_string_lossy();
+            found.insert(name.into_owned(), passes);
+        }
+    }
+    let lawful = [
+        // The facts of a solved world, and the range of a stored one.
+        ("artifact_boot.rs", [1, 2]),
+        // The head that is written, and the proof of the rows that are read.
+        ("artifact_store.rs", [2, 0]),
+        // The try with the sculpted mountains, behind its own switch (ruling B214).
+        ("fine_source.rs", [1, 0]),
+    ];
+    let lawful = lawful.map(|(name, passes)| (name.to_owned(), passes));
+    assert_eq!(found, std::collections::BTreeMap::from(lawful));
+}
+
 #[test]
 fn the_window_composer_cannot_name_a_motion_or_generate_a_world() {
     // THE WINDOW LANE's structural guard 1 (docs/design/window_lane.md §2.6.1, the T1

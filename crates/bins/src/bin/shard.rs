@@ -479,8 +479,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // boot read; an adopted hull's berth row is the first runtime write, and without it a restart
     // re-plants the hull under its OLD parent.
     if let Some(store) = realm_store {
-        *world.resource_mut::<vd_sim::stub::exterior::RealmStore>() =
-            vd_sim::stub::exterior::RealmStore(Some(Box::new(store)));
+        vd_bins::body_start::holds_its_store(world, store);
     }
     // ★ THE FINE WORK'S METER (send-ahead's first step): kept here after the work goes to the sim, read at each pace line.
     // The sources it measures are armed by `arm_sources` once the body has started and its solve is in hand.
@@ -837,7 +836,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(millis) = landed.filter(|l| l.new_artifact).map(|l| l.millis) {
                 tracing::info!(
                     millis,
-                    digest = ?boot.artifact().map(|a| a.digest()),
+                    digest = ?boot.facts().map(|facts| facts.digest),
                     "the artifact landed and was written to this realm's store"
                 );
                 // ★ THE SHIP IS ARMED the tick the artifact lands (slice 8c stage C4c), and the
@@ -850,7 +849,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     config.sea_mm = own_charter
                         .as_ref()
                         .and_then(|charter| vd_bins::body_start::told_sea_mm(charter, sea));
-                    config.artifact = Some(artifact.digest());
+                    config.artifact = boot.facts().map(|facts| facts.digest);
                     let told_sea = config.sea_mm;
                     // ★ THE LEVEL (PH-Q2) moves onto the solved sea the tick it lands.
                     let solid = own_charter
@@ -963,7 +962,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                 }
                 // ★ THE FINE WORK OVER THE SAME WINDOW (send-ahead's first step): what waits for a solve and what was
-                // shipped. A line only when the work did something or holds a backlog.
+                // shipped. A line only when the work did something or holds a backlog; ★ or when somebody waits for ground that does not come: then nothing else may happen at all.
                 if let Some(meter) = &fine_meter {
                     use std::sync::atomic::Ordering::Relaxed;
                     let solved = meter.raw_solved.swap(0, Relaxed);
@@ -975,11 +974,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let backlog = meter.backlog.load(Relaxed);
                     let tiles_sent = st.fine_tiles_sent - fine_tiles_sent_before;
                     fine_tiles_sent_before = st.fine_tiles_sent;
-                    if (solved + made + raw_loaded + finished_loaded + backlog + tiles_sent) > 0 {
+                    let longest_wait_ticks = st.fine_longest_wait;
+                    let did = solved + made + raw_loaded + finished_loaded + tiles_sent;
+                    if (did + backlog + longest_wait_ticks) > 0 {
                         tracing::info!(
                             reasons = meter.reasons.load(Relaxed),
                             backlog,
                             in_flight = meter.in_flight.load(Relaxed),
+                            untaken = meter.untaken.load(Relaxed),
+                            longest_wait_ticks,
                             raw_solved = solved,
                             raw_solve_mean_ms = solve_ms / solved.max(1) as f64,
                             finished_made = made,

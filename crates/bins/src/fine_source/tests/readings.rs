@@ -190,7 +190,8 @@ fn riverine(tile: TileKey) -> Vec<u8> {
 }
 
 /// ★ THE FLOOR UNDER A BODY, the reading: one read of the ground's radius, its patches and its last word, with both
-/// fine tiles held: once on plain tiles, and once on tiles full of rivers.
+/// fine tiles held: once on plain tiles, and once on tiles full of rivers. And once where the realm holds no tile, so the coarse
+/// rows answer with their noise: under a ship in orbit, and over ground that nobody solved yet.
 #[test]
 #[ignore = "a timing reading: run in a release build on the owner's word"]
 #[allow(clippy::disallowed_methods)]
@@ -198,11 +199,24 @@ fn reading_one_floor_under_a_body() {
     let world = World::new(home_planet(), &[]);
     let at = DVec3::new(0.31, -0.52, 0.79).normalize();
     let floor_m = world.body.radius_m() + 502.0;
-    for has_rivers in [false, true] {
+    for tiles in ["plain tiles", "tiles full of rivers", "no tile"] {
+        let (has_rivers, has_none) = (tiles == "tiles full of rivers", tiles == "no tile");
         let mut work = provider(&world, false);
         work.solves_held = true;
         let mut store = LateStore::default();
-        for name in work.rules.tread(at.to_array(), floor_m, 0.0) {
+        // (The longest line of the places below is forty kilometres long, twenty metres a step: the ground under all of it is held.)
+        let line = (-2..=42).map(|n| {
+            let on = DVec3::new(f64::from(n) * 1_000.0 / world.body.radius_m(), 0.0, 0.0);
+            (at + on).normalize()
+        });
+        let line: Vec<DVec3> = line.filter(|_| !has_none).collect();
+        let round_m = 4_000.0;
+        let named = line.iter().filter_map(|at| {
+            work.rules
+                .tread((*at * floor_m).to_array(), floor_m, round_m)
+        });
+        let named: BTreeSet<_> = named.collect();
+        for name in named {
             for key in place_of(&work.rules, name)
                 .tiles
                 .into_iter()
@@ -218,10 +232,14 @@ fn reading_one_floor_under_a_body() {
         store.commit();
         store.flush();
         let bodies = work.bodies();
+        let top_m = bodies.top_m();
         let ground =
             crate::ground::ShardGround::new(world.body, Arc::clone(&world.artifact), Some(bodies));
-        while !ground.final_at(at) {
-            ground.tread(at * floor_m, 0.0);
+        for at in &line {
+            ground.tread(*at * floor_m, round_m);
+        }
+        // (Until nothing is on its way: while something is, a read of new ground costs more.)
+        while !has_none & !(ground.final_at(at) && work.bodies().now().coming().is_empty()) {
             let quiet = GroundWork {
                 ground: &[],
                 plants: &[],
@@ -232,10 +250,11 @@ fn reading_one_floor_under_a_body() {
             };
             work.tick(Some(&mut store), &quiet);
         }
-        // Two thousand places along a line of 1.2 km, and what a read of each one took.
-        let time = |what: &str, read: &mut dyn FnMut(DVec3)| {
+        // Two thousand places along a line, each one a step on from the last one, and what a read of each one took.
+        let paces = |what: &str, step_m: f64, read: &mut dyn FnMut(DVec3)| {
+            let step = DVec3::new(step_m / world.body.radius_m(), 0.0, 0.0);
             let took = (0..2_001).map(|n| {
-                let at = (at + DVec3::new(1.0e-7, 0.0, 0.0) * f64::from(n)).normalize();
+                let at = (at + step * f64::from(n)).normalize();
                 let start = std::time::Instant::now();
                 read(at);
                 start.elapsed()
@@ -244,23 +263,246 @@ fn reading_one_floor_under_a_body() {
             took.sort_unstable();
             let us = |share: usize| took[share * 20].as_secs_f64() * 1e6;
             println!(
-                "rivers {has_rivers}, {what}: the middle one {:.2} us, one in ten over {:.2} us, one in a hundred over {:.2} us",
+                "{tiles}, {what}: the middle one {:.2} us, one in ten over {:.2} us, one in a hundred over {:.2} us",
                 us(50),
                 us(90),
                 us(99)
             );
         };
+        let time = |what: &str, read: &mut dyn FnMut(DVec3)| paces(what, 0.63, read);
         time("the ground's radius", &mut |at| {
             assert!(ground.radius_m(at).is_some());
         });
+        // A whole floor: fifteen places, five along the body and three across it (`stand::footprint`), for a body that goes on by
+        // so much in a tick: a walker, a runner, and a ship of thirty metres that flies past at 1 km/s.
+        let floor = |at: DVec3, (across_m, along_m): (f64, f64)| -> Vec<DVec3> {
+            let (x, z) = (at.any_orthonormal_pair().0, at.any_orthonormal_pair().1);
+            let along = [-1.0, -0.5, 0.0, 0.5, 1.0].into_iter();
+            let places = along.flat_map(|a| [-1.0, 0.0, 1.0].map(|b| (a, b)));
+            let places = places.map(|(a, b)| at * floor_m + x * (b * across_m) + z * (a * along_m));
+            places.map(DVec3::normalize).collect()
+        };
+        for (what, step_m, half) in [
+            ("the floor under a walker", 0.028, (0.25, 0.25)),
+            ("the floor under a runner", 0.12, (0.25, 0.25)),
+            ("the floor under a ship", 20.0, (5.0, 15.0)),
+        ] {
+            paces(what, step_m, &mut |at| {
+                let (highest, _) = ground.highest(&floor(at, half), floor_m);
+                assert!(highest.is_some());
+            });
+        }
+        // The step of such a ship: the floor where it is, which was the end of its last step, and the floor where it comes to.
+        let on = DVec3::new(20.0 / world.body.radius_m(), 0.0, 0.0);
+        paces("the two floors of the ship's step", 20.0, &mut |at| {
+            for at in [at, (at + on).normalize()] {
+                let (highest, _) = ground.highest(&floor(at, (5.0, 15.0)), floor_m);
+                assert!(highest.is_some());
+            }
+        });
+        // ★ And the same step where it asks first whether the ground stands under it (rule (k)), at three heights; and that question of a walker
+        // who stands, which the first place ends.
+        for (what, height_m) in [
+            (
+                "the ship's step as it asks first, 30 m over the ground",
+                floor_m + 30.0,
+            ),
+            ("the same 3 km over the ground", floor_m + 3_000.0),
+            ("the same in orbit", top_m + 1_000.0),
+        ] {
+            let mut clear = 0;
+            paces(what, 20.0, &mut |at| {
+                for at in [at, (at + on).normalize()] {
+                    let places = floor(at, (5.0, 15.0));
+                    let is_clear = ground.is_under(&mut places.iter().copied(), height_m);
+                    clear += u32::from(is_clear);
+                    if !is_clear {
+                        assert!(ground.highest(&places, floor_m).0.is_some());
+                    }
+                }
+            });
+            println!("{tiles}, {what}: clear at {clear} of 4002 places");
+        }
+        paces("the question of a walker who stands", 0.028, &mut |at| {
+            let places = floor(at, (0.25, 0.25));
+            assert!(!ground.is_under(&mut places.iter().copied(), floor_m - 3.0));
+        });
+        // ★ A fleet that stands awake at one port, sixty metres apart, as at the start of a planet's computer: the step of each ship reads
+        // five floors at its one place (where it is, twice beside it for the slope, and where it comes to). The realm stands 200 ships a second
+        // ([`vd_sim::stub::stand::STANDS_PER_S`]), so some 200 are awake at one time. The larger numbers are what a start cost before that.
+        // (★ And once while a tile on the other side of the planet is on its way: as a rule some tile is.)
+        for (ships, is_coming) in [
+            (100_u32, false),
+            (200, false),
+            (200, true),
+            (1_000, false),
+            (3_000, false),
+        ]
+        .into_iter()
+        .filter(|_| !has_none)
+        {
+            let (x, z) = at.any_orthonormal_pair();
+            let berth = |n: u32| {
+                let (a, b) = (f64::from(n % 64) - 31.5, f64::from(n / 64) - 23.5);
+                (at * floor_m + x * (a * 60.0) + z * (b * 60.0)).normalize()
+            };
+            let berths = (0..ships).map(|n| floor(berth(n), (5.0, 15.0)));
+            let berths: Vec<Vec<DVec3>> = berths.collect();
+            let far_away = work.rules.tread((-at * floor_m).to_array(), floor_m, 0.0);
+            let far_away = far_away.map(|name| place_of(&work.rules, name)).into_iter();
+            let far_away = far_away.flat_map(|place| place.tiles.clone());
+            let far_away: Vec<LKey> = far_away.filter_map(key_of).take(1).collect();
+            let turns = if is_coming {
+                [&far_away[..], &[]]
+            } else {
+                [&[], &far_away[..]]
+            };
+            work.bodies().keep(turns[0], turns[1]);
+            assert_eq!(work.bodies().now().coming().is_empty(), !is_coming);
+            let ticks = [(); 5].map(|()| {
+                let start = std::time::Instant::now();
+                for places in berths.iter().flat_map(|places| [places; 5]) {
+                    assert!(ground.highest(places, floor_m).0.is_some());
+                }
+                (start.elapsed().as_secs_f64() * 1e5).round() / 1e2
+            });
+            println!(
+                "{tiles}, {ships} ships that stand awake (a tile is on its way: {is_coming}): {ticks:?} ms a tick"
+            );
+        }
         time("its patches", &mut |at| {
             assert!(!ground.patches(at).is_empty())
         });
         time("whether it is final", &mut |at| {
-            assert!(ground.final_at(at))
+            assert_eq!(ground.final_at(at), !has_none);
         });
         time("the word that a floor is read there", &mut |at| {
             ground.tread(at * world.body.radius_m(), 0.0);
+        });
+    }
+}
+
+/// ★ A PLANET'S START, the reading: what its computer does on the one tick in which its world is in hand (`body_start::arm_sources`), step by step, for
+/// the home planet: the facts of the world, which its boot works out once ([`crate::artifact_boot::WorldFacts`]), and what is built over them.
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+#[allow(clippy::disallowed_methods)]
+fn reading_what_a_planets_start_costs() {
+    let world = World::new(home_planet(), &[]);
+    let lattice = world.body.macro_lattice().expect("a lattice");
+    let artifact = || Arc::clone(&world.artifact);
+    let time = |what: &str, step: &mut dyn FnMut()| {
+        let took = [(); 3].map(|()| {
+            let start = std::time::Instant::now();
+            step();
+            start.elapsed().as_secs_f64() * 1e3
+        });
+        println!("{what}: {:.1} {:.1} {:.1} ms", took[0], took[1], took[2]);
+    };
+    let mut sum = 0_u64;
+    time("the digest of the world", &mut || {
+        sum ^= artifact().digest()[0]
+    });
+    time("the range of its drawn ground", &mut || {
+        sum ^= artifact().drawn_range_m(&lattice).1 as u64;
+    });
+    let facts = crate::artifact_boot::WorldFacts::of(&artifact(), &lattice);
+    time("the artifact's own source", &mut || {
+        let source = crate::artifact_source::ArtifactTiles::of(
+            REALM,
+            1,
+            artifact(),
+            facts,
+            world.body,
+            None,
+            None,
+        );
+        sum ^= u64::from(source.is_some());
+    });
+    time("the fine tiles' provider", &mut || {
+        let work = FineWork::of(REALM, world.body, artifact(), facts, 8);
+        sum ^= u64::from(work.is_some());
+    });
+    let work = FineWork::of(REALM, world.body, artifact(), facts, 8).expect("the levels apply");
+    time("the ground under the bodies", &mut || {
+        let ground = crate::ground::ShardGround::new(world.body, artifact(), Some(work.bodies()));
+        sum ^= ground.computed();
+    });
+    println!("({sum})");
+}
+
+/// ★ WHAT THE BODIES' LOADER TAKES FOR ONE RECORD, the reading (F8-17a, rule (s)): a record of a real tile's size, step by step, and a net of rivers far
+/// denser than a real one. A thread does this, and a body on new ground waits for it.
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+#[allow(clippy::disallowed_methods)]
+fn reading_what_the_bodies_loader_costs() {
+    use vd_terrain::fine::read::channels_of;
+    use vd_terrain::fine::tile::decode_ground;
+    let world = World::new(home_planet(), &[]);
+    let lattice = world.body.macro_lattice().expect("a lattice");
+    let levels = [FineLevel::L1, FineLevel::L2].map(|level| {
+        let geom = LevelGeom::of(level, &world.body, &lattice).expect("the level nests");
+        let mut book = FineBook::new(level, &world.body, &lattice, world.artifact.sea_m);
+        let book = book.as_mut().expect("the level nests");
+        book.set_points_seed(world.body.seed());
+        (geom, book.points_level())
+    });
+    let tile = TileKey {
+        tx: 612,
+        ty: 612,
+        ..HERE
+    };
+    let records: [(&str, LKey, Arc<[u8]>); 3] = [
+        (
+            "a rough 128 m tile",
+            (FineLevel::L1, HERE),
+            super::pilots::rough_record(FineLevel::L1, 1),
+        ),
+        (
+            "a rough 16 m tile",
+            (FineLevel::L2, tile),
+            super::pilots::rough_record(FineLevel::L2, 2),
+        ),
+        (
+            "a 16 m tile full of rivers",
+            (FineLevel::L2, tile),
+            riverine(tile).into(),
+        ),
+    ];
+    for (what, key, record) in records {
+        println!("{what}: {} KB", record.len() >> 10);
+        let time = |step: &str, work: &mut dyn FnMut()| {
+            let took = (0..60).map(|_| {
+                let start = std::time::Instant::now();
+                work();
+                start.elapsed()
+            });
+            println!("{what}, {step}: {}", spread_us(took.collect()));
+        };
+        let (geom, points) = &levels[slot(key.0)];
+        time("the whole load", &mut || {
+            let ground = crate::body_ground::load(&levels, key, &record);
+            assert!(std::hint::black_box(ground).is_some());
+        });
+        time("all levels with their water", &mut || {
+            let levels = decode_water_levels(&record, key.0);
+            assert!(std::hint::black_box(levels).is_some());
+        });
+        time("the finest heights alone", &mut || {
+            let heights = decode_ground(&record, key.0);
+            assert!(std::hint::black_box(heights).is_some());
+        });
+        time("the rivers' list", &mut || {
+            let links = decode_river_list(&record);
+            assert!(std::hint::black_box(links).is_some());
+        });
+        let links = decode_river_list(&record).expect("a list");
+        time("the rivers' channels", &mut || {
+            std::hint::black_box(channels_of(points.as_ref(), *geom, key.1, &links));
+        });
+        time("the word", &mut || {
+            std::hint::black_box(crate::body_ground::word_of(&record));
         });
     }
 }
@@ -303,7 +545,10 @@ fn reading_the_digest_of_two_real_tiles() {
     let asked = [(name_of(base), 0), (name_of(fine), 0)];
     let ends = |work: &FineWork, store: &LateStore| {
         let stored = |key| work.stored(Some(store), (name_of(key), Kind::Ground));
-        (stored(base).finest == 0) & (stored(fine).finest == 0)
+        [base, fine]
+            .map(stored)
+            .iter()
+            .all(|stored| stored.is_some_and(|stored| stored.finest == 0))
     };
     while !ends(&work, &store) {
         work.tick(
@@ -364,6 +609,18 @@ fn rolling(body: &BodyDefinition) -> Arc<Artifact> {
         }
     }
     Arc::new(artifact)
+}
+
+/// Clone the file `from` as `to`: the blocks of the disk are shared, and the machine holds nothing of the new file.
+pub(super) fn clone_of(
+    cp: &mut std::process::Command,
+    from: &std::path::Path,
+    to: &std::path::Path,
+) -> bool {
+    cp.arg(from)
+        .arg(to)
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// G-STORE-COST, the reading: what the realm's own store costs the tick that reads it. 200 finished records of 420 KB
@@ -466,5 +723,64 @@ fn reading_what_a_stored_record_costs() {
     });
     println!("a part of 32 KB encoded for the wire (both envelopes): {encode:.1} us");
     drop(store);
+    // ★ The same rows out of a file that the machine does not hold: a clone of the store is a file that nobody read yet. Each question has a
+    // clone of its own, so no answer is there because another question asked for it.
+    let stamp = || StoreStamp::new(StoreRole::RealmStore, 1, vd_core::EpochId(0), &[1.0]);
+    let cold = |question: &str, count: u32, ask: &mut dyn FnMut(&RedbStore, u32)| {
+        let file = folder.join(format!("{question}.redb"));
+        let mut clone = std::process::Command::new("cp");
+        if !clone_of(clone.arg("-c"), &folder.join("ground.redb"), &file) {
+            println!("no cold round: the disk clones no file");
+            return;
+        }
+        let (store, _durable) =
+            RedbStore::open(&file, StoreTuning::default(), stamp()).expect("it opens");
+        let mut took: Vec<f64> = (0..count)
+            .map(|n| {
+                let start = std::time::Instant::now();
+                ask(&store, n);
+                start.elapsed().as_secs_f64() * 1e6
+            })
+            .collect();
+        took.sort_by(f64::total_cmp);
+        let of = |share: usize| took[(took.len() - 1) * share / 100];
+        println!(
+            "cold, {question}: {:.0} us at the median, {:.0} at nine tenths, {:.0} at the worst",
+            of(50),
+            of(90),
+            of(100)
+        );
+    };
+    let first_row = |at: FineAt| -> Vec<u8> { vd_sim::stub::built_store::fine_part_key(&at, 0) };
+    for (form, count, _) in kinds {
+        cold(
+            &format!("a whole record, {form:?}"),
+            count,
+            &mut |store, n| {
+                let read = read_fine_record(store, &at(form, n)).expect("a record");
+                assert!(read.is_some());
+            },
+        );
+        cold(
+            &format!("whether a record stands, {form:?}"),
+            count,
+            &mut |store, n| {
+                assert!(store.get(&first_row(at(form, n))).is_some());
+            },
+        );
+        // (A tile beside one that is there, so each look ends at another place of the file.)
+        cold(
+            &format!("whether one stands that does not, {form:?}"),
+            count,
+            &mut |store, n| {
+                let at = at(form, n);
+                let beside = FineAt {
+                    tx: at.tx + 1,
+                    ..at
+                };
+                assert!(store.get(&first_row(beside)).is_none());
+            },
+        );
+    }
     std::fs::remove_dir_all(&folder).expect("its own folder goes");
 }

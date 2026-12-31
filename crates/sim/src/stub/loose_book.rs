@@ -1009,10 +1009,11 @@ impl StillThings {
     }
 
     /// ★ THE WAKE (item 6): every thing over any patch of `changed` leaves this part, each once, in order; but one that
-    /// came to rest on that very ground rests on (F8-15d: the ground only came back into the memory).
+    /// came to rest on that very ground rests on (F8-15d: the ground only came back into the memory). ★ And a record that the realm took
+    /// back wakes nothing (F8-17a, rule (i)): the ground there is another one only when it is made again.
     pub(crate) fn wake_over(&mut self, changed: &[Patch]) -> Vec<(EntityId, Transient)> {
         let mut over = BTreeSet::new();
-        for patch in changed {
+        for patch in changed.iter().filter(|patch| patch.word != Patch::UNKNOWN) {
             let there = self.on_patch.get(&patch.id).into_iter().flatten();
             let knows = |e: &&EntityId| self.patches_of.get(*e).is_some_and(|p| p.contains(patch));
             over.extend(there.filter(|e| !knows(e)).copied());

@@ -17555,10 +17555,16 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   river bank costs some times more. Its cure needs no new law and no new data: the cells that the step reads are read
   once and kept while the ground does not change, so the bits stay the same. It comes with the shard's own costs after
   F8-16.
+  ★ CURED BY F8-17a (2026-12-29, PH83's build; the step 1 plan's §3.127; NOT A RULING; COMMITTED AND PUSHED on PH87's
+  word), rule (f), as this item says: 46 µs a floor become 1 µs, and 418 beside a river too.
   (yyyyyyyyyy) A PLANET'S GROUND IS ARMED ON ONE TICK, once in its computer's life (F8-15d; `body_start::arm_sources`;
   RUN in part: 0.44 s for the provider alone, with the laws of the plants; older; class 4, small). Example: a player
   flies near a planet that nobody saw today; its computer starts, hears its charter, and its first ticks wait for half a
   second. Mostly nobody stands on it yet. Its cure: a worker builds the provider and the tick takes it.
+  ★ CURED IN ITS LARGER PART BY F8-17a (2026-12-29, PH83's build; the step 1 plan's §3.127; NOT A RULING; COMMITTED AND
+  PUSHED on PH87's word), rule (h): a start worked the digest of its world out nine times and the range of its ground
+  twice, 1.43 s on one tick; now 0.46 s, once in the computer's life. LEFT: the read of the world itself. (A worker for
+  it is refused: the sea's level and the air's come from it, so they would change some seconds behind the start.)
   (zzzzzzzzzz) THE 128 m SOLVE PANICS ON A SMALL BODY (F8-15d; RUN on a body of 167 km;
   `crates/terrain/src/fine/delaunay.rs`; older; the terrain track's). Such a body keeps its coarse ground. ★ Who logs in
   over such a tile never sees the loading screen go: the realm's own things hear that the tile never comes, and the
@@ -17604,6 +17610,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   4). A crate at rest holds nothing, because it knows the word of its ground; a parked hull keeps its tiles for as long
   as it is parked, 1.4 MB a tile. Example: 1 000 hulls parked at 1 000 places of the home planet hold about 1.4 to 2.8
   GB. Its cure: the rest by law of a hull keeps the word too. It comes with the shard's own costs after F8-16.
+  ★ CURED BY F8-17a (2026-12-29, PH83's build; the step 1 plan's §3.127; NOT A RULING; COMMITTED AND PUSHED on PH87's
+  word), rule (i): a parked ship at rest on its final ground knows the words of its patches and holds no tile.
   (iiiiiiiiiii) A BODY IN A PLANET'S REALM BEFORE THE REALM HEARD ITS CHARTER (F8-15d; read in the code, NOT RUN; older;
   with (ss); class 5). Such a realm has no field and no floor, and the law steps its bodies all the same. Example: a
   planet's computer starts again while a hull falls there; until the star system tells the charter, the hull flies
@@ -17613,6 +17621,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   takes a step, and behind the charter each one takes the steps that it missed. RUN: G-CHARTER-WAITS, red before.
   (jjjjjjjjjjj) NOTHING SAYS THAT A TILE LACKS FOR LONG (F8-15d; read in the code; older; class 4). The gates find a
   hole; a running game does not. Its cure: a gauge at the gateway of the names that lack longer than a stated time.
+  ★ AMENDED BY F8-17a (2026-12-29, PH83's build; the step 1 plan's §3.127; NOT A RULING; COMMITTED AND PUSHED on PH87's
+  word), rule (v): the planet's computer says once a second for how many ticks the view that waits longest has had
+  nothing (`fine_longest_wait`), also where nothing else happens. LEFT: the same at the gateway, for a line that stands
+  still.
   (kkkkkkkkkkk) A CROWD OF VIEWS IN ONE LANE (F8-15d; read in the code, NOT RUN; older; class 5, far). Each view is one
   message, and a lane surely takes 256 messages a tick, so one gateway can surely say about 2 500 views a beat to one
   planet's computer. Past that for long the oldest views go, with a loud warning, and the same players could be left out
@@ -17626,6 +17638,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   Their 3 900 tiles come in 24 s, and a player who walks meanwhile waits for their tile, or steps on past the window. A
   16 m tile is 8 km wide, so 1 000 walkers and 80 hulls at 1 km/s need some 20 tiles a second of the 160. Its cure: the
   read leaves the tick, which needs a new handle of the realm's store. It comes with the shard's own costs after F8-16.
+  ★ CURED BY F8-17a (2026-12-29, PH83's build; the step 1 plan's §3.127; NOT A RULING; COMMITTED AND PUSHED on PH87's
+  word), rules (b), (s) and (z): two loaders with a reading handle of the store read and decode what the bodies stand
+  on, some 400 tiles a second and more, each one in its turn. RUN: 1 000 people who log in at one moment, each at a
+  place of their own, may all step after 2.3 seconds.
   (nnnnnnnnnnn) EIGHT SMALLER FAULTS ON THE GROUND'S WAY, all older (F8-15d; found by two readers and by reading; the
   ones with a test RUN, red; classes 3 to 5). (1) A late second head opened a copy that nobody asked for. (2) A planet's
   computer that sent its stream again was asked again and again, so a far planet's ground never came. (3) At a full
@@ -17699,6 +17715,10 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   planet; each one sees the hills in time, and the slopes under the ship only after the ship slows down. Its cures, in
   this order: the levels of a 16 m tile as records of their own; the reads off the tick; a higher pace. The first part
   of F8-17.
+  ★ CURED BY F8-17a (2026-12-29, PH83's build; the step 1 plan's §3.127; NOT A RULING; COMMITTED AND PUSHED on PH87's
+  word), rules (a), (b), (c), (e), (u) and (v), and not by the first cure that this item names: a whole record costs 50
+  to 80 µs where the machine holds it, so its levels stay together. RUN: one planet's computer feeds some 130 pilots who
+  fly at 1 km/s over ground of their own; then its own pace of 160 MiB a second is the limit.
   ⬜ NOT RUN: HR5's coverage of F8-15d, and the cluster gates (B74).
   ★ ADDED (2026-12-23, PH83's build; the step 1 plan's §3.123; NOT A RULING; COMMITTED AND PUSHED on PH86's word):
   F8-15e, the last slice of the gateway's and the mesh's items, THE CHAIN THAT MAKES A CLIENT'S PICTURE, from a realm's
@@ -18251,6 +18271,50 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   tells no turn, and it was taken. So the hangar jumped round the player by about one degree and a half, for a tick or
   two.
   ⬜ NOT RUN: HR5's coverage of F8-16's part C, and the cluster gates (B74).
+  ★ ADDED (2026-12-29, PH83's build; the step 1 plan's §3.127; NOT A RULING; COMMITTED AND PUSHED on PH87's word):
+  F8-17a, HOW MANY PLAYERS ONE PLANET'S COMPUTER HOLDS. A tick reads nothing that the machine does not hold; a body
+  reads the cells under it once, and none where it is over all ground; parked ships hold no ground and stand by turns at
+  a start; everybody who waits for ground stands in one line; the far bank of a river belongs to the ground. CURED:
+  (gggggggggggg), (xxxxxxxxxx), (mmmmmmmmmmm), (hhhhhhhhhhh), (yyyyyyyyyy) in its larger part, and the new
+  (aaaaaaaaaaaaaaa) to (ddddddddddddddd), (fffffffffffffff) and (ggggggggggggggg). REGISTERED: (eeeeeeeeeeeeeee) and
+  (hhhhhhhhhhhhhhh).
+  (aaaaaaaaaaaaaaa) A LOOK WHETHER A RECORD OF THE GROUND STANDS READ THE DISK ON THE TICK (FOUND by a reading; older;
+  class 4; RUN; CURED by rule (b)). A look that the machine did not hold cost 0.2 ms at the median, and a tick made up
+  to 1 216 of them. Example: a player comes over an island that nobody looked at since the machine started, and
+  everybody on the planet stands still for a fifth of a second.
+  (bbbbbbbbbbbbbbb) EACH SHIP IN ORBIT READ TWO WHOLE FLOORS A TICK (FOUND by reading; older; class 4; RUN; CURED by
+  rule (k)): 141 µs a ship at each tick, however high it flies. Example: a hundred freighters round the home planet took
+  14 ms of each tick of its computer.
+  (ccccccccccccccc) A PLANET'S START STEPPED EVERY PARKED SHIP AT ONCE (FOUND by reading; older; class 4; RUN; CURED by
+  rules (j) and (t)). A thousand ships at one port cost 47 ms a tick for a second, and 175 beside rivers. Example: the
+  home planet's computer starts, and whoever walks at the port stutters.
+  (ddddddddddddddd) A GATEWAY'S PLAYERS TOOK NO TURNS WHERE THE READS ARE THE LIMIT (FOUND by an outside reader; older;
+  class 3 for whoever stands last; RUN; CURED by rule (v)). The views were served in the order of their names. Example:
+  sixteen pilots fly behind one gateway, and the last five get no ground for as long as the first eleven want some.
+  (eeeeeeeeeeeeeee) A DAMAGED BLOCK OF A REALM'S STORE ENDS ITS COMPUTER AT EACH FIRST READ OF IT (FOUND by an outside
+  reader, who wrote over 4 KB of a store; older; class 3 for that realm; for P7). The store's engine panics at such a
+  block. Since rule (y) the panic is an error of the read, and the shard ends with it, as the store's own policy says;
+  before, the thread that reads died in silence. What a store does about a damaged block (another copy, the record made
+  again) is P7's question. Example: one block of a valley of the home planet is damaged, and the planet's computer ends
+  each time somebody comes there.
+  (fffffffffffffff) NOBODY WAITED FOR THE FAR BANK OF A RIVER (FOUND by an outside reader; older, since the banks decide
+  a river's bed (B344); class 5; RUN red; CURED by rule (w)). Example: a ship is parked where a creek opens into a wide
+  river, at the end of a tile of the ground. It rested ten metres off the bed that everybody sees, for good.
+  (ggggggggggggggg) THE INDEX OF A REALM'S CHILDREN STOPPED THE PROGRAM AT SOME COUNTS OF THEM (FOUND by an outside
+  reader; older, in the library `rstar` 0.13.0, since the reach's slice of 2026-09-04; class 3 for the whole realm; RUN
+  red; CURED: `rstar` 0.13.1, the lock file alone). With 49 to 55, 385 to 447, 3 073 to 3 583, 24 577 to 28 671 children
+  the tree is built with its leaves on two levels, and the next child that comes into it ends the program. Example: 52
+  ships are parked on the home planet. In some 12 of 100 starts its computer stops in the first ticks, when it lifts a
+  ship onto its ground. With 3 300 ships it stops at each start, and nobody can come to the planet any more. ★ THE GAME
+  RUNS WITH 0.13.0 UNTIL THIS SLICE IS COMMITTED.
+  (hhhhhhhhhhhhhhh) THE WINDOW CAN DRAW THE BED OF A RIVER'S MOUTH WRONG (FOUND with rule (w); read in the code, NOT
+  RUN; older; class 5; the terrain track's). The client calls a piece of the ground whole when the tiles of its own
+  samples are there (`crates/client/src/artifact_book.rs`, `with_fine` and `finer_waits`). The far bank's tile is not
+  among them, so a piece that was built before that tile came is not built again. Its cure is known:
+  `FineBook::rivers_under` in what the client calls whole, with a tile that never comes counted as there. Example: a
+  pilot flies along a creek to its mouth, and a step of some metres stands in the bed until the pilot comes there once
+  more.
+  ⬜ NOT RUN: HR5's coverage of F8-17a, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

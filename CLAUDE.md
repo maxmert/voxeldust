@@ -1571,6 +1571,40 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     `d94298d6` with no rebase, F8-16 after one last review; each "not committed" of these builds now reads "committed
     and pushed on PH86's word"; each later part asks for its own commit; NEXT: F8-17, the shard's own costs (F8-17a's
     close, then F8-17b's stages), then the close.
+    ★ PH83's BUILD, F8-17a (2026-12-29; the step 1 plan's §3.127; NOT A RULING; COMMITTED AND PUSHED on PH87's word; no
+    new arm, field, row or minor): HOW MANY PLAYERS ONE PLANET'S COMPUTER HOLDS — some 130 pilots at 1 km/s, each over
+    ground of their own (25 before), and people on foot at a hundredth of their cost. (b) THE TICK READS NOTHING COLD:
+    reader threads with a handle of the realm's store (`fine_source/{reader,shelf}.rs`, `StoreReader`); a look that the
+    machine did not hold cost 0.2 ms, up to 1 216 of them a tick; (e) A PACE IS SO MUCH A SECOND (B86 item 8's 5 MiB a
+    view also at 50 ticks a second; a realm sends 160 MiB, and that is its limit now); (f) THE CELLS UNDER A BODY ARE
+    READ ONCE (`ground/cells.rs`; a floor 46 → 1 µs, by a river 418 → 1); (k) A BODY OVER ALL GROUND READS NO FLOOR
+    (`FineBook::ceiling`; each ship in orbit cost 141 µs a tick); (h) a start's world facts are worked out once (1.43 →
+    0.46 s); (i) A PARKED SHIP AT REST HOLDS NO GROUND; (j), (t) THE PARKED SHIPS STAND BY TURNS, 200 a second, in one
+    line, each one asks for its ground once; (s), (z) two loaders read and decode what a body stands on, the finest
+    level alone (a person holds 1.3 MB, 5.5 before; 1 000 people who log in at one moment may step after 2.3 s); (v) ALL
+    VIEWS THAT WAIT STAND IN ONE LINE, EACH TURN HAS A BOUND, and the mark that asks ahead has ONE memory of what is
+    due, read in the reader's order; the operator sees the longest wait (`fine_longest_wait`); (w) THE FAR BANK OF A
+    RIVER BELONGS TO THE GROUND (`FineBook::rivers_under`; a ship parked at a creek's mouth rested up to 10 m off the
+    bed for good; older); ★ THE LOCK FILE TAKES `rstar` 0.13.1: with 0.13.0 the computer of a planet with 49 to 55, 385
+    to 447, 3 073 to 3 583 … parked ships stops at some or all of its starts (older, class 3); (gggggggggggg),
+    (xxxxxxxxxx), (mmmmmmmmmmm), (hhhhhhhhhhh), (yyyyyyyyyy) in its larger part, (aaaaaaaaaaaaaaa) to (ddddddddddddddd),
+    (fffffffffffffff) and (ggggggggggggggg) CURED; registered (eeeeeeeeeeeeeee) (a damaged block of a store; P7) and
+    (hhhhhhhhhhhhhhh) (the window's piece of ground at a river's mouth; the terrain track's); ★ TWO OUTSIDE READERS:
+    twenty-four findings, all true, each one cured, gated or stated before any commit; the worst ones the track's own
+    (twice a text that passed every gate let some players' ground stop for good), so the gate G-JOINED-DISK joins the
+    real provider, ship, gateway and client now; the 218 controls RED; RUN on the last text: the matrix 203, vd-sim
+    1 294, vd-connection-plane 627, vd-node 413, vd-core 452 PASS; owed: HR5's coverage, the cluster gates; NEXT:
+    F8-17b, a star system full of pilots.
+    ★ PH87 (2026-12-31, "Whole repair list first"; "Yes, commit and push (Recommended)"): THE WHOLE REPAIR LIST COMES
+    BEFORE THE PHYSICS (the owner asked when the plan ends; the track told rough times: the repairs until about 10
+    January, the whole plan until about the middle of February; its recommendation to go to the physics behind the four
+    built parts is not taken); F8-17a COMMITTED, and F8-17b's FIRST PART with F8-17c COMMITTED, two commits, and PUSHED
+    to the track's own branch, forward from `590df3df` with no rebase; each "NOT COMMITTED" of these builds now reads
+    "committed and pushed on PH87's word"; ★ SL6 YES: a gateway's keep-alive says for the window of a ship's lookers too
+    which list it holds (`static_held`, 9 bytes twice a second); THE WHOLE CLUSTER AND EVERY CLIENT START AGAIN ONCE
+    with it; each later part asks for its own commit; NEXT: F8-17b's next parts (who is in the picture stays in it, the
+    crowd at one gateway, the port, the looks), with a start that hangs and a universe that began anew beside them, then
+    the orchestrator's leases and the small items, then the close, then the physics.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

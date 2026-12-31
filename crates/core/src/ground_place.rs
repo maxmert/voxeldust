@@ -21,6 +21,7 @@ use std::ops::Bound::{Excluded, Unbounded};
 use std::sync::Arc;
 
 use crate::TickId;
+use crate::collections::DetHashMap;
 
 /// A tile's name in the ground's delivery: its level's byte (nought the artifact's own tiles, else a fine level's
 /// number), its face, its column and its row there.
@@ -93,8 +94,9 @@ impl Open {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Places {
     open: BTreeMap<PlaceId, Open>,
-    /// The open places that name each tile, each with the tile's rank there.
-    ranks: BTreeMap<GroundTile, Vec<(PlaceId, u32)>>,
+    /// The open places that name each tile, each with the tile's rank there. (A hashed map: it is asked by the tile alone, for each name of
+    /// each place.)
+    ranks: DetHashMap<GroundTile, Vec<(PlaceId, u32)>>,
     /// How many places the book ever opened.
     openings: u64,
     /// The place that the look for old ones came to; the next look goes on after it.
@@ -153,8 +155,11 @@ impl Places {
         self.open.is_empty()
     }
 
-    /// The open places that name a tile, each with the tile's rank there.
-    pub fn naming(&self, tile: GroundTile) -> impl Iterator<Item = (PlaceId, u32)> {
+    /// The open places that name a tile, each with the tile's rank there, the one that opened last at the end.
+    pub fn naming(
+        &self,
+        tile: GroundTile,
+    ) -> impl DoubleEndedIterator<Item = (PlaceId, u32)> + Clone {
         self.ranks.get(&tile).into_iter().flatten().copied()
     }
 
@@ -233,11 +238,13 @@ impl Places {
 pub enum Look {
     /// The name is done with: the tile went on, or it is not there and its landing will be news.
     Pass,
+    /// ★ The name stays due, and the reader goes on to the next one: at its next turn it comes to this one again, in its order (F8-17a; the step 1 plan's §3.127, rule (v)).
+    Stays,
     /// The reader stops at this name and comes back to it (its room ended).
     Stop,
 }
 
-/// ★ ONE READER OF ONE PLACE: the first rank it did not look at yet, the ranks behind it that landed since, and how
+/// ★ ONE READER OF ONE PLACE: the first rank it did not look at yet, the ranks behind it that landed since or stay due, and how
 /// much of the place's news it heard.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Follow {
@@ -268,10 +275,22 @@ impl Follow {
         self.id
     }
 
+    /// ★ A MARK THAT GOES AHEAD OF A READER of the same place (F8-17a; the step 1 plan's §3.127, rule (v)): both hear the news, and the mark never stands behind the reader. What the reader handed on
+    /// needs no other look. So the first name that is due for the mark is the one at which the reader stopped.
+    pub fn goes_with(&mut self, reader: &mut Follow, places: &Places) {
+        let _ = reader.hear(places, 0);
+        let _ = self.hear(places, 0);
+        if self.next < reader.next {
+            self.clone_from(reader);
+        }
+        let comes = |rank: &u32| (*rank >= reader.next) | reader.again.contains(rank);
+        self.again.retain(comes);
+    }
+
     /// Whether anything is due, the news heard: a rank not looked at yet, or one that landed behind the reader.
     #[must_use]
     pub fn due(&mut self, places: &Places) -> bool {
-        self.hear(places).is_some()
+        self.hear(places, 0).is_some()
     }
 
     /// ★ READS ON: hands `look` every name that is due, the lowest rank first, with the place's need, until it stops,
@@ -282,25 +301,27 @@ impl Follow {
         steps: usize,
         look: &mut dyn FnMut(GroundTile, u8) -> Look,
     ) -> usize {
-        let mut looked = 0;
+        let (mut looked, mut from) = (0, 0);
         while looked < steps {
-            let Some((rank, tile, need)) = self.hear(places) else {
+            let Some((rank, tile, need)) = self.hear(places, from) else {
                 break;
             };
             looked += 1;
-            if look(tile, need) == Look::Stop {
+            let said = look(tile, need);
+            if said == Look::Stop {
                 break;
             }
-            if !self.again.remove(&rank) {
-                self.next = rank + 1;
-            }
+            self.again.remove(&rank);
+            self.again.extend((said == Look::Stays).then_some(rank));
+            from = rank + 1;
+            self.next = self.next.max(from);
         }
         looked
     }
 
-    /// Hears the news and names what is due first: the lowest rank behind the reader that landed since, else the next
+    /// Hears the news and names what is due first from the rank `from` on: the lowest rank behind the reader that landed since or stays due, else the next
     /// rank.
-    fn hear(&mut self, places: &Places) -> Option<(u32, GroundTile, u8)> {
+    fn hear(&mut self, places: &Places, from: u32) -> Option<(u32, GroundTile, u8)> {
         let open = places.open.get(&self.id)?;
         if (self.opening != open.opening) | (self.heard < open.dropped) {
             // Another opening of the place, or its news started over since: read it from its first rank (what a reader
@@ -315,7 +336,8 @@ impl Follow {
             }
         }
         self.heard = open.told();
-        let rank = self.again.first().copied().unwrap_or(self.next);
+        let again = self.again.range(from..).next();
+        let rank = again.copied().unwrap_or(self.next);
         let tile = *open.place.tiles.get(rank as usize)?;
         Some((rank, tile, open.place.need))
     }

@@ -17,7 +17,7 @@ use vd_core::look::BodyCharter;
 use vd_core::pose::{FrameRef, RealmId};
 
 use crate::artifact_boot::{ArtifactBoot, SolveReason};
-use crate::fine_source::FineMeter;
+use crate::fine_source::{FineMeter, GroundDisk};
 use vd_terrain::sea_wind::SeasonRows;
 
 /// What a started body holds: its definition (with its sea once solved) and its first solve, when it has a solid surface.
@@ -202,10 +202,8 @@ pub fn start_body(
         let mut config = world.resource_mut::<vd_sim::stub::StubConfig>();
         config.surface = surface;
         config.sea_mm = told_sea_mm(charter, sea);
-        config.artifact = boot
-            .as_ref()
-            .and_then(ArtifactBoot::artifact)
-            .map(|a| a.digest());
+        let facts = boot.as_ref().and_then(ArtifactBoot::facts);
+        config.artifact = facts.map(|facts| facts.digest);
     }
     // ★ THE LEVEL (PH-Q2): the stated sea over the datum, or the datum while no sea is stated (a first solve running:
     // the level moves by the sea's height when it lands; REGISTERED in D-PHYS-1); a giant past the ladder's edge stands
@@ -266,6 +264,13 @@ pub fn start_body(
     Ok(BodyStart { body, boot })
 }
 
+/// ★ THE REALM'S STORE IS THIS SHARD'S from now on: the tick writes it and reads it, and the ground's own threads read it
+/// beside the tick ([`GroundDisk`]).
+pub fn holds_its_store(world: &mut World, store: vd_io_prod::store::RedbStore) {
+    world.insert_resource(GroundDisk(store.reader()));
+    world.insert_resource(vd_sim::stub::exterior::RealmStore(Some(Box::new(store))));
+}
+
 /// ★ ARM THE SOURCES THE WORLD FEEDS (slice 8c stage C4c; B2; ruling B81 Q6): the artifact ship, the fine tiles where
 /// the 128 m level applies, the ground the realm's parked children stand on, and what reads the climate
 /// ([`arm_climate`]). Called once the world is in hand — read from the store, or landed from the solve.
@@ -279,7 +284,7 @@ pub fn arm_sources(
     solve_cores: vd_terrain::par::Cores,
     fine_meter: &mut Option<Arc<FineMeter>>,
 ) {
-    let Some(artifact) = boot.artifact() else {
+    let Some((artifact, facts)) = boot.artifact().zip(boot.facts()) else {
         return;
     };
     // ★ THE SHIP WAITS FOR THE FAR SHARES' FOLD (ruling B247 item 3) when it is the one thing owed: armed when it lands.
@@ -287,11 +292,19 @@ pub fn arm_sources(
         arm_ship(world, own_realm, universe_seed, body, boot);
     }
     let mut bodies = None;
-    if let Some(work) =
-        crate::fine_source::FineWork::new(own_realm, *body, Arc::clone(artifact), solve_cores.0)
-    {
+    let work = crate::fine_source::FineWork::of(
+        own_realm,
+        *body,
+        Arc::clone(artifact),
+        facts,
+        solve_cores.0,
+    );
+    if let Some(work) = work {
         *fine_meter = Some(work.meter());
         bodies = Some(work.bodies());
+        if let Some(GroundDisk(rows)) = world.get_resource() {
+            work.reads_by(rows);
+        }
         world.insert_resource(work.climate());
         *world.resource_mut::<vd_sim::stub::fine_ship::FineSource>() =
             vd_sim::stub::fine_ship::FineSource(Some(Box::new(work)));
@@ -319,20 +332,23 @@ fn arm_ship(
     body: &vd_terrain::BodyDefinition,
     boot: &ArtifactBoot,
 ) {
-    let Some(source) = boot.artifact().and_then(|artifact| {
-        crate::artifact_source::artifact_source_of(
+    let source = boot.artifact().zip(boot.facts());
+    let source = source.and_then(|(artifact, facts)| {
+        crate::artifact_source::ArtifactTiles::of(
             own_realm,
             vd_terrain::artifact_world_tag(universe_seed),
-            body,
-            artifact,
+            Arc::clone(artifact),
+            facts,
+            *body,
             boot.wind().map(AsRef::as_ref),
             boot.far().map(|f| f.as_slice()),
         )
-    }) else {
+    });
+    let Some(source) = source else {
         return;
     };
     *world.resource_mut::<vd_sim::stub::artifact_ship::ArtifactSource>() =
-        vd_sim::stub::artifact_ship::ArtifactSource(Some(source));
+        vd_sim::stub::artifact_ship::ArtifactSource(Some(Box::new(source)));
     tracing::info!(
         sea_m = ?boot.artifact().and_then(|a| a.sea()),
         climate = boot.wind().is_some(),

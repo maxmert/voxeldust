@@ -53,6 +53,11 @@ use tokio::sync::Notify;
 use vd_core::store_stamp::StoreStamp;
 use vd_sim::io::{Bytes, Store, bytes};
 
+mod reader;
+
+use reader::Gate;
+pub use reader::{Rows, StoreReader};
+
 /// The writer retries a failed fsync this many times (a TRANSIENT disk blip recovers) before declaring the
 /// durable store unwritable + EXITING (a PERMANENT fault → the persist-before-effect gate fails LOUD via the
 /// liveness escape, never a silent hang). The writer still HOLDS the merged batch across retries, so a
@@ -467,6 +472,8 @@ pub struct RedbStore {
     /// `JoinHandle` below stays only for Drop's graceful join.
     writer_alive: Arc<AtomicBool>,
     writer: Option<JoinHandle<()>>,
+    /// What the reading handles read through ([`StoreReader`]).
+    gate: Gate,
 }
 
 /// Apply a batch in ONE redb WriteTransaction + fsync. ALL-OR-NOTHING: a per-key apply error drops the txn
@@ -959,6 +966,7 @@ impl RedbStore {
             wait_poll: WRITER_WAIT_POLL,
         };
         let store = RedbStore {
+            gate: Gate::of(&db),
             db,
             path,
             staged: BTreeMap::new(),
@@ -972,6 +980,12 @@ impl RedbStore {
             writer: Some(writer),
         };
         Ok((store, handle))
+    }
+
+    /// ★ A reading handle for threads beside the tick (F8-17). The store closes whole, whoever holds one.
+    #[must_use]
+    pub fn reader(&self) -> StoreReader {
+        StoreReader::new(&self.gate)
     }
 
     /// Whether anything is durably committed — the genesis-vs-recover discriminator (parallels
@@ -1242,6 +1256,8 @@ impl Drop for RedbStore {
         if let Some(w) = self.writer.take() {
             let _ = w.join();
         }
+        // ★ And no reading handle holds the database: this store's own hold is the last one (F8-17, G-READER-CLOSES).
+        self.gate.shuts();
     }
 }
 

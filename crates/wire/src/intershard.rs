@@ -707,6 +707,7 @@ pub enum Told {
     /// MOVES (its spin, its tilt, its lock, its year, its eccentricity, its light), static, re-stated until held.
     Charter {
         /// The canonical TLV bag holding the charter alone.
+        #[serde(with = "vd_core::as_bytes")]
         bag: Vec<u8>,
     },
     /// ★ THE ROW THE PARENT AUTHORED FOR THE CHILD, LIVE (ruling B137 Q3, SL6 YES; mesh minor 43): where the child is in
@@ -1510,6 +1511,7 @@ pub struct RealmObservation {
     /// The `frame_id` inside belongs to the AUTHORING child and is NEVER re-stamped at any relay
     /// level — the identical sealed-counter discipline as [`RealmCascade::realm_snapshot_bytes`],
     /// for the identical per-`RealmId` client high-water reason.
+    #[serde(with = "vd_core::as_bytes")]
     pub realm_snapshot_bytes: Vec<u8>,
 }
 
@@ -1566,6 +1568,7 @@ pub struct WindowRelay {
     /// and forwards these bytes UNOPENED — forward-or-drop is its whole lawful vocabulary.
     /// RENAMED IN PLACE from `statements` (same type, same position — postcard-inert; look
     /// horizon §2 ASK A): "own" because the interior half below is somebody else's.
+    #[serde(with = "vd_core::as_bytes")]
     pub own: Vec<u8>,
     /// THE SEALED INTERIOR FORWARD (mesh minor 20, APPENDED; owner-approved 2026-08-17 —
     /// docs/design/look_horizon.md RULINGS + §2 ASK A): the sender's currently HELD direct-child
@@ -1733,6 +1736,7 @@ pub struct InteriorRelay {
     /// `Vec<crate::session_flow::RelayedStatement>`). Never opened by a realm — G-VERBATIM pins
     /// byte-identity across both hops, G-STRUCTURAL-SEAL pins that `vd-sim` calls no open
     /// function.
+    #[serde(with = "vd_core::as_bytes")]
     pub own: Vec<u8>,
 }
 
@@ -1770,6 +1774,7 @@ pub struct RealmCascade {
     /// THE RECIPIENT'S OWN ROW IS ABSENT BY CONSTRUCTION. A realm's centre measured in its own frame is the
     /// origin, every tick, forever; including it would say nothing and would make the row's head equal its
     /// tail, which [`crate::channels::RealmSnap`] reserves for a realm claiming to be its own parent.
+    #[serde(with = "vd_core::as_bytes")]
     pub realm_snapshot_bytes: Vec<u8>,
 }
 
@@ -1897,6 +1902,7 @@ pub enum ReHomeState {
         /// The source's flushed pose.
         pose: StampedPose,
         /// The source's flushed bytes, verbatim.
+        #[serde(with = "vd_core::as_bytes")]
         state: Vec<u8>,
     },
 }
@@ -2221,6 +2227,7 @@ pub enum TransitionPayload {
         to_realm: RealmId,
         pose: StampedPose,
         /// TLV state blob (`vd_core::tlv`), schema per `KindDef::blob_schema`.
+        #[serde(with = "vd_core::as_bytes")]
         state: Vec<u8>,
     },
     /// A stub-shard boundary crossing (P2/P3 transfer machinery proving ground;
@@ -2231,6 +2238,7 @@ pub enum TransitionPayload {
         from_realm: RealmId,
         to_realm: RealmId,
         pose: StampedPose,
+        #[serde(with = "vd_core::as_bytes")]
         state: Vec<u8>,
     },
     /// Batched transient handover (debris/projectiles): items share ONE envelope and
@@ -2251,6 +2259,7 @@ pub struct TransientItem {
     pub entity: EntityId,
     pub pose: StampedPose,
     /// TLV blob, capped by the kind's `max_state_bytes`.
+    #[serde(with = "vd_core::as_bytes")]
     pub state: Vec<u8>,
 }
 
@@ -2276,6 +2285,7 @@ pub enum TransferAck {
         /// parity) as the kind's TLV blob (`vd_core::occupant::Records`, 104 bytes with a suit, 78
         /// without); the version floor at PREPARE stays owed under D-31. APPENDED (a mesh flag day,
         /// minor 25).
+        #[serde(with = "vd_core::as_bytes")]
         state: Vec<u8>,
     },
     /// DEST → orch (phase [`STUB_CROSSING_STEP`]): accepted and journaled the `StubCrossing` step.

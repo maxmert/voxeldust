@@ -10,6 +10,9 @@
 //! **Example.** Two players log in at two places of a planet whose ground nobody saw before. The provider makes the
 //! tiles round them, the planet's shard sends them, the gateway keeps them, and some seconds later each client holds
 //! every tile that its eye reads, from the level that it reads it at, and can draw it.
+//!
+//! ★ AND THE DISK IS READ BY OTHERS THAN THE TICK, as in the game (F8-17a; the step 1 plan's §3.127, rules (b) and (v); ADDED behind an outside reader's point: this rig had no disk and passed no word of what goes out next
+//! on to the provider, so no gate joined the two sides, and half of a login's tiles never came).
 
 use super::bodies::trodden;
 use super::gates::{lake_at, small_world};
@@ -23,6 +26,7 @@ use vd_core::glam::DVec3;
 use vd_core::ids::EntityId;
 use vd_core::law::{FieldFn, point_mass_pull};
 use vd_core::pose::{LatticePos, StampedPose};
+use vd_core::rng::SplitMix64;
 use vd_harness::fabric::LinkPolicy;
 use vd_sim::runtime::ClockSample;
 use vd_sim::stub::artifact_ship::TileSource;
@@ -41,14 +45,76 @@ use vd_wire::session_flow::ArtifactView;
 /// How many jobs the played workers take in a tick, and how many tiles the window holds: a place is made in seconds.
 const HANDS: usize = 64;
 
-/// The provider of a planet's computer, with the workers that the test plays: what one tick hands out is answered
-/// before the next one.
+/// The provider of a planet's computer, with the workers and the disk that the test plays: each question that one tick asks the disk is answered before the next one.
 #[derive(Clone)]
-struct Played(Arc<Mutex<Rig>>);
+struct Played {
+    rig: Arc<Mutex<Rig>>,
+    workers: Arc<Mutex<Workers>>,
+}
 
 impl Played {
+    fn new(rig: Rig, takes: [(u64, u64); 2]) -> Played {
+        let workers = Workers {
+            takes,
+            now: 0,
+            jobs: Vec::new(),
+            rng: SplitMix64::new(17),
+        };
+        Played {
+            rig: Arc::new(Mutex::new(rig)),
+            workers: Arc::new(Mutex::new(workers)),
+        }
+    }
+
     fn rig(&self) -> std::sync::MutexGuard<'_, Rig> {
-        self.0.lock().expect("the played provider")
+        self.rig.lock().expect("the played provider")
+    }
+}
+
+/// The workers of a planet's computer: each job that they do, with the tick that it ends at.
+struct Workers {
+    /// How many ticks a solve takes, and any other job, from the least to the most.
+    takes: [(u64, u64); 2],
+    now: u64,
+    jobs: Vec<(u64, Job)>,
+    rng: SplitMix64,
+}
+
+impl Workers {
+    /// A tick begins: the jobs that are done.
+    fn end(&mut self) -> Vec<Job> {
+        self.now += 1;
+        let now = self.now;
+        let (done, others) = self.jobs.drain(..).partition(|(at, _)| *at <= now);
+        self.jobs = others;
+        let done: Vec<(u64, Job)> = done;
+        done.into_iter().map(|(_, job)| job).collect()
+    }
+
+    /// They begin a job.
+    fn begin(&mut self, job: Job) {
+        let is_solve = matches!(
+            job,
+            Job::Solve(..) | Job::Round(..) | Job::Plain(_) | Job::Plants(..)
+        );
+        let (least, most) = self.takes[usize::from(!is_solve)];
+        let ends = self.now + self.rng.range_u64(least, most + 1);
+        self.jobs.push((ends, job));
+    }
+}
+
+/// The realm's store as the disk shows it.
+struct Shown<'a>(&'a dyn Store);
+
+impl reader::Moment for Shown<'_> {
+    fn row(&self, key: &[u8], look: &mut dyn FnMut(&[u8])) -> Result<(), StoreError> {
+        self.0.get(key).iter().for_each(|row| look(row));
+        Ok(())
+    }
+
+    fn rows(&self, prefix: &[u8], look: &mut dyn FnMut(&[u8])) -> Result<(), StoreError> {
+        self.0.scan(prefix).iter().for_each(|(_, row)| look(row));
+        Ok(())
     }
 }
 
@@ -67,24 +133,39 @@ impl FineTiles for Played {
         store: Option<&mut dyn Store>,
         asked: &GroundWork<'_>,
     ) -> Vec<(RecordName, Stored)> {
-        let mut rig = self.rig();
-        rig.answer_all();
+        let rig = self.rig();
+        if let (Some(disk), Some(store)) = (&rig.disk, store.as_deref()) {
+            for question in disk.desk.queued().concat() {
+                let found = reader::found_in(&Shown(store), &question).expect("the store reads");
+                assert!(disk.desk.answers(question, Ok(found)), "the shelf listens");
+            }
+        }
+        let mut workers = self.workers.lock().expect("the workers");
+        for job in workers.end() {
+            let answer = rig.play(job);
+            rig.answers.send(answer).expect("the provider listens");
+        }
         let news = rig.work.tick(store, asked);
-        let given: Vec<Job> = rig.jobs.try_iter().collect();
-        rig.given.extend(given);
+        rig.jobs.try_iter().for_each(|job| workers.begin(job));
         news
     }
-    fn stored(&self, store: Option<&dyn Store>, record: RecordName) -> Stored {
+    fn stored(&self, store: Option<&dyn Store>, record: RecordName) -> Option<Stored> {
         self.rig().work.stored(store, record)
     }
-    fn read(
+    fn read(&self, store: Option<&dyn Store>, record: RecordName, held: u8, to: u8) -> Opened {
+        self.rig().work.read(store, record, held, to)
+    }
+    fn room_ahead(&self) -> usize {
+        self.rig().work.room_ahead()
+    }
+    fn ahead(
         &self,
         store: Option<&dyn Store>,
         record: RecordName,
         held: u8,
         to: u8,
-    ) -> Option<(Box<dyn Cargo>, usize)> {
-        self.rig().work.read(store, record, held, to)
+    ) -> (usize, usize) {
+        self.rig().work.ahead(store, record, held, to)
     }
     fn forget(&self, tiles: &[GroundTile]) {
         self.rig().work.forget(tiles);
@@ -102,6 +183,10 @@ struct Planet {
     has_climate: Cell<bool>,
     /// Whether the realm's store holds the far ground that the tool made (ruling B398).
     has_far_ground: Cell<bool>,
+    /// Whether others than the tick read the realm's store, as in the game; how many workers there are; and how long they need ([`Workers::takes`]).
+    has_disk: Cell<bool>,
+    hands: Cell<usize>,
+    takes: Cell<[(u64, u64); 2]>,
     /// The provider of the computer that runs now.
     now: Mutex<Option<Played>>,
 }
@@ -116,6 +201,9 @@ impl Planet {
             laws,
             has_climate: Cell::new(true),
             has_far_ground: Cell::new(false),
+            has_disk: Cell::new(true),
+            hands: Cell::new(HANDS),
+            takes: Cell::new([(1, 1); 2]),
             now: Mutex::default(),
         }
     }
@@ -151,11 +239,16 @@ impl Planet {
 
 impl Ground for Planet {
     fn computer(&self) -> (Box<dyn TileSource>, Box<dyn FineTiles>) {
-        let rig = Rig::before_climate(&self.world, &self.laws, HANDS, None);
+        let mut rig = Rig::before_climate(&self.world, &self.laws, self.hands.get(), None);
         if self.has_climate.get() {
             rig.climate_lands();
         }
-        let played = Played(Arc::new(Mutex::new(rig)));
+        if self.has_disk.get() {
+            let (reader, disk) = PlayedDisk::new();
+            rig.work.lock().shelf.reads_by(reader);
+            rig.disk = Some(disk);
+        }
+        let played = Played::new(rig, self.takes.get());
         *self.now.lock().expect("the planet") = Some(played.clone());
         (Box::new(self.tiles()), Box::new(played))
     }
@@ -287,6 +380,41 @@ fn the_games_own_provider_fits_the_ship_the_gateway_and_the_client() {
     the_clients_can_draw(&mut cluster);
 }
 
+/// ★ ONE PLAYER LOGS IN over a place that nobody saw before, where the records are as long as in the game, and gets the whole ground. (With records a third as long, or with every other one of them, the text before
+/// passed: what waits must fill what goes out in two ticks.)
+fn logs_in(place: usize, hands: usize, takes: [(u64, u64); 2]) {
+    MORE_LINKS.set(30_000);
+    let planet = Planet::new();
+    planet.hands.set(hands);
+    planet.takes.set(takes);
+    let mut cluster = Cluster::new(5, planet);
+    let store = RealmStore(Some(Box::new(LateStore::default())));
+    world_on(&mut cluster.topo, SHARD).insert_resource(store);
+    cluster.joins(places().nth(place).expect("a place of the evening"));
+    cluster.arrives(&format!(
+        "a player logs in over place {place}, {hands} workers"
+    ));
+}
+
+/// ★ G-JOINED-DISK: A PLAYER GETS THE WHOLE GROUND WHERE OTHERS READ THE DISK AND RECORDS ARE AS LONG AS IN THE GAME. Several tiles of the place are made in one tick, in front of the ones that wait.
+///
+/// **Example.** A pilot lands on a plain of the home belt that nobody visited. The planet's workers make the tiles, the disk writes them and reads them back, and each hill comes.
+///
+/// PREDICTED before its run: RED on the text before (an outside reader's run: 153 of the 294 tiles never came), GREEN with the cure of the marks ahead.
+#[test]
+fn g_joined_disk_a_players_ground_comes_whole_where_others_read_the_disk() {
+    logs_in(3, HANDS, [(1, 1); 2]);
+}
+
+/// The same at three places with twelve workers, where a solve takes one to three seconds and any other job one to three ticks.
+#[test]
+#[ignore = "a wide run: run it in a release build after a change of the ground's sender or of its provider"]
+fn g_joined_disk_and_where_solves_take_their_time() {
+    for place in [3, 6, 9] {
+        logs_in(place, 12, [(20, 60), (1, 3)]);
+    }
+}
+
 /// ★ THE FAR GROUND THAT THE TOOL MADE GOES THE SAME WAY (ruling B398; F8-15d's third review, point 1): the realm's
 /// store holds it when the planet's computer starts. A player logs in and gets the whole ground, and the game's own
 /// receiver reads the far ground: it knows from then on which fine tiles are solved, so it waits for no other one.
@@ -335,7 +463,10 @@ struct Slide {
 /// along it, and slides until it rests. At each of the ticks `lost_at` the planet's computer loses all that its memory
 /// held of the ground, and its store alone has it.
 fn slides(dir: DVec3, lost_at: &[u64]) -> Slide {
-    let mut cluster = Cluster::new(7, Planet::new());
+    let planet = Planet::new();
+    // (The bodies' own loader is no part of this rig: the tick reads the store here.)
+    planet.has_disk.set(false);
+    let mut cluster = Cluster::new(7, planet);
     let gm = 0.33 * cluster.ground.world.body.radius_m().powi(2);
     let id = EntityId::pack(EntityKind::Debris, 1, 1, 0);
     arms_the_ground(&mut cluster);

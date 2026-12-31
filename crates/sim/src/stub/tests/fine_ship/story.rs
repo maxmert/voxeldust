@@ -15,7 +15,8 @@
 //!
 //! At each tick, for each view whose ground the shard takes for delivered: every tile that the realm has stands in the
 //! gateway's cache or is on its way there. At the end, when the players stand still and the cables hold, each view's
-//! ground is whole.
+//! ground is whole. ★ And each story is told once more with a disk that answers up to six ticks late (F8-17a, §3.127); in two of three of them the realm has the coarse levels of
+//! each tile apart from the whole tile, as it has its far copies.
 
 use super::*;
 use vd_core::rng::SplitMix64;
@@ -219,9 +220,16 @@ fn records(places: &Shared, x: u32) -> Vec<(RecordName, u8)> {
         .collect()
 }
 
-/// ★ ONE STORY on a shard of the kind `kind`; `is_true` says whether the gateways state for how long they keep a
-/// ground, or that they keep it for ever.
-fn story(kind: NodeKind, seed: u64, is_true: bool) -> Found {
+/// How a story is told: whether the gateways state for how long they keep a ground, or that they keep it for ever; and
+/// whether another one than the tick reads the realm's store, and answers late.
+#[derive(Clone, Copy)]
+struct Way {
+    is_true: bool,
+    is_late: bool,
+}
+
+/// ★ ONE STORY on a shard of the kind `kind`.
+fn story(kind: NodeKind, seed: u64, Way { is_true, is_late }: Way) -> Found {
     let mut rng = SplitMix64::new(seed);
     let shared = Shared::holding(0..0);
     {
@@ -233,9 +241,15 @@ fn story(kind: NodeKind, seed: u64, is_true: bool) -> Found {
                 .extend(ground.map(|finest| ((tile(x), Kind::Ground), finest)));
             let plants = rng.chance(0.5).then_some(((tile(x), Kind::Plants), 0));
             world.has.extend(plants);
-            world.heavy.extend(rng.chance(0.1).then_some(x));
+            // (★ In one of three stories every other tile is heavy: then what waits at hand and what landed in front of it stand in one list; an outside reader's point.)
+            let is_heavy = [0.5, 0.1, 0.1][(seed % 3) as usize];
+            world.heavy.extend(rng.chance(is_heavy).then_some(x));
         }
         (world.hands, world.window) = (1, 6);
+        let mut late = SplitMix64::new(seed ^ 0xD15C);
+        let late = (0..997).map(|_| late.range_u64(1, 7)).collect();
+        world.disk = is_late.then(|| disk::Disk::answering_after(late));
+        world.copies = !seed.is_multiple_of(3);
     }
     let mut rig = shared.rig(kind);
     let mut gateways = GATEWAYS.map(|node| Gateway::new(node, &mut rng));
@@ -362,16 +376,27 @@ fn troubles(shared: &Shared, rng: &mut SplitMix64) {
 fn stories(seeds: std::ops::Range<u64>) -> usize {
     let mut control = 0;
     for seed in seeds {
-        let found = story(system_kind(), seed, true);
-        let (holes, missing) = (found.holes, found.missing);
-        assert_eq!((holes, missing), (0, 0), "[G-SHIP-STORY] seed {seed}");
-        let size = (found.log.len(), found.asked);
-        assert!(size > (500, 0), "seed {seed}: {size:?}");
-        assert!(size.1 > 10_000, "seed {seed}: {size:?}");
-        if seed.is_multiple_of(8) {
-            assert_eq!(found, story(planet_kind(), seed, true), "G-IDENTICAL");
+        for is_late in [false, true] {
+            let with = Way {
+                is_true: true,
+                is_late,
+            };
+            let found = story(system_kind(), seed, with);
+            let (holes, missing) = (found.holes, found.missing);
+            let name = format!("[G-SHIP-STORY] seed {seed}, a late disk: {is_late}");
+            assert_eq!((holes, missing), (0, 0), "{name}");
+            let size = (found.log.len(), found.asked);
+            assert!(size > (500, 0), "{name}: {size:?}");
+            assert!(size.1 > 10_000, "{name}: {size:?}");
+            if seed.is_multiple_of(8) {
+                assert_eq!(found, story(planet_kind(), seed, with), "G-IDENTICAL");
+            }
         }
-        let blind = story(system_kind(), seed, false);
+        let blind = Way {
+            is_true: false,
+            is_late: false,
+        };
+        let blind = story(system_kind(), seed, blind);
         control += usize::from(blind.holes + blind.missing > 0);
     }
     control

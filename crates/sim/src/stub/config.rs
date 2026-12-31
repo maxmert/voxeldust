@@ -468,6 +468,12 @@ pub(crate) fn tick_rate_hz(config: &StubConfig) -> u64 {
     ((1.0 / config.tick_dt_s).round() as u64).max(1)
 }
 
+/// ★ ONE TICK'S SHARE OF A PACE (F8-17a, ruling PH83; the step 1 plan's §3.127, rule (e)). A pace is so many a SECOND, so a
+/// computer that ticks fifty times a second does as much as one that ticks twenty times.
+pub(crate) fn a_tick(per_second: usize, config: &StubConfig) -> usize {
+    per_second.div_ceil(tick_rate_hz(config) as usize)
+}
+
 /// ★ HOW MANY INPUTS OF ONE CLIENT CAN WAIT (F8-16b, rule 6; `stub::late_inputs`): the ones that it says in the longest gap
 /// that a thing lives ([`placement_window_ticks`]), and one more for a gap that begins between two of them. Example: the
 /// window of the home planet's shard is 57 ticks at 20 Hz, and a client says 20 inputs a second, so 58 can wait.

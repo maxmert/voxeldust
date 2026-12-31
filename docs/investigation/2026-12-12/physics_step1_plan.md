@@ -23920,6 +23920,470 @@ it was called a limit.
 
 (i) STILL OWED: HR5's coverage of this part and the cluster gates (B74). NEXT: F8-17, the shard's own costs.
 
+### 3.127 PH83: F8-17a, how many players one planet's computer holds (2026-12-26 to 2026-12-29; ruling PH83; the track's decisions under PH30, PH35, PH47, PH55, PH61 and PH83; NOT A RULING)
+
+NOT A RULING. COMMITTED AND PUSHED on PH87's word. It stands on F8-16's text (§3.126). The design was written before the
+code, and each gate before its rule's code. Each fact is RUN, in a release build beside other work, unless it says "read
+in the code". The rules have the names (a) to (k) and (s) to (z); the code cites them.
+
+**1. What it must do.**
+
+- Two limits decided how many players one planet's computer holds: (gggggggggggg) some 25 pilots who fly at 1 km/s, each
+  over ground of their own; and (xxxxxxxxxx) some 250 people who walk, and some 25 along a river. Three older items
+  belong to it: (mmmmmmmmmmm) the ground under the bodies is read on the tick, (yyyyyyyyyy) a planet's ground is armed
+  on one tick, (hhhhhhhhhhh) a parked ship at rest holds its ground in memory.
+- The work found six more, all of them older: a look whether a record of the ground stands reads the disk
+  ((aaaaaaaaaaaaaaa)); each ship in orbit reads two whole floors in each tick ((bbbbbbbbbbbbbbb)); a planet's start
+  steps every parked ship at once ((ccccccccccccccc)); a gateway's players take no turns where the reads are the limit
+  ((ddddddddddddddd)); nobody waits for the far bank of a river ((fffffffffffffff)); and the index of a realm's children
+  stops the program at some counts of them ((ggggggggggggggg)).
+- No new wire arm, field, minor or row, so nothing new crosses a realm (SL6). No kind of body, of realm or of planet is
+  named (PH55). No pass over things, places or players is added to a tick, and each kept set has a bound (PH61). What a
+  player sees of the ground stays the same, to the bit.
+
+**2. The facts.**
+
+- (Z1) A pilot at 1 km/s over new ground takes 0.93 MB of ground a second, and 1.25 MB with its plants. The planet's
+  computer reads 2.8 MB a second for that ground, because a 16 m tile is read whole (354 KB) three times: once for each
+  group of levels as the pilot comes nearer.
+- (Z2) A tick sent 2 MiB and read 4 MiB at most. At 20 ticks a second that was 28 pilots.
+- (Z3) A field `bytes: Vec<u8>` is a list of numbers for the codec, so each byte was written and read by itself, at
+  seven places; in the mesh's two frames too, so every word between two computers. A record of 420 KB took 295 to 320
+  µs, and 51 to 82 µs as a block. The bytes are the same either way.
+- (Z4) A record that the machine does not hold in its memory takes 1.1 to 1.2 ms at the median, 2.1 at nine tenths, 3.5
+  at the worst.
+- (Z5) One read of the ground under a body took 3.3 µs in the middle, and beside a river 27 µs for one in ten. A floor
+  is 15 reads over the footprint: 46 µs, and for a walker beside a river 418 µs in the middle and 2.8 ms for one in a
+  hundred. A walker's step reads four to six floors. It asked some 1 200 cells of one metre, and about 25 of them were
+  different ones.
+- (Z6) A planet's start worked out the digest of its world nine times and the range of its ground twice, on one tick:
+  1.43 s.
+- (Z7) A parked ship at rest held its tiles, 1.4 MB each. And at a start the ground of EVERY parked ship stood in the
+  queue of what something treads on. So a player who logs in waited behind all of them (10 000 ships: 34 000 tiles, at 8
+  records a tick).
+- (Z8) A LOOK IS A READ TOO. Whether a record stands is asked of its first row, and a row of 32 KB stands in the leaf of
+  the store's own tree. A cold look costs 0.2 ms at the median and 1.7 to 2 ms at the worst; a warm one 1 to 5 µs. A
+  tick made up to 1 216 looks. So a player who came over ground that the machine did not hold could stall the planet for
+  a fifth of a second, and the advance took 13 ms of each tick behind a start.
+- (Z9) The store's engine keeps each page that any thread read (0.9 GB, the oldest ones go), and it reads the disk
+  outside its locks (read in the code). So a record that another thread read a moment ago costs the tick what a warm one
+  does.
+- (Z10) The paces were bytes a TICK, and ruling B86 item 8 says 5 MiB a SECOND for a session. At 50 ticks a second a
+  view got two and a half times as much.
+- (Z11) A SHIP'S STEP READS TWO WHOLE FLOORS, however high it flies: 41 µs over solved ground, 0.36 to 0.53 ms beside
+  rivers, and 141 µs where the coarse rows answer with their noise. In orbit nobody holds a tile. So each ship in orbit
+  cost the planet's computer 141 µs a tick, and a hundred of them 14 ms: 28 % of a tick at 20 ticks a second, 70 % at
+  50.
+- (Z12) The part that sends the ground is 99 % of a planet's tick while pilots fly. 44 % of it was the LETTING GO: what
+  was sent of a new place's tiles is forgotten, but for the tiles that an older place names and that the gateway surely
+  holds. That was asked for each name and each older place.
+- (Z13) A PLANET'S START STEPPED EVERY PARKED SHIP FOR ONE SECOND, all of them in the same second (ruling PH-Q11: a body
+  rests behind one second under 0.977 mm/s). 100 ships at one port cost 0.83 ms a tick, 1 000 ships 47 ms (175 to 186
+  beside rivers), 3 000 ships 143 ms.
+- (Z14) An awake ship on its ground reads NINE floors a tick: three for the contact at the start, one at the end, two
+  for the end's contact, three for the test whether it rests. A walker reads four to six.
+- (Z15) WHILE ANY TILE ON THE PLANET IS ON ITS WAY, each cell of each floor was asked whether it waits for one: a cell
+  that nobody read yet cost twice as much, a known one a third more. On a planet with players some tile is on its way in
+  most ticks.
+- (Z16) WHAT THE LOADER DID FOR ONE RECORD: 5.5 ms, and 1.2 ms before that where the disk is cold. The finest heights
+  alone are 1.9 ms of it, the word 0.45. The rest is the water and the mean levels, which no body reads.
+- (Z17) A person on foot held FOUR tiles, 5.5 MB: all of both levels within 2.8 km. The ground under the feet lies in
+  one of them, and the 128 m level under a 16 m tile that is here answers nobody.
+- (Z18) Where the realm's reads are the limit, a gateway's views took no turns: of 16 pilots the last five got nothing
+  in 300 ticks.
+- (Z19) One bad block of 4 KB in the store's file: the store's engine panics, and the thread that reads dies.
+- (Z20) THE FAR BANK OF A RIVER IS GROUND THAT A BODY STANDS ON, AND NOBODY WAITED FOR IT. A river's bed is cut under
+  the lower one of its two banks (ruling B344). Where a creek opens into a wide river near the end of a tile, a bank
+  lies in the next tile. As long as that one is not held, the bed is cut under the ground of each cell itself, metres
+  off. A parked ship there rested for good up to ten metres off the bed that everybody sees, and it did not hear when
+  that tile was made again. And the bed fell under a walker who did not wait. The same holds where the channels of the
+  next tile reach over its edge by two cells.
+- (Z21) THE COMPUTER OF A PLANET WITH 49 TO 55 PARKED SHIPS STOPPED IN THE FIRST TICKS OF SOME 12 OF 100 STARTS, with
+  385 to 447 ships of most, and with 3 300 of each one. The index of a realm's children is a tree of the crate `rstar`.
+  Its version 0.13.0 builds a tree whose leaves stand on two levels for such counts, and the next child that goes into
+  it ends the program: a ship that the stand carries onto its ground. (The count is of all children of ANY realm: 3 073
+  to 3 583, 24 577 to 28 671 and so on too.)
+
+**Example.** Forty pilots race over forty valleys of the home planet. Each one saw the hills in time, and the slopes
+under the ship only when the ship slowed down. And 250 people on one market place used up the planet's whole tick.
+
+**3. The rules.** Over the rules (s) to (v) stands one law: WHAT IS ASKED FOR IS BOUNDED BY WHAT IS TAKEN, WHAT WAS
+ASKED FOR IS TAKEN, AND WHAT SOMEBODY STOPS AT IS ASKED FOR FIRST.
+
+(a) A BLOCK OF BYTES GOES AS A BLOCK (`vd_core::as_bytes`, on each byte field of the wire and of the stored rows, and on
+the mesh's two frames). The same bytes, so an older computer and an older store read on.
+
+(b) THE TICK READS NOTHING COLD (`fine_source/reader.rs`, `shelf.rs`; `vd_io_prod::store::reader`). All that a tick asks
+of the stored ground goes through one place, the shelf. The shelf answers what it knows, and it ASKS one of four reader
+threads for the rest. The answer is there at a later tick, mostly the next one.
+- A LOOK has three answers: the record stands, it does not, or it is asked. The shelf remembers the answers. This
+  provider alone writes these records, so an answer is true until the provider writes or takes back that very record,
+  and then the shelf knows it.
+- A RECORD IS WARMED: a reader reads its rows and drops them (Z9). Then the tick reads the record as before, from the
+  memory. So what goes out is read at the tick in which it goes, and never does a copy from before go out.
+- EACH QUESTION HAS A TICKET. A record that is written or taken back while it is asked for ends the question, and its
+  late answer is dropped.
+- THREE TURNS: what goes out next and what lies under the bodies; what the views ask about; the idle work. Of each 64
+  questions 56 are of the first turn, 7 of the second one and 1 of the third one. So a crowd that arrives does not hold
+  up a pilot, and nobody waits for ever.
+- What is asked WAITS and begins no work: a tile is solved only when the disk has said that it lacks.
+- The computer stops: the store closes its gate, waits for the readers' jobs of that moment, and then closes. (An open
+  store costs a repair at the next start: 14 minutes for the home planet.)
+- A STORE THAT PANICS IS A BROKEN DISK (rule (y), Z19): the engine's panic is an error of the read, and the tick ends
+  the shard with it, as the store's own policy says. No thread dies in silence.
+- A shard with no store of its own, and a test rig, have no reader: their shelf answers at once, as before.
+- **Example.** A player lands on an island that nobody visited since the machine started. The planet's computer asks the
+  disk for its tiles, the island comes some ticks later, and nobody else on the planet feels it.
+
+(c) WARMED AHEAD, SENT IN ORDER. A view's tiles go in their order, the nearest one whole first, as before. A record that
+is not warm yet stops the view for this tick. A mark goes on from there and has the next records warmed; rule (v) says
+how much.
+
+(e) A PACE IS SO MUCH A SECOND (Z10). A view gets 5 MiB of ground a second, as ruled (B86 item 8), and as much of
+plants; the realm sends 160 MiB a second (1.3 Gbit/s) and reads three times as much for it. Each tick takes the second's
+share, rounded up. And THE LETTING GO ASKS ONCE FOR EACH OLDER PLACE (Z12), and looks first at the place that kept the
+last tile: 0.6 to 0.9 µs a name before, 0.25 now.
+
+(f) THE CELLS UNDER A BODY ARE READ ONCE (`ground/cells.rs`; Z5). The realm's ground keeps the height of each cell of
+one metre that somebody read, and what the finest ground is there. The curve between the cells is worked out at each
+read as before, from the same heights: the same number, to the bit.
+- THE TABLE: squares of 8 by 8 cells, at most 8 192 of them (4.7 MB). Where a new square needs a place, the first one
+  goes that nobody read since the last time round.
+- A CELL IS WORKED OUT AGAIN when a tile near its square came, went or was made again. The book of the bodies' tiles
+  changes in ONE place (`Held::change`), which notes the tile. A tile that comes elsewhere changes nothing.
+- ONE CALL FOR A WHOLE FLOOR (`Ground::highest`). WHETHER A FLOOR WAITS FOR A TILE IS ASKED ONCE FOR THE WHOLE FLOOR
+  (Z15; `ShardGround::may_wait`), and only then of each cell.
+- THE READ STAYS THE SPECIFICATION: each debug build reads each kept cell again and compares.
+- **Example.** Two hundred people stand on a market place by a river. In each tick all of them read the ground under
+  their feet, and nobody works a cell out a second time.
+
+(k) A BODY THAT IS OVER EVERY GROUND ROUND IT READS NO FLOOR (Z11; `ContactFloor::is_clear`, `Ground::is_under`,
+`FineBook::ceiling`). The law's step asks its floor first whether the body is CLEAR: whether the floor there surely lies
+under it by more than the contact's slop. Where it is clear at the start and at the end of the step, it moves as a body
+that is alone. It did so before too, to the bit, behind two whole floors.
+- WHO ANSWERS. (1) Over the highest ground of the whole planet and ten metres: yes, at once. (2) For each direction the
+  finest level whose tile answers says how high the ground can stand. (3) Where no fine tile is held, and on a body with
+  no fine level (a dry moon), the coarse rows and the noise's own bound say it. NOT KNOWN, so the floors are read as
+  before: near an edge of a tile, and where a finer tile is on its way.
+- THE BOUND OF A TILE. The exact height of the middle one of the 4 by 4 cells; the others lie two metres off at most on
+  each axis. Along an axis the curve over the samples changes by at most 3/2 of the greatest step D between two
+  neighbouring samples over one sample, and the weights beside it add up to 5/4 with their signs left out. So two metres
+  give `15 (Dx + Dy) / 2^(rung+2)`, and the span of the cells `45 (Dx + Dy) / 2^(rung+3)`. The floor passes the highest
+  cell by at most 9/32 of the cells' range. A channel only cuts down: where the tile's index lists one for any of the
+  cells, the low end of the range is the lowest sample of the square that holds its banks, less its peak. Whole numbers
+  alone. It lies 2 cm over level ground and 5.5 m over a slope of 32 degrees.
+- THE BOUND OF THE ROWS. The highest of the sixteen rows round the place, 9/32 of their range, and the noise's own
+  proven bound.
+- The first direction that the ground can reach ends the question, so who stands pays one direction (0.12 to 0.21 µs).
+  Each debug build reads the first direction's floor all the same and compares.
+- **Example.** A freighter flies round the home planet at 4 000 km. It read two floors of the coarse ground in each
+  tick; now it asks one number.
+
+(h) A WORLD'S FACTS ARE WORKED OUT ONCE (`WorldFacts { digest, drawn_m }`; Z6), where the world comes in. Of a stored
+world the digest is the word of its head that its read has just proved.
+
+(i) A PARKED SHIP AT REST HOLDS NO GROUND (Z7; `stand.rs`). A ship on the ground is in one of three states. IT WAITS
+(its final ground is not here, or it changed, or the ship is carried onto it): the realm keeps the tiles under it. THE
+LAW STEPS IT: its steps say where it is, so nothing is kept. IT RESTS ON ITS FINAL GROUND: it knows the words of its
+patches, as a crate does, and the realm lets the tiles go.
+- A changed patch concerns who waits over it, and who knows another word of it. The same ground that comes back concerns
+  nobody. A record that the realm takes back while nobody holds its tile is told too: a ship at rest there asks for its
+  ground again.
+- WHO CAN TAKE OFF AT ANY TICK KEEPS ITS GROUND: a ship at rest that somebody is in says once a beat where it stands.
+- **Example.** A thousand freighters are parked at a thousand places. The planet's computer held 1.4 to 2.8 GB for them
+  for as long as they stood; now it holds nothing.
+
+(j) and (t) THE REALM STANDS ITS PARKED SHIPS BY TURNS, IN ONE LINE, FIRST COME FIRST SERVED, AND EACH SHIP ASKS FOR ITS
+GROUND ONCE (Z13; `stand.rs`: `STANDS_PER_S` = 200, `Standing::ask`, `Line`). At its turn a ship reads its whole floor
+and is settled, and the law steps it for its second. So some 200 are awake for the stand at one time, and not all.
+- WHEN THE REALM'S GROUND ARRIVES each parked ship asks for the final ground under it, in the order of their numbers: as
+  many in a tick as the realm stands in a tick, and none while the line holds four ticks of stands. Whose ground is here
+  joins the line. For the others the realm keeps the tiles, and their coming brings the turn.
+- A ship under which the ground changed joins the line; who stands in it already keeps that place. A turn with no floor
+  (the ground is not here) costs only the turn, at most four for each stand.
+- Only THE FINAL GROUND is kept (`Ground::final_ground`): the 16 m tiles that the cells under the ship are read from,
+  and no neighbour. Where one of them can never be made the 128 m one is named. So a ship over ground that must be
+  solved holds a name and no tile, and it holds up nobody.
+- Who waits for a turn stays where it stands. Who pushes a stick waits for no turn. A ship that somebody is in goes
+  before those that did not ask yet.
+- REFUSED: turns by the ships' numbers (in the first round each one asked, in the second one it stood: the ground of all
+  of them came before the first one stood); one budget for asking and standing (the line has gaps); a bound of the
+  parked ones by their memory (they would wait for one another without end).
+- **Example.** The home planet's computer starts, and 1 500 ships are parked on it. They stand one after the other
+  within eight seconds, and a player who walks at the port meanwhile feels nothing.
+
+(s) WHO DECODES A RECORD READS IT (Z16; `body_ground.rs`). The tick asks for no record of the bodies any more, only
+whether it stands. Then it gives the NAME of the tile to a loader, one of two threads with a reading handle of the
+store. The loader reads the record, decodes it and builds the channels.
+- Three steps, each with its bound: a LOOK is with the disk (256 at one time), a tile is WITH A LOADER (32), and it
+  LANDS. A tile that waits for a step stands in that step's queue, as a name. So a crowd of any size waits for its turn,
+  and no turn is lost. Of each eight tiles that go on in a step one is a parked ship's.
+- THE TICKET STAYS THE GUARD: a tile that is made again goes to the loader with its bytes and a new ticket. What an
+  older ticket brings is dropped. A record that does not read or does not decode is made again.
+- ONLY WHAT A BODY STANDS ON IS DECODED: the finest heights and the rivers. 5.5 ms become about 2.4, and 1.4 MB a tile
+  become 1.05.
+- REFUSED: a larger memory for what is warmed (it moves the number at which all stops, and nothing else).
+
+(z) A BODY HOLDS THE FINEST GROUND THAT IT CAN REACH, AND A COARSER ONE ONLY WHERE THE FINER ONE IS NOT THERE (Z17;
+`PlaceRules::tread`, `body_ground.rs`). A place where the realm reads a floor names the tiles of the FINEST level alone,
+250 m round it, and the body's own size, and what it flies in a quarter of a second. Where one of them lacks, or can
+never be made, the book itself wants the coarser tiles that a floor reads there, for as long as that is so. So at each
+moment one of three is true: the finest tile is here; it is on its way, and the body waits (rule W of F8-15d); or its
+coarser tile is here or on its way. A place stays for 60 ticks behind its last floor. A person on foot holds 1.2 tiles,
+1.3 MB.
+
+(u) ONE QUESTION FOR A TILE'S TWO RECORDS (`shelf.rs`, `reader.rs`). The reader looks for the whole record, and where
+there is none for the coarse copies, in one go. Both answers come together, and they are used in the tick in which they
+come. THE MEMORY OF THE ANSWERS HAS TWO HALVES: when the young one is full it takes the place of the old one, so an
+answer stays for 32 768 others at least. WHAT WAS READ FOR SOMEBODY STAYS UNTIL THEY READ IT: of the records that were
+read lately those go first that somebody took. The shelf counts what goes untaken, and the meter says it.
+
+(v) ALL VIEWS THAT WAIT FOR THEIR GROUND STAND IN ONE LINE, AND EACH TURN HAS A BOUND (Z18; `fine_ship.rs`: `line_of`,
+`Desk::serve`, `Desk::ahead`).
+- THE LINE holds the views of all gateways together. Who has something due from now on stands last. Who had a turn goes
+  to the end. The order never depends on a number or on the tick.
+- A TURN reads at most three times one tick's pace of a view (786 KB at 20 ticks a second; a byte that goes counts
+  three). A view whose turn is over comes again in the same tick while something is left. A view whose turn is NOT over
+  (the tick ended, or the disk still reads) keeps its place and the rest of its turn. So nobody is passed over, whatever
+  the limit is: the sends, the reads, the line to the gateway or the steps.
+- A READ TAKES ONLY WHAT IS AT HAND, and asks nobody. WHAT GOES OUT NEXT IS ASKED FOR BY THE MARKS, which run behind the
+  answers in the line's order. Each mark asks for its view's part: one turn where many wait, an equal part of what the
+  provider holds where few do (128 MiB). All together never more than that. So what was read for a view is taken before
+  it has to go. Each gateway's line has its own part of it, so the players at the end of a slow line hold up nobody
+  else.
+- ★ THE MARK HAS ONE MEMORY OF WHAT IS DUE, AND IT LOOKS AT ALL OF IT IN THE READER'S OWN ORDER (`Follow::goes_with`):
+  what waits, what landed, what is new. So the first name that is due for the mark is the one at which its reader
+  stopped, and that one is asked for first. A name leaves the mark only when it WENT, or where the realm has none of it.
+  When its reader begins the list anew, the mark does too.
+- AN EXACT CHECK stands behind each tick of each test: no mark passed over a name that its reader comes to and that is
+  owed.
+- IN ONE TURN THE GROUND GOES FIRST AND THE PLANTS TAKE WHAT IT LEAVES (a stated choice, under PH30's "best
+  playability"). So in a crowd that is over the realm's limit the trees come behind the hills, and the loading screen
+  ends with the ground.
+- THE OPERATOR SEES A GROUND THAT STANDS STILL: the shard says for how many ticks the view that waits longest has had
+  nothing (`fine_longest_wait`), also where nothing else happens.
+- REFUSED: the views in the order of who got nothing for the longest time, with the ties broken by the tick (another
+  number of views moves the whole order); a turn with no bound for what is READ (from high up one view takes the coarse
+  levels of whole tiles, 354 KB read for 18 KB that go); a mark that asks again for what waits, and then looks at what
+  is new (item 7 (d)).
+- **Example.** Eighty pilots log in at one moment over eighty valleys. Each one gets the ground under the ship first,
+  then the next hills, turn by turn, and all have their whole ground after 55 seconds.
+
+(w) THE FAR BANK OF A RIVER IS A PART OF THE GROUND (Z20; `ChannelTile::far_bank_m`, `FineBook::rivers_under`, `Held`,
+`cells.rs`, `ground.rs`).
+- ALL THAT A CELL'S GROUND HANGS ON HAS TWO PARTS: the tiles of its own samples, and the tiles that the rivers there
+  read: the ones whose channels reach the cell, and the ones in which a bank of such a channel can lie. No other tile
+  that comes or leaves moves it.
+- EACH READER OF THE GROUND ASKS FOR BOTH: what the final ground is made of; whether a cell is final, or waits; whether
+  a whole floor waits; what a body at rest knows; and what a body holds round the place where it treads.
+- HOW FAR A TILE IS READ ITS RIVERS SAY. A held tile whose channels read a bank farther away than 128 m says how far.
+  The kept cells within that reach of a changed tile, and 320 m round the bank, are read again.
+- A bank's tile that can never be made is no reason for the coarser level: the bed is then cut under the ground itself,
+  for good.
+- **Example.** A ship is parked where a creek opens into a river two kilometres wide, at the end of a tile. It waits for
+  the far bank's tile as for its own, and then it stands on the bed that everybody sees. When the far bank is made
+  again, the ship stands anew.
+
+(x) A GROUND THAT IS NOT THE NEWEST ONE IS NEWS WHEN IT IS LET GO: the realm made a tile again while a walker held the
+old one, and the walker leaves. Then a ship at rest there hears of it, and asks for its ground.
+
+THE INDEX OF A REALM'S CHILDREN TAKES EACH OF THEM, WHATEVER THEIR COUNT (Z21): `rstar` 0.13.1, whose trees have all
+leaves on one level. The lock file alone changes.
+
+DROPPED before their build: (d) one level of a record read alone (a whole record is read three times, 50 µs each, so it
+saves nothing of weight); (g) the bodies' records read by their loader (I thought that it saved nothing either; an
+outside reader showed that without it the ground stops for good where many wait, and it came back as rule (s)).
+
+**4. The gates (each one written before its rule's code; on two shard kinds where a shard acts; RUN).**
+
+- (a) G-BLOCK 1 to 6: the same bytes as before, a row of an older store reads, no byte field of the wire is a list, one
+  block is one write and one read.
+- (b), (c), (y): G-READER-CLOSES 1 and 2 (the store closes behind its readers), G-READER-ARMED, G-ASKED 1 to 8,
+  G-NOTHING-COLD (no tick reads what the machine does not hold), G-WARM-AHEAD 1 and 2, G-PILOT-FIRST 1 to 3 (the three
+  turns), G-READER-THREADS (the real threads), G-MEMORY-BOUND, G-ROOM-AHEAD, G-RING, G-RAWS-LEAVE, G-STORE-BROKEN; for
+  the ship G-SHIP-ORDER, G-SHIP-AHEAD, G-SHIP-AHEAD-BOUND, G-SHIP-AHEAD-NAMES, G-LATE-DISK, G-MARK-ASKS; and the random
+  stories of the provider and of the ship with a disk that answers late.
+- (e) G-PACE-SECOND, G-LET-GO-ONCE.
+- (f) G-CELLS-SAME (each read of a kept cell is the one of a ground with no kept cell, to the bit, over some 1 400
+  changes), -EDGE (what a floor asks about, to the metre), -ONCE, -REACH, -KEPT, -MISSED.
+- (k) G-CEILING (three), G-CLEAR, G-CLEAR-ORBIT, G-CLEAR-SAME, G-CLEAR-STEP 1 to 4 (a step with the question is the step
+  without it, to the bit).
+- (h) the boots' test over whole moons, and a fence over the program's text. (i) G-PARKED-REST 1 to 5, G-BODY-LOST 1 and
+  2 (rule (x) too).
+- (j), (t) G-STAND-TURNS; G-STAND-FLEET (3 000 ships with two tiles each: ten more in each tick from the fifth on, each
+  tile asked for once); G-STAND-PORT (1 000 ships over one patch); G-STAND-CREW, -LEAVES 1 and 2, -RIDES;
+  G-FINAL-PATCHES.
+- (s), (z) G-BODY-CROWD 1 to 3 (2: 700 bodies at places of their own stand after as many ticks as their tiles take the
+  loaders; 3: the whole shard with the real law, sixty ships, tiles that can never be made and tiles that must be made
+  among them), G-BODY-FIRST, -NEVER, -COMES, -TICKET, -TORN, -LOADER, -AGAIN, -GUARD, -DISK, G-LOADERS, G-FINEST 1 to 4,
+  G-TREAD, G-TREAD-FEW, G-TREAD-REACH (what a body can read before its next word is named, at any speed).
+- (v) G-STANDS-TURN 1 to 4, G-MARK-ONCE, -TWO-NEEDS, -ANEW, -ALONG, G-MARK-FIRST 1 (each pair of ticks in which two
+  tiles land) and 2 (a crowd), G-MARK-STORY, G-WAIT-SHOWN, the exact check; and ★ G-JOINED-DISK, which joins the real
+  provider, ship, gateway and client over a disk that answers late, with workers that take their time.
+- (w) G-BANKS 1 and 2 (each tile round some 1 900 random mouths comes or leaves: the ground of a square moves only where
+  the square names it, and each square with a column that moves does), G-CELLS-RIVER 1 to 3, G-BANK-PARKED,
+  G-BANK-WALKER (rivers from ten metres to twenty kilometres), G-FINAL-STANDS (a ground that is final stands, whichever
+  tile comes).
+- THE INDEX: G-ANY-COUNT (one child leaves and comes back for each count of them from 1 to 130 and round 385 to 447).
+- THE READINGS (ignored tests): the codec, a cold and a warm read, what the loader takes, one floor under a body, a
+  planet's start, the pilots, the people on foot, the parked ships.
+
+**5. What is registered.**
+
+- CURED: (gggggggggggg), (xxxxxxxxxx), (mmmmmmmmmmm), (hhhhhhhhhhh), and the new (aaaaaaaaaaaaaaa) to (ddddddddddddddd),
+  (fffffffffffffff) and (ggggggggggggggg). (yyyyyyyyyy) CURED IN ITS LARGER PART: 1.43 s of a start's tick became 0.46;
+  the rest is the read of the world itself, once in a computer's life.
+- REGISTERED: (eeeeeeeeeeeeeee) A DAMAGED BLOCK OF A REALM'S STORE ENDS ITS COMPUTER AT EACH FIRST READ OF IT (older;
+  for P7: what a store does about it). (hhhhhhhhhhhhhhh) THE WINDOW CAN DRAW THE BED OF SUCH A RIVER'S MOUTH WRONG (read
+  in the code; older; class 5; the terrain track's): a piece of ground that was built before the bank's tile came is not
+  built again when it comes. Its cure is known: the same words that rule (w) reads (`FineBook::rivers_under`) in what
+  the client calls whole.
+- LIMITS, each one stated:
+  - One planet's realm sends 160 MiB of ground a second. Above that, some 130 pilots at 1 km/s each over ground of their
+    own, its own pace is the limit. One gateway takes 2.5 MiB a tick from one planet.
+  - At a login of many players at one moment the realm's READS are the limit: 120 pilots over ground of their own have
+    all of it after 82 seconds, each one the near ground first. One pilot alone has it in 15, the pace of their own
+    line.
+  - A pilot at 1 km/s makes a new view at each beat, and it stands last. Where a round of all views that wait takes
+    longer than a hold (over some 670 of them at 20 ticks a second) the pilot sees that ground later.
+  - The last of ten thousand parked ships stands fifty seconds behind its planet's start. Until then it stands where it
+    was parked. At such a start some 900 ships' ground is in the memory at one time, 1.3 GB with one tile each and 2.6
+    with two.
+  - A ship under some 1.5 km over ground that nobody solved (989 m on the home moon) costs 0.14 ms a tick as before. So
+    does a ship near an edge of a tile, for some steps. 1 000 ships that hang within a metre of the ground at one place
+    cost 47 ms a tick: the table of cells holds the cells of some 500 of them.
+  - Where nobody solved the 16 m ground a walker waits some five ticks for the 128 m one (three before).
+  - A record that one gateway took can leave the memory while another one still waits for it. The disk reads it once
+    more.
+- POSSIBLE SAVINGS, not built: a body's floor remembers the reads of its own step (Z14: of the six floors of a person
+  who stands three are different ones); a tile's levels read by their own rows; the two envelopes of a part written in
+  one buffer; a small row that says that a record stands; the heights as numbers of 16 bits.
+
+**6. A crash, and the cost.** Nothing is stored and nothing crosses. The shelf, the table of cells, the line of the
+ships and the line of the views are made again from the store and from the players' next words. A gateway that forgets
+its ground is served anew.
+- MEMORY: the table of cells 4.7 MB, the shelf's memory of what was read lately 256 MiB of the store's own cache of 0.9
+  GB, the answers some 65 000 names, 1.05 MB for each tile under a body.
+- EACH TICK: no pass over the parked ships, the bodies' tiles or the answers; the line of the views is as long as the
+  views that wait.
+
+**7. The results.**
+
+(a) THE NUMBERS, before and now. ★ THE PILOTS (the ground's part of a planet's tick, the real provider over a real store
+that the machine does not hold in its memory; each pilot flies at 1 km/s, 300 m over ground of their own, with its
+plants; "late" is a tile that the planet's own rule says the view sees and that did not come within half a second):
+
+| pilots, ticks a second | tick: middle / one in ten / one in a hundred / longest (ms) | MB a second | late, of a thousand | all log in at one moment |
+|---|---|---|---|---|
+| 40, 20 | 1.66 / 2.98 / 4.35 / 8.0 | 50.1 | 0.00 | 28 s |
+| 80, 20 | 3.49 / 5.05 / 6.20 / 6.8 | 99.5 | 0.00 | 55 s |
+| 120, 20 | 5.66 / 7.37 / 8.87 / 10.7 | 144.9 | 0.11 | 82 s |
+| 160, 20 | 7.45 / 9.15 / 10.34 / 10.5 | 148.5 | 0.94 | 109 s |
+| 40, 50 | 0.95 / 1.50 / 2.03 / 5.2 | 50.4 | 0.00 | 27 s |
+| 80, 50 | 1.74 / 2.58 / 3.29 / 4.5 | 100.4 | 0.00 | 54 s |
+| 120, 50 | 2.14 / 2.81 / 3.52 / 3.9 | 146.0 | 0.03 | 81 s |
+
+So one planet's computer feeds some 130 such pilots (25 before). ★ MANY BODIES, on the whole shard with a real store and
+real threads at 20 ticks a second:
+
+| what | now | before |
+|---|---|---|
+| 200 / 300 / 1 000 people on foot, each at a place of their own, log in at one moment: all of them may step after | 0.6 / 0.8 / 2.3 s | never / never / 439 of them ever |
+| the ticks meanwhile: middle / one in a hundred / longest (ms) | 0.9 / 1.8 / 7, 1.4 / 3.0 / 12, 4.6 / 11.5 / 27 | |
+| one more who comes thirty seconds later may step after | 4 ticks | never |
+| 1 500 parked ships, each over two tiles of its own, at a planet's start: the last one stands / all rest after | 7.8 / 9.3 s | 133 of 600 stood, the others never |
+| the tick meanwhile, and with all of them at rest | 4 to 6 ms, 0.4 ms | |
+| the memory meanwhile, in five runs | 1.9 to 3.5 GB more | |
+| a walker's floor on plain tiles, and beside a river (middle / one in a hundred) | 0.92 / 1.0 µs, 0.92 / 1.0 µs | 46 / 145 µs, 418 / 2 813 µs |
+| 200 awake ships at their places | 1.1 ms a tick; 1.3 to 1.4 while a tile is on its way | 46 ms |
+| a ship's step 30 m over plain tiles, and over tiles full of rivers (middle / one in a hundred) | 3.6 / 7 to 20 µs, 4.1 / 280 µs | 41 / 46 µs, 41 / 554 µs |
+| a ship's step in orbit | 0.08 µs | 141 µs |
+| a planet's start, its world's facts | 0.46 s | 1.43 s |
+
+(b) THE RED RUNS, each one AS PREDICTED where it is not said. The first form of the whole-field block: 40 004 writes for
+one block of 40 000 bytes. G-CELLS-ONCE with no table: 1 440 cells a step. G-CLEAR-ORBIT: 141 µs a step. G-STAND-FLEET,
+G-BODY-CROWD 2, G-ASKED 6, G-STANDS-TURN 1, G-CELLS-RIVER 1, G-STORE-BROKEN and G-BODY-LOST 2 on the text that the first
+outside reader read. G-MARK-FIRST 1 for 22 of its 44 pairs and G-MARK-STORY in 13 of 60 seeds, G-JOINED-DISK with 232
+messages of a login that never come, the shelf's list, on the text that the second one read. G-BANK-PARKED with 50 of
+180 floors off by up to 10.7 m, and 23 ships that did not know the tile; G-BANK-WALKER and G-FINAL-STANDS with floors
+that move under a body by up to 9.6 m (older). G-ANY-COUNT with the library's own panic.
+
+(c) THE GREEN RUNS: on the last text of the code (`v2`, and `fin` behind the last test alone), each count AS PREDICTED
+but for one of mine. The scenario programs of vd-tests: 24 of 25 whole, frame_conversion_e2e 16 PASS and its 2
+registered reds; 15 of them with the order of the shipped lanes, PASS; the crossing matrix 203 in both. vd-core 452,
+vd-seed 32, vd-terrain's named list 32, vd-wire 115, vd-sim 1 294 (37 ignored; I had written 1 295 and 36),
+vd-connection-plane 627 (9), vd-node 413 (9), vd-harness 139, vd-client-harness 293, vd-client's named list 238,
+vd-io-prod 217, and 222 with its hooks, forest_query 8, the ground provider's list 91 (12), and 101 with the start of a
+body and the client's tiles on the disk. The process programs PASS, but the 2 known reds of cloud_preflight_process on
+this machine (its build folder stands under a temporary folder). The wide stories in release: 300 of the provider, 2 000
+of the mark, 300 of the ship, 0 RED. Clippy with warnings as errors is clean on the nine crates.
+
+(d) THE CONTROLS: 224 one-line changes of the rules. 36 of them had no red gate at first. For 30 of these a gate was
+written or widened (among them G-CELLS-REACH, G-CELLS-RIVER 3, G-BANKS 2, G-CELLS-EDGE, G-ROOM-AHEAD, G-LATE-DISK,
+G-MARK-ASKS, G-WAIT-SHOWN, G-STAND-RIDES). Four lines did nothing, and they went out of the text (the count of the rows
+in a warming; two places where a ship left the line, because its turn finds nobody anyway; a round about a tile that no
+ground reads). Two stay, and no gate can see them: a term of the proof of (k)'s bound, and a name that both halves of a
+memory forget. The other 218 are RED, each one by a gate of its own rule. All 218 ran once more on the last text: 217
+RED at once. The one that stayed green had lost its gate to a newer rule (how far a thing may be asked for before its
+turn): G-RING 2 holds it now.
+
+(e) WRONG IN THE FIRST FORMS, each one found before any commit:
+- (s): revision 4's text asked in each tick for 64 whole records of the bodies' ground and took 8. The first outside
+  reader ran it: 200 people who log in at 200 places never step, nor does who comes later; of 3 000 ships with two tiles
+  each 133 stand, and the others never. LESSON: a pull that asks for more than it takes, over a memory that drops the
+  oldest, never ends.
+- (t): the turns went round by the ships' numbers, so each ship asked in its first round and stood in its second one.
+  And a look whether a ship "is stood" was asked of a set that no text filled any more.
+- (u): a tile's two answers came one after the other, and the first one was forgotten before the second one came.
+  LESSON: a memory that forgets is no memory for a question of two steps.
+- (v), four forms. The first one served the views in the order of who got nothing for the longest time; the ties were
+  broken by the tick, so another number of views moved the whole order. The second one sent a view that waits for the
+  disk to the end of the line, so what was read for it was dropped. The third one had no bound for what is READ. The
+  fourth one looked at each view's names again and again in each tick (two thirds of the tick). Then two stalls of
+  single views, found by a column of the reading that nobody had asked for: a tile that was on its way with its coarse
+  levels alone counted as one that went, and what the mark had passed because the gateway held it was not looked at when
+  the gateway had let it go.
+- (v), the fifth form, which passed all of its gates, 163 controls and the whole runs: THE MARK HAD TWO MEMORIES OF WHAT
+  IS DUE. It asked again for what waits before it looked at what had landed in front of it. The second outside reader
+  joined the real parts and ran it: 2 of 36 lone logins over land that nobody saw stop for good, 14 of 80 pilots in a
+  rush, a second player at that place gets nothing either, and some 27 such views stop everybody behind their gateway.
+  LESSON: where two parts were each tested against a played other side, build one gate that joins the real ones, with
+  every resource that the game has (G-JOINED-DISK; its rig had no disk before).
+- (w), the first form asked the next tile to be HELD round a wide river and forgot who else reads that ground: whether
+  the ground is final, what a ship at rest knows. LESSON: a new question about the ground must be asked by each of its
+  readers.
+- (k) was first a table that the loader makes; at the slopes of the home planet (32 degrees) it cleared a ship only 60 m
+  up.
+- The class of the paced thread, a second handle that writes, a memo of whole floors: tried or worked out, and refused.
+
+(f) FAILED AS WRITTEN, and NOT PREDICTED:
+- The pilots' ticks were twice what I had predicted in six of the first readings (the names of the lists, and not the
+  bytes, were the limit; then the letting go; then the marks). The machine moves a thread that sleeps between its ticks
+  to its slow cores, so one text reads up to three times as long from one run to the next. The paced readings turn round
+  now and do not sleep.
+- The logins of many pilots come at 110 MB a second and not at 168: the reads are the limit there. The parked ships'
+  ticks at a start were 6.5 to 7.9 ms where I had predicted 2 to 4: nine floors a ship and not five (Z14), and each cell
+  asked whether it waits (Z15). That reading found (Z15).
+- Four gates failed at their first run by the bounds of their own fixtures (a place on the middle line of a face, which
+  is an edge of tiles; a count of far bends that was a guess; a creek that is as wide as its river only at the very end
+  of its last piece; the census's questions). Each one was corrected in the test, never the rule.
+- G-CELLS-SAME did not see the fault of (w), because two tiles of a place nearly always land in one tick there: its disk
+  answers late for one of them now.
+- Most of the 36 controls with no red gate were predicted red. Each one is counted in (d).
+
+(g) READERS. The first outside reader read the code of revision 4 and ran it: eleven findings, all of them true, each
+one cured. The second one read revision 6's text with the cures: thirteen findings, all of them true: five faults (two
+of them older: the river's far bank and the library), five places with no gate, one number that the operator lacked, one
+choice that is stated now, one comment. Their own stories and logins ran again on the last text: 210 random stories, 400
+orders of plants, 100 logins at a place that stands in part and 54 joined logins, and nothing stops.
+
+(h) OLDER TESTS RESTATED, each one by its rule: the stand's two about the ground that is kept for every ship (rule (i)),
+the tread's count of a walker's tiles (rule (z)), the ship's order of its first tick's views and its bound on what is
+asked ahead (rule (v)), the readings' fixtures. No scenario is gone.
+
+(i) STILL OWED: HR5's coverage of this part and the cluster gates (B74), and a window session with many clients. NEXT:
+F8-17b, a star system full of pilots.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

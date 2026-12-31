@@ -350,6 +350,13 @@ fn join_record_parts(parts: &[ArtifactRecordPart], row_empty: bool) -> Option<Ve
     whole.then(|| parts.iter().flat_map(|p| p.bytes.iter().copied()).collect())
 }
 
+/// ★ The digest that the head of the stored artifact states; `None` with no head, or one that does not read. [`read_artifact`] is what proves it.
+#[must_use]
+pub fn stored_digest(store: &dyn Store) -> Option<[u64; 2]> {
+    let head = decode_artifact_head(&store.get(&artifact_head_key())?);
+    head.ok().map(|head| head.digest)
+}
+
 /// ★ READ the artifact back under `world_tag` for a lattice of `edge`: `Ok(None)` with no head
 /// (never solved here), the artifact when every row is present and agrees, or a REFUSAL by name.
 ///

@@ -23,11 +23,12 @@ use std::sync::Arc;
 use vd_sim::io::Store;
 use vd_terrain::BodyDefinition;
 use vd_terrain::artifact::Artifact;
+use vd_terrain::macro_lattice::MacroLattice;
 use vd_terrain::solve::SolveWords;
 
 use crate::artifact_store::{
-    read_artifact, read_far_shares, read_sea_wind, read_season_rows, read_words, words_digest,
-    write_artifact, write_far_shares, write_sea_wind, write_season_rows, write_words,
+    read_artifact, read_far_shares, read_sea_wind, read_season_rows, read_words, stored_digest,
+    words_digest, write_artifact, write_far_shares, write_sea_wind, write_season_rows, write_words,
 };
 use crate::artifact_worker::{ArtifactWorker, SolveJob};
 use vd_terrain::sea_wind::{SeaWind, SeasonRows};
@@ -60,14 +61,41 @@ pub struct Landed {
     pub climate: bool,
 }
 
+/// ★ WHAT A WORLD SAYS OF ITSELF, worked out once in its shard's life (F8-17a, rule (h); ruling PH83; the step 1 plan's §3.127): each word is a pass over
+/// every row. On the home planet the digest takes 0.1 s and the range 0.25 s, and the start of a planet's computer worked the one out nine
+/// times and the other twice, on one tick (RUN).
+///
+/// **Example.** The computer of the home planet stops, and the next one starts. Some seconds later it hears its charter and reads its world, and a
+/// second earlier than before the pilots who fly there have their ground again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldFacts {
+    pub digest: [u64; 2],
+    /// The lowest and the highest ground that any column reads, whole metres over the body's radius (`Artifact::drawn_range_m`).
+    pub drawn_m: (i32, i32),
+}
+
+impl WorldFacts {
+    /// The facts of `artifact`, worked out here.
+    #[must_use]
+    pub fn of(artifact: &Artifact, lattice: &MacroLattice) -> WorldFacts {
+        WorldFacts {
+            digest: artifact.digest(),
+            drawn_m: artifact.drawn_range_m(lattice),
+        }
+    }
+}
+
 /// The artifact's state on this shard.
 pub struct ArtifactBoot {
     world_tag: u64,
+    lattice: MacroLattice,
     /// The digest of the words this body is solved from (ruling B141), written beside a world that lands.
     words: u64,
     /// ★ THE WORDS' OWN (the rivers' laws, B341): the node law's words and the body's year, for the fine solves' seasons.
     solve_words: SolveWords,
     artifact: Option<Arc<Artifact>>,
+    /// ★ What that world says of itself; `None` with no world.
+    facts: Option<WorldFacts>,
     /// ★ THE SEA'S WIND (ruling B109), once computed or read; `None` while owed or where the world has none.
     wind: Option<Arc<SeaWind>>,
     /// ★ EACH SEASON'S AIR BY LATITUDE (ruling B147), once computed or read: the storms' season, server-private.
@@ -150,9 +178,14 @@ impl ArtifactBoot {
                     // ★ THE SEA'S WIND (ruling B109): read beside the world, or computed once by the worker when the world
                     // has one and the store does not hold it yet (a world solved before the wind was kept).
                     let artifact = Arc::new(artifact);
-                    let wind = read_sea_wind(store, artifact.digest()).map(Arc::new);
+                    // (The digest is the head's word: the read has just proved it.)
+                    let facts = WorldFacts {
+                        digest: stored_digest(store).expect("the head was read"),
+                        drawn_m: artifact.drawn_range_m(&lattice),
+                    };
+                    let wind = read_sea_wind(store, facts.digest).map(Arc::new);
                     // ★ B147 — and the season rows from the same chain: a world kept before them computes both again.
-                    let rows = read_season_rows(store, artifact.digest()).map(Arc::new);
+                    let rows = read_season_rows(store, facts.digest).map(Arc::new);
                     let owed = (wind.is_none() | rows.is_none())
                         & vd_terrain::sea_wind::blows(words, &artifact);
                     let job = SolveJob {
@@ -171,7 +204,7 @@ impl ArtifactBoot {
                                 wind.as_deref(),
                                 Some(&laws),
                             );
-                            read_far_shares(store, artifact.digest(), input)
+                            read_far_shares(store, facts.digest, input)
                         })
                         .flatten()
                         .map(Arc::new);
@@ -185,9 +218,11 @@ impl ArtifactBoot {
                     }
                     return Ok(ArtifactBoot {
                         world_tag,
+                        lattice,
                         words: digest,
                         solve_words: *words,
                         artifact: Some(artifact),
+                        facts: Some(facts),
                         wind,
                         rows,
                         far,
@@ -218,9 +253,11 @@ impl ArtifactBoot {
         debug_assert!(started | hold, "a fresh worker starts");
         Ok(ArtifactBoot {
             world_tag,
+            lattice,
             words: digest,
             solve_words: *words,
             artifact: None,
+            facts: None,
             wind: None,
             rows: None,
             far: None,
@@ -239,9 +276,10 @@ impl ArtifactBoot {
         let done = done?;
         let new_artifact = done.artifact.is_some();
         if let Some(artifact) = done.artifact {
+            self.facts = Some(WorldFacts::of(&artifact, &self.lattice));
             self.artifact = Some(Arc::new(artifact));
         }
-        let digest = self.artifact.as_ref().map(|a| a.digest());
+        let digest = self.facts.map(|facts| facts.digest);
         if let Some(store) = store {
             if new_artifact && let Some(artifact) = self.artifact.as_ref() {
                 // ★ B141: the words it was solved from, staged first so the world's one commit carries them.
@@ -305,6 +343,12 @@ impl ArtifactBoot {
     #[must_use]
     pub fn artifact(&self) -> Option<&Arc<Artifact>> {
         self.artifact.as_ref()
+    }
+
+    /// ★ What the artifact says of itself, once it is here ([`WorldFacts`]).
+    #[must_use]
+    pub fn facts(&self) -> Option<WorldFacts> {
+        self.facts
     }
 
     /// Whether the worker is still solving.
@@ -373,6 +417,10 @@ mod tests {
         assert!(!boot.solving());
         let first = boot.artifact().expect("held").clone();
         assert_eq!(boot.poll(Some(&mut store)), None);
+        // ★ (F8-17a, rule (h)) What each boot says of the world that it holds is what a pass over its rows says.
+        let lattice = moon.macro_lattice().expect("a lattice");
+        let facts = Some(WorldFacts::of(&first, &lattice));
+        assert_eq!(boot.facts(), facts, "of a world that was solved here");
         // 2. The next boot reads.
         let again = ArtifactBoot::begin(
             Some(&store),
@@ -384,6 +432,7 @@ mod tests {
         .expect("begins");
         assert!(!again.solving());
         assert_eq!(again.artifact().map(|a| a.as_ref()), Some(first.as_ref()));
+        assert_eq!(again.facts(), facts, "of a stored one");
         // ★ THE FAR SHARES (ruling B247 item 3): folded with the first solve and read beside the world; a store that lost
         // them (or holds them folded from other inputs) folds them alone, the climate it holds untouched.
         let far = again.far().expect("the far shares are read").clone();
@@ -470,6 +519,7 @@ mod tests {
         )
         .expect("begins");
         assert_eq!(other.solving, Some(SolveReason::AnotherBuild));
+        assert_eq!(other.facts(), None, "no world is held");
         other.poll(Some(&mut store));
         assert_eq!(
             crate::artifact_store::read_artifact(

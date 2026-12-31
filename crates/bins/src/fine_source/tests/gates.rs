@@ -2,6 +2,7 @@
 
 use super::*;
 use vd_sim::stub::fine_ship::NONE_HELD;
+use vd_sim::stub::stand::Patch;
 
 /// A body small enough to look at every tile of it.
 pub(super) fn small_world(lakes: &[Lake]) -> World {
@@ -596,16 +597,22 @@ impl Ship {
     pub(super) fn reads_everything(&mut self, rig: &Rig) {
         let reads: Vec<(RecordName, u8)> = self.places.iter().flat_map(Open::reads).collect();
         for (record, need) in reads {
-            let fact = self.fact(rig, record);
-            if fact.finest > need {
+            if self.fact(rig, record).is_none_or(|fact| fact.finest > need) {
                 continue;
             }
             let store = rig.store.as_ref().map(|store| store as &dyn Store);
-            let read = rig.work.read(store, record, NONE_HELD, need);
-            if read.is_none() {
+            let read = match rig.work.read(store, record, NONE_HELD, need) {
+                // (The disk is asked for it: the next time it is here.)
+                Opened::NotYet if rig.disk.is_some() => {
+                    rig.work.ahead(store, record, NONE_HELD, need);
+                    continue;
+                }
+                read => opened(read),
+            };
+            if read.is_none() & rig.disk.is_none() {
                 assert!(rig.stored(record).finest > need, "{record:?} stands");
             }
-            let read = read.and_then(|(mut cargo, _)| unloaded(cargo.as_mut(), store).ok());
+            let read = read.and_then(|mut cargo| unloaded(cargo.as_mut(), store).ok());
             if read.is_none() {
                 self.facts.insert(record, Stored::NOTHING);
             }
@@ -639,7 +646,7 @@ fn a_plants_record_on_its_way_goes_on_as_it_was() {
     let open = |rig: &Rig| {
         let store = rig.store.as_ref().map(|store| store as &dyn Store);
         let read = rig.work.read(store, plants_of(key), NONE_HELD, 0);
-        read.expect("it stands").0
+        opened(read).expect("it stands")
     };
     let next = |rig: &Rig, cargo: &mut Box<dyn Cargo>| {
         cargo.next(rig.store.as_ref().map(|store| store as &dyn Store))
@@ -1383,7 +1390,7 @@ fn the_ground_under_a_parked_child_is_made_with_nobody_looking() {
     let mut rig = dry_rig(&world);
     let kept = [base(Face::PosX, 1, 1), fine(Face::PosX, 12, 12)];
     let bodies = rig.work.bodies();
-    bodies.keep(kept.into_iter().collect());
+    bodies.keeps_these(kept.into_iter().collect());
     let told = rig.run(&mut Ship::default());
     let truth = rig.truth();
     let word = |key: LKey| {
@@ -1417,17 +1424,23 @@ fn the_ground_under_a_parked_child_is_made_with_nobody_looking() {
         assert_eq!(bodies.word(key), Some(word));
     }
     let content = |book: &FineBook, tile| book.rivers(tile).and_then(carried);
-    let [base, finer] = bodies.now().books;
-    assert_eq!(content(&base, kept[0].1), truth.finished(kept[0]));
-    assert_eq!(content(&finer, kept[1].1), truth.finished(kept[1]));
+    let now = bodies.now();
+    let [base, finer] = now.books();
+    assert_eq!(content(base, kept[0].1), truth.finished(kept[0]));
+    assert_eq!(content(finer, kept[1].1), truth.finished(kept[1]));
     assert_eq!(bodies.held().0, 2);
     drop(truth);
     assert!(rig.holds_nothing(), "the work itself holds none of it");
     // It is let go when the child leaves, and that is no news; read back, it is the same ground.
-    bodies.keep(BTreeSet::new());
+    bodies.keeps_these(BTreeSet::new());
     assert_eq!(bodies.held(), (0, 0));
     assert_eq!(bodies.take_changed(), []);
-    bodies.keep(BTreeSet::from([kept[1]]));
+    assert_eq!(
+        bodies.first_kept(),
+        Some(kept[0]),
+        "where the advance begins"
+    );
+    bodies.keeps_these(BTreeSet::from([kept[1]]));
     rig.run(&mut Ship::default());
     assert_eq!(bodies.take_changed(), [news[1]]);
 }
@@ -1445,7 +1458,7 @@ fn a_parked_childs_ground_goes_before_the_copies_and_a_moving_bodys_after() {
         if moving {
             bodies.tread([radius_m + 900.0, 0.0, 0.0], 0.0);
         } else {
-            bodies.keep(BTreeSet::from([base(Face::PosX, 1, 1)]));
+            bodies.keeps_these(BTreeSet::from([base(Face::PosX, 1, 1)]));
         }
         let mut ship = Ship::of(Open {
             ground: vec![(copies, 2)],
@@ -1469,9 +1482,9 @@ fn a_parked_childs_ground_goes_before_the_copies_and_a_moving_bodys_after() {
     assert!(moving.len() > 1, "the ground under the body follows");
 }
 
-/// ★ G-GROUND-LEAVES, the shard's half: the ground round a place where a body moved stays for ten seconds after the
+/// ★ G-GROUND-LEAVES, the shard's half: the ground round a place where a body moved stays for three seconds after the
 /// last step there, and leaves then; that is no news. When something comes back it is read from the store, and its word
-/// is the same.
+/// is the same. (★ RESTATED with rule (z) of F8-17a: it was ten seconds, and the ground of both levels.)
 #[test]
 fn the_ground_of_a_body_that_left_leaves_without_a_change() {
     let world = small_world(&[]);
@@ -1479,10 +1492,14 @@ fn the_ground_of_a_body_that_left_leaves_without_a_change() {
     let bodies = rig.work.bodies();
     let at = [0.0, 0.0, world.body.radius_m() + 600.0];
     let mut ship = Ship::default();
-    bodies.tread(at, 0.0);
+    rig.steps = vec![at];
     rig.run(&mut ship);
+    rig.steps.clear();
     let (held, _) = bodies.held();
-    assert!(held >= 2, "a tile of each level at the least");
+    assert_eq!(
+        held, 4,
+        "the tiles of the finest level round the middle of a face"
+    );
     // (Every tile that was made was news; the bodies hold some of them.)
     let mut first = bodies.take_changed();
     first.retain(|(key, word)| bodies.word(*key) == Some(*word));
@@ -1501,7 +1518,7 @@ fn the_ground_of_a_body_that_left_leaves_without_a_change() {
         bodies.held() == (0, 0)
     });
     let left = left.expect("it leaves");
-    assert!((180..=220).contains(&left), "{left} ticks");
+    assert!((50..=80).contains(&left), "{left} ticks");
     assert_eq!(bodies.take_changed(), []);
     let reads = rig.asked_store();
     bodies.tread(at, 0.0);
@@ -1513,8 +1530,18 @@ fn the_ground_of_a_body_that_left_leaves_without_a_change() {
 
 /// ★ A LAKE DRAINS UNDER A PARKED CHILD: the child stands on the ground that it has until the new one is made, and then
 /// the ground is another one, by its word.
+///
+/// ★ And where the child is at rest, so that nobody holds its tile (G-BODY-LOST; F8-17a, rule (i); the step 1 plan's
+/// §3.127): the realm takes the tile's record back, and that is news with the word that nobody knows. The child asks for
+/// its ground, the tile is made with nobody looking, and it comes with its new word. PREDICTED before its run: PASSES.
 #[test]
 fn a_parked_child_keeps_its_ground_until_the_new_one_is_made() {
+    for is_held in [true, false] {
+        a_lake_drains_under_a_parked_child(is_held);
+    }
+}
+
+fn a_lake_drains_under_a_parked_child(is_held: bool) {
     let world = small_world(&[(lake_at(Face::PosX, (15, 12), 1), 300)]);
     let none = BTreeMap::new();
     // (A seed whose lake holds in the child's tile and passes lower in the other one of its tiles.)
@@ -1543,14 +1570,23 @@ fn a_parked_child_keeps_its_ground_until_the_new_one_is_made() {
     rig.give(&finished_at, &older);
     // The realm's own work, the far lakes' list, finds the lower pass.
     let bodies = rig.work.bodies();
-    bodies.keep(BTreeSet::from([key]));
+    let asks = || bodies.keeps_these(BTreeSet::from([key]));
+    if is_held {
+        asks();
+    }
+    let is_known = |word: &u64| *word != Patch::UNKNOWN;
     let (mut ship, mut words) = (Ship::default(), Vec::new());
     for _ in 0..300 {
         rig.tick(&mut ship);
         let news = bodies.take_changed().into_iter();
-        words.extend(news.filter(|(made, _)| *made == key).map(|(_, word)| word));
-        let stands = bodies.word(key);
-        assert_eq!(stands, words.last().copied(), "it stands on the last news");
+        let news = news.filter(|(made, _)| *made == key).map(|(_, word)| word);
+        let news: Vec<u64> = news.collect();
+        if !news.iter().all(is_known) {
+            asks();
+        }
+        words.extend(news);
+        let last = words.last().copied().filter(is_known);
+        assert_eq!(bodies.word(key), last, "it stands on the last news");
         rig.answer_all();
     }
     assert!(rig.holds_nothing(), "the work is done");
@@ -1558,7 +1594,12 @@ fn a_parked_child_keeps_its_ground_until_the_new_one_is_made() {
     let newer = newer.expect("every lake settled");
     assert_ne!(newer, older);
     let word = crate::body_ground::word_of;
-    assert_eq!(words, [word(&older), word(&newer)]);
+    let first = if is_held {
+        word(&older)
+    } else {
+        Patch::UNKNOWN
+    };
+    assert_eq!(words, [first, word(&newer)]);
 }
 
 /// ★ A JOB THAT PANICS IS A REFUSAL, AND ITS WORKER GOES ON (F8-15d): the provider's own thread, and not a played one,

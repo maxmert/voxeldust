@@ -274,6 +274,58 @@ pub fn normalize(v: [f64; 3]) -> [f64; 3] {
     [v[0] / len, v[1] / len, v[2] / len]
 }
 
+/// ★ WHERE A DIRECTION STANDS AMONG THE CENTRES OF THE CELLS (F8-17a, rule (f); ruling PH83; the step 1 plan's §3.127): on which face,
+/// between which of its rung-0 cells, and how far on from the one before to the next one along each of the face's axes. The curve
+/// between the cells reads the four by four cells round it ([`Self::cells`]), so a host that keeps a cell's height by its face and its
+/// two numbers reads each cell once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AmongCells {
+    pub face: Face,
+    /// The cell whose centre is the last one that is not past the direction, along each axis: the second column and the second row
+    /// of the four by four. (A number under nought is a cell past the face's edge.)
+    pub cell: (i32, i32),
+    /// The fraction from that centre to the next one along the first axis and along the second one, in `[0, 1)`.
+    pub ta: f64,
+    pub tb: f64,
+}
+
+impl AmongCells {
+    /// The four by four cells round the direction, row by row (`row * 4 + column`), by their two numbers on the face's grid.
+    #[must_use]
+    pub fn cells(&self) -> [(i32, i32); 16] {
+        let (i, j) = self.cell;
+        std::array::from_fn(|k| {
+            let k = k as i32;
+            (i - 1 + (k & 3), j - 1 + (k >> 2))
+        })
+    }
+}
+
+/// Where the direction `dir` stands among the rung-0 cells of a body with `n0` of them along a face's edge.
+#[must_use]
+pub fn among_cells(dir: [f64; 3], n0: u32) -> AmongCells {
+    let face = face_of(dir);
+    let (t, s) = face_coords(face, dir);
+    let n = f64::from(n0);
+    let cu = (unbend(t) + 1.0) * 0.5 * n - 0.5;
+    let cv = (unbend(s) + 1.0) * 0.5 * n - 0.5;
+    let (i, j) = (cu.floor(), cv.floor());
+    AmongCells {
+        face,
+        cell: (i as i32, j as i32),
+        ta: cu - i,
+        tb: cv - j,
+    }
+}
+
+/// The direction of the centre of a rung-0 cell, by its two numbers on `face`'s grid with `n0` cells along an edge. The centre of one past
+/// the face's edge lies on the bend's own continuation: a direction on the next face.
+#[must_use]
+pub fn cell_centre(face: Face, (i, j): (i32, i32), n0: u32) -> [f64; 3] {
+    let along = |k: i32| (f64::from(k) + 0.5) / f64::from(n0) * 2.0 - 1.0;
+    direction(face, along(i), along(j))
+}
+
 /// ★ THE SIXTEEN CELLS ROUND A DIRECTION (the physics track's cure of S1.6's downhill defect, part A; the step 1 plan's
 /// §3.25): the directions of the centres of the 4 × 4 rung-0 cells round `dir` (`n0` cells along a face's edge), from one
 /// cell before the point to two after along each of the face's axes (rows along the second axis, columns along the first,
@@ -295,24 +347,11 @@ pub struct CellStencil {
 /// ★ THE STENCIL OF [`between_cells`]: the sixteen cells round `dir` and its fractions (see [`CellStencil`]).
 #[must_use]
 pub fn cell_stencil(dir: [f64; 3], n0: u32) -> CellStencil {
-    let face = face_of(dir);
-    let (t, s) = face_coords(face, dir);
-    let n = f64::from(n0);
-    let cu = (unbend(t) + 1.0) * 0.5 * n - 0.5;
-    let cv = (unbend(s) + 1.0) * 0.5 * n - 0.5;
-    let (i, j) = (cu.floor(), cv.floor());
-    let mut dirs = [[0.0; 3]; 16];
-    for row in 0..4_u8 {
-        for column in 0..4_u8 {
-            let a = (i + f64::from(column) - 0.5) / n * 2.0 - 1.0;
-            let b = (j + f64::from(row) - 0.5) / n * 2.0 - 1.0;
-            dirs[usize::from(row * 4 + column)] = direction(face, a, b);
-        }
-    }
+    let among = among_cells(dir, n0);
     CellStencil {
-        dirs,
-        ta: cu - i,
-        tb: cv - j,
+        dirs: among.cells().map(|cell| cell_centre(among.face, cell, n0)),
+        ta: among.ta,
+        tb: among.tb,
     }
 }
 
@@ -740,6 +779,76 @@ mod tests {
         );
         assert!(worst_jump <= 1.0e-7, "the read is continuous: {worst_jump}");
         assert!(worst_kink < 1.0e-4, "its slope is continuous: {worst_kink}");
+    }
+
+    /// The stencil as it was written before a cell had a name (F8-17a): the centres' face parameters from the column's and the row's
+    /// distance from the point's own cell.
+    fn stencil_before(dir: [f64; 3], n0: u32) -> CellStencil {
+        let face = face_of(dir);
+        let (t, s) = face_coords(face, dir);
+        let n = f64::from(n0);
+        let cu = (unbend(t) + 1.0) * 0.5 * n - 0.5;
+        let cv = (unbend(s) + 1.0) * 0.5 * n - 0.5;
+        let (i, j) = (cu.floor(), cv.floor());
+        let mut dirs = [[0.0; 3]; 16];
+        for row in 0..4_u8 {
+            for column in 0..4_u8 {
+                let a = (i + f64::from(column) - 0.5) / n * 2.0 - 1.0;
+                let b = (j + f64::from(row) - 0.5) / n * 2.0 - 1.0;
+                dirs[usize::from(row * 4 + column)] = direction(face, a, b);
+            }
+        }
+        CellStencil {
+            dirs,
+            ta: cu - i,
+            tb: cv - j,
+        }
+    }
+
+    /// ★ G-CELLS-SAME, the stencil's part (F8-17a, rule (f)): THE CENTRE OF A CELL BY ITS NAME IS THE CENTRE THAT THE STENCIL HAD, to the
+    /// bit, wherever a direction points: all over the globe, at the edges of the faces and at the cube's corners, for a small
+    /// moon and for the largest ladder. So a host that keeps a cell's height by its name gives each read the height that it had.
+    ///
+    /// PREDICTED before its run: PASSES (whole and half numbers are exact as numbers of 64 bits).
+    #[test]
+    fn g_cells_same_a_cells_centre_by_its_name_is_the_stencils_to_the_bit() {
+        let mut seen = std::collections::BTreeSet::new();
+        for n0 in [1_024, 157_080, HOME_N0, 1 << 27] {
+            let n = f64::from(n0);
+            for k in 0..3_000_u32 {
+                let (x, y) = (f64::from(k) * 0.618_034, f64::from(k) * 0.754_878);
+                let (x, y) = (x - x.floor(), y - y.floor());
+                // Every third one within two cells of a face's edge, and every ninth one of a corner.
+                let edge = |u: f64| 1.0 - u * 4.0 / n;
+                let (a, b) = match k % 9 {
+                    0 => (edge(x), edge(y)),
+                    3 => (edge(x), 2.0 * y - 1.0),
+                    6 => (2.0 * x - 1.0, -edge(y)),
+                    _ => (2.0 * x - 1.0, 2.0 * y - 1.0),
+                };
+                let face = Face::from_index((k / 9 % 6) as u8).expect("a face");
+                let dir = direction(face, a, b);
+                let now = cell_stencil(dir, n0);
+                assert_eq!(now, stencil_before(dir, n0), "{n0} {face:?} {a} {b}");
+                let AmongCells { face, cell, .. } = among_cells(dir, n0);
+                let side = |c: i32| [c < 1, c > n0 as i32 - 4];
+                seen.insert((face, side(cell.0), side(cell.1)));
+            }
+        }
+        let (low, inside, high) = ([true, false], [false, false], [false, true]);
+        for face in (0..6).filter_map(Face::from_index) {
+            for sides in [
+                (high, high),
+                (high, inside),
+                (inside, low),
+                (inside, inside),
+            ] {
+                assert!(
+                    seen.contains(&(face, sides.0, sides.1)),
+                    "{face:?} {sides:?}"
+                );
+            }
+        }
     }
 
     /// The read answers nothing where one of its sixteen cells is not held; near a face's edge its stencil reads the next

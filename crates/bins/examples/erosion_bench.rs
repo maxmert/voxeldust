@@ -2066,7 +2066,7 @@ fn main() {
     // first.
     if let Some(v) = sarg("--fine-work") {
         use vd_core::ground_place::GroundTile;
-        use vd_sim::stub::fine_ship::{FineTiles, GroundWork, Kind, NONE_HELD, Stored};
+        use vd_sim::stub::fine_ship::{FineTiles, GroundWork, Kind, NONE_HELD, Opened, Stored};
         let k: Vec<i32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         let face = Face::from_index(k[0] as u8).expect("a face");
         let body = body.with_sea_m(artifact.sea());
@@ -2177,7 +2177,7 @@ fn main() {
         // A record's messages from the level `to` up: how many, and their bytes.
         let sent = |tile: GroundTile, to: u8| -> (usize, usize) {
             let record = (tile, Kind::Ground);
-            let Some((mut cargo, _)) = work.read(Some(&store), record, NONE_HELD, to) else {
+            let Opened::Cargo(mut cargo, _) = work.read(Some(&store), record, NONE_HELD, to) else {
                 return (0, 0);
             };
             let (mut parts, mut bytes) = (0, 0);

@@ -1136,26 +1136,40 @@ pub fn decode_water_levels_runon(
     decode_finished(bytes, level, true)
 }
 
+/// The head of a finished water record of `level`: its form, its levels' count and its side's shift; and its codes. `None` where the bytes are none.
+fn finished_head(bytes: &[u8], level: FineLevel) -> Option<([u8; 3], &[u8])> {
+    let [form, count, ts, rest @ ..] = bytes else {
+        return None;
+    };
+    let means = level.mean_levels();
+    let is_one = matches!(*form, WATER_TILE_FORM | RIVER_TILE_FORM | RUNON_TILE_FORM)
+        & (u32::from(*count) == means + 1)
+        & (u32::from(*ts) >= means)
+        & (*ts <= 16);
+    is_one.then_some(([*form, *count, *ts], rest))
+}
+
 /// [`decode_water_levels_runon`], the fold read when `fold` asks for it.
 fn decode_finished(
     bytes: &[u8],
     level: FineLevel,
     fold: bool,
 ) -> Option<(u32, WaterLevels, RunonFold)> {
-    let [form, count, ts, rest @ ..] = bytes else {
-        return None;
-    };
-    let means = level.mean_levels();
-    if !matches!(*form, WATER_TILE_FORM | RIVER_TILE_FORM | RUNON_TILE_FORM)
-        | (u32::from(*count) != means + 1)
-        | (u32::from(*ts) < means)
-        | (*ts > 16)
-    {
-        return None;
-    }
+    let ([form, count, ts], rest) = finished_head(bytes, level)?;
     let (levels, runon) =
-        decode_water_codes(rest, 1usize << ts, (0, usize::from(*count)), *form, fold)?;
-    Some((u32::from(*ts), levels, runon))
+        decode_water_codes(rest, 1usize << ts, (0, usize::from(count)), form, fold)?;
+    Some((u32::from(ts), levels, runon))
+}
+
+/// ★ THE FINEST HEIGHTS OF A FINISHED RECORD ALONE (F8-17a, rule (s); ruling PH83; the step 1 plan's §3.127): the side's shift, and the height of each
+/// cell of the level itself. Beside the rivers ([`decode_river_list`]) a body stands on nothing else, so its water, its mean levels and its run-on
+/// fold are passed over unread. `None` as [`decode_water_levels`] where the head or these heights do not decode.
+#[must_use]
+pub fn decode_ground(bytes: &[u8], level: FineLevel) -> Option<(u32, Vec<i32>)> {
+    let ([_, _, ts], mut codes) = finished_head(bytes, level)?;
+    let side = 1usize << ts;
+    let heights = pop_code(&mut codes, side, side)?;
+    Some((u32::from(ts), heights))
 }
 
 /// ★ THE LEVELS `lo .. hi` OF A FINISHED WATER RECORD as one record of [`WATER_RANGE_FORM`] (ruling B86 item 3, far
@@ -1482,6 +1496,10 @@ mod tests {
         );
         assert_eq!(decode_water_levels(&bytes, L1), Some((5, read.clone())));
         assert_eq!(
+            decode_ground(&bytes, L1),
+            Some((5, read.heights[0].clone()))
+        );
+        assert_eq!(
             decode_levels(&bytes, L1),
             None,
             "the old form's reader refuses it"
@@ -1594,6 +1612,36 @@ mod tests {
             decode_water_levels(&record, L1),
             decode_water_levels(&plain, L1)
         );
+        // ★ The ground that a body stands on (F8-17a): the finest heights, with the list and without it. No other form, no other level's record, and none
+        // that ends within them.
+        let ground = Some((5, levels.heights[0].clone()));
+        assert_eq!(decode_ground(&record, L1), ground);
+        assert_eq!(decode_ground(&plain, L1), ground);
+        let coded = plain.len() - 3;
+        for (what, torn) in [
+            ("empty", Vec::new()),
+            ("its head", plain[..2].to_vec()),
+            ("within the heights", plain[..12].to_vec()),
+            (
+                "a range",
+                water_range_record(&plain, 0, 2).expect("a range"),
+            ),
+            ("another form", [&[0][..], &plain[1..]].concat()),
+            (
+                "one level fewer",
+                [&[plain[0], n as u8], &plain[2..]].concat(),
+            ),
+            (
+                "a side of a cell",
+                [&[plain[0], plain[1], 0], &plain[3..]].concat(),
+            ),
+            (
+                "a side past any",
+                [&[plain[0], plain[1], 17], &plain[3..]].concat(),
+            ),
+        ] {
+            assert_eq!(decode_ground(&torn, L1), None, "{what} of {coded} bytes");
+        }
         assert_eq!(decode_river_list(&record), Some(links.clone()));
         assert_eq!(decode_river_list(&plain), Some(Vec::new()));
         // A range from level 0 carries the list, one past it does not; a cut from level 0 of a level-0 range keeps it.
@@ -1657,6 +1705,10 @@ mod tests {
         assert_eq!(record[0], RUNON_TILE_FORM);
         let (ts, back, runon) = decode_water_levels_runon(&record, L1).expect("decodes");
         assert_eq!(Some((ts, back.clone())), decode_water_levels(&water, L1));
+        assert_eq!(
+            decode_ground(&record, L1),
+            Some((5, back.heights[0].clone()))
+        );
         assert_eq!(decode_water_levels(&record, L1), Some((5, back)));
         let expected: RunonFold = [None, None]
             .into_iter()

@@ -566,6 +566,36 @@ mod tests {
         assert_eq!(out, vec![RealmId::Planet(1), RealmId::Planet(2)]);
     }
 
+    /// ★ G-ANY-COUNT (F8-17a; the step 1 plan's §3.127): an index of any count of children takes each of them out and in again. With `rstar` 0.13.0 the leaves of
+    /// a tree of 49 to 55 children (of 385 to 447, …) stood on different levels, and the next one that went in could stop the program: fifty ships are parked
+    /// on a planet, its computer starts, and the first of them that is carried onto its ground ends it.
+    #[test]
+    fn g_any_count_of_children_takes_each_one_out_and_in_again() {
+        let mut dice = crate::rng::SplitMix64::new(0xF817);
+        for count in (1..=130).chain((385..=447).step_by(7)) {
+            let mut place = || {
+                let [x, y, z] = [(); 3].map(|()| dice.range_u64(0, 2_000_000) as f64 - 1e6);
+                DVec3::new(x, y, z)
+            };
+            let kids: Vec<IndexedChild> = (0..count).map(|n| child(n, place(), 60.0)).collect();
+            let mut index = ChildIndex::build(&kids, T);
+            for moved in kids.iter().map(|kid| IndexedChild {
+                centre: LatticePos::from_metres(place(), T),
+                ..*kid
+            }) {
+                index.insert(&moved, T);
+                assert!(
+                    index.candidates(moved.centre, T).contains(&moved.realm),
+                    "{count} children"
+                );
+            }
+            assert_eq!(
+                (index.indexed_len(), index.stored_len()),
+                (count as usize, count as usize)
+            );
+        }
+    }
+
     #[test]
     fn an_empty_index_answers_nothing_and_holds_nothing() {
         let ix = ChildIndex::build(&[], T);

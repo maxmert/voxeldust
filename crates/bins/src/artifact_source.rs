@@ -35,6 +35,7 @@ use vd_terrain::macro_lattice::MacroLattice;
 use vd_wire::channels::BulkMsg;
 use vd_wire::session_flow::ArtifactView;
 
+use crate::artifact_boot::WorldFacts;
 use crate::artifact_store::tile_bytes;
 
 /// A coast part's size in BYTES: the store's own cut (32 KiB of bits), so a shard ships what it
@@ -97,12 +98,29 @@ impl ArtifactTiles {
         wind: Option<&vd_terrain::sea_wind::SeaWind>,
         far: Option<&[u8]>,
     ) -> Option<ArtifactTiles> {
+        let facts = WorldFacts::of(&artifact, &body.macro_lattice()?);
+        ArtifactTiles::of(realm, world_tag, artifact, facts, body, wind, far)
+    }
+
+    /// ★ The same over an artifact whose `facts` are known (F8-17a, rule (h)).
+    #[must_use]
+    pub fn of(
+        realm: vd_core::pose::RealmId,
+        world_tag: u64,
+        artifact: Arc<Artifact>,
+        facts: WorldFacts,
+        body: vd_terrain::BodyDefinition,
+        wind: Option<&vd_terrain::sea_wind::SeaWind>,
+        far: Option<&[u8]>,
+    ) -> Option<ArtifactTiles> {
         let lattice = body.macro_lattice()?;
-        let digest = artifact.digest();
         // ★ THE DRAWN GROUND'S RANGE (ruling B55), read once off every row and level: the head states
         // it, and the source's own body and reach read the band it sizes — the very band every client
         // builds from the same head. A range the ladder refuses keeps the recipe's band.
-        let drawn = artifact.drawn_range_m(&lattice);
+        let WorldFacts {
+            digest,
+            drawn_m: drawn,
+        } = facts;
         let head_band = (drawn.0, drawn.1, artifact.sea_m);
         let levels = artifact.pyramid.len() as u32;
         let pixel_rad = vd_core::geometry::drawable_theta_min_rad();

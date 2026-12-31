@@ -234,6 +234,17 @@ pub trait ContactFloor {
     fn comes(&self) -> bool {
         false
     }
+
+    /// ★ WHETHER A BODY WHOSE ORIGIN STANDS AT `at` IS CLEAR OF ITS FLOOR (F8-17a, rule (k); rulings PH55 and PH83; the step 1 plan's §3.127): its
+    /// floor there surely lies under it by more than [`CONTACT_SLOP_M`]. So nothing touches it there, and nobody reads the floor. A floor that
+    /// does not know it says `false`, and is read.
+    ///
+    /// **Example.** A ship flies round the home planet. It is over the highest summit of the whole planet, so it is clear at every step, and the
+    /// planet's shard reads no ground for it. A crate that lies on the plain is never clear.
+    fn is_clear(&self, at: DVec3) -> bool {
+        let _ = at;
+        false
+    }
 }
 
 /// A floor at one radius everywhere, with one grip: a sphere. Its normal is the radial.

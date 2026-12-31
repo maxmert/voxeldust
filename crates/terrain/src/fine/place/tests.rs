@@ -591,9 +591,9 @@ fn a_view_takes_the_plants_of_the_trees_place_and_of_the_tiles_that_it_reads_who
     assert_eq!(rules.highest_m(), body.radius_m() + f64::from(BAND.1));
 }
 
-/// ★ G-TREAD: every tile that holds ground within [`TREAD_REACH_M`] of a body, a crate or a station of sixty
-/// kilometres, stands in the places under it, at each fine level, on a face, at its edge and at a corner of the cube; a
-/// body whose lowest point stands higher than that over the highest ground holds none.
+/// ★ G-TREAD: every tile of the finest level that holds ground within [`TREAD_REACH_M`] of a body, a crate or a station of sixty
+/// kilometres, stands in the place under it, on a face, at its edge and at a corner of the cube; a body whose lowest point stands higher than that
+/// over the highest ground holds none, and nobody holds any where no fine level applies.
 #[test]
 fn a_body_treads_on_all_the_ground_that_it_can_reach() {
     let mut draw = Draw(23);
@@ -614,35 +614,70 @@ fn a_body_treads_on_all_the_ground_that_it_can_reach() {
                 let own_m = [0.0, 21.0, 2_500.0, 30_000.0][k % 4];
                 let reach_m = TREAD_REACH_M + own_m;
                 let radial_m = draw.between(body.radius_m(), top_m + reach_m);
-                let names = rules.tread(dir, radial_m, own_m);
-                let levels: Vec<u8> = names.iter().map(|name| name.level).collect();
-                assert_eq!(levels, FineLevel::ALL.map(FineLevel::id));
-                for (level, name) in FineLevel::ALL.into_iter().zip(names) {
-                    let tiles = rules.tiles(name);
-                    longest = longest.max(if own_m < 100.0 { tiles.len() } else { 0 });
-                    for _ in 0..12 {
-                        let chord = draw.share() * reach_m / body.radius_m();
-                        let near = holder(level, draw.beside(dir, chord));
-                        assert!(
-                            tiles.contains(&near),
-                            "{what}, {level:?}, class {class}: {near:?} is not in {tiles:?}"
-                        );
-                    }
+                let name = rules.tread(dir, radial_m, own_m).expect("a low body");
+                assert_eq!(name.level, FineLevel::L2.id());
+                let tiles = rules.tiles(name);
+                longest = longest.max(if own_m < 100.0 { tiles.len() } else { 0 });
+                for _ in 0..12 {
+                    let chord = draw.share() * reach_m / body.radius_m();
+                    let near = holder(FineLevel::L2, draw.beside(dir, chord));
+                    assert!(
+                        tiles.contains(&near),
+                        "{what}, class {class}: {near:?} is not in {tiles:?}"
+                    );
                 }
                 let high = rules.tread(dir, top_m + reach_m + 1.0, own_m);
-                assert_eq!(high, Vec::new(), "{what}: a body high over the ground");
+                assert_eq!(high, None, "{what}: a body high over the ground");
             }
         }
-        // (Four tiles meet at a corner of a tile: a body holds one to four of a level, and a few beside a face's edge.)
-        assert!(
-            longest <= 6,
-            "{what}: a body holds {longest} tiles of a level"
-        );
-        assert_eq!(
-            rules.tread([0.0; 3], top_m, 0.0),
-            Vec::new(),
-            "no direction"
-        );
+        // (Four tiles meet at a corner of a tile.)
+        assert!(longest <= 4, "{what}: a body holds {longest} tiles");
+        assert_eq!(rules.tread([0.0; 3], top_m, 0.0), None, "no direction");
+        let dry = PlaceRules {
+            fine: Vec::new(),
+            ..rules
+        };
+        assert_eq!(dry.tread([1.0, 0.0, 0.0], top_m, 0.0), None, "a dry moon");
+    }
+}
+
+/// ★ G-TREAD-FEW (F8-17a, rule (z)): WHO MOVES OPENS A FEW PLACES A SECOND, HOWEVER FAST IT IS, and a person on foot holds little more than one tile. A
+/// body goes along a great circle for ten seconds, says at each twentieth of a second where it is, and counts what it flies in a quarter of a second
+/// to its own size, as the realm's step does.
+///
+/// **Example.** A pilot flies a metre over the plain at 7.9 km/s: the planet's computer opens four to eight places a second for them, and the
+/// person beside whom they pass opens one in a minute and a half.
+///
+/// PREDICTED before its run: PASSES: at most eight a second at each speed; 1.1 to 1.3 tiles in the middle at a walk (2.0 with a reach of two
+/// kilometres).
+#[test]
+fn g_tread_few_who_moves_opens_a_few_places_a_second() {
+    let mut draw = Draw(29);
+    for (what, body, rules) in bodies() {
+        let radial_m = body.radius_m() + 2.0;
+        for speed_mps in [1.4, 100.0, 1_000.0, 7_900.0] {
+            let (mut opened, mut tiles, ways) = (BTreeSet::new(), 0, 60);
+            for way in 0..ways {
+                let start = draw.direction(way % 3);
+                let ahead = draw.beside(start, 0.5);
+                // (The way across the start, one long; ten seconds of it are a hundredth of a turn.)
+                let dot: f64 = (0..3).map(|k| start[k] * ahead[k]).sum();
+                let across = [0, 1, 2].map(|k| ahead[k] - dot * start[k]);
+                let long = across.iter().map(|x| x * x).sum::<f64>().sqrt();
+                for tick in 0..200 {
+                    let turn = f64::from(tick) / 20.0 * speed_mps / body.radius_m();
+                    let at = [0, 1, 2].map(|k| start[k] + across[k] / long * turn);
+                    let name = rules.tread(at, radial_m, speed_mps * 0.25);
+                    opened.insert((way, name.expect("a low body").id()));
+                }
+                let name = rules.tread(start, radial_m, 0.0).expect("a low body");
+                tiles += rules.tiles(name).len();
+            }
+            let each_s = opened.len() as f64 / (ways as f64 * 10.0);
+            assert!(each_s <= 8.0, "{what}, {speed_mps} m/s: {each_s} a second");
+            let held = tiles as f64 / ways as f64;
+            assert!((1.0..1.4).contains(&held), "{what}: {held} tiles");
+        }
     }
 }
 

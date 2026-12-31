@@ -8,14 +8,19 @@
 //! **Example.** The content of a 16 m tile's raw solve is a digest of its name and of the contents of the nine 128 m
 //! tiles in the book that its job was given. A solve that began before a lake drained gives another number than the
 //! truth, and the record that holds it is found.
+//!
+//! ★ THE DISK IS PLAYED TOO, where a test wants one ([`Rig::plays_the_disk`]; F8-17a, §3.127): it takes the shelf's
+//! questions by the game's own turns, reads what the store shows at that moment, and tells each answer when the test
+//! likes. Without one the tick reads the store itself.
 
 use super::*;
 use std::sync::OnceLock;
 use vd_core::ground_place::GroundTile;
+use vd_io_prod::store::StoreError;
 use vd_sim::stub::built_store::{
     FINE_PART_BYTES, fine_tile_prefix, fine_word_range, read_fine_record, write_fine_record,
 };
-use vd_sim::stub::fine_ship::{Cargo, GroundWork, Kind, RecordName, Stored, Unread};
+use vd_sim::stub::fine_ship::{Cargo, GroundWork, Kind, Opened, RecordName, Stored, Unread};
 use vd_terrain::artifact::{ARTIFACT_VERSION, DRY_M, ROW_BYTES, Row, coast_bytes, pyramid_levels};
 use vd_terrain::body::BodyFacts;
 use vd_terrain::fine::far::{SolvedTiles, encode_far_ground};
@@ -33,11 +38,17 @@ use vd_terrain::plants::far_words::{self, FAR_WORDS_FORM, FAR_WORDS_VERSION, WOR
 use vd_terrain::plants::record::{PLANTS_FORM, PLANTS_PIECE, PLANTS_VERSION, ROCKS_PIECE};
 use vd_tests::ground_rig::even_climate as climate;
 
+mod banks;
 mod bodies;
+mod cells;
+mod clear;
 mod climate;
 mod gates;
 mod joined;
+mod parked;
+mod pilots;
 mod readings;
+mod reads;
 mod story;
 
 /// The planet of the tests: the one that the scenario rigs build, for [`joined`].
@@ -226,13 +237,65 @@ fn template(level: FineLevel, height: i32) -> Arc<Template> {
     }))
 }
 
+thread_local! {
+    /// How many links more the river list of each finished tile has that this test's workers make: with thirty thousand of them a record is as long as one of the game.
+    static MORE_LINKS: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+
 /// ★ A FINISHED TILE'S RECORD that holds `content`.
 fn finished_record(level: FineLevel, content: Content) -> Arc<[u8]> {
-    let mut record = template(level, content % HEIGHTS).record.clone();
-    let list = river_list::encode(&[link_of(content)]).expect("one link codes");
-    record.extend_from_slice(&(list.len() as u32).to_le_bytes());
-    record.extend_from_slice(&list);
-    record.into()
+    static MADE: Made<(u8, Content, i32), Vec<u8>> = OnceLock::new();
+    let more = MORE_LINKS.get();
+    let whole = || {
+        let links: Vec<ListLink> = std::iter::once(link_of(content))
+            .chain(some_links(more))
+            .collect();
+        let mut record = template(level, content % HEIGHTS).record.clone();
+        let list = river_list::encode(&links).expect("the links code");
+        record.extend_from_slice(&(list.len() as u32).to_le_bytes());
+        record.extend_from_slice(&list);
+        record
+    };
+    if more == 0 {
+        return whole().into();
+    }
+    // (A long one is coded once in this process.)
+    let mut made = MADE
+        .get_or_init(Mutex::default)
+        .lock()
+        .expect("no test died");
+    let entry = made.entry((level.id(), content, more));
+    let record = entry.or_insert_with(|| Arc::new(whole()));
+    record.as_slice().into()
+}
+
+/// So many links with rough numbers, so that their list codes to about three bytes for each.
+fn some_links(count: i32) -> impl Iterator<Item = ListLink> {
+    let mut rng = vd_core::rng::SplitMix64::new(9);
+    (0..count).map(move |n| {
+        let mut some = || rng.range_u64(0, 1 << 14) as i32;
+        let from = ListPoint {
+            face: 0,
+            i: 100 + 4 * (n / 500),
+            j: n % 500,
+            k: 0,
+        };
+        let to = ListPoint {
+            i: from.i + 1,
+            ..from
+        };
+        ListLink {
+            from,
+            to,
+            width: some(),
+            depth: some(),
+            thalweg_cm: some(),
+            stage: some(),
+            speed: some(),
+            d50: some(),
+            state: 0,
+        }
+    })
 }
 
 /// The far copies of such a tile.
@@ -457,6 +520,18 @@ struct LateStore {
     /// How often it was read, and how often a batch or a wait was asked of it.
     reads: AtomicU64,
     commits: u64,
+    /// ★ The memory of the store's engine, where a test plays the disk.
+    engine: Option<Mutex<Engine>>,
+}
+
+/// ★ WHAT THE STORE'S ENGINE HOLDS IN ITS MEMORY (F8-17a): each key that somebody read at, and each one that was written.
+/// And where a tick read something else.
+#[derive(Debug, Default)]
+struct Engine {
+    near: BTreeSet<Vec<u8>>,
+    cold: Vec<Vec<u8>>,
+    /// How often a tick asked which records of a column stand ([`Shelf::standing`]): a lake drains.
+    columns: usize,
 }
 
 impl LateStore {
@@ -495,8 +570,35 @@ impl LateStore {
             .collect()
     }
 
-    fn was_read(&self) {
+    /// The tick read at `key`.
+    fn was_read(&self, key: &[u8]) {
         self.reads.fetch_add(1, Ordering::Relaxed);
+        if let Some(mut engine) = self.engine()
+            && engine.near.insert(key.to_vec())
+        {
+            engine.cold.push(key.to_vec());
+        }
+    }
+
+    fn engine(&self) -> Option<std::sync::MutexGuard<'_, Engine>> {
+        let engine = self.engine.as_ref()?;
+        Some(engine.lock().expect("no test died here"))
+    }
+
+    /// The engine has what stands at `key` from now on.
+    fn nears(&self, key: &[u8]) {
+        if let Some(mut engine) = self.engine() {
+            engine.near.insert(key.to_vec());
+        }
+    }
+
+    /// Where ticks read cold since the last call, and whether a lake drained in one of them.
+    fn cold_reads(&self) -> (Vec<Vec<u8>>, bool) {
+        let Some(mut engine) = self.engine() else {
+            return Default::default();
+        };
+        let columns = std::mem::take(&mut engine.columns);
+        (std::mem::take(&mut engine.cold), columns > 0)
     }
 
     /// How often it was read or committed to.
@@ -515,7 +617,7 @@ impl Store for LateStore {
     }
 
     fn scan(&self, prefix: &[u8]) -> Vec<(Vec<u8>, Bytes)> {
-        self.was_read();
+        self.was_read(prefix);
         let from = self.shown.range(prefix.to_vec()..);
         let rows = from.take_while(|(key, _)| key.starts_with(prefix));
         rows.map(|(key, value)| (key.clone(), value.clone()))
@@ -523,12 +625,15 @@ impl Store for LateStore {
     }
 
     fn get(&self, key: &[u8]) -> Option<Bytes> {
-        self.was_read();
+        self.was_read(key);
         self.shown.get(key).cloned()
     }
 
     fn range(&self, from: &[u8], to: &[u8], limit: usize) -> Vec<(Vec<u8>, Bytes)> {
-        self.was_read();
+        self.was_read(from);
+        if let Some(mut engine) = self.engine() {
+            engine.columns += 1;
+        }
         if from >= to {
             return Vec::new();
         }
@@ -541,10 +646,98 @@ impl Store for LateStore {
         self.commits += 1;
         self.land();
         self.flying = std::mem::take(&mut self.staged);
+        // (What is written stands in the engine's memory, and with a record's rows the place where they stand.)
+        for key in self.flying.keys() {
+            self.nears(key);
+            self.nears(&key[..key.len().saturating_sub(4)]);
+        }
     }
 
     fn flush(&mut self) {
         self.land();
+    }
+}
+
+/// ★ THE PLAYED DISK reads what the store shows, and the engine has it from then on.
+impl reader::Moment for LateStore {
+    fn row(&self, key: &[u8], look: &mut dyn FnMut(&[u8])) -> Result<(), StoreError> {
+        self.nears(key);
+        if let Some(row) = self.shown.get(key) {
+            look(row);
+        }
+        Ok(())
+    }
+
+    fn rows(&self, prefix: &[u8], look: &mut dyn FnMut(&[u8])) -> Result<(), StoreError> {
+        self.nears(prefix);
+        let from = self.shown.range(prefix.to_vec()..);
+        for (key, row) in from.take_while(|(key, _)| key.starts_with(prefix)) {
+            self.nears(key);
+            look(row);
+        }
+        Ok(())
+    }
+}
+
+/// ★ THE DISK AS A TEST PLAYS IT (see the module's head).
+struct PlayedDisk {
+    desk: reader::Desk,
+    /// What it read and did not tell yet, the oldest first.
+    read: Vec<(reader::Question, reader::Finds)>,
+}
+
+impl PlayedDisk {
+    /// A disk, and the shelf's side of it.
+    fn new() -> (reader::Reader, PlayedDisk) {
+        let (reader, desk) = reader::Reader::sides();
+        let read = Vec::new();
+        (reader, PlayedDisk { desk, read })
+    }
+
+    /// It takes the next questions, `most` of them at most, and reads the answers in `store`. How many it took.
+    fn reads(&mut self, store: &LateStore, most: usize) -> usize {
+        let before = self.read.len();
+        let questions = std::iter::from_fn(|| self.desk.take()).take(most);
+        self.read.extend(questions.map(|question| {
+            let found = reader::found_in(store, &question);
+            (question, found.expect("a played disk reads"))
+        }));
+        self.read.len() - before
+    }
+
+    /// The answer at `n` of those that it read goes to the shelf.
+    fn tells(&mut self, n: usize) {
+        let (question, found) = self.read.remove(n);
+        assert!(self.desk.answers(question, Ok(found)), "the shelf listens");
+    }
+
+    /// It answers every question that waits. How many those were.
+    fn answers(&mut self, store: &LateStore) -> usize {
+        self.reads(store, usize::MAX);
+        let all = self.read.len();
+        for (question, found) in self.read.drain(..) {
+            assert!(self.desk.answers(question, Ok(found)), "the shelf listens");
+        }
+        all
+    }
+
+    /// The same. Which questions those were, each turn's own.
+    fn answers_each(&mut self, store: &LateStore) -> [Vec<reader::Question>; 3] {
+        let turns = self.desk.queued();
+        for question in turns.iter().flatten() {
+            let found = reader::found_in(store, question).expect("a played disk reads");
+            assert!(self.desk.answers(*question, Ok(found)), "the shelf listens");
+        }
+        turns
+    }
+}
+
+/// The record that was opened, where it stands; a provider that reads at once has no other answer.
+fn opened(read: Opened) -> Option<Box<dyn Cargo>> {
+    match read {
+        Opened::Cargo(cargo, _) => Some(cargo),
+        Opened::Lacks => None,
+        Opened::NotYet => panic!("no disk is asked here"),
     }
 }
 
@@ -578,11 +771,12 @@ impl Open {
 
 /// ★ THE SHIP AS THE PROVIDER SEES IT: the open places, what it knows of their records, and so what it asks for: whole
 /// tiles that lack, or the coarser copies where none of those lacks, and two plants records. What it knows of a record
-/// it asked once, and from then on it lives by the news alone.
+/// it asked once, and from then on it lives by the news alone. What the disk is asked for it does not know yet.
 #[derive(Default)]
 struct Ship {
     places: Vec<Open>,
     facts: BTreeMap<RecordName, Stored>,
+    waits: BTreeSet<RecordName>,
 }
 
 impl Ship {
@@ -598,19 +792,25 @@ impl Ship {
     fn of(place: Open) -> Ship {
         Ship {
             places: vec![place],
-            facts: BTreeMap::new(),
+            ..Ship::default()
         }
     }
 
-    fn fact(&mut self, rig: &Rig, record: RecordName) -> Stored {
-        let fact = self.facts.entry(record);
-        *fact.or_insert_with(|| rig.stored(record))
+    /// What it knows of a record; `None` while the disk is asked.
+    fn fact(&mut self, rig: &Rig, record: RecordName) -> Option<Stored> {
+        if !self.facts.contains_key(&record) & !self.waits.contains(&record) {
+            match rig.asks(record) {
+                Some(fact) => self.facts.insert(record, fact).is_none(),
+                None => self.waits.insert(record),
+            };
+        }
+        self.facts.get(&record).copied()
     }
 
     /// Whether the realm lacks a record that is read at `need`, and can make it.
     fn lacks(&mut self, rig: &Rig, record: RecordName, need: u8) -> bool {
         let fact = self.fact(rig, record);
-        (fact.finest > need) & !fact.never
+        fact.is_some_and(|fact| (fact.finest > need) & !fact.never)
     }
 
     /// What it asks for in the next tick.
@@ -651,8 +851,8 @@ impl Ship {
     /// The tick's news.
     fn hears(&mut self, news: &[(RecordName, Stored)]) {
         for (record, stored) in news {
-            if let Some(fact) = self.facts.get_mut(record) {
-                *fact = *stored;
+            if self.waits.remove(record) | self.facts.contains_key(record) {
+                self.facts.insert(*record, *stored);
             }
         }
     }
@@ -669,6 +869,7 @@ impl Ship {
         let tiles: BTreeSet<GroundTile> = gone.reads().map(|((tile, _), _)| tile).collect();
         let gone: Vec<GroundTile> = tiles.difference(&named).copied().collect();
         self.facts.retain(|(tile, _), _| !gone.contains(tile));
+        self.waits.retain(|(tile, _)| !gone.contains(tile));
         rig.work.forget(&gone);
     }
 }
@@ -686,6 +887,9 @@ struct Rig {
     steps: Vec<[f64; 3]>,
     /// Whether the realm is paused.
     paused: bool,
+    /// Who reads the store beside the tick; `None`: nobody, so the tick reads it. And the loader of the bodies' ground, which reads the same disk.
+    disk: Option<PlayedDisk>,
+    loader: Option<crate::body_ground::PlayedLoader>,
 }
 
 /// A provider with no thread of its own, whose body's climate is still being computed.
@@ -745,7 +949,63 @@ impl Rig {
             given: Vec::new(),
             steps: Vec::new(),
             paused: false,
+            disk: None,
+            loader: None,
         }
+    }
+
+    /// ★ From now on a disk that the test plays answers the shelf, and the engine's memory is empty.
+    fn plays_the_disk(&mut self) {
+        let (reader, disk) = PlayedDisk::new();
+        self.work.lock().shelf.reads_by(reader);
+        self.disk = Some(disk);
+        self.loader = Some(self.work.bodies().plays_the_loader());
+        let store = self.store.as_mut().expect("a shard with a store");
+        store.engine = Some(Mutex::default());
+    }
+
+    /// The played disk answers every question that waits, and the bodies' loader loads every tile that it has. How many those were.
+    fn disk_answers(&mut self) -> usize {
+        let answers = match (&mut self.disk, &self.store) {
+            (Some(disk), Some(store)) => disk.answers(store),
+            _ => 0,
+        };
+        answers + self.loads(usize::MAX)
+    }
+
+    /// The same. Which questions those were: what goes out next, the views' and the idle work's.
+    fn disk_says(&mut self) -> [Vec<reader::Question>; 3] {
+        self.loads(usize::MAX);
+        let disk = self.disk.as_mut().expect("a played disk");
+        disk.answers_each(self.store.as_ref().expect("a store"))
+    }
+
+    /// The bodies' loader loads the tiles that wait longest, `most` of them at most, as the disk has them now. How many those were.
+    fn loads(&self, most: usize) -> usize {
+        let disk = self.store.as_ref().map(|store| store as &dyn Moment);
+        let loader = self.loader.as_ref();
+        loader.map_or(0, |loader| loader.loads(most, disk))
+    }
+
+    /// Ticks for `ship` over a played disk, each with every job and every question of the last one answered, until the
+    /// provider has nothing to do. Returns the questions of each tick.
+    fn disk_run(&mut self, ship: &mut Ship) -> Vec<[Vec<reader::Question>; 3]> {
+        let mut ticks: Vec<[Vec<reader::Question>; 3]> = Vec::new();
+        let mut still = 0;
+        while still < 3 {
+            let news = self.tick(ship);
+            let asked = self.disk_says();
+            let is_still = asked.iter().all(Vec::is_empty) & news.is_empty();
+            still = if is_still & self.given.is_empty() {
+                still + 1
+            } else {
+                0
+            };
+            ticks.push(asked);
+            self.answer_all();
+            assert!(ticks.len() < 500, "the work comes to no end");
+        }
+        ticks
     }
 
     /// One tick for `ship`: what it lacks is asked for, and it hears the news.
@@ -810,7 +1070,8 @@ impl Rig {
         }
     }
 
-    /// Ticks, each with every job of the last one answered, until the provider has nothing to do. Returns all news.
+    /// Ticks, each with every job and every question of the last one answered, until the provider has nothing to do.
+    /// Returns all news.
     fn run(&mut self, ship: &mut Ship) -> Vec<(RecordName, Stored)> {
         let mut all = Vec::new();
         let mut still = 0;
@@ -819,6 +1080,7 @@ impl Rig {
             let asked = self.asked_store();
             let news = self.tick(ship);
             let is_still = self.given.is_empty() & news.is_empty() & (asked == self.asked_store());
+            let is_still = is_still & (self.disk_answers() == 0);
             still = if is_still { still + 1 } else { 0 };
             if n > 4_990 {
                 let jobs: Vec<String> = self.given.iter().map(job_label).collect();
@@ -841,13 +1103,48 @@ impl Rig {
     /// A record as the provider gives it to a gateway, its messages put together again.
     fn read(&self, record: RecordName, held: u8, to: u8) -> Option<Vec<Bytes>> {
         let store = self.store.as_ref().map(|store| store as &dyn Store);
-        let (mut cargo, _) = self.work.read(store, record, held, to)?;
+        let mut cargo = opened(self.work.read(store, record, held, to))?;
         Some(unloaded(cargo.as_mut(), store).expect("a sound record"))
     }
 
-    fn stored(&self, record: RecordName) -> Stored {
+    /// What the provider says of a record; `None` where it asks the disk.
+    fn asks(&self, record: RecordName) -> Option<Stored> {
         let store = self.store.as_ref().map(|store| store as &dyn Store);
         self.work.stored(store, record)
+    }
+
+    /// What the provider has of a record; it knows it at once where the tick reads the store itself.
+    fn stored(&self, record: RecordName) -> Stored {
+        self.asks(record).expect("no disk is asked here")
+    }
+
+    /// ★ WHAT THE REALM HAS OF A RECORD. Where a disk is asked: by the rows of the store, as it will have them once the
+    /// batch in flight is there, and by what the work refused; nobody is asked for it.
+    fn has(&self, record: RecordName) -> Stored {
+        let Some(store) = self.store.as_ref().filter(|_| self.disk.is_some()) else {
+            return self.stored(record);
+        };
+        let key = key_of(record.0).expect("a tile of the world");
+        let copies = (FineForm::Far, FAR_FIRST_LEVEL as u8);
+        let forms: &[(FineForm, u8)] = match (record.1, key.0) {
+            (Kind::Ground, FineLevel::L1) => &[(FineForm::Finished, 0), copies],
+            (Kind::Ground, FineLevel::L2) => &[(FineForm::Finished, 0)],
+            (Kind::Plants, _) => &[(FineForm::Plants, 0)],
+        };
+        let reads = |form: FineForm| {
+            let row = store.row(&fine_key(&self.place_of(form, key)));
+            row.is_some_and(|row| vd_sim::stub::built_store::decode_fine_part(row).is_ok())
+        };
+        let state = self.work.lock();
+        let never = match record.1 {
+            Kind::Ground => state.refused.contains(&(key, true)),
+            Kind::Plants => self.work.ctx.has_no_plants() | state.plants_refused.contains(&key.1),
+        };
+        let finest = forms.iter().find(|(form, _)| reads(*form));
+        Stored {
+            finest: finest.map_or(NONE_HELD, |(_, level)| *level),
+            never,
+        }
     }
 
     /// ★ A PLAYED WORKER: what the job makes, with its content.

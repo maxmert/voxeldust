@@ -25,7 +25,7 @@ use vd_harness::fabric::LinkPolicy;
 use vd_sim::io::{Bytes, Store};
 use vd_sim::stub::artifact_ship::TileSource;
 use vd_sim::stub::fine_ship::{
-    Cargo, FineTiles, GroundWork, Kind, NONE_HELD, RecordName, Stored, Unread, ViewPlaces,
+    Cargo, FineTiles, GroundWork, Kind, NONE_HELD, Opened, RecordName, Stored, Unread, ViewPlaces,
 };
 use vd_terrain::fine::place::{PlaceName, PlaceRules};
 use vd_tests::ground_rig::{
@@ -314,12 +314,12 @@ impl FineTiles for Solved {
         made.map(|(record, finest)| (record, Stored { finest, never }))
             .collect()
     }
-    fn stored(&self, _store: Option<&dyn Store>, record: RecordName) -> Stored {
+    fn stored(&self, _store: Option<&dyn Store>, record: RecordName) -> Option<Stored> {
         let finest = self.has().get(&record).copied();
-        Stored {
+        Some(Stored {
             finest: finest.unwrap_or(NONE_HELD),
             never: false,
-        }
+        })
     }
     fn read(
         &self,
@@ -327,14 +327,14 @@ impl FineTiles for Solved {
         (tile, kind): RecordName,
         held: u8,
         to: u8,
-    ) -> Option<(Box<dyn Cargo>, usize)> {
+    ) -> Opened {
         let (parts, went): (Vec<Bytes>, _) = match kind {
             Kind::Ground => (levels((tile, held), to), to..held.min(levels_of(tile.0))),
             Kind::Plants => (plants(tile), 0..1),
         };
         self.goes((tile, kind), went);
         let bytes = parts.iter().map(|part| part.len()).sum();
-        Some((Box::new(Parts(parts.into_iter())), bytes))
+        Opened::Cargo(Box::new(Parts(parts.into_iter())), bytes)
     }
     fn forget(&self, _tiles: &[GroundTile]) {}
     fn far_lakes(&self) -> Option<Arc<[Bytes]>> {

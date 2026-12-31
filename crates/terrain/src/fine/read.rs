@@ -40,6 +40,10 @@ use vd_recipe::macro_field::{catmull_rom_4, catmull_rom_16, weights};
 use vd_recipe::noise::NOISE_BITS;
 use vd_seed::bend::Face;
 
+mod ceiling;
+
+pub(crate) use ceiling::rows_round;
+
 /// The coarsest rung L1 serves: rung 7's raster and its five mean levels (B83 item 2); rung 13 reads the node's row.
 pub const L1_TOP_RUNG: u8 = FineLevel::L1.top_rung();
 /// The mean levels a finished 128 m tile carries over its raster.
@@ -288,6 +292,27 @@ impl FineBook {
             return false;
         }
         self.insert_from(key, 0, levels)
+    }
+
+    /// ★ HOLDS THE FINEST HEIGHTS OF THE TILE `key` ALONE (F8-17a, rule (s); the step 1 plan's §3.127), in the place of all that is held of it: the
+    /// ground as a body stands on it, three quarters of the memory of its levels. Its rivers join it as ever
+    /// ([`FineBook::insert_rivers_built`]). The book then answers at the level's own rung; at a coarser one the tile is missing. `false` (and nothing
+    /// changed) where there are not as many heights as the tile has cells.
+    pub fn insert_ground(&mut self, key: TileKey, heights: Vec<i32>) -> bool {
+        if heights.len() != self.side() * self.side() {
+            return false;
+        }
+        let held = HeldLevels {
+            lo: 0,
+            levels: vec![heights],
+            water: None,
+            rivers: None,
+            channels: std::sync::OnceLock::new(),
+            runon: vec![None],
+            words: vec![None],
+        };
+        self.tiles.insert(key, Arc::new(held));
+        true
     }
 
     /// ★ HOLDS THE LEVELS `lo ..` OF THE TILE `key` (ruling B86 item 3): the levels from `lo` to the coarsest join what
@@ -899,7 +924,13 @@ impl FineBook {
     /// ★ A LEVEL'S FAR WORD AT A SAMPLE (ruling B399): the level-`k` cell `(x, y)` of `face`'s chart's word, by the read's own crossing
     /// rule (nought off the level's land); `None` where no held tile holds that level's words there.
     #[must_use]
-    pub fn word_at(&self, face: Face, k: u32, x: i64, y: i64) -> Option<crate::plants::far_words::Word> {
+    pub fn word_at(
+        &self,
+        face: Face,
+        k: u32,
+        x: i64,
+        y: i64,
+    ) -> Option<crate::plants::far_words::Word> {
         if k > self.geom.ts {
             return None;
         }
@@ -993,7 +1024,7 @@ impl FineBook {
             let Some(at) = self
                 .tiles
                 .get(&key)
-                .and_then(|h| k.checked_sub(h.lo).map(|at| &h.levels[at as usize]))
+                .and_then(|h| h.levels.get(k.checked_sub(h.lo)? as usize))
             else {
                 return if self.never(key) {
                     FineZ::Outside
@@ -1077,7 +1108,7 @@ impl FineBook {
                 let at = self
                     .tiles
                     .get(&key)
-                    .and_then(|t| k.checked_sub(t.lo).map(|at| &t.levels[at as usize]))?;
+                    .and_then(|t| t.levels.get(k.checked_sub(t.lo)? as usize))?;
                 let last = x_hi.min((((sx >> s) + 1) << s) - 1);
                 while sx <= last {
                     let q = at[(((sy & mask) << s) | (sx & mask)) as usize];
@@ -1316,15 +1347,113 @@ impl FineBook {
     /// serves.
     #[must_use]
     pub fn tiles_of_chunk(&self, face: Face, rung: u8, x: i32, y: i32) -> Vec<TileKey> {
+        let e = CHUNK_EDGE as i32;
+        self.tiles_of_cells(face, rung, (x * e, y * e), e)
+    }
+
+    /// ★ THE TILES THAT A SQUARE OF CELLS READS (F8-17a, rule (z); ruling PH83; the step 1 plan's §3.127): the square of `side` cells of `rung` from the
+    /// cell `first` on, as [`Self::tiles_of_chunk`] names those of a chunk, which is such a square.
+    ///
+    /// **Example.** A walker of the home planet stands where no 16 m tile is made yet. The square under that tile, 512 cells of 16 m wide, names the one
+    /// tile of the 128 m level that the walker stands on meanwhile.
+    #[must_use]
+    pub fn tiles_of_cells(
+        &self,
+        face: Face,
+        rung: u8,
+        first: (i32, i32),
+        side: i32,
+    ) -> Vec<TileKey> {
+        self.tiles_read(face, rung, (first, side), 1)
+    }
+
+    /// ★ THE TILES THAT THE GROUND IN A SQUARE OF CELLS IS READ FROM, AND NO OTHER ONE (F8-17a, rule (t); ruling PH83; the step 1 plan's §3.127): the
+    /// tiles that [`Self::z`] can say are missing for the `side` by `side` cells of `rung` from the cell `first` on.
+    ///
+    /// **Example.** A ship is parked ten metres from the edge of a 16 m tile. Its belly lies over that tile alone, but the ground there bends over the
+    /// samples of the next one too: the ship needs both.
+    #[must_use]
+    pub fn tiles_under(&self, face: Face, rung: u8, first: (i32, i32), side: i32) -> Vec<TileKey> {
+        self.tiles_read(face, rung, (first, side), 0)
+    }
+
+    /// ★ THE TILES THAT THE RIVERS OF A SQUARE OF CELLS READ BESIDE THOSE (F8-17a, rule (w); ruling PH83; the step 1 plan's §3.127): the ones whose channels
+    /// reach the `side` by `side` cells of one metre from the cell `first` on ([`CHANNEL_RING`]), and the ones in which a bank of such a channel can lie
+    /// ([`super::channel`]), for the channels that are held now. With [`Self::tiles_under`] they are all that the ground there hangs on: no other tile that comes or
+    /// leaves moves it. (One that comes can bring a channel, and that one has banks: so this is asked again then.) Each of the level's cells is asked by itself, so a
+    /// square names what its cells name.
+    ///
+    /// **Example.** A creek opens into a river of three hundred metres, a hundred metres from the end of a 16 m tile. The creek's bed is cut under the lower one
+    /// of the river's banks, and that one lies in the next tile.
+    #[must_use]
+    pub fn rivers_under(&self, face: Face, first: (i32, i32), side: i32) -> Vec<TileKey> {
+        let mut keys = BTreeSet::new();
+        let _ = self.any_river_under(face, first, side, &mut |key| {
+            keys.insert(key);
+            false
+        });
+        keys.into_iter().collect()
+    }
+
+    /// ★ Whether `is` holds for one of the tiles of [`Self::rivers_under`]: they are asked one by one, some of them more than once, up to the first yes. (A floor
+    /// asks this in each step while a tile is on its way anywhere.)
+    pub fn any_river_under(
+        &self,
+        face: Face,
+        first: (i32, i32),
+        side: i32,
+        is: &mut dyn FnMut(TileKey) -> bool,
+    ) -> bool {
+        let (rung, end) = (self.geom.level.rung(), i64::from(self.geom.n) - 1);
+        let cells = |first: i32| i64::from(first >> rung)..=i64::from((first + side - 1) >> rung);
+        let (along, across) = (cells(first.0), cells(first.1));
+        let tiles = |cells: &std::ops::RangeInclusive<i64>| {
+            let tile = |cell: i64| (cell.clamp(0, end) >> self.geom.ts) as i32;
+            tile(cells.start() - CHANNEL_RING)..=tile(cells.end() + CHANNEL_RING)
+        };
+        let mut channels: Vec<&super::channel::ChannelTile> = Vec::new();
+        for (tx, ty) in tiles(&across).flat_map(|ty| tiles(&along).map(move |tx| (tx, ty))) {
+            let key = TileKey { face, tx, ty };
+            if is(key) {
+                return true;
+            }
+            channels.extend(self.channels_at(key));
+        }
+        if channels.is_empty() {
+            return false;
+        }
+        let mut cells = across.flat_map(|y| along.clone().map(move |x| [x, y]));
+        cells.any(|cell| {
+            let reaches = channels.iter().filter_map(|c| c.around(cell, cell));
+            // (From the cell of a column to the one in which its bank lies.)
+            let Some(far) = reaches.map(|(reach, _)| reach - 1).max() else {
+                return false;
+            };
+            let [x, y] = cell.map(|v| ((v - far) << rung) as i32);
+            let banks = self.tiles_under(face, 0, (x, y), ((2 * far + 1) << rung) as i32);
+            banks.into_iter().any(&mut *is)
+        })
+    }
+
+    /// The tiles of a square of cells, with `halo` cells round it, and as many samples more on each side.
+    fn tiles_read(
+        &self,
+        face: Face,
+        rung: u8,
+        (first, side): ((i32, i32), i32),
+        halo: i32,
+    ) -> Vec<TileKey> {
         let level = self.geom.level;
         if rung > level.top_rung() {
             return Vec::new();
         }
         let k = u32::from(rung.saturating_sub(level.rung()));
-        let e = CHUNK_EDGE as i32;
-        let lo = |c: i32| sample_and_fraction(level.rung(), k, rung, c * e - 1).0 - 2;
-        let hi = |c: i32| sample_and_fraction(level.rung(), k, rung, c * e + e).0 + 3;
-        let (x0, x1, y0, y1) = (lo(x), hi(x), lo(y), hi(y));
+        let sample = |cell: i32| sample_and_fraction(level.rung(), k, rung, cell).0;
+        let more = i64::from(halo);
+        let lo = |first: i32| sample(first - halo) - 1 - more;
+        let hi = |first: i32| sample(first + side - 1 + halo) + 2 + more;
+        let (x0, x1) = (lo(first.0), hi(first.0));
+        let (y0, y1) = (lo(first.1), hi(first.1));
         let n = i64::from(self.geom.n >> k);
         let s = self.geom.ts - k;
         let mut keys = BTreeSet::new();
@@ -1340,9 +1469,16 @@ impl FineBook {
         }
         // Past the face's edges: each sample by the chart's crossing rule — walked only for a chunk whose samples reach
         // past an edge (the lane asks again every frame while a tile is missing, for the chunk and each parent).
+        // ★ (F8-17a, rule (w): a row of samples past an edge is a row of the next face, so its tiles show at its two ends and where a tile begins or ends: those
+        // samples are asked. The square round a wide river's bank has a hundred thousand.)
         if (x0 < 0) | (x1 >= n) | (y0 < 0) | (y1 >= n) {
-            for sy in y0..=y1 {
-                for sx in x0..=x1 {
+            let last = (1i64 << s) - 1;
+            let shows = |lo: i64, hi: i64| {
+                let is_end = move |v: &i64| (*v == lo) | (*v == hi);
+                (lo..=hi).filter(move |v| is_end(v) | (v & last == 0) | (v & last == last))
+            };
+            for sy in shows(y0, y1) {
+                for sx in shows(x0, x1) {
                     if (sx < 0) | (sx >= n) | (sy < 0) | (sy >= n) {
                         keys.insert(self.locate(face, k, sx, sy).0);
                     }
@@ -1664,7 +1800,9 @@ mod tests {
         // ★ (ruling B398) A tile the far ground's record leaves out never comes: its column reads the field under the fine
         // ground and no chunk waits for it; a solved tile not held yet is still awaited.
         let missing = TileKey { face, tx: 5, ty: 4 };
-        let mut solved = super::super::far::SolvedTiles::new(lattice.edge >> super::super::level::FineLevel::L1.tile_nodes_shift());
+        let mut solved = super::super::far::SolvedTiles::new(
+            lattice.edge >> super::super::level::FineLevel::L1.tile_nodes_shift(),
+        );
         for ty in 3..=5 {
             for tx in 2..=4 {
                 solved.insert(TileKey { face, tx, ty });
@@ -1672,12 +1810,18 @@ mod tests {
         }
         let mut told = book.clone();
         told.set_solved(Some(Arc::new(solved.clone())));
-        assert_eq!(told.z(face, 7, 7, 5 * 512 - 1, 4 * 512 + 100), FineZ::Outside);
+        assert_eq!(
+            told.z(face, 7, 7, 5 * 512 - 1, 4 * 512 + 100),
+            FineZ::Outside
+        );
         assert!(told.holds_all(&[missing], 7));
         assert!(!book.holds_all(&[missing], 7));
         solved.insert(missing);
         told.set_solved(Some(Arc::new(solved)));
-        assert_eq!(told.z(face, 7, 7, 5 * 512 - 1, 4 * 512 + 100), FineZ::Missing(missing));
+        assert_eq!(
+            told.z(face, 7, 7, 5 * 512 - 1, 4 * 512 + 100),
+            FineZ::Missing(missing)
+        );
         assert!(!told.holds_all(&[missing], 7));
         // Rung 13 reads the node's row: no fine level serves it.
         assert_eq!(book.z(face, 13, 13, 0, 0), FineZ::Outside);
@@ -1692,6 +1836,41 @@ mod tests {
         );
         assert_eq!(book.sample0(face, 5 * 512, 4 * 512), None);
         assert_eq!(book.edge_cells().rem_euclid(512), 0);
+    }
+
+    /// ★ THE GROUND AS A BODY STANDS ON IT (F8-17a, rule (s); ruling PH83; the step 1 plan's §3.127): a tile that holds its finest heights alone answers
+    /// each column of its own rung and of every finer one with the number that the whole tile gives; at a coarser rung it is missing. It takes three
+    /// quarters of the memory. It takes the place of what was held of the tile. Heights of another count change nothing.
+    #[test]
+    fn a_tile_of_its_finest_heights_alone_reads_as_the_whole_one() {
+        let body = home_planet();
+        let lattice = MacroLattice::of(&body).expect("a lattice");
+        let new = || FineBook::new(FineLevel::L1, &body, &lattice, -100).expect("a book");
+        let (mut whole, mut ground) = (new(), new());
+        let face = Face::from_index(0).expect("a face");
+        for (tx, ty) in [(2, 4), (3, 4)] {
+            let key = TileKey { face, tx, ty };
+            assert!(whole.insert(key, plane(tx, ty)));
+            assert!(ground.insert(key, plane(tx, ty)));
+            assert!(ground.insert_ground(key, plane(tx, ty).swap_remove(0)));
+            assert!(!ground.insert_ground(key, vec![0; 512]), "a row alone");
+        }
+        let missing = FineZ::Missing(TileKey { face, tx: 3, ty: 4 });
+        for rung in 0..=8 {
+            // (Inside the tile, and beside its western neighbour.)
+            for x in [3 * 512 + 40, 3 * 512] {
+                let cell = |c: i32| (c << 7) >> rung;
+                let read = |book: &FineBook| book.z(face, rung, rung, cell(x), cell(4 * 512 + 90));
+                let answer = read(&whole);
+                assert!(matches!(answer, FineZ::Held(_)), "{rung}");
+                let expected = if rung <= 7 { answer } else { missing };
+                let is_beside = (rung == 8) & (x == 3 * 512);
+                assert_eq!(read(&ground) == expected, !is_beside, "{rung} {x}");
+            }
+        }
+        let [(_, whole), (_, ground)] = [whole.held(), ground.held()];
+        assert_eq!(ground, 2 * 4 * 512 * 512);
+        assert!(ground * 5 < whole * 4, "{ground} of {whole} bytes");
     }
 
     /// ★ A BLOCK READS WHAT ITS COLUMNS READ, TO THE BIT (the speed work, 2026-10-23): over a raster with no plane in
@@ -1867,25 +2046,41 @@ mod tests {
         let lattice = MacroLattice::of(&body).expect("a lattice");
         let mut book = FineBook::new(FineLevel::L1, &body, &lattice, 0).expect("a book");
         let face = Face::from_index(0).expect("a face");
-        let (key, other) = (TileKey { face, tx: 3, ty: 4 }, TileKey { face, tx: 4, ty: 4 });
+        let (key, other) = (
+            TileKey { face, tx: 3, ty: 4 },
+            TileKey { face, tx: 4, ty: 4 },
+        );
         let cells = |k: u32| (512usize >> k) * (512usize >> k);
         let water = |lo: u32| WaterLevels {
             heights: (lo..=MEAN_LEVELS).map(|k| vec![7; cells(k)]).collect(),
-            level: (lo..=MEAN_LEVELS).map(|k| vec![crate::fine::stitch::MISSING; cells(k)]).collect(),
+            level: (lo..=MEAN_LEVELS)
+                .map(|k| vec![crate::fine::stitch::MISSING; cells(k)])
+                .collect(),
             wet: (lo..=MEAN_LEVELS).map(|k| vec![0; cells(k)]).collect(),
         };
         let word = |k: u32, c: usize| -> Word { [(k as usize * 31 + c % 200) as u8; PLANES] };
         let words = |lo: u32| -> Vec<Option<Vec<Word>>> {
-            (lo..=MEAN_LEVELS).map(|k| Some((0..cells(k)).map(|c| word(k, c)).collect())).collect()
+            (lo..=MEAN_LEVELS)
+                .map(|k| Some((0..cells(k)).map(|c| word(k, c)).collect()))
+                .collect()
         };
         assert!(book.insert_water_words_from(key, 2, water(2), words(2)));
         let (x, y) = (3 * 128 + 5, 4 * 128 + 9);
         assert_eq!(book.word_at(face, 2, x, y), Some(word(2, 9 * 128 + 5)));
-        assert_eq!((book.holds_words(key, 2), book.holds_words(key, 5)), (true, true));
+        assert_eq!(
+            (book.holds_words(key, 2), book.holds_words(key, 5)),
+            (true, true)
+        );
         // A finer level without words: the coarser words stay.
         assert!(book.insert_water_from(key, 1, water(1)));
         assert_eq!(book.word_at(face, 2, x, y), Some(word(2, 9 * 128 + 5)));
-        assert_eq!((book.word_at(face, 1, 2 * x, 2 * y), book.holds_words(key, 1)), (None, false));
+        assert_eq!(
+            (
+                book.word_at(face, 1, 2 * x, 2 * y),
+                book.holds_words(key, 1)
+            ),
+            (None, false)
+        );
         // A tile held without words takes them from a record that carries them.
         assert!(book.insert_water_from(other, 3, water(3)));
         assert!(!book.holds_words(other, 3));
@@ -2285,6 +2480,375 @@ mod tests {
         assert_eq!(book.tiles_of_chunk(face, 0, 0, 10), want);
         // Rung 13 reads the node's row.
         assert_eq!(book.tiles_of_chunk(face, 13, 0, 0), Vec::new());
+    }
+
+    /// ★ A SQUARE OF CELLS NAMES THE TILE OF EACH SAMPLE THAT IT CAN READ, AND NO OTHER ONE (F8-17a, rule (z)): against the walk over each of those samples, for squares of
+    /// random places, widths and rungs, on the face and past its edges and corners; ★ and some of them as wide as two tiles (rule (w)). PREDICTED before its run: PASSES.
+    #[test]
+    fn a_square_of_cells_names_the_tile_of_each_sample() {
+        let body = home_planet();
+        let lattice = MacroLattice::of(&body).expect("a lattice");
+        let mut dice = 0x17a_u64;
+        let mut roll = |below: i64| {
+            dice = dice.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+            i64::from((dice >> 33) as u32).rem_euclid(below)
+        };
+        let (mut most, mut past) = (0, 0);
+        for level in [FineLevel::L1, FineLevel::L2] {
+            let book = FineBook::new(level, &body, &lattice, 0).expect("a book");
+            for turn in 0..400_i64 {
+                let face = Face::from_index(roll(6) as u8).expect("a face");
+                let rung = roll(i64::from(level.top_rung()) + 1) as u8;
+                let cells = book.geom.n << level.rung() >> rung;
+                // (Every second square stands at an edge of the face, along one axis or both.)
+                let two_tiles = ((2 * book.side()) << level.rung() >> rung) as i64;
+                let wide = two_tiles.min(i64::from(cells) - 1);
+                let side = 1 + roll([300 >> (rung >> 1), wide][usize::from(turn & 31 == 1)]);
+                let mut first = || match (turn & 1) * (1 + roll(3)) {
+                    1 => roll(6) - 3,
+                    2 => i64::from(cells) - side + 3 - roll(6),
+                    _ => roll(i64::from(cells) - side),
+                };
+                let (x, y) = (first(), first());
+                let k = u32::from(rung.saturating_sub(level.rung()));
+                let ends = |first: i64| {
+                    let sample =
+                        |cell: i64| sample_and_fraction(level.rung(), k, rung, cell as i32).0;
+                    (sample(first - 1) - 2)..=(sample(first + side) + 3)
+                };
+                let samples = ends(y).flat_map(|sy| ends(x).map(move |sx| (sx, sy)));
+                let each = samples.map(|(sx, sy)| book.locate(face, k, sx, sy).0);
+                let each: BTreeSet<TileKey> = each.collect();
+                let named = book.tiles_of_cells(face, rung, (x as i32, y as i32), side as i32);
+                assert_eq!(named, each.into_iter().collect::<Vec<_>>(), "{turn}");
+                most = most.max(named.len());
+                past += usize::from(named.iter().any(|tile| tile.face != face));
+            }
+        }
+        assert!(
+            (most >= 4) & (past > 50),
+            "{most} tiles, {past} past an edge"
+        );
+    }
+
+    /// ★ THE TILES UNDER A SQUARE OF CELLS ARE THE ONES THAT ITS GROUND IS READ FROM (F8-17a, rule (t)), against the read itself: with all of them the
+    /// ground of each cell is here, and without any one of them some cell of the square misses that one. For squares of one to sixteen cells near the
+    /// edges and the corners of tiles, and at the edges and the corners of a face. PREDICTED before its run: PASSES.
+    #[test]
+    fn the_tiles_under_a_square_are_the_ones_that_its_ground_is_read_from() {
+        let body = home_planet();
+        let lattice = MacroLattice::of(&body).expect("a lattice");
+        let empty = FineBook::new(FineLevel::L2, &body, &lattice, 0).expect("a book");
+        let tile = empty.side() as i32 * 16;
+        let cells = empty.geom.n * 16;
+        let mut seen = [0_usize; 5];
+        for (side, near) in [(1, 0), (4, 13), (4, -21), (16, 5), (4, 40), (1, -33)] {
+            for (x, y) in [
+                (3 * tile, 5 * tile),
+                (3 * tile, 5 * tile + 700),
+                (3 * tile + 900, 5 * tile + 700),
+                (0, 2 * tile + 300),
+                (cells, 4 * tile),
+                (0, 0),
+                (cells, cells),
+            ] {
+                let first = [x, y].map(|at| (at + near - side).clamp(0, cells - side));
+                let first = (first[0], first[1]);
+                let face = Face::from_index(2).expect("a face");
+                let under = empty.tiles_under(face, 0, first, side);
+                let holding = |tiles: &[TileKey]| {
+                    let mut book = empty.clone();
+                    for tile in tiles {
+                        let plane = vec![0; book.side() * book.side()];
+                        assert!(book.insert_ground(*tile, plane));
+                    }
+                    book
+                };
+                let misses = |book: &FineBook| -> BTreeSet<TileKey> {
+                    let square = (0..side).flat_map(|j| (0..side).map(move |i| (i, j)));
+                    let reads = square.map(|(i, j)| book.z(face, 0, 0, first.0 + i, first.1 + j));
+                    let missed = reads.filter_map(|z| match z {
+                        FineZ::Missing(tile) => Some(tile),
+                        FineZ::Held(_) | FineZ::Outside => None,
+                    });
+                    missed.collect()
+                };
+                assert_eq!(misses(&holding(&under)), BTreeSet::new());
+                for (n, tile) in under.iter().enumerate() {
+                    let mut others = under.clone();
+                    others.remove(n);
+                    assert_eq!(misses(&holding(&others)), BTreeSet::from([*tile]));
+                }
+                seen[under.len()] += 1;
+            }
+        }
+        println!("squares by the number of their tiles: {seen:?}");
+        assert!(seen[1..].iter().all(|squares| *squares > 0), "{seen:?}");
+    }
+
+    /// The cells of the level along a face of the small world of [`Mouth`].
+    const EDGE: i64 = 1 << 10;
+
+    /// What stands in a tile of it: the heights, the rivers and their channels.
+    type OneTile = (
+        Vec<i32>,
+        Vec<crate::fine::river_list::ListLink>,
+        Option<crate::fine::channel::ChannelTile>,
+    );
+
+    /// The mouth of a creek in a small world of a level (G-BANKS): tiles of thirty-two cells with a rough ground, and in most of them creeks that run near the tile's end and open into rivers one to
+    /// twelve cells wide. Some of the tiles are held; some mouths lie at the edge of a face.
+    struct Mouth {
+        book: FineBook,
+        face: Face,
+        /// The level's cell in which it lies.
+        at: [i64; 2],
+        /// The tiles round it.
+        round: Vec<TileKey>,
+        tiles: BTreeMap<TileKey, OneTile>,
+    }
+
+    impl Mouth {
+        fn of(turn: i64, roll: &mut dyn FnMut(i64) -> i64) -> Mouth {
+            use crate::fine::river_list::{LENGTH_UNIT_M, ListLink, ListPoint, class_of};
+            let level = FineLevel::ALL[(turn & 1) as usize];
+            let nodes = EDGE >> 5 << level.tile_nodes_shift();
+            let mut book = FineBook::with_side(level, nodes as u32, 5, 0).expect("a book");
+            book.set_points_seed(7 + turn as u64);
+            let (geom, cell_m) = (book.geom, f64::from(1_u32 << level.rung()));
+            assert_eq!(i64::from(geom.n), EDGE);
+            // The mouth: a cell of the level near an end of its tile, and near an edge of the face in each fourth turn.
+            let face = Face::from_index(roll(6) as u8).expect("a face");
+            let mut near = |at_edge: bool| {
+                let tile = if at_edge { 31 * roll(2) } else { 1 + roll(30) };
+                (32 * tile + [roll(4), 31 - roll(4), roll(32)][roll(3) as usize]).clamp(0, EDGE - 1)
+            };
+            let mouth = [near(turn & 3 == 0), near(turn & 12 == 0)];
+            let first = mouth.map(|cell| ((cell - 16) << level.rung()) as i32);
+            let round = book.tiles_under(face, 0, (first[0], first[1]), 33 << level.rung());
+            // Each tile's rough ground, and its creeks: the first one of the mouth's own tile ends at the mouth.
+            let mut tiles = BTreeMap::new();
+            for (n, key) in round.iter().enumerate() {
+                let heights = (0..32 * 32_i32).map(|k| (k * 40_503 + 7_919 * n as i32) ^ (k * k));
+                let heights: Vec<i32> = heights.map(|bits| 2_000 + (bits & 63)).collect();
+                let mut links = Vec::new();
+                let is_own = |at: [i64; 2]| {
+                    let tile = at.map(|v| (v >> 5) as i32);
+                    tile == [key.tx, key.ty]
+                };
+                for creek in 0..roll(4) {
+                    let from = [key.tx, key.ty].map(|t| 32 * i64::from(t) + roll(32));
+                    let mut at = if (creek == 0) & (key.face == face) & is_own(mouth) {
+                        mouth
+                    } else {
+                        from
+                    };
+                    // (From the river upwards: the last link is the wide one.)
+                    let step = [roll(3) - 1, roll(3) - 1];
+                    let (wide, narrow) = (1 + roll(12), 0.2 + 0.1 * roll(8) as f64);
+                    let mut to = std::array::from_fn(|a| (at[a] - step[a]).clamp(0, EDGE - 1));
+                    for up in 0..3 + roll(6) {
+                        let point = |at: [i64; 2]| ListPoint {
+                            face: key.face.index(),
+                            i: at[0] as i32,
+                            j: at[1] as i32,
+                            k: 0,
+                        };
+                        let wide = if up == 0 { wide as f64 } else { narrow };
+                        if !is_own(at) {
+                            break;
+                        }
+                        links.push(ListLink {
+                            from: point(at),
+                            to: point(to),
+                            width: class_of(wide * cell_m, LENGTH_UNIT_M),
+                            depth: class_of(3.0, LENGTH_UNIT_M),
+                            thalweg_cm: 0,
+                            stage: class_of(1.0, LENGTH_UNIT_M),
+                            speed: 100,
+                            d50: 400,
+                            state: 0,
+                        });
+                        to = at;
+                        let aside = [roll(2), roll(2)];
+                        at = std::array::from_fn(|a| {
+                            (at[a] + step[a] + aside[a] * (1 - step[a].abs())).clamp(0, EDGE - 1)
+                        });
+                        if at == to {
+                            break;
+                        }
+                    }
+                }
+                links.sort_by_key(|link| link.from);
+                links.dedup_by_key(|link| link.from);
+                let channels = channels_of(book.points.as_ref(), geom, *key, &links);
+                tiles.insert(*key, (heights, links, channels));
+            }
+            let mut world = Mouth {
+                book,
+                face,
+                at: mouth,
+                round,
+                tiles,
+            };
+            for key in world.round.clone() {
+                if roll(4) > 0 {
+                    world.book = world.without(key);
+                }
+            }
+            world
+        }
+
+        /// The book with that tile gone, or with it here where it was not.
+        fn without(&self, key: TileKey) -> FineBook {
+            let mut other = self.book.clone();
+            if !other.remove(key) {
+                let (heights, links, channels) = self.tiles[&key].clone();
+                assert!(other.insert_ground(key, heights));
+                assert!(other.insert_rivers_built(key, links, channels));
+            }
+            other
+        }
+    }
+
+    /// The tests' dice: a number from nought on, below the one that it is asked with.
+    fn dice(seed: u64) -> impl FnMut(i64) -> i64 {
+        let mut dice = seed;
+        move |below: i64| {
+            dice = dice.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+            i64::from((dice >> 33) as u32).rem_euclid(below)
+        }
+    }
+
+    /// ★ G-BANKS: NO TILE THAT A SQUARE OF CELLS DOES NOT NAME MOVES ITS GROUND (F8-17a, rule (w)), against the read itself. A small world of each level: tiles of thirty-two cells with a rough
+    /// ground, and in most of them creeks that run near the tile's end and open into rivers one to twelve cells wide. Some of the tiles are held. A square of one to nine cells of one metre lies somewhere
+    /// round such a mouth; some mouths lie at the edge of a face. Each other tile round there comes, or leaves where it is held: the ground of each cell stays as it is, unless the square names the tile. And
+    /// the square names them for a reason: many times one that only its rivers name moves it, because a bank lies there, or because its channel reaches over its edge.
+    ///
+    /// PREDICTED before its run: PASSES. Where the rivers name nothing it FAILS.
+    #[test]
+    fn g_banks_no_tile_that_a_square_does_not_name_moves_its_ground() {
+        let mut roll = dice(0xba);
+        let (mut moved, mut asked, mut past) = ([0; 3], 0, 0);
+        for turn in 0..1_500_i64 {
+            let world = Mouth::of(turn, &mut roll);
+            let (book, face, mouth, round) = (&world.book, world.face, world.at, &world.round);
+            let level = book.level();
+            let side = [1, 4, 9][roll(3) as usize];
+            let mut place = |cell: i64| {
+                let half = roll(1 << (level.rung() - 1));
+                // (In each fourth square a place in the half of a cell where no sample of the next tile is read, and its channels are.)
+                let cell = match roll(8) {
+                    0 => {
+                        (((cell >> 5 << 5) + 1) << level.rung()) + half + (1 << (level.rung() - 1))
+                    }
+                    1 => (((cell >> 5 << 5) + 30) << level.rung()) + half,
+                    _ => ((cell + roll(13) - 6) << level.rung()) + roll(1 << level.rung()),
+                };
+                cell.clamp(0, (EDGE << level.rung()) - side) as i32
+            };
+            let (first, side) = ((place(mouth[0]), place(mouth[1])), side as i32);
+            let ground = |book: &FineBook| -> Vec<FineZ> {
+                let square = (0..side).flat_map(|j| (0..side).map(move |i| (i, j)));
+                let cells = square.map(|(i, j)| book.z(face, 0, 0, first.0 + i, first.1 + j));
+                cells.collect()
+            };
+            let (stands, under) = (ground(book), book.tiles_under(face, 0, first, side));
+            let rivers = book.rivers_under(face, first, side);
+            // (The tiles of the level's cells two cells round the square: their channels reach it.)
+            let ring = |key: &TileKey| {
+                let is_near = |tile: i32, first: i32| {
+                    let ends = [
+                        (first >> level.rung()) - 2,
+                        ((first + side - 1) >> level.rung()) + 2,
+                    ];
+                    (ends[0] >> 5 <= tile) & (tile <= ends[1] >> 5)
+                };
+                (key.face == face) & is_near(key.tx, first.0) & is_near(key.ty, first.1)
+            };
+            past += usize::from(rivers.iter().any(|key| key.face != face));
+            for key in round {
+                let moves = ground(&world.without(*key)) != stands;
+                let is_named = under.contains(key) | rivers.contains(key);
+                assert!(
+                    !moves | is_named,
+                    "{turn}: {key:?} moves {face:?} {first:?} {side}"
+                );
+                asked += usize::from(!is_named);
+                let why = [under.contains(key), ring(key), true];
+                let why = why.iter().position(|is| *is).expect("a reason");
+                moved[why] += usize::from(moves);
+            }
+        }
+        println!(
+            "{asked} tiles that no square named moved nothing; tiles moved a square by its samples, by a channel over the edge, by a bank: {moved:?}; {past} past a face's edge"
+        );
+        assert!(moved.iter().all(|times| *times > 10), "{moved:?}");
+        assert!((asked > 1_000) & (past > 10), "{asked} {past}");
+    }
+
+    /// ★ G-BANKS 2: EACH SQUARE THAT HOLDS A COLUMN THAT A TILE MOVES NAMES THAT TILE, UP TO THE LAST COLUMN (F8-17a, rule (w)). Over the mouths of G-BANKS: two lines of columns through each one, along the two ways
+    /// of the chart, from bank to bank and beyond. A tile round there comes or leaves; the first, the last and some more of the columns that it moves are asked, alone and as the first and the last column of wider
+    /// squares. A bank that is looked for one cell too near, and a square that asks one cell too few, show at the last columns alone.
+    ///
+    /// PREDICTED before its run: PASSES, with some hundreds of tiles that move a line by a bank alone.
+    #[test]
+    fn g_banks_2_each_square_with_a_column_that_a_tile_moves_names_the_tile() {
+        let mut roll = dice(0xbb);
+        let (mut by_a_bank, mut asked) = (0, 0);
+        for turn in 0..400_i64 {
+            let world = Mouth::of(turn, &mut roll);
+            let (book, face) = (&world.book, world.face);
+            let rung = book.level().rung();
+            let end = (EDGE << rung) as i32;
+            for way in [0, 1] {
+                let middle = world.at.map(|cell| ((2 * cell + 1) << rung >> 1) as i32);
+                // (The square of `side` columns from `x` on, on the line's middle.)
+                let square = |x: i32, side: i32| {
+                    let mut first = middle.map(|at| (at - (side >> 1)).clamp(0, end - side));
+                    first[way] = x;
+                    (first[0], first[1])
+                };
+                let line = |book: &FineBook| -> Vec<(i32, FineZ)> {
+                    let half = 14 << rung;
+                    let line = (middle[way] - half).max(0)..(middle[way] + half).min(end);
+                    let columns = line.step_by(1 << (rung - 4) >> 1 | 1);
+                    let read =
+                        columns.map(|x| (x, book.z(face, 0, 0, square(x, 1).0, square(x, 1).1)));
+                    read.collect()
+                };
+                let stands = line(book);
+                for key in &world.round {
+                    let both = stands.iter().zip(line(&world.without(*key)));
+                    let moved: Vec<i32> = both
+                        .filter(|(old, new)| **old != *new)
+                        .map(|(old, _)| old.0)
+                        .collect();
+                    let is_asked =
+                        |n: usize| (n < 3) | (n + 3 >= moved.len()) | n.is_multiple_of(11);
+                    let mut is_by_a_bank = false;
+                    for (_, x) in moved.iter().enumerate().filter(|(n, _)| is_asked(*n)) {
+                        for side in [1, 4, 33, 150] {
+                            for first in [*x, x - side + 1].map(|first| first.clamp(0, end - side))
+                            {
+                                let first = square(first, side);
+                                let under = book.tiles_under(face, 0, first, side).contains(key);
+                                let rivers = book.rivers_under(face, first, side).contains(key);
+                                assert!(
+                                    under | rivers,
+                                    "{turn}: {key:?} moves {x} on way {way}, {first:?} {side}"
+                                );
+                                is_by_a_bank |= !under & (side == 1);
+                                asked += 1;
+                            }
+                        }
+                    }
+                    by_a_bank += usize::from(is_by_a_bank);
+                }
+            }
+        }
+        println!("{asked} squares asked; {by_a_bank} tiles moved a line by a river alone");
+        assert!((asked > 10_000) & (by_a_bank > 100), "{asked} {by_a_bank}");
     }
 
     #[test]

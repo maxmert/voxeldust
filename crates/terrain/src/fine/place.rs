@@ -53,13 +53,10 @@ const CELL_SHARE: f64 = 64.0;
 /// The need byte of the ground under a body ([`PlaceRules::tread`]).
 pub const TREAD_NEED: u8 = 0xF1;
 
-/// ★ HOW FAR ROUND A BODY THE REALM HOLDS ITS GROUND, metres: a body at 8 km/s crosses it in a quarter of a second,
-/// five ticks of the game, and a tile is read back in two.
-pub const TREAD_REACH_M: f64 = 2_000.0;
-
-/// The cells of the places under the bodies: 2^3 of the smallest, about 1 km, so a walker changes its place once in ten
-/// minutes and a body at 1 km/s once a second.
-const TREAD_SCALE: u8 = 3;
+/// ★ HOW FAR ROUND A BODY THE REALM HOLDS ITS GROUND, metres, beside the body's own size (F8-17a, rule (z); the step 1 plan's §3.127; it was two
+/// kilometres). A floor reads the ground under the body alone, and each read says where it reads. So these metres are for the ticks that a tile
+/// takes to come from the realm's own store, two or three. Who flies says how far it comes meanwhile (`vd_sim::stub::stand::tread_path`).
+pub const TREAD_REACH_M: f64 = 250.0;
 
 /// ★ A PLACE'S NAME: whose tiles (the level), at which mean level they are read (the need), and the disc: the cell
 /// `(i, j)` of `face`, `2^scale` of the smallest cells a side, and the reach round it in whole cells.
@@ -242,24 +239,26 @@ impl PlaceRules {
         self.highest_m
     }
 
-    /// ★ THE GROUND UNDER A BODY that the realm steps: one place for each fine level, the tiles within
-    /// [`TREAD_REACH_M`] of the body, which reaches `own_m` from its centre itself. None for a body that stands higher
-    /// than that over the highest ground, so a body in orbit holds no ground.
+    /// ★ THE GROUND UNDER A BODY that the realm steps: one place of the FINEST level that the body has (F8-17a, rule (z)), the tiles within
+    /// [`TREAD_REACH_M`] of the body, which reaches `own_m` from its centre itself. (Where a finer tile is not there a coarser one stands in for it:
+    /// who holds the tiles knows that, `vd_bins::body_ground`.) None for a body that stands higher than that over the highest ground, so a body in
+    /// orbit holds no ground; and none where no fine level applies.
     ///
-    /// **Example.** A crate falls toward the home belt from 40 km. 2 km over the highest summit the planet's shard
-    /// begins to hold the ground under it, one or a few tiles of each level, and the crate comes down on the ground
-    /// that every player sees.
+    /// Its cell is the widest one that is no wider than the reach. So a walker opens a place in a minute and a half, and the fastest body fewer than
+    /// eight a second.
+    ///
+    /// **Example.** A crate falls toward the home belt from 40 km. A little over the highest summit the planet's shard begins to hold the ground
+    /// under it, one tile or a few, and the crate comes down on the ground that every player sees.
     #[must_use]
-    pub fn tread(&self, dir: [f64; 3], radial_m: f64, own_m: f64) -> Vec<PlaceName> {
+    pub fn tread(&self, dir: [f64; 3], radial_m: f64, own_m: f64) -> Option<PlaceName> {
         let reach_m = TREAD_REACH_M + own_m;
+        let (level, _) = self.fine.last()?;
         if radial_m > self.ground_m.1 + reach_m {
-            return Vec::new();
+            return None;
         }
-        let reach = (reach_m / self.cell_m(TREAD_SCALE)).ceil() as u16;
-        let levels = self.fine.iter().map(|(level, _)| level.id());
-        levels
-            .filter_map(|level| self.cell((level, TREAD_NEED), dir, (TREAD_SCALE, reach)))
-            .collect()
+        let scale = self.widest_cell(reach_m);
+        let reach = (reach_m / self.cell_m(scale)).ceil() as u16;
+        self.cell((level.id(), TREAD_NEED), dir, (scale, reach))
     }
 
     /// ★ THE LEAST REACH OF A VIEW'S FINE PLACES (ruling B86 item 4, send-ahead's step): the reach of the finest mean
@@ -311,10 +310,13 @@ impl PlaceRules {
         self.lattice.node_m() / f64::from(SUB_NODES) * f64::from(1u32 << scale)
     }
 
-    /// ★ THE CELL OF A REACH: the largest whose half diagonal is at most a [`CELL_SHARE`]th of it; the smallest where
-    /// none is, and never larger than a face needs.
+    /// ★ THE CELL OF A REACH: the largest whose half diagonal is at most a [`CELL_SHARE`]th of it.
     fn scale_of(&self, reach_m: f64) -> u8 {
-        let widest_m = reach_m * std::f64::consts::SQRT_2 / CELL_SHARE;
+        self.widest_cell(reach_m * std::f64::consts::SQRT_2 / CELL_SHARE)
+    }
+
+    /// The largest cell that is at most `widest_m` wide; the smallest where none is, and never larger than a face needs.
+    fn widest_cell(&self, widest_m: f64) -> u8 {
         let mut scale = 0u8;
         while (self.cell_m(scale + 1) <= widest_m) & ((1u32 << scale) < self.subs()) {
             scale += 1;

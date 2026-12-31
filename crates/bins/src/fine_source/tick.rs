@@ -24,6 +24,10 @@
 //! eight minutes on the home planet). Until it is known nothing is solved, no 128 m tile is finished (its far words are
 //! made with it) and no plants are made; what lacks waits, and what the store holds goes out as ever.
 //!
+//! ★ WHAT THE SHELF DOES NOT KNOW IT ASKS FOR (F8-17a, §3.127, rule (b)): a thread reads the disk, and a later tick knows
+//! ([`Said::Asked`]). What waits for such an answer begins no work, and the ship hears it as news. What goes out is taken from what is at hand ([`FineTiles::read`]), and
+//! what goes out next is asked for ahead ([`FineTiles::ahead`]; rule (v)).
+//!
 //! ★ CORRECTED WITH IT:
 //! - a 16 m tile at the edge of its 128 m tile reads the solves of the next one, whose own nine reach one tile further;
 //!   the solve waited for the nine of the tile asked for alone, and could read a hole there;
@@ -36,11 +40,13 @@
 //! it lands in.
 
 use vd_core::ground_place::GroundTile;
-use vd_sim::stub::fine_ship::{Cargo, GroundWork, Kind, RecordName, Stored, ViewPlaces};
+use vd_sim::stub::fine_ship::{Cargo, GroundWork, Kind, Opened, RecordName, Stored, ViewPlaces};
 use vd_wire::session_flow::ArtifactView;
 
-use super::shelf::{GroundCargo, PlantsCargo};
+use super::reader::Turn;
+use super::shelf::{GroundCargo, How, PlantsCargo};
 use super::*;
+use crate::body_ground::Source;
 
 /// How a tile that a tick asks for stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +92,8 @@ struct Pass<'a, 's> {
     held: BTreeMap<LKey, Made>,
     /// The raw tiles that this tick's tiles are finished from, each as it stands: they stay in the memory.
     raws: BTreeMap<LKey, Made>,
+    /// Whose turn the questions are that the reasons of now ask the disk.
+    turn: Turn,
     /// A lake reopened: what stood before in this pass can be gone, so no job begins in the rest of it.
     ends: bool,
     /// The records of which something changed.
@@ -134,27 +142,32 @@ impl FineTiles for FineWork {
             asked,
             held: BTreeMap::new(),
             raws: BTreeMap::new(),
+            turn: Turn::Views,
             ends: false,
             news: BTreeSet::new(),
             asks: 0,
             waits: 0,
         };
         pass.state.shelf.turn(pass.store.as_deref_mut());
+        let found = pass.state.shelf.hears();
+        pass.news.extend(found.iter().filter_map(record_of));
         for answer in Self::answers(pass.state) {
             pass.land(answer);
         }
         pass.serve_bodies();
         pass.reasons();
+        pass.raws_leave();
         pass.lets_go();
         pass.lakes_are_kept();
         pass.state.shelf.commit(pass.store.as_deref_mut());
         pass.reads_the_meter();
+        // (What the disk is asked for again is news when it answers.)
         let news = std::mem::take(&mut pass.news).into_iter();
-        news.map(|record| (record, pass.stands_as(record)))
+        news.filter_map(|record| Some((record, pass.stands_as(record)?)))
             .collect()
     }
 
-    fn stored(&self, store: Option<&dyn Store>, record: RecordName) -> Stored {
+    fn stored(&self, store: Option<&dyn Store>, record: RecordName) -> Option<Stored> {
         self.stored_in(&mut self.lock(), store, record)
     }
 
@@ -164,19 +177,70 @@ impl FineTiles for FineWork {
         (tile, kind): RecordName,
         held: u8,
         to: u8,
-    ) -> Option<(Box<dyn Cargo>, usize)> {
-        let key = key_of(tile)?;
+    ) -> Opened {
+        let Some(key) = key_of(tile) else {
+            return Opened::Lacks;
+        };
         let state = &mut *self.lock();
-        match kind {
+        let read = match kind {
             Kind::Ground => {
-                let (levels, cost) = self.levels_of(state, store, key, (to, held))?;
-                Some((Box::new(GroundCargo::new(self.realm, tile, levels)), cost))
+                let read = self.levels_of(state, store, key, (to, held));
+                read.map(|(levels, cost)| {
+                    let cargo = GroundCargo::new(self.realm, tile, levels);
+                    (Box::new(cargo) as Box<dyn Cargo>, cost)
+                })
             }
             Kind::Plants => {
-                let (read, cost) = state.shelf.plants(store, &self.plants_at(key.1))?;
-                Some((Box::new(PlantsCargo::new(self.realm, tile, read)), cost))
+                let at = self.plants_at(key.1);
+                let read = state.shelf.plants(store, &at);
+                read.map(|(read, cost)| {
+                    let cargo = PlantsCargo::new(self.realm, tile, read);
+                    (Box::new(cargo) as Box<dyn Cargo>, cost)
+                })
+            }
+        };
+        match read {
+            Said::Here((cargo, cost)) => Opened::Cargo(cargo, cost),
+            Said::Gone => Opened::Lacks,
+            Said::Asked => Opened::NotYet,
+        }
+    }
+
+    fn room_ahead(&self) -> usize {
+        self.lock().shelf.room_ahead()
+    }
+
+    /// (★ The records in the order in which [`FineWork::levels_of`] takes them: the far copies where they are enough. Whether a 128 m tile has far copies is asked with the tile
+    /// itself, because the ship looks for both in the same tick, and the two are one question then.)
+    fn ahead(
+        &self,
+        store: Option<&dyn Store>,
+        (tile, kind): RecordName,
+        held: u8,
+        to: u8,
+    ) -> (usize, usize) {
+        let Some(key) = key_of(tile) else {
+            return (0, 0);
+        };
+        let shelf = &mut self.lock().shelf;
+        if kind == Kind::Plants {
+            let reads = shelf.comes(store, &self.plants_at(key.1), How::OUT);
+            return (reads, reads);
+        }
+        let levels = self.levels_asked(key, (to, held));
+        let copies = self.copies_do(key, levels);
+        let copies = copies.then(|| (self.far_at(key), FAR_FIRST_LEVEL, How::OUT));
+        let both = How::OUT.or_far(key.0 == FineLevel::L1);
+        for (at, first, how) in copies.into_iter().chain([(self.at(key, true), 0, both)]) {
+            let reads = shelf.comes(store, &at, how);
+            if reads > 0 {
+                if Self::carries_words(key, levels) {
+                    shelf.comes(store, &self.words_at(key), How::OUT);
+                }
+                return (share_of((reads, first), levels), reads);
             }
         }
+        (0, 0)
     }
 
     fn forget(&self, tiles: &[GroundTile]) {
@@ -191,6 +255,24 @@ impl FineTiles for FineWork {
     fn far_lakes(&self) -> Option<Arc<[Bytes]>> {
         self.lock().far_parts.clone()
     }
+}
+
+/// The record that a place in the store is one of, as the ship names it; `None` for what the work alone reads.
+fn record_of(at: &FineAt) -> Option<RecordName> {
+    let kind = match at.form {
+        FineForm::Raw => return None,
+        FineForm::Finished | FineForm::Far | FineForm::FarWords => Kind::Ground,
+        FineForm::Plants => Kind::Plants,
+    };
+    Some(((at.level, at.face, at.tx, at.ty), kind))
+}
+
+/// About how many of a record's `bytes` its levels `lo` up to `hi` have, where `first` is the finest level in it: each
+/// level has a quarter of the points of the finer one. (READ OFF the home planet's 16 m tiles, 354 KB: 77, 19 and 5 % for
+/// the levels 0, 1 and the rest.)
+fn share_of((bytes, first): (usize, u32), (lo, hi): (u32, u32)) -> usize {
+    let coarser = |level: u32| bytes.checked_shr(2 * (level - first)).unwrap_or(0);
+    (coarser(lo) - coarser(hi)).max(1)
 }
 
 impl FineWork {
@@ -214,13 +296,13 @@ impl FineWork {
         std::iter::once(self.at(key, true)).chain(more).collect()
     }
 
-    /// What the realm has of a record now, and whether the work can never make it.
+    /// What the realm has of a record now, and whether the work can never make it; `None` while the disk is asked.
     fn stored_in(
         &self,
         state: &mut State,
         store: Option<&dyn Store>,
         (tile, kind): RecordName,
-    ) -> Stored {
+    ) -> Option<Stored> {
         let (whole, copies, never) = match key_of(tile) {
             None => (None, None, true),
             Some(key @ (level, tile)) => match kind {
@@ -237,70 +319,109 @@ impl FineWork {
                 }
             },
         };
-        let mut stands =
-            |at: Option<FineAt>| at.is_some_and(|at| state.shelf.look(store, &at).is_some());
-        let finest = if stands(whole) {
-            0
-        } else if stands(copies) {
-            FAR_FIRST_LEVEL as u8
-        } else {
-            NONE_HELD
-        };
-        Stored { finest, never }
+        let mut finest = NONE_HELD;
+        let how = How::VIEW.or_far(copies.is_some());
+        for (at, level) in [(whole, 0), (copies, FAR_FIRST_LEVEL as u8)] {
+            let Some(at) = at else {
+                continue;
+            };
+            match state.shelf.look(store, &at, how) {
+                Said::Here(_) => {
+                    finest = level;
+                    break;
+                }
+                Said::Gone => {}
+                Said::Asked => return None,
+            }
+        }
+        Some(Stored { finest, never })
+    }
+
+    /// The levels of a tile from `to` up to (not including) `held`, as far as it has them.
+    fn levels_asked(&self, key: LKey, (to, held): (u8, u8)) -> (u32, u32) {
+        (u32::from(to), u32::from(held).min(key.0.mean_levels() + 1))
+    }
+
+    /// Whether a tile's far copies hold these levels.
+    fn copies_do(&self, key: LKey, (lo, _): (u32, u32)) -> bool {
+        (key.0 == FineLevel::L1) & (lo >= FAR_FIRST_LEVEL)
+    }
+
+    /// Whether some of these levels carry the tile's far words.
+    fn carries_words(key: LKey, (_, hi): (u32, u32)) -> bool {
+        let is_far = hi > vd_terrain::plants::far_words::WORDS_LO;
+        (key.0 == FineLevel::L1) & is_far & far_words_served()
     }
 
     /// ★ THE LEVELS `lo` UP TO `hi` OF A TILE, ONE RECORD A LEVEL and the finest first (ruling B86 item 3: the levels
     /// that a gateway lacks), and how many bytes were read for them: the stored record once. From its far copies where
     /// they hold them (B215 step 2: the same bytes, a tenth of the read), else from its finished record; ★ with its FAR
-    /// WORDS in place of the run-on fold where the store has them (ruling B399).
+    /// WORDS in place of the run-on fold where the store has them (ruling B399). ★ They are taken where they are at hand, and nobody is asked for them (rule (v)).
     fn levels_of(
         &self,
         state: &mut State,
         store: Option<&dyn Store>,
         key: LKey,
-        (lo, hi): (u8, u8),
-    ) -> Option<(Vec<Vec<u8>>, usize)> {
-        let (lo, hi) = (u32::from(lo), u32::from(hi).min(key.0.mean_levels() + 1));
-        let is_base = key.0 == FineLevel::L1;
-        let far = (is_base & (lo >= FAR_FIRST_LEVEL)).then(|| self.far_at(key));
+        (to, held): (u8, u8),
+    ) -> Said<(Vec<Vec<u8>>, usize)> {
+        let (lo, hi) = self.levels_asked(key, (to, held));
+        let far = self.copies_do(key, (lo, hi)).then(|| self.far_at(key));
         let shelf = &mut state.shelf;
+        let worded = Self::carries_words(key, (lo, hi));
+        let row = worded.then(|| shelf.at_hand(store, &self.words_at(key)));
         let mut cut = |at: FineAt, cutter: fn(&[u8], u32, u32) -> Option<Vec<u8>>| {
-            let record = shelf.whole(store, &at)?;
-            let levels = (lo..hi).map(|level| cutter(&record, level, level + 1));
-            let levels: Option<Vec<Vec<u8>>> = levels.collect();
-            if levels.is_none() {
-                shelf.spoil(&at, "its levels do not cut");
-            }
-            Some((levels?, record.len()))
+            shelf.at_hand(store, &at).then(|record| {
+                let levels = (lo..hi).map(|level| cutter(&record, level, level + 1));
+                let levels: Option<Vec<Vec<u8>>> = levels.collect();
+                if levels.is_none() {
+                    shelf.spoil(&at, "its levels do not cut");
+                }
+                Said::of(levels.map(|levels| (levels, record.len())))
+            })
         };
-        let copies = far.and_then(|at| cut(at, water_range_cut));
-        let (mut levels, cost) = copies.or_else(|| cut(self.at(key, true), water_range_record))?;
-        let words_lo = vd_terrain::plants::far_words::WORDS_LO;
-        let worded = is_base & (hi > words_lo) & far_words_served();
-        let row = worded.then(|| shelf.whole(store, &self.words_at(key)));
-        let Some(row) = row.flatten() else {
-            return Some((levels, cost));
+        let copies = far.map_or(Said::Gone, |at| cut(at, water_range_cut));
+        let levels = match copies {
+            Said::Gone => cut(self.at(key, true), water_range_record),
+            other => other,
         };
-        let far = (lo..hi).zip(&mut levels);
-        for (_, record) in far.filter(|(level, _)| *level >= words_lo) {
-            if let Some(worded) = far_words_range(record, &row) {
-                *record = worded;
+        let row = match row {
+            None | Some(Said::Gone) => return levels,
+            Some(Said::Asked) => return levels.then(|_| Said::Asked),
+            Some(Said::Here(row)) => row,
+        };
+        levels.map(|(mut levels, cost)| {
+            let words_lo = vd_terrain::plants::far_words::WORDS_LO;
+            let far = (lo..hi).zip(&mut levels);
+            for (_, record) in far.filter(|(level, _)| *level >= words_lo) {
+                if let Some(worded) = far_words_range(record, &row) {
+                    *record = worded;
+                }
             }
-        }
-        Some((levels, cost + row.len()))
+            (levels, cost + row.len())
+        })
     }
 }
 
 /// The records.
 impl Pass<'_, '_> {
     /// Whether a record stands, and then whether it owes the run-on fold.
-    fn look(&mut self, at: &FineAt) -> Option<bool> {
-        self.state.shelf.look(self.store.as_deref(), at)
+    fn look(&mut self, at: &FineAt) -> Said<bool> {
+        self.look_as(at, How::work(self.turn))
+    }
+
+    fn look_as(&mut self, at: &FineAt, how: How) -> Said<bool> {
+        self.state.shelf.look(self.store.as_deref(), at, how)
     }
 
     /// A record whole, where it stands.
-    fn whole(&mut self, at: &FineAt) -> Option<Arc<[u8]>> {
-        self.state.shelf.whole(self.store.as_deref(), at)
+    fn whole(&mut self, at: &FineAt) -> Said<Arc<[u8]>> {
+        let how = How::work(self.turn);
+        self.state.shelf.whole(self.store.as_deref(), at, how)
+    }
+
+    /// Whether a record can stand: it does, or the disk is asked.
+    fn can_stand(&mut self, at: &FineAt) -> bool {
+        self.look(at) != Said::Gone
     }
 
     /// A record of a tile is written; in a shard with no store it is held, and only where an open place names its tile.
@@ -310,29 +431,35 @@ impl Pass<'_, '_> {
         }
     }
 
-    /// A record is taken back where it stands. Whether it stood.
-    fn take_back(&mut self, at: &FineAt) -> bool {
-        let stood = self.look(at).is_some();
-        if stood {
+    /// A record is taken back where it can stand.
+    fn take_back(&mut self, at: &FineAt) {
+        if self.can_stand(at) {
             self.state.shelf.take_back(self.store.as_deref_mut(), at);
         }
-        stood
     }
 
     /// What the realm has of a record at the tick's end.
-    fn stands_as(&mut self, record: RecordName) -> Stored {
+    fn stands_as(&mut self, record: RecordName) -> Option<Stored> {
         self.work
             .stored_in(self.state, self.store.as_deref(), record)
     }
 
     /// Whether a tile's record stands for what a reason reads of it.
-    fn stands(&mut self, key: LKey, wants: Wants) -> bool {
+    fn stands(&mut self, key: LKey, wants: Wants) -> Said<()> {
         let copies = (key.0 == FineLevel::L1) & (u32::from(wants.need) >= FAR_FIRST_LEVEL);
+        let how = How::work(self.turn).or_far(copies);
         let copies = copies.then(|| self.work.far_at(key));
-        let mut forms = [Some(self.work.at(key, true)), copies]
+        for at in [Some(self.work.at(key, true)), copies]
             .into_iter()
-            .flatten();
-        forms.any(|at| self.look(&at).is_some_and(|owes| !(owes & wants.anew)))
+            .flatten()
+        {
+            match self.look_as(&at, how) {
+                Said::Here(owes) if !(owes & wants.anew) => return Said::Here(()),
+                Said::Asked => return Said::Asked,
+                Said::Here(_) | Said::Gone => {}
+            }
+        }
+        Said::Gone
     }
 }
 
@@ -488,13 +615,13 @@ impl Pass<'_, '_> {
         let copies = copies.flatten();
         let copies_alone = is_ahead & !is_read & copies.is_some();
         let whole_at = work.at(key, true);
-        if !copies_alone || self.look(&whole_at).is_some() {
+        if !copies_alone || self.can_stand(&whole_at) {
             self.put(key, &whole_at, Arc::clone(record));
             work.bodies.made(key, word, record);
         }
         let far_at = work.far_at(key);
         if let Some(copies) = copies
-            && (copies_alone || self.look(&far_at).is_some())
+            && (copies_alone || self.can_stand(&far_at))
         {
             self.put(key, &far_at, copies.into());
         }
@@ -513,9 +640,7 @@ impl Pass<'_, '_> {
         let at = self.work.words_at(key);
         match words {
             Some(words) => self.put(key, &at, words.into()),
-            None => {
-                self.take_back(&at);
-            }
+            None => self.take_back(&at),
         }
     }
 
@@ -573,10 +698,14 @@ impl Pass<'_, '_> {
         if self.state.refused.contains(&(key, true)) {
             return Made::Never;
         }
-        if self.stands(key, wants) {
+        let stands = self.stands(key, wants);
+        if stands == Said::Here(()) {
             return Made::Stands;
         }
         self.waits += 1;
+        if stands == Said::Asked {
+            return Made::Waits;
+        }
         // (A 128 m tile waits for the body's climate even where its raw tiles stand in the store: its far words are
         // made with it, by the plants' laws.)
         if key.0 == FineLevel::L1
@@ -602,6 +731,12 @@ impl Pass<'_, '_> {
             let held = |raw: LKey| Some((raw.1, Arc::clone(state.raw.get(&raw)?)));
             let slots = block.map(|raw| raw.and_then(held));
             self.begin(key, true, false, Job::Finish(key, Box::new(slots)));
+            // (Whether it takes the place of an older one is asked meanwhile.)
+            if (key.0 == FineLevel::L1) & self.state.shelf.has_reader() {
+                for at in [self.work.far_at(key), self.work.words_at(key)] {
+                    self.look(&at);
+                }
+            }
         }
         Made::Waits
     }
@@ -626,10 +761,16 @@ impl Pass<'_, '_> {
         if self.state.in_flight.contains_key(&(raw, false)) {
             return Made::Waits;
         }
+        // (Where it stands all of it is read.)
         let at = self.work.at(raw, false);
-        if self.look(&at).is_some() {
+        let how = How {
+            warms: true,
+            ..How::work(self.turn)
+        };
+        let shelf = &mut self.state.shelf;
+        if shelf.look(self.store.as_deref(), &at, how) != Said::Gone {
             if !self.is_full(limit)
-                && let Some(record) = self.whole(&at)
+                && let Said::Here(record) = self.whole(&at)
             {
                 self.begin(raw, false, true, Job::LoadRaw(raw, record));
             }
@@ -657,7 +798,8 @@ impl Pass<'_, '_> {
     /// lakes' rounds take the free threads.
     fn solve_base(&mut self, raw: LKey, limit: usize) -> Made {
         let work = self.work;
-        let levels = work.tile_levels(self.state, self.store.as_deref(), raw.1);
+        let how = How::work(self.turn);
+        let levels = work.tile_levels(self.state, self.store.as_deref(), raw.1, how);
         let levels = match levels {
             Ok(levels) => levels,
             Err(waiting) => {
@@ -734,7 +876,7 @@ impl Pass<'_, '_> {
         let at = self.work.at(key, true);
         if !self.state.in_flight.contains_key(&(key, true))
             && !self.is_full(limit)
-            && let Some(record) = self.whole(&at)
+            && let Said::Here(record) = self.whole(&at)
         {
             self.begin(key, true, true, Job::LoadFinished(key, record));
         }
@@ -750,14 +892,15 @@ struct FinishedRecords<'a> {
 }
 
 impl crate::body_ground::Records for FinishedRecords<'_> {
-    fn stands(&mut self, key: LKey) -> bool {
-        self.shelf
-            .look(self.store, &self.work.at(key, true))
-            .is_some()
+    fn stands(&mut self, key: LKey) -> Said<()> {
+        let at = self.work.at(key, true);
+        let stands = self.shelf.look(self.store, &at, How::work(Turn::Next));
+        stands.map(|_| ())
     }
 
-    fn whole(&mut self, key: LKey) -> Option<Arc<[u8]>> {
-        self.shelf.whole(self.store, &self.work.at(key, true))
+    fn source(&mut self, key: LKey) -> Option<Source> {
+        let at = self.work.at(key, true);
+        self.shelf.source(self.store, &at)
     }
 }
 
@@ -774,7 +917,9 @@ impl Pass<'_, '_> {
         for asked in whole {
             waits |= self.ask(asked, all);
         }
+        self.turn = Turn::Next;
         waits |= self.ask_for_bodies(true, all);
+        self.turn = Turn::Views;
         for tile in self.asked.plants {
             waits |= self.ask_plants(*tile, all);
         }
@@ -784,6 +929,7 @@ impl Pass<'_, '_> {
         for asked in copies {
             self.ask(asked, all);
         }
+        self.turn = Turn::Idle;
         // Idle work fills only its share of the threads while a view reads tiles — ★ and EVERY thread while none does
         // (2026-11-22, ruling B268: the advance on all cores; at half the threads with nobody looking it ran ~5 days
         // for the home planet).
@@ -860,9 +1006,18 @@ impl Pass<'_, '_> {
         };
         let at = self.work.plants_at(key);
         let never = self.work.ctx.has_no_plants() | self.state.plants_refused.contains(&key);
-        if never || self.look(&at).is_some() {
-            self.news.insert((tile, Kind::Plants));
-            return false;
+        let stands = if never {
+            Said::Here(false)
+        } else {
+            self.look(&at)
+        };
+        match stands {
+            Said::Here(_) => {
+                self.news.insert((tile, Kind::Plants));
+                return false;
+            }
+            Said::Asked => return true,
+            Said::Gone => {}
         }
         // (While the body's climate is owed the plants have no laws yet, and the 16 m tiles round here are not read
         // back for nothing.)
@@ -926,15 +1081,29 @@ impl Pass<'_, '_> {
         }
         for _ in 0..AHEAD_LOOKS_PER_TICK {
             if self.state.ahead_window.len() >= self.work.threads {
+                return;
+            }
+            let Some(tile) = self.state.ahead.last().copied() else {
+                return;
+            };
+            let stands = self.stands((FineLevel::L1, tile), Wants::COPIES_ANEW);
+            if stands == Said::Asked {
                 break;
             }
-            let Some(tile) = self.state.ahead.pop() else {
-                break;
-            };
-            if self.stands((FineLevel::L1, tile), Wants::COPIES_ANEW) {
+            self.state.ahead.pop();
+            if stands == Said::Here(()) {
                 self.ahead_finish(tile);
             } else {
                 self.state.ahead_window.push(tile);
+            }
+        }
+        // ★ The next ones are asked for meanwhile (F8-17a), so each tick finds its answers: a tile has two records to look
+        // for, one after the other.
+        if self.state.shelf.has_reader() {
+            let next = self.state.ahead.iter().rev();
+            let next: Vec<TileKey> = next.take(AHEAD_ASKED).copied().collect();
+            for tile in next {
+                self.stands((FineLevel::L1, tile), Wants::COPIES_ANEW);
             }
         }
     }
@@ -953,17 +1122,33 @@ impl Pass<'_, '_> {
                 "the advance calculation (B215 step 2)"
             );
         }
-        let work = self.work;
-        for raw in work.block_of((FineLevel::L1, tile)).into_iter().flatten() {
+        let block = self.work.block_of((FineLevel::L1, tile));
+        self.state.raws_go.extend(block.into_iter().flatten());
+    }
+
+    /// ★ THE RAW TILES THAT THE ADVANCE NEEDS NO MORE LEAVE THE STORE, [`AHEAD_LOOKS_PER_TICK`] of them a tick at most: each
+    /// once the shelf knows whether it stands (F8-17a). **Example.** The home planet's computer starts, with half of the
+    /// advance done: each done tile asks for its nine raw ones, and nearly all of them are gone long since.
+    fn raws_leave(&mut self) {
+        let turn = std::mem::replace(&mut self.turn, Turn::Idle);
+        let first = self.state.raws_go.iter().take(AHEAD_LOOKS_PER_TICK);
+        for raw in first.copied().collect::<Vec<LKey>>() {
             let state = &*self.state;
-            let mut around = work.block_of(raw).into_iter().flatten();
+            let mut around = self.work.block_of(raw).into_iter().flatten();
             let is_free = around.all(|(_, near)| {
                 !state.ahead_all.contains(&near) | state.ahead_done.contains(&near)
             });
-            if is_free {
-                self.take_back(&work.at(raw, false));
+            let at = self.work.at(raw, false);
+            let stands = if is_free { self.look(&at) } else { Said::Gone };
+            if stands == Said::Asked {
+                continue;
+            }
+            self.state.raws_go.remove(&raw);
+            if stands != Said::Gone {
+                self.take_back(&at);
             }
         }
+        self.turn = turn;
     }
 }
 
@@ -1030,6 +1215,8 @@ impl Pass<'_, '_> {
         meter.backlog.store(self.waits, Ordering::Relaxed);
         let busy = FineWork::busy(self.state) as u64;
         meter.in_flight.store(busy, Ordering::Relaxed);
+        let untaken = self.state.shelf.untaken();
+        meter.untaken.store(untaken, Ordering::Relaxed);
     }
 }
 

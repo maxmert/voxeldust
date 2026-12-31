@@ -80,6 +80,7 @@ pub(crate) struct ReliableFrame {
     seq: u64,
     /// The on-wire payload is a plain `Vec<u8>` (the seam's `Bytes = Arc<[u8]>` is
     /// an in-process sharing optimization; it converts at the serialize boundary).
+    #[serde(with = "vd_core::as_bytes")]
     bytes: Vec<u8>,
 }
 
@@ -95,6 +96,7 @@ pub(crate) struct ReliableFrame {
 pub(crate) struct DatagramFrame {
     from: NodeId,
     class: MsgClass,
+    #[serde(with = "vd_core::as_bytes")]
     bytes: Vec<u8>,
 }
 
@@ -562,5 +564,8 @@ mod frame_tests {
             dg, reliable,
             "ReliableFrame carries redelivery metadata — deliberately NOT byte-identical to the datagram"
         );
+        // ★ (F8-17a) Its block of bytes stands as a list of numbers would: a computer of an older build reads it.
+        let list = postcard::to_allocvec(&(from, class, 0u64, 0u32, 0u64, vec![1u8, 2, 3, 4, 5]));
+        assert_eq!(reliable, list.expect("postcard encodes the bare tuple"));
     }
 }

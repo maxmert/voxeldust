@@ -212,7 +212,7 @@ fn g_climate_a_climate_that_never_comes_holds_nobody_back() {
     let ground = ground_over(&world, &rig);
     let berth = DVec3::NEG_X;
     let kept: Vec<u64> = ground.patches(berth).iter().map(|p| p.id).collect();
-    ground.keep(&kept);
+    ground.keep(&kept, &[]);
     let mut ship = Ship::whole(&[near, leafy, half, fine_half, lacks, over]);
     ship.places[0].plants = vec![leafy, over];
     rig.works(&mut ship, 20);
@@ -285,6 +285,82 @@ impl ArtifactWorker for Panicked {
     }
 }
 
+/// The boot of a shard that reads `world` from its store while one more record is `owed`; the job for it ends with
+/// nothing.
+pub(super) fn boots(world: &World, seed: u64, owed: SolveReason) -> ArtifactBoot {
+    // (A body with no day of its own has no climate: then the far shares alone are owed.)
+    let day_s = home_solve_words()
+        .day_s
+        .filter(|_| owed == SolveReason::SeaWind);
+    let words = SolveWords {
+        day_s,
+        ..home_solve_words()
+    };
+    let tag = vd_terrain::artifact_world_tag(seed);
+    let mut store = MemStore::default();
+    write_words(&mut store, words_digest(&words));
+    write_artifact(&mut store, tag, &world.artifact);
+    let boot = ArtifactBoot::begin(Some(&store), tag, &world.body, &words, Box::new(Panicked));
+    let boot = boot.expect("the stored world is sound");
+    assert_eq!(boot.solving, Some(owed));
+    boot
+}
+
+/// A shard whose sources are not armed yet.
+fn bare_shard() -> Shard {
+    let mut shard = Shard::new();
+    shard.insert_resource(ArtifactSource::default());
+    shard.insert_resource(FineSource::default());
+    shard.insert_resource(GroundSource::default());
+    shard.insert_resource(GroundComing(true));
+    shard
+}
+
+/// ★ G-READER-ARMED (F8-17a, ruling PH83; the step 1 plan's §3.127, rule (b)): A SHARD THAT HAS A STORE READS ITS GROUND BESIDE
+/// THE TICK, by the shard program's own two calls: it holds its store, and its ground is armed. The tick finds the store
+/// too. A shard with no store has nobody else who reads.
+///
+/// PREDICTED before the build: FAILS (every cold look of the game was the tick's).
+#[test]
+fn g_reader_armed_a_shard_with_a_store_reads_its_ground_beside_the_tick() {
+    use crate::body_start::holds_its_store;
+    use vd_core::store_stamp::{StoreRole, StoreStamp};
+    use vd_io_prod::store::{RedbStore, StoreTuning};
+    use vd_sim::stub::exterior::RealmStore;
+    const SEED: u64 = 7;
+    let world = small_world(&[]);
+    let folder = std::env::temp_dir().join(format!("vd-ground-armed-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder of its own");
+    let reads = [true, false].map(|has_store| {
+        let mut shard = bare_shard();
+        shard.insert_resource(RealmStore::default());
+        if has_store {
+            let stamp = StoreStamp::new(StoreRole::RealmStore, 1, vd_core::EpochId(0), &[1.0]);
+            let path = folder.join("ground.redb");
+            let opened = RedbStore::open(path, StoreTuning::default(), stamp);
+            holds_its_store(&mut shard, opened.expect("a store").0);
+        }
+        let boot = boots(&world, SEED, SolveReason::SeaWind);
+        arm_sources(
+            &mut shard,
+            REALM,
+            SEED,
+            &world.body,
+            &boot,
+            Cores(0),
+            &mut None,
+        );
+        let source = shard.resource::<FineSource>().0.as_deref();
+        let source = source.expect("the fine ground is armed");
+        (
+            source.room_ahead() > 0,
+            shard.resource::<RealmStore>().0.is_some(),
+        )
+    });
+    std::fs::remove_dir_all(&folder).expect("its own folder goes");
+    assert_eq!(reads, [(true, true), (false, false)], "[G-READER-ARMED]");
+}
+
 /// ★ G-LATE-NOTHING (F8-15d, the third reader's points 2 and 3; written before its run): A JOB THAT ENDS WITH NOTHING
 /// HOLDS NO GROUND BACK. A shard reads its world from its store, and one more record is computed over it: the climate,
 /// or the far shares alone. The job panics.
@@ -300,27 +376,9 @@ impl ArtifactWorker for Panicked {
 fn g_late_nothing_a_job_that_ends_with_nothing_holds_no_ground_back() {
     const SEED: u64 = 7;
     let world = small_world(&[]);
-    let tag = vd_terrain::artifact_world_tag(SEED);
     let ends = [SolveReason::SeaWind, SolveReason::FarShares].map(|owed| {
-        // (A body with no day of its own has no climate: then the far shares alone are owed.)
-        let day_s = home_solve_words()
-            .day_s
-            .filter(|_| owed == SolveReason::SeaWind);
-        let words = SolveWords {
-            day_s,
-            ..home_solve_words()
-        };
-        let mut store = MemStore::default();
-        write_words(&mut store, words_digest(&words));
-        write_artifact(&mut store, tag, &world.artifact);
-        let boot = ArtifactBoot::begin(Some(&store), tag, &world.body, &words, Box::new(Panicked));
-        let mut boot = boot.expect("the stored world is sound");
-        assert_eq!(boot.solving, Some(owed));
-        let mut shard = Shard::new();
-        shard.insert_resource(ArtifactSource::default());
-        shard.insert_resource(FineSource::default());
-        shard.insert_resource(GroundSource::default());
-        shard.insert_resource(GroundComing(true));
+        let mut boot = boots(&world, SEED, owed);
+        let mut shard = bare_shard();
         let body = &world.body;
         arm_sources(&mut shard, REALM, SEED, body, &boot, Cores(0), &mut None);
         let goes = |shard: &Shard| shard.resource::<ArtifactSource>().0.is_some();

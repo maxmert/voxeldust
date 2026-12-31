@@ -91,6 +91,27 @@ pub(super) struct Ball {
     coarse_over_m: Mutex<Option<f64>>,
     /// ★ Where the realm read a floor since a gate asked ([`Ball::watch`]; F8-15d).
     trodden: Mutex<Option<Vec<DVec3>>>,
+    /// ★ From how far over it the ball says that it stands under a body, metres; `None` where it never says so
+    /// ([`Ball::says_it_is_under`]; F8-17a, rule (k)).
+    says_from_m: Mutex<Option<f64>>,
+    /// ★ How many places were read for a body's floor so far ([`Ball::floors_read`]).
+    places_read: Mutex<u64>,
+    /// ★ The patches that the realm keeps for the ships that wait (F8-17a, rule (i)).
+    kept: Mutex<BTreeSet<u64>>,
+    /// ★ The ball lets go of what nobody needs ([`Ball::lives`]).
+    life: Mutex<Option<Life>>,
+    /// ★ The patches whose record the realm took back ([`Ball::takes_back`]).
+    lost: Mutex<BTreeSet<u64>>,
+}
+
+/// ★ HOW THE BALL HOLDS ITS GROUND AS THE GAME'S PROVIDER DOES (F8-17a, rule (i)): a patch that nobody trod on for `holds` ticks, and that the
+/// realm does not keep, leaves the memory; the store has it back `needs` ticks after somebody treads there, or after the realm begins to keep it.
+#[derive(Clone, Debug, Default)]
+struct Life {
+    holds: u64,
+    needs: u64,
+    /// How many ticks ago somebody trod on each patch.
+    ages: [u64; 5],
 }
 
 /// How far the coarser ground stands under the ball's own, metres, where a gate states nothing else ([`Ball::leaves`]).
@@ -203,9 +224,59 @@ impl Ball {
         out.get(&patch).is_some_and(|away| away.left.is_some())
     }
 
+    /// ★ From now on the ball holds its ground as the game's provider does ([`Life`]).
+    pub(super) fn lives(&self, holds: u64, needs: u64) {
+        let life = Life {
+            holds,
+            needs,
+            ..Life::default()
+        };
+        *self.life.lock().expect("the ground's lock") = Some(life);
+    }
+
+    /// ★ The patches that the realm keeps now.
+    pub(super) fn kept(&self) -> Vec<u64> {
+        let kept = self.kept.lock().expect("the ground's lock");
+        kept.iter().copied().collect()
+    }
+
+    /// ★ The patch's tile is made again and is the very same ground, whoever holds it: its news has the word that it had.
+    pub(super) fn says_again(&self, patch: u64) {
+        self.changed.lock().expect("the ground's lock").push(patch);
+    }
+
+    /// ★ The finer ground that the patch waited for can never be made: the ground that answers there is the final one, and the news has the
+    /// word that it had.
+    pub(super) fn never_gets_finer(&self, patch: u64) {
+        let mut not_final = self.not_final.lock().expect("the ground's lock");
+        not_final.remove(&patch);
+        self.says_again(patch);
+    }
+
+    /// ★ The realm takes the record of a patch back that nobody holds: it is nowhere, and the news says so.
+    pub(super) fn takes_back(&self, patch: u64) {
+        self.leaves(patch);
+        self.lost.lock().expect("the ground's lock").insert(patch);
+        self.changed.lock().expect("the ground's lock").push(patch);
+    }
+
+    /// ★ The record that the realm took back is made again, at the same height: the store has it from now on.
+    pub(super) fn is_made(&self, patch: u64, needs: u64) {
+        let is_kept = self.kept().contains(&patch);
+        let away = Away {
+            needs: Some(needs),
+            left: is_kept.then_some(needs),
+        };
+        let mut out = self.out.lock().expect("the ground's lock");
+        out.insert(patch, away);
+        self.lost.lock().expect("the ground's lock").remove(&patch);
+        self.another(patch);
+    }
+
     /// ★ The end of a tick at the realm's own store: each patch that somebody trod on comes a tick nearer, and one that
     /// is here says so.
     pub(super) fn serve(&self) {
+        self.lets_go();
         let mut out = self.out.lock().expect("the ground's lock");
         let mut here = Vec::new();
         for (patch, away) in out.iter_mut() {
@@ -218,10 +289,40 @@ impl Ball {
         self.changed.lock().expect("the ground's lock").extend(here);
     }
 
+    /// ★ What nobody needs leaves the memory ([`Life`]).
+    fn lets_go(&self) {
+        let mut life = self.life.lock().expect("the ground's lock");
+        let Some(life) = life.as_mut() else {
+            return;
+        };
+        let mut out = self.out.lock().expect("the ground's lock");
+        let kept = self.kept.lock().expect("the ground's lock");
+        for (patch, age) in (0..).zip(&mut life.ages) {
+            *age += 1;
+            if (*age > life.holds) & !kept.contains(&patch) {
+                out.entry(patch).or_insert(Away {
+                    needs: Some(life.needs),
+                    left: None,
+                });
+            }
+        }
+    }
+
     /// ★ The very ground that left comes back: it says so, with the word that it had.
     pub(super) fn comes_back(&self, patch: u64) {
         self.out.lock().expect("the ground's lock").remove(&patch);
         self.changed.lock().expect("the ground's lock").push(patch);
+    }
+
+    /// ★ From now on the ball says that it stands under a body whose lowest point is more than `from_m` over the ground that
+    /// answers, and for which no ground is on its way (F8-17a, rule (k)).
+    pub(super) fn says_it_is_under(&self, from_m: f64) {
+        *self.says_from_m.lock().expect("the ground's lock") = Some(from_m);
+    }
+
+    /// ★ How many places were read for a body's floor so far.
+    pub(super) fn floors_read(&self) -> u64 {
+        *self.places_read.lock().expect("the ground's lock")
     }
 
     /// Where the realm reads a floor is noted from now on.
@@ -236,7 +337,7 @@ impl Ball {
     }
 
     /// The patch's ground answers but is not final from now (a change of the patch).
-    fn hold_not_final(&self, patch: u64) {
+    pub(super) fn hold_not_final(&self, patch: u64) {
         self.not_final
             .lock()
             .expect("the ground's lock")
@@ -245,7 +346,7 @@ impl Ball {
     }
 
     /// The patch's final ground joins (a change of the patch).
-    fn make_final(&self, patch: u64) {
+    pub(super) fn make_final(&self, patch: u64) {
         self.not_final
             .lock()
             .expect("the ground's lock")
@@ -267,8 +368,22 @@ impl Ground for Shared {
         Some(HOME_LEVEL_M - dropped.get(&patch).copied().unwrap_or(0.0) + coarse)
     }
     fn read(&self, dir: DVec3, low_m: f64) -> (Option<f64>, bool) {
+        *self.0.places_read.lock().expect("the ground's lock") += 1;
         let comes = self.0.comes(Ball::patch(dir)) & (low_m <= self.0.highest_m());
         (self.radius_m(dir), comes)
+    }
+    fn is_under(&self, dirs: &mut dyn Iterator<Item = DVec3>, top_m: f64) -> bool {
+        let says_from_m = *self.0.says_from_m.lock().expect("the ground's lock");
+        let Some(from_m) = says_from_m else {
+            return false;
+        };
+        for dir in dirs {
+            let ground_m = self.radius_m(dir).expect("the ball answers everywhere");
+            if self.0.comes(Ball::patch(dir)) | (ground_m + from_m >= top_m) {
+                return false;
+            }
+        }
+        true
     }
     fn patches(&self, dir: DVec3) -> Vec<Patch> {
         vec![self.0.stated(Ball::patch(dir))]
@@ -281,32 +396,51 @@ impl Ground for Shared {
         let (along, reach_m) = (up.any_orthonormal_vector(), 2_000.0 + own_m);
         let across = up.cross(along);
         let mut out = self.0.out.lock().expect("the ground's lock");
+        let mut life = self.0.life.lock().expect("the ground's lock");
         for off in [DVec3::ZERO, along, -along, across, -across] {
             let patch = Ball::patch((at + off * reach_m).normalize_or_zero());
             if let Some(away) = out.get_mut(&patch) {
                 away.left = away.left.or(away.needs);
             }
+            if let Some(life) = life.as_mut() {
+                life.ages[patch as usize] = 0;
+            }
         }
     }
+    /// (★ The coarser ground that answers where the fine one is out of the memory is not the final one: F8-17a, rule (i).)
     fn final_at(&self, dir: DVec3) -> bool {
-        !self
-            .0
-            .not_final
-            .lock()
-            .expect("the ground's lock")
-            .contains(&Ball::patch(dir))
+        let patch = Ball::patch(dir);
+        let not_final = self.0.not_final.lock().expect("the ground's lock");
+        !not_final.contains(&patch) & (self.0.word(patch) != 0)
     }
     fn changed(&self) -> Vec<Patch> {
         let changed = std::mem::take(&mut *self.0.changed.lock().expect("the ground's lock"));
         let before = self.0.before.lock().expect("the ground's lock");
+        let lost = self.0.lost.lock().expect("the ground's lock");
         // (The news of a ground that nobody holds has the word of the ground that was made.)
         let news = changed.into_iter().map(|id| Patch {
             id,
-            word: 1 + before.get(&id).copied().unwrap_or(0),
+            word: if lost.contains(&id) {
+                Patch::UNKNOWN
+            } else {
+                1 + before.get(&id).copied().unwrap_or(0)
+            },
         });
         news.collect()
     }
-    fn keep(&self, _: &[u64]) {}
+    fn keep(&self, begins: &[u64], ends: &[u64]) {
+        let mut kept = self.0.kept.lock().expect("the ground's lock");
+        let mut out = self.0.out.lock().expect("the ground's lock");
+        for patch in begins {
+            assert!(kept.insert(*patch), "{patch} was not kept");
+            if let Some(away) = out.get_mut(patch) {
+                away.left = away.left.or(away.needs);
+            }
+        }
+        for patch in ends {
+            assert!(kept.remove(patch), "{patch} was kept");
+        }
+    }
 }
 
 /// ★ THE LAW'S PASS ALONE (G-SCALE's timed scope): the same function the placement writer runs first, with no book.
@@ -388,6 +522,7 @@ impl Rig {
         world.insert_resource(crate::stub::containment::ExteriorScan::default());
         world.insert_resource(StubStats::default());
         world.insert_resource(Standing::default());
+        world.insert_resource(crate::stub::aoi::ChildLiveness::default());
         let (mut stand, mut writer, mut pass) = (
             Schedule::default(),
             Schedule::default(),
@@ -1747,7 +1882,7 @@ impl Ground for Ramp {
     fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
-    fn keep(&self, _: &[u64]) {}
+    fn keep(&self, _: &[u64], _: &[u64]) {}
 }
 
 /// Hull 15 standing up along the equator's radial: its `+Y` the radial `+X`, its length along the ramp's contour.

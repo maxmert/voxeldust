@@ -1624,7 +1624,7 @@ impl Ground for NoTile {
     fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
-    fn keep(&self, _: &[u64]) {}
+    fn keep(&self, _: &[u64], _: &[u64]) {}
 }
 
 /// ★ ADDED (S1.8; HR5's arms): the point floor answers the ground's radius and grip under a thing's centre, nothing at

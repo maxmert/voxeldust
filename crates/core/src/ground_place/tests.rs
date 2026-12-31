@@ -229,6 +229,90 @@ fn a_reader_with_nothing_due_saw_every_name_after_its_last_landing() {
     assert!(quiet > 100, "{quiet}");
 }
 
+/// ★ A NAME THAT STAYS DUE is looked at again at the reader's next turn, in its order with the ones that landed; and the reader goes on behind it (F8-17a; the step 1 plan's §3.127, rule (v)).
+#[test]
+fn a_name_that_stays_due_comes_again_in_its_order() {
+    let mut places = Places::default();
+    places.open(place(1, 0, (0, 6)), TickId(1));
+    let mut mark = Follow::new(PlaceId(1));
+    // Every name in `stays` stays due; the mark looks at so many names in a turn.
+    let look = |mark: &mut Follow, places: &Places, stays: &[u32], steps: usize| {
+        let mut out = Vec::new();
+        let looked = mark.read(places, steps, &mut |tile, _| {
+            out.push(tile.2);
+            if stays.contains(&tile.2) {
+                Look::Stays
+            } else {
+                Look::Pass
+            }
+        });
+        assert_eq!(looked, out.len());
+        out
+    };
+    assert_eq!(look(&mut mark, &places, &[1, 2, 3], 4), [0, 1, 2, 3]);
+    assert!(places.land(tile(0), &all));
+    assert!(places.land(tile(2), &all));
+    assert_eq!(look(&mut mark, &places, &[3, 4], 9), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(look(&mut mark, &places, &[3, 4], 1), [3]);
+    assert_eq!(look(&mut mark, &places, &[], 9), [3, 4]);
+    assert!(!mark.due(&places));
+}
+
+/// ★ A MARK GOES WITH ITS READER: it stands at least where the reader stands, it forgets what the reader handed on, and the first name that is due for it is the one at which the reader stopped. Whatever lands, stays due
+/// or closes, at random, and whichever of the two reads more often.
+///
+/// PREDICTED before its run: PASSES. FAILS where the mark can stand behind the reader, where it keeps what the reader handed on, and where it forgets what only it heard of. (NOT PREDICTED: its first run was RED. The mark
+/// kept what the reader had handed on behind a name that landed: one look more for each of them.)
+#[test]
+fn a_mark_that_goes_with_its_reader_comes_to_all_that_the_reader_comes_to() {
+    const TILES: u32 = 30;
+    let mut rng = crate::rng::SplitMix64::new(0x3A2C);
+    let mut places = Places::default();
+    let (mut reader, mut mark) = (Follow::new(PlaceId(1)), Follow::new(PlaceId(1)));
+    let (mut stopped, mut waited) = (0, 0);
+    for _ in 0..200 {
+        // (The place opens anew, and both of them read it from its first name.)
+        places.open(place(1, 0, (0, TILES)), TickId(1));
+        // What the reader did not hand on yet.
+        let mut owed: BTreeSet<u32> = (0..TILES).collect();
+        for _ in 0..60 {
+            for _ in 0..rng.range_u64(0, 3) {
+                let rank = rng.range_u64(0, u64::from(TILES)) as u32;
+                assert!(places.land(tile(rank), &all));
+                owed.insert(rank);
+            }
+            if rng.chance(0.6) {
+                let mut room = rng.range_u64(0, 6);
+                reader.read(&places, usize::MAX, &mut |tile, _| {
+                    if room == 0 {
+                        return Look::Stop;
+                    }
+                    room -= 1;
+                    owed.remove(&tile.2);
+                    Look::Pass
+                });
+            }
+            if rng.chance(0.6) {
+                mark.goes_with(&mut reader, &places);
+                assert!(mark.next >= reader.next);
+                let mut seen = Vec::new();
+                let steps = rng.range_u64(1, 9) as usize;
+                mark.clone().read(&places, usize::MAX, &mut |tile, _| {
+                    seen.push(tile.2);
+                    Look::Pass
+                });
+                let due: Vec<u32> = owed.iter().copied().collect();
+                assert_eq!(seen, due, "all that the reader comes to, in its order");
+                stopped += usize::from(!due.is_empty());
+                // (Whatever it looks at stays due until the reader handed it on.)
+                waited += mark.read(&places, steps, &mut |_, _| Look::Stays);
+            }
+        }
+        places.close(PlaceId(1));
+    }
+    assert!((stopped > 1_000) & (waited > 1_000), "{stopped}, {waited}");
+}
+
 /// ★ THE OLD PLACES CLOSE SOME AT A TIME: each place is looked at once in so many calls, a call closes no more once its
 /// names are used up, and what it left is closed at a later one. A place that is used meanwhile stays.
 ///

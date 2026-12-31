@@ -74,6 +74,7 @@ pub enum GatewayToShard {
     SessionInput {
         session: SessionId,
         fence: Fence,
+        #[serde(with = "vd_core::as_bytes")]
         input_bytes: Vec<u8>,
     },
     /// Detach (logout/disconnect): the shard despawns the avatar.
@@ -299,6 +300,7 @@ pub enum ShardToGateway {
     Frame {
         realm_fence: Fence,
         source_tick: TickId,
+        #[serde(with = "vd_core::as_bytes")]
         snapshot_bytes: Vec<u8>,
     },
     /// The avatar is gone (detach completed).
@@ -338,6 +340,7 @@ pub enum ShardToGateway {
     RealmFrame {
         realm_fence: Fence,
         source_tick: TickId,
+        #[serde(with = "vd_core::as_bytes")]
         realm_snapshot_bytes: Vec<u8>,
     },
     /// ★TOMBSTONE (window lane Slice C2, minor 19; owner-approved 2026-08-16 —
@@ -484,6 +487,7 @@ pub enum ShardToGateway {
         child_fence: Fence,
         /// The child's OWN sealed statements, byte-for-byte as received (postcard
         /// `Vec<RelayedStatement>`).
+        #[serde(with = "vd_core::as_bytes")]
         statements: Vec<u8>,
         /// THE SEALED INTERIOR FORWARD (mesh minor 20, APPENDED; owner-approved 2026-08-17 —
         /// docs/design/look_horizon.md RULINGS + §2 ASK A): the child's own held GRANDCHILD
@@ -604,6 +608,7 @@ pub enum ShardToGateway {
         realm_fence: Fence,
         source_tick: TickId,
         recipients: Vec<SessionId>,
+        #[serde(with = "vd_core::as_bytes")]
         snapshot_bytes: Vec<u8>,
     },
     /// ★ OUT OF INTEREST (D-9, foundation slice 2): `entity` left `session`'s interest — it is still
@@ -631,6 +636,7 @@ pub enum ShardToGateway {
     BulkFor {
         realm_fence: Fence,
         audience: BulkAudience,
+        #[serde(with = "vd_core::as_bytes")]
         bytes: Vec<u8>,
     },
     /// ★ ONE PART OF ONE TICK'S WINDOW FRAME (owner-approved 2026-09-27 under SL6, after the far
@@ -813,21 +819,30 @@ pub enum BodyStmt {
     /// (TAG_LOOK; tags grow additively forever, unknown tags are skipped). Legal ONLY when the
     /// subject IS the sender's own realm — a realm states a look about ITSELF alone
     /// (SL3/R7/D-LANE-4; enforced by [`window_body_admissible`], fail-closed).
-    SelfLook { bag: Vec<u8> },
+    SelfLook {
+        #[serde(with = "vd_core::as_bytes")]
+        bag: Vec<u8>,
+    },
     /// The parent-authored point-of-light datum for a SLEEPING direct child: photometric scalars
     /// as a canonical [`vd_core::tlv`] blob (TAG_LUMA), drawn from the same seed stream that
     /// generated the child (`vd-physics` worldgen's per-system draw, pinned f(seed) values).
     /// Legal ONLY when the subject is one of the sender's DIRECT children (the owner-ruled R4
     /// bend of SL3, named in the ask; superseded by data presence the instant the child states
     /// its own look). NO look field exists here — a marker can never carry an outline.
-    Marker { luma: Vec<u8> },
+    Marker {
+        #[serde(with = "vd_core::as_bytes")]
+        luma: Vec<u8>,
+    },
     /// ★ THE CHARTER A PARENT STATES ABOUT ITS CHILD (the star system's physics, ruling B140, mesh minor 42): what the
     /// child IS and how it MOVES, as the child's whole [`vd_core::look::BodyCharter`] in a canonical
     /// [`vd_core::tlv`] blob (TAG_CHARTER alone, `vd_core::look::charter_bag`) — computed by the parent with the one
     /// generator's laws. Legal ONLY when the subject is one of the sender's DIRECT children (as a marker); a realm states
     /// no charter about itself any more. The gateway splices it into the child's own look bag when it composes
     /// (`vd_core::look::with_parents_charter`), so a client reads the composed bag as before. NO outline, NO placement.
-    Charter { bag: Vec<u8> },
+    Charter {
+        #[serde(with = "vd_core::as_bytes")]
+        bag: Vec<u8>,
+    },
 }
 
 /// THE WINDOW-LANE ADMISSION RULE for placement frames and membership verdicts

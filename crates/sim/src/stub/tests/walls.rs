@@ -306,7 +306,7 @@ impl Ground for Ledge {
     fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
-    fn keep(&self, _: &[u64]) {}
+    fn keep(&self, _: &[u64], _: &[u64]) {}
 }
 
 /// ★ G-WALLS, PARKED (rule 4; written after the rule's first form, which it refuses): a hull is parked on a planet's

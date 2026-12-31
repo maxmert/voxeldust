@@ -5600,3 +5600,71 @@ on today's code (`db8fc1f3`). Each item is the track's decision under PH30. No l
 - Example (item 4): a friend logs out while the cable between System 7's computer and the gateway is cut for ten
   minutes. Five seconds after the cable works again, the friend's figure is gone from the player's window. Before, it
   stood there for as long as the player stayed in System 7, because the one word that said it was lost.
+
+### PH83's build: F8-17a, how many players one planet's computer holds (2026-12-29; NOT A RULING; COMMITTED AND PUSHED on PH87's word)
+
+- The track's build under PH83's PROCEED. The step 1 plan's §3.127. The track's decisions under PH30, PH35, PH47, PH55,
+  PH61 and PH83. It stands on F8-16's three parts. No new arm, field, row or minor. No kind of body, realm or planet is
+  named. What a player sees of the ground stays the same, to the bit.
+- ★ THE TICK READS NOTHING COLD. What the machine does not hold a thread reads, and a later tick has it. Before, one
+  player who came over ground that nobody looked at lately could hold up everybody on the planet for a fifth of a
+  second.
+- ★ A PACE IS SO MUCH A SECOND: a view gets the 5 MiB of ground a second that ruling B86 item 8 states, whether its
+  planet ticks 20 or 50 times (at 50 it was two and a half times as much). One planet's realm sends 160 MiB a second,
+  and that is its limit now: some 130 pilots at 1 km/s, each over ground of their own; some 25 before.
+- ★ A BODY READS THE GROUND UNDER IT ONCE, and a ship that is over all ground reads none. A person on foot costs a
+  hundredth of what they did, and a ship in orbit next to nothing.
+- ★ A PARKED SHIP HOLDS NO GROUND, and at a planet's start the parked ships stand one after the other, 200 a second, who
+  has somebody in it first. A ship that nobody is in can stand up to fifty seconds where it was parked, if ten thousand
+  of them are parked there.
+- ★ EVERYBODY WHO WAITS FOR GROUND STANDS IN ONE LINE, over all gateways, and each turn has a bound. So nobody is passed
+  over, and a slow line holds up nobody else.
+- ★ THE FAR BANK OF A RIVER BELONGS TO THE GROUND (older; it amends nothing of B344, which says how a bed is cut). A
+  ship at a river's mouth waits for the far bank's tile as for its own.
+- ★ A LIBRARY STEP: `rstar` 0.13.0 to 0.13.1, in the lock file alone. With the older version the computer of a planet
+  with 49 to 55 parked ships stops at some of its starts, and with some other counts at each one.
+- A STATED CHOICE (under PH30's best playability): in a crowd that is over the realm's limit a pilot's trees come behind
+  all of the ground that is due for them, so the loading screen ends with the ground.
+- WHAT DOES NOT CHANGE: rule W of F8-15d (a body waits while a finer ground is on its way), PH22 (a body waits for the
+  final ground), PH-Q11 (the rest), B344 (the banks), the client.
+- THE CONTROLS: 218 one-line changes, each one red by a gate of its own rule. Two outside readers read the code and ran
+  it: twenty-four findings, all of them true, each one cured, gated or stated before any commit. The worst ones were the
+  track's own: twice a text that passed all of its gates let the ground of some players stop for good.
+
+## PH87. THE WHOLE REPAIR LIST COMES BEFORE THE PHYSICS; TWO COMMITS OF THE REPAIRS (2026-12-31)
+
+- The owner asked: *"This session is working around 3 weeks now. When it will finish with the plan?"* The track answered
+  with a table of rough times: the four built parts of the repairs 2 to 3 days, the rest of the repair list about one
+  week, step 1 of the physics one day with one window test, and steps 2 to 6 of the physics about four weeks. So the
+  whole plan ends about the middle of February. It said that its two older times for the repairs were too short. It
+  recommended to go to the physics behind the four built parts, because the rest of the list only makes very large
+  crowds cheaper.
+- The track asked in a dialog: "Four more repair parts of the cluster are built, and I need 2 to 3 days to test and
+  close them. What do I do after that?" The owner: *"Whole repair list first"*. The text of that answer: "I finish the
+  rest of the repair list before the physics. This takes about one week more, so the physics starts around 10 January."
+  1. ★ THE WHOLE REPAIR LIST COMES BEFORE THE PHYSICS. The track's recommendation is not taken. It is the list of PH61
+  in PH83's order, as PH86 says. The track's reading, NOT RULED: first the four built parts (F8-17b's next part, F8-18,
+  F8-17b's third part, F8-17d), then the looks of a picture, the orchestrator's leases and the small items, then the
+  close, then the physics (step 1's close, then the air). The times are the track's, and they are rough. Where one of
+  them slips, the track says it early.
+- In the same dialog the track asked: "Two finished repair parts have waited for your word since 29 December. May I make
+  two commits and push them to the branch mc/native-6073641305012099-1797002629876?" The owner: *"Yes, commit and push
+  (Recommended)"*. The text of that answer: "One planet's computer then serves 130 pilots (25 before), and one star
+  system holds 1,000 pilots. Your yes also allows one small new use of a number between two computers: a gateway says
+  for each player's ship which list of ships it holds (9 bytes, twice a second). The whole cluster and every client must
+  start again once."
+  2. ★ TWO COMMITS AND A PUSH to the track's own branch, forward from `590df3df` with no rebase: F8-17a first, then
+  F8-17b's first part and F8-17c in one. Nothing merges into `perf` (PH7). In the records of these builds each "not
+  committed" now reads "committed and pushed on PH87's word".
+  3. ★ SL6 YES: a gateway says at its keep-alive for the window of a ship's lookers too which list of who is in range it
+  holds: one number, 9 bytes, twice a second. The field `static_held` was approved on 2026-08-27 for the children that
+  stand still. No new arm and no new field.
+- What the words do not answer (the track's reading, NOT RULED): HR5's coverage, the cluster gates (B74), a merge INTO
+  `perf`, the crate whose next computer dies (D-PHYS-1 (oooo)), the picture of what stands in a ship in another realm
+  ((pppppppppppppp)), each other SL6 question, and the commit of each later part.
+- What stands: PH7, PH30, PH86 (the list goes on whole; extremely robust and scalable), the conditions of PH23, PH35,
+  PH42, PH47, PH48, PH55, PH61 and PH83, SL6 for each new message or field, no commit or push without the owner's word,
+  B74, PH-Q14.
+- Example (item 3): 1 000 pilots fly in System 7, and the line to their gateway is cut for ten seconds. When the line is
+  back, the gateway says for each ship the number of the list that it holds. System 7's computer says again only the
+  lists whose number is not the right one.

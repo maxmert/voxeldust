@@ -99,6 +99,39 @@ pub fn height_field_m(
     field_column(body, field, dir, rung).map(metres_of_q28)
 }
 
+/// ★ HOW HIGH THE GROUND CAN STAND ROUND A PLACE (F8-17a, rule (k); rulings PH55 and PH83; the step 1 plan's §3.127), metres from the centre: no curve
+/// between the four by four rung-0 cells round `cell` ([`vd_seed::bend::AmongCells`]) passes it, where the fine ground of `book` answers
+/// ([`crate::fine::read::FineBook::ceiling`], and the bench's own reach). With the tile that holds the ground there; the tile alone where it is not
+/// held, and `None` where the ground there is not one tile's.
+///
+/// **Example.** A ship races through a valley of the home planet, 30 m over its floor. At fifteen points under it the ceiling lies some metres over
+/// the ground, so the ship is over every ground round it, and its step reads no floor.
+#[must_use]
+pub fn ceiling_m(
+    body: &BodyDefinition,
+    book: &crate::fine::read::FineBook,
+    face: vd_seed::bend::Face,
+    cell: (i32, i32),
+) -> Option<(crate::fine::l1::TileKey, Option<f64>)> {
+    let (tile, top) = book.ceiling(face, cell)?;
+    let base = body.radius + body.pull_bound(0) + body.terrace_slack();
+    Some((tile, top.map(|top| metres_of_q28(base + top))))
+}
+
+/// ★ THE SAME WHERE NO FINE TILE IS HELD, so the rows of `artifact` answer with their noise (rule (k)), metres from the centre: no cell of one metre
+/// round `cell` stands over it. (The last curve, the one between those cells, is not counted in.) `None` beside a face's edge.
+#[must_use]
+pub fn rows_ceiling_m(
+    body: &BodyDefinition,
+    artifact: &crate::artifact::Artifact,
+    lattice: &crate::macro_lattice::MacroLattice,
+    face: vd_seed::bend::Face,
+    cell: (i32, i32),
+) -> Option<f64> {
+    let rows_m = crate::fine::read::rows_round(artifact, lattice, face, cell)?;
+    Some(metres_of_q28(body.radius + body.fine_relief_bound()) + f64::from(rows_m))
+}
+
 /// ★ THE FINE WATER ALONG A DIRECTION at a rung (slice W2): the field's [`crate::artifact::ZField::fine_water`] at the
 /// rung-0 cell the direction falls in — the same cell the ground's read takes ([`height_field_m`]).
 #[must_use]

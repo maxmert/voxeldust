@@ -692,6 +692,16 @@ after F1's run, the step 1 plan's §3.39 item 8).**
   (hhhhhhhhhhhhhh) to (llllllllllllll), (nnnnnnnnnnnnnn), (oooooooooooooo), (qqqqqqqqqqqqqq) to (wwwwwwwwwwwwww),
   (yyyyyyyyyyyyyy) and (zzzzzzzzzzzzzz) CURED; (nnnnnnn) and (xxxxxxx) closed; (ffffffffffffff), (gggggggggggggg),
   (mmmmmmmmmmmmmm), (pppppppppppppp) and (xxxxxxxxxxxxxx) registered). NEXT: F8-17, the shard's own costs.
+- ★ PH83's BUILD, F8-17a (the step 1 plan's §3.127; NOT A RULING; COMMITTED AND PUSHED on PH87's word): how many players
+  one planet's computer holds ((gggggggggggg), (xxxxxxxxxx), (mmmmmmmmmmm), (hhhhhhhhhhh), (yyyyyyyyyy) in its larger
+  part, (aaaaaaaaaaaaaaa) to (ddddddddddddddd), (fffffffffffffff) and (ggggggggggggggg) CURED; (eeeeeeeeeeeeeee) and
+  (hhhhhhhhhhhhhhh) registered). NEXT: F8-17b, a star system full of pilots.
+- ★ PH87 (2026-12-31, "Whole repair list first"; "Yes, commit and push (Recommended)"): THE WHOLE REPAIR LIST COMES
+  BEFORE THE PHYSICS. The track's rough times, told on that day: the four built parts 2 to 3 days, the rest of the list
+  about one week, step 1's close one day with one window test, steps 2 to 6 about four weeks. F8-17a, and F8-17b's first
+  part with F8-17c, COMMITTED in two commits and PUSHED. SL6 YES for the number of the list that a gateway holds for a
+  ship's lookers (`static_held`). NEXT: F8-17b's next parts, then the rest of the list, then the close, then the
+  physics.
 - ★ PH86 (2026-12-28, "Please proceed on repares, I indeed need it to be extremely robust and scalable"; then "Yes to
   all (Recommended)"): the list of the repairs goes on whole, and it is not closed after stage 4 of F8-17b (the track's
   reading, NOT RULED); the condition on every repair: extremely robust and scalable. SL6 YES for the gateway's statement
@@ -974,6 +984,10 @@ These are not the physics track's code. They are listed so that nothing is lost:
    words that must not be lost (cured: see 4.1). NEXT: F8-16's part C.
    ★ PH83's BUILD, F8-16's PART C (the step 1 plan's §3.126; NOT A RULING; COMMITTED AND PUSHED on PH86's word): the
    small ends of a hand-over (cured: see 4.1). NEXT: F8-17.
+   ★ PH83's BUILD, F8-17a (the step 1 plan's §3.127; NOT A RULING; COMMITTED AND PUSHED on PH87's word): how many
+   players one planet's computer holds (cured: see 4.1). NEXT: F8-17b.
+   ★ PH87 ("Whole repair list first"; "Yes, commit and push (Recommended)"): F8-17a, and F8-17b's first part with
+   F8-17c, COMMITTED in two commits and PUSHED.
    ★ PH86 ("Yes to all (Recommended)"): F8-15d, F8-15e and F8-16 COMMITTED in three commits and PUSHED; the repairs go
    on whole, extremely robust and scalable.
 5. One cluster session (on the owner's word): F2's measurement and cure, the e2e G-SEAM, a hull's hand-over G-IDENTICAL,

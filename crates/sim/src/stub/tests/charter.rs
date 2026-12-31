@@ -199,7 +199,7 @@ fn g_charter_waits_only_a_bodys_realm_that_knows_no_pull_has_a_ground_on_its_way
         let source = GroundSource(own);
         let ground = ground_here(&source, &GroundComing(comes), &field);
         ground.map(|ground| {
-            ground.keep(&[1]);
+            ground.keep(&[1], &[]);
             (
                 (ground.radius_m(DVec3::Y), ground.read(DVec3::Y, 0.0)),
                 (ground.patches(DVec3::Y).len(), ground.changed().len()),

@@ -52,9 +52,16 @@ use vd_terrain::fine::tile::{
 use vd_terrain::macro_lattice::MacroLattice;
 use vd_wire::channels::BulkMsg;
 
+use crate::artifact_boot::WorldFacts;
 use crate::body_ground::BodyGround;
-use shelf::Shelf;
+use shelf::{How, Shelf};
 
+#[cfg(test)]
+pub(crate) use reader::Moment;
+pub(crate) use reader::record_in;
+pub use shelf::Said;
+
+mod reader;
 mod shelf;
 mod tick;
 
@@ -176,9 +183,12 @@ fn live_solves_held() -> bool {
 /// depth, metres (the shallow water whose floor the view shows; the deep floor is not drawn, B109).
 pub const AHEAD_SHALLOW_M: i32 = 200;
 
-/// How many tiles of the advance a tick looks up in the store at most, by their first rows: 3 µs each (RUN), so a
-/// planet that is done costs a start 0.3 ms a tick for about 50 seconds, and nothing after them.
+/// How many tiles of the advance a tick looks up at most, by their first rows: a planet that is done has all of its tiles
+/// looked up about 50 seconds after a start, and nothing is looked up after that.
 const AHEAD_LOOKS_PER_TICK: usize = 64;
+
+/// How many of its next tiles are asked for meanwhile (F8-17a): the disk's answers of three ticks.
+const AHEAD_ASKED: usize = 3 * AHEAD_LOOKS_PER_TICK;
 
 /// One lake's rounds (ruling B115, form (a′)): the level its tiles are solved at now, the round's number (round 0 at the
 /// 8 km word reads the tiles' shared plain solves), and each tile's answer — its raster's spill for the lake, or none.
@@ -343,6 +353,11 @@ impl Ctx {
         self.laws().is_some_and(|laws| laws.plants.is_none())
     }
 }
+
+/// ★ THE REALM'S DISK, AS THE GROUND'S OWN THREADS READ IT (F8-17a, ruling PH83; the step 1 plan's §3.127, rule (b)): the
+/// reading handle of the realm's store. A shard with no store has none, and its tick reads what there is.
+#[derive(Clone, Debug, bevy_ecs::prelude::Resource)]
+pub struct GroundDisk(pub vd_io_prod::store::StoreReader);
 
 /// ★ THE DOOR THE BODY'S CLIMATE COMES IN BY (found 2026-12-22): the realm's shard lands its climate record here once —
 /// with the other sources where the store held it, else on the tick a record computed again over a stored world lands.
@@ -911,6 +926,9 @@ pub struct FineMeter {
     pub reasons: AtomicU64,
     pub backlog: AtomicU64,
     pub in_flight: AtomicU64,
+    /// ★ How many records the disk read, in this life of the shard, that left the memory before anybody took them (F8-17a, rule (u)): nought, or some memory is too
+    /// small for what is asked for.
+    pub untaken: AtomicU64,
 }
 
 /// A finished tile's river list.
@@ -1120,6 +1138,8 @@ struct State {
     ahead_all: BTreeSet<TileKey>,
     ahead_done: BTreeSet<TileKey>,
     ahead_window: Vec<TileKey>,
+    /// The raw tiles beside a tile of it that is done: those that it needs no more leave the store.
+    raws_go: BTreeSet<LKey>,
 }
 
 impl State {
@@ -1187,6 +1207,19 @@ impl FineWork {
         artifact: Arc<Artifact>,
         threads: usize,
     ) -> Option<FineWork> {
+        let facts = WorldFacts::of(&artifact, &body.macro_lattice()?);
+        FineWork::of(realm, body, artifact, facts, threads)
+    }
+
+    /// ★ The same over an artifact whose `facts` are known (F8-17a, rule (h)).
+    #[must_use]
+    pub fn of(
+        realm: RealmId,
+        body: BodyDefinition,
+        artifact: Arc<Artifact>,
+        facts: WorldFacts,
+        threads: usize,
+    ) -> Option<FineWork> {
         let lattice = body.macro_lattice()?;
         let geoms = [
             LevelGeom::of(FineLevel::L1, &body, &lattice)?,
@@ -1200,8 +1233,7 @@ impl FineWork {
         if !vd_terrain::fine::read::applies(artifact.sea_m) {
             return None;
         }
-        let drawn = artifact.drawn_range_m(&lattice);
-        let head_band = (drawn.0, drawn.1, artifact.sea_m);
+        let head_band = (facts.drawn_m.0, facts.drawn_m.1, artifact.sea_m);
         let levels = artifact.pyramid.len() as u32;
         let pixel_rad = vd_core::geometry::drawable_theta_min_rad();
         let rules = PlaceRules::of(&body, head_band, levels, pixel_rad)?;
@@ -1264,12 +1296,12 @@ impl FineWork {
             // ★ B214's try keys its own tiles (`crate::asset_forms::salt`; the plain word without the switch).
             inputs: [
                 crate::lowland_fill::salt(
-                    crate::asset_forms::salt(input_word_of(FineLevel::L1, artifact.digest())),
+                    crate::asset_forms::salt(input_word_of(FineLevel::L1, facts.digest)),
                     has_fill,
                     false,
                 ),
                 crate::lowland_fill::salt(
-                    crate::asset_forms::salt(input_word_of(FineLevel::L2, artifact.digest())),
+                    crate::asset_forms::salt(input_word_of(FineLevel::L2, facts.digest)),
                     has_fill,
                     true,
                 ),
@@ -1313,9 +1345,17 @@ impl FineWork {
                 ahead_all: BTreeSet::new(),
                 ahead_done: BTreeSet::new(),
                 ahead_window: Vec::new(),
+                raws_go: BTreeSet::new(),
             }),
             meter,
         })
+    }
+
+    /// ★ From now on threads of its own read what the store's memory does not hold (F8-17a, §3.127, rule (b)); before, and
+    /// in a rig, the tick reads it itself.
+    pub fn reads_by(&self, rows: &vd_io_prod::store::StoreReader) {
+        self.lock().shelf.reads_by(reader::Reader::of(rows));
+        self.bodies.reads_by(rows);
     }
 
     /// The door the body's climate lands by ([`FineClimate`]): no tile is solved before it.
@@ -1384,10 +1424,7 @@ impl FineWork {
 
     /// ★ A tile's far copies' place in the store (B215 step 2): the 128 m level's input word, [`FineForm::Far`].
     fn far_at(&self, (level, key): LKey) -> FineAt {
-        FineAt {
-            form: FineForm::Far,
-            ..self.at((level, key), true)
-        }
+        reader::far_of(&self.at((level, key), true))
     }
 
     /// ★ A 128 m tile's far words' place in the store (ruling B399): [`FineForm::FarWords`] under the tile's own input word.
@@ -1440,13 +1477,15 @@ impl FineWork {
     }
 
     /// ★ THE LAKE LEVELS A 128 m TILE'S SOLVE NAMES (ruling B115): `Ok` with the lakes of the tile's domain whose fine level
-    /// is not their 8 km word, once every lake there has settled; `Err` with the lakes still in their rounds. A level the
-    /// store holds is read back; a lake it does not hold starts its rounds.
+    /// is not their 8 km word, once every lake there has settled; `Err` with the lakes still in their rounds, and with none
+    /// while the disk is asked for a level. A level the store holds is read back; a lake it does not hold starts its
+    /// rounds.
     fn tile_levels(
         &self,
         state: &mut State,
         store: Option<&dyn Store>,
         key: TileKey,
+        how: How,
     ) -> Result<BTreeMap<u32, i32>, Vec<u32>> {
         let none = BTreeMap::new();
         let waters = Waters::new(&self.ctx.lattice, &self.ctx.bed, &none);
@@ -1457,21 +1496,26 @@ impl FineWork {
                 .or_insert_with(|| Arc::new(waters.domain_lakes(key))),
         );
         let (mut levels, mut waiting) = (BTreeMap::new(), Vec::new());
+        let mut is_asked = false;
         for &lake in lakes.iter() {
             if !state.lake_level.contains_key(&lake) && !state.lakes_unstored.contains(&lake) {
                 let at = self.lake_at(lake);
-                let record = state.shelf.whole(store, &at);
-                match record.as_deref() {
-                    Some(&[LAKE_LEVEL_FORM, a, b, c, d]) => {
-                        let level = i32::from_le_bytes([a, b, c, d]);
-                        state.lake_level.insert(lake, level);
+                match state.shelf.whole(store, &at, how) {
+                    Said::Here(record) => {
+                        if let [LAKE_LEVEL_FORM, a, b, c, d] = *record {
+                            let level = i32::from_le_bytes([a, b, c, d]);
+                            state.lake_level.insert(lake, level);
+                        } else {
+                            state.shelf.spoil(&at, "it is no lake's level");
+                            state.lakes_unstored.insert(lake);
+                        }
                     }
-                    Some(_) => {
-                        state.shelf.spoil(&at, "it is no lake's level");
+                    Said::Gone => {
                         state.lakes_unstored.insert(lake);
                     }
-                    None => {
-                        state.lakes_unstored.insert(lake);
+                    Said::Asked => {
+                        is_asked = true;
+                        continue;
                     }
                 }
             }
@@ -1496,7 +1540,9 @@ impl FineWork {
                 }
             }
         }
-        if waiting.is_empty() {
+        if is_asked {
+            Err(Vec::new())
+        } else if waiting.is_empty() {
             Ok(levels)
         } else {
             Err(waiting)

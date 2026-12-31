@@ -6,65 +6,88 @@
 //! memory, the ground said "changed", and the crates that rested on it moved to the coarser ground (READ in the code,
 //! NOT RUN).
 //!
-//! WHICH TILES. The ones within 2 km of a place where the realm reads a floor (`PlaceRules::tread`; the law's step says
-//! where, the stand and a walker's wait too), for some seconds after the last read; and the ones under a parked child,
-//! as long as it is parked ([`BodyGround::keep`]). A crate at rest holds nothing: it reads no floor, and it knows the
-//! word of the ground that it rests on.
+//! WHICH TILES. Those of the finest level round a place where the realm reads a floor (`PlaceRules::tread`; the law's step says where, a walker's
+//! wait too, and once a beat a parked child at rest that somebody is in), for three seconds after the last read; and the ones under a parked
+//! child for as long as it waits for its ground, or its ground carries it ([`BodyGround::keep`]). What is at rest, a crate or a ship, holds nothing:
+//! it reads no floor, and it knows the word of the ground that it rests on.
 //!
-//! HOW A TILE COMES. The provider's tick asks for each wanted tile whether the realm has it, reads a few records from
-//! the store ([`BodyGround::serve`]), a thread of this book's own decodes them, and the tile joins at a later tick; so
-//! a walker's ground never waits for a solve of a far valley. The ground that something treads on goes before the
-//! ground under the parked children. A tile that the store lacks is work for the provider ([`BodyGround::lacking`]),
-//! with or without a viewer: the ground under a parked child before the far copies that a view reads, the ground under
-//! a moving body after them. A tile keeps its heights and its rivers' channels alone, a third of what a finished tile
-//! holds.
+//! ★ THE FINEST GROUND, AND A COARSER ONE WHERE THE FINER ONE IS NOT THERE (F8-17a, rule (z); the step 1 plan's §3.127). Where a tile that something
+//! treads on lacks, or can never be made, the coarser tiles under it STAND IN for it: the book itself needs them, from the moment in which it
+//! hears that, until the finer one is here. So one of three is true of each place that a body reads: its finest ground is here; it is on its way, and
+//! the body waits (rule W); or the coarser ground is here or on its way. Nobody comes down on the rows meanwhile. (The book held both levels for
+//! everybody, two kilometres round: four tiles for a walker, 5.5 MB.)
 //!
-//! ★ WHICH GROUND IS ON ITS WAY (rule W). A tile that a body needs is here, or it is on its way (it is looked for, or
-//! its record waits for its turn, or it is with the thread), or the store lacks it, or it can never be made. A body
-//! whose finest ground is on its way waits for it, two ticks as a rule ([`vd_sim::stub::stand::Ground::read`]); nobody
-//! waits for a ground that must be made, so the question whether the realm has a tile goes before every read.
+//! HOW A TILE COMES (rule (s)), in two steps, each with its queue and its bound. The provider's tick LOOKS whether the realm has it: what the disk is
+//! asked is asked again at each tick, until its answer is used. Then a LOADER takes it by its name ([`BodyGround::serve`]): one of two threads
+//! of this book's own reads the record, decodes what a body stands on, the finest heights and the rivers, and the tile joins at a later tick. So a
+//! tile that waits costs its name alone, nothing is read before somebody takes it, and nothing that was read is dropped. Neither do the tick
+//! and a solve of a far valley wait for it. The ground that something treads on goes before the ground under the parked children. A tile that
+//! the store lacks is work for the provider ([`BodyGround::lacking`]), with or without a viewer: the ground under a parked child before the far
+//! copies that a view reads, the ground under a moving body after them.
+//!
+//! WHY THE LOADER READS. The tick asked for 64 whole records and took 8. What was read for it lay in a memory of 256 MiB, so past some 560 waiting
+//! tiles each record was gone before its turn came, and was asked for again. No tile landed any more: with two hundred people on foot, each at a
+//! place of their own, nobody ever took a step again (RUN; an independent reader found it).
+//!
+//! ★ WHICH GROUND IS ON ITS WAY (rule W). A tile that a body needs is here, or it is on its way (it is looked for, or it waits for a loader, or a
+//! loader has it), or the store lacks it, or it can never be made. A body whose finest ground is on its way waits for it, two or three ticks as a
+//! rule ([`vd_sim::stub::stand::Ground::read`]); nobody waits for a ground that must be made, so the question whether the realm has a tile
+//! goes before every read.
 //!
 //! WHAT IS A CHANGE. A tile that came or was made again, with its word ([`word_of`]); and one that can never be made,
 //! with the word nought: the coarser ground is the final one there, and who waits for a final ground hears it. A tile
-//! that leaves the memory is none: the ground did not change.
+//! that leaves the memory is none: the ground did not change. ★ A record that the realm takes back while no ground of its tile is here is news too,
+//! with the word [`Patch::UNKNOWN`]: a ship at rest on it asks for its ground again, and so the tile is made again under it, whoever is near. Where
+//! somebody still stands on the older ground, it is news when the last one lets it go (rule (x)).
 //!
-//! **Example.** A hundred crates rest on a landing field, and the last pilot leaves. Some seconds later the field's
+//! **Example.** A hundred crates rest on a landing field, and the last pilot leaves. Three seconds later the field's
 //! tiles leave this book, and the crates rest on, each at its place. A walker lands there an hour later: the tiles are
 //! read back, their words are the ones that the crates know, and no crate moves.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use vd_core::TickId;
 use vd_core::ground_place::{PlaceId, Places};
+use vd_io_prod::store::{StoreError, StoreReader};
+use vd_sim::stub::built_store::FineAt;
 use vd_sim::stub::fine_ship::GroundWork;
+use vd_sim::stub::stand::Patch;
 use vd_terrain::BodyDefinition;
 use vd_terrain::fine::channel::ChannelTile;
 use vd_terrain::fine::level::{FineLevel, LevelGeom};
-use vd_terrain::fine::place::PlaceRules;
+use vd_terrain::fine::place::{PlaceName, PlaceRules};
 use vd_terrain::fine::points::Level;
 use vd_terrain::fine::read::{FineBook, channels_of};
 use vd_terrain::fine::river_list::ListLink;
-use vd_terrain::fine::tile::{decode_river_list, decode_water_levels};
+use vd_terrain::fine::tile::{decode_ground, decode_river_list};
 use vd_terrain::macro_lattice::MacroLattice;
 
-use crate::fine_source::LKey;
+use crate::fine_source::{LKey, Said, key_of, name_of, place_of, record_in};
 
-/// How many tiles a tick asks the realm for, whether it has them: about 0.2 ms at most (RUN: 3 us a look). So nine
-/// hundred tiles that a crowd begins to need in one tick have their answers after some fifteen ticks.
-const LOOKS_PER_TICK: usize = 64;
+mod held;
 
-/// How many records a tick reads from the store for the bodies: about 3 ms at most (RUN: 0.35 ms a finished record
-/// of 420 KB).
-const READS_PER_TICK: usize = 8;
+pub use held::Held;
 
-/// How many records may be with the thread that decodes: two ticks' reads, so the thread is never idle while there is
-/// something to read, and a tile that something treads on waits for few others.
-const LOADS_AT_ONCE: usize = 2 * READS_PER_TICK;
+/// ★ HOW MANY TILES THE DISK IS ASKED ABOUT AT ONE TIME. An answer is here after a tick or two, so a crowd that comes over two thousand new
+/// tiles in one tick knows after some fifteen ticks which of them the realm has.
+const LOOKS_AT_ONCE: usize = 256;
+
+/// How many threads read and decode the bodies' records. One record is 2.4 ms of work, and 1.2 more where the machine does not hold its rows (RUN).
+/// So two of them take some five hundred tiles a second, and a crowd of a thousand at a thousand places waits three seconds, once.
+const LOADERS: usize = 2;
+
+/// How many tiles may be with the loaders: what they do in a tick at twenty ticks a second. So no loader is idle while something waits, and a tile that
+/// something treads on waits for few others.
+const LOADS_AT_ONCE: usize = 32;
+
+/// Of so many tiles that go on in a step one is a parked child's first, so neither the parked children nor what moves waits for ever.
+const PARKED_TURN: u64 = 8;
 
 /// How long a place is held after the last floor that was read in it, ticks of the realm's own steps (a pause does not
-/// count): ten seconds at 20 Hz, four at 50, so a walker who stops for a moment, or jumps, keeps the ground under it.
-const PLACE_KEPT_TICKS: u64 = 200;
+/// count): three seconds at 20 Hz, 1.2 at 50. Whoever stands or walks reads a floor at each tick, and a parked child that somebody is in says once a
+/// beat where it stands: 25 ticks at 50 Hz.
+const PLACE_KEPT_TICKS: u64 = 60;
 
 /// In how many ticks each place is looked at once.
 const SWEEP_TURNS: usize = 16;
@@ -81,12 +104,15 @@ pub fn word_of(record: &[u8]) -> u64 {
 enum Ask {
     /// Nothing: its ground is here.
     Rest,
-    /// Whether the realm has its record is asked at a coming tick.
+    /// It waits for its look: whether the realm has its record.
     Seek,
-    /// The realm has its record, which is read at a coming tick.
-    Read,
-    /// Its record is with the loader, under this ticket: the newest record of a tile lands, an older one does not.
-    Load(u64),
+    /// The disk is asked that, and it is asked again at each tick until the answer is here.
+    Asked,
+    /// The realm has its record: it waits for a loader.
+    Load,
+    /// It is with a loader, under this ticket: the newest record of a tile lands, an older one does not. `made`: the word of a record that the work made
+    /// while the tile was needed.
+    With { ticket: u64, made: Option<u64> },
     /// The store lacks it: it is work for the provider.
     Lacks,
     /// The work can never make it: the coarser ground is the final one there.
@@ -94,6 +120,21 @@ enum Ask {
     /// This run holds the solves (`VD_FINE_SOLVES=held`): the ground comes in another run, so nothing is final there
     /// (ruling PH24).
     NotNow,
+}
+
+/// The two steps that a tile waits for: its look, and a loader.
+const LOOK: usize = 0;
+const LOAD: usize = 1;
+
+impl Ask {
+    /// The step that it waits for, if any.
+    fn step(self) -> Option<usize> {
+        match self {
+            Ask::Seek => Some(LOOK),
+            Ask::Load => Some(LOAD),
+            _ => None,
+        }
+    }
 }
 
 /// A tile that a body needs.
@@ -105,50 +146,51 @@ struct Want {
 }
 
 impl Want {
-    /// ★ WHETHER ITS GROUND IS ON ITS WAY (rule W): it is not here, and its record is looked for, waits for its turn,
-    /// or is with the loader.
+    /// ★ WHETHER ITS GROUND IS ON ITS WAY (rule W): it is not here, and it is looked for, waits for a loader, or is with one.
     fn comes(self) -> bool {
-        self.here.is_none() & matches!(self.ask, Ask::Seek | Ask::Read | Ask::Load(_))
+        let is_asked = matches!(
+            self.ask,
+            Ask::Seek | Ask::Asked | Ask::Load | Ask::With { .. }
+        );
+        self.here.is_none() & is_asked
     }
 
     /// Whether its ground can never be here.
     fn is_never(self) -> bool {
         self.here.is_none() & (self.ask == Ask::Never)
     }
+
+    /// ★ Whether it is neither here nor on its way (rule (z)): a coarser one stands in for it.
+    fn is_away(self) -> bool {
+        self.here.is_none() & !self.comes()
+    }
+
+    /// ★ WHAT NOBODY WAS TOLD OF IT (rule (x)), where its last holder lets it go now: the word of the record that was made meanwhile; or, where the ground
+    /// that was here is not the newest one, that it is not known.
+    fn unsaid(self) -> Option<u64> {
+        match self.ask {
+            Ask::Rest => None,
+            Ask::With { made, .. } if made.is_some() => made,
+            _ => self.here.map(|_| Patch::UNKNOWN),
+        }
+    }
+}
+
+/// ★ WHERE A LOADER TAKES A RECORD.
+#[derive(Clone, Debug)]
+pub enum Source {
+    /// Here it is: the store does not show it yet, or the realm has none.
+    Here(Arc<[u8]>),
+    /// The disk has it, at this place.
+    OnDisk(FineAt),
 }
 
 /// ★ THE REALM'S RECORDS, as the book asks for them: the provider's tick answers.
 pub trait Records {
     /// Whether the realm has a tile's finished record.
-    fn stands(&mut self, key: LKey) -> bool;
-    /// The record, where it reads.
-    fn whole(&mut self, key: LKey) -> Option<Arc<[u8]>>;
-}
-
-/// ★ THE BODIES' GROUND AT ONE INSTANT, as a floor reads it: nothing is copied, and what stands and what comes are read
-/// together.
-#[derive(Clone, Debug)]
-pub struct Held {
-    /// The 128 m book and the 16 m book.
-    pub books: [Arc<FineBook>; 2],
-    /// ★ The tiles that a body needs and that are on their way from the realm's own store.
-    pub coming: Arc<BTreeSet<LKey>>,
-    /// The tiles that a body needs and that can never be made.
-    pub never: Arc<BTreeSet<LKey>>,
-}
-
-/// A tile joins a shared set, or leaves it. (The set is copied for a change alone, and only where somebody reads it at
-/// that moment.)
-fn sets_member(set: &mut Arc<BTreeSet<LKey>>, key: LKey, is_in: bool) {
-    if set.contains(&key) == is_in {
-        return;
-    }
-    let set = Arc::make_mut(set);
-    if is_in {
-        set.insert(key);
-    } else {
-        set.remove(&key);
-    }
+    fn stands(&mut self, key: LKey) -> Said<()>;
+    /// ★ Where a loader takes the record of a tile that stands; `None` where the realm has it no more.
+    fn source(&mut self, key: LKey) -> Option<Source>;
 }
 
 /// The two queues of a step: the tiles that something treads on, and those under the parked children.
@@ -159,21 +201,22 @@ const PARKED: usize = 1;
 /// twice, or have been let go: its want decides.
 type Queues = [VecDeque<LKey>; 2];
 
-/// Which queue the `n`-th step of `most` in a tick serves first: what something treads on goes first, but for the last
-/// step, so neither waits for ever.
-fn first_of(n: usize, most: usize) -> usize {
-    if n < most { TRODDEN } else { PARKED }
+/// A tile that goes to a loader, with its ticket, and where its record is.
+type Load = (LKey, u64, Source);
+
+/// ★ WHAT A LOADER SAYS OF A RECORD: its ground; `None` where it does not read, or does not decode; or that the disk is broken.
+type Loaded = Result<Option<Ground>, StoreError>;
+
+/// ★ THE GROUND AS A BODY STANDS ON IT, which a loader made of a record: the finest heights (quarter metres over the sea, row by row), the rivers and
+/// their channels, how far those read a bank (metres), and the record's word.
+#[derive(Debug, Default)]
+pub(crate) struct Ground {
+    pub(crate) heights: Vec<i32>,
+    pub(crate) links: Vec<ListLink>,
+    pub(crate) channels: Option<ChannelTile>,
+    pub(crate) bank_m: i64,
+    pub(crate) word: u64,
 }
-
-/// A record that goes to the loader, with its ticket.
-type Load = (LKey, u64, Arc<[u8]>);
-
-/// What comes back from the loader.
-type Loaded = (LKey, u64, Option<Ground>);
-
-/// What the loader made of a record: the tile's heights by level, its rivers and their channels, and its word; `None`
-/// where the record does not decode.
-pub(crate) type Ground = (Vec<Vec<i32>>, Vec<ListLink>, Option<ChannelTile>, u64);
 
 /// The numbers that a record is decoded by, each level's: its geometry and its points' rule.
 pub(crate) type Levels = [(LevelGeom, Option<Level>); 2];
@@ -181,13 +224,29 @@ pub(crate) type Levels = [(LevelGeom, Option<Level>); 2];
 /// What makes the ground of a record: [`load`], or a test's own.
 pub(crate) type Decode = fn(&Levels, LKey, &[u8]) -> Option<Ground>;
 
-/// ★ WHAT DECODES THE RECORDS, the same on any thread.
+/// ★ WHAT READS AND DECODES THE RECORDS, the same on any thread.
 struct Decoder {
     levels: Levels,
     decode: Decode,
+    /// ★ The disk, once the provider has one ([`BodyGround::reads_by`]).
+    rows: OnceLock<StoreReader>,
 }
 
 impl Decoder {
+    /// ★ ONE LOAD. `None` where the store is closed: the shard ends.
+    fn loads(&self, key: LKey, source: &Source) -> Option<Loaded> {
+        let at = match source {
+            Source::Here(record) => return Some(Ok(self.ground(key, record))),
+            Source::OnDisk(at) => at,
+        };
+        let rows = self
+            .rows
+            .get()
+            .expect("who asks for the disk has its handle");
+        let record = rows.read(|rows| record_in(rows, at)).transpose()?;
+        Some(record.map(|record| self.ground(key, &record?)))
+    }
+
     /// ★ THE GROUND OF A RECORD, AND A DECODE THAT PANICS IS A RECORD THAT DOES NOT DECODE: the thread goes on, and the
     /// tile is made again. The thread died with such a record before, and no ground of the realm came back from its
     /// store any more.
@@ -200,61 +259,95 @@ impl Decoder {
     }
 }
 
-/// Who decodes: a thread of the book's own, or the tick itself (a rig with no threads).
+/// Who loads: threads of the book's own, or the tick itself (a rig with no threads).
 enum Loader {
-    Thread {
+    Threads {
         jobs: crossbeam_channel::Sender<Load>,
-        done: crossbeam_channel::Receiver<Loaded>,
+        done: crossbeam_channel::Receiver<(LKey, u64, Loaded)>,
     },
     Inline {
-        decoder: Box<Decoder>,
-        done: Vec<Loaded>,
+        done: Vec<(LKey, u64, Loaded)>,
     },
 }
 
-/// ★ A LOADER THAT A TEST PLAYS ([`BodyGround::plays_the_loader`]): each record waits until the test decodes it.
+/// ★ A LOADER THAT A TEST PLAYS ([`BodyGround::plays_the_loader`]): each tile waits until the test loads it.
 #[cfg(test)]
 pub(crate) struct PlayedLoader {
-    decoder: Box<Decoder>,
+    decoder: Arc<Decoder>,
     jobs: crossbeam_channel::Receiver<Load>,
-    done: crossbeam_channel::Sender<Loaded>,
+    done: crossbeam_channel::Sender<(LKey, u64, Loaded)>,
 }
 
 #[cfg(test)]
 impl PlayedLoader {
-    /// How many records wait.
+    /// How many tiles wait.
     pub(crate) fn waiting(&self) -> usize {
         self.jobs.len()
     }
 
-    /// The records that wait longest are decoded, at most `most`.
-    pub(crate) fn decodes(&self, most: usize) {
-        for (key, ticket, record) in self.jobs.try_iter().take(most) {
-            let ground = self.decoder.ground(key, &record);
-            let sent = self.done.send((key, ticket, ground));
+    /// The tiles that wait longest are loaded, at most `most`; `disk` is what the store shows now. How many those were.
+    pub(crate) fn loads(
+        &self,
+        most: usize,
+        disk: Option<&dyn crate::fine_source::Moment>,
+    ) -> usize {
+        self.works(self.jobs.try_iter().take(most), disk)
+    }
+
+    /// Every tile that waits is loaded, the one that came last first. How many those were.
+    pub(crate) fn loads_backwards(&self) -> usize {
+        let mut jobs: Vec<Load> = self.jobs.try_iter().collect();
+        jobs.reverse();
+        self.works(jobs.into_iter(), None)
+    }
+
+    fn works(
+        &self,
+        jobs: impl Iterator<Item = Load>,
+        disk: Option<&dyn crate::fine_source::Moment>,
+    ) -> usize {
+        jobs.map(|(key, ticket, source)| {
+            let record = match source {
+                Source::Here(record) => Some(record.to_vec()),
+                Source::OnDisk(at) => {
+                    let disk = disk.expect("a test that plays the disk");
+                    record_in(disk, &at).expect("a played disk reads")
+                }
+            };
+            let ground = record.and_then(|record| self.decoder.ground(key, &record));
+            let sent = self.done.send((key, ticket, Ok(ground)));
             sent.expect("the book listens");
-        }
+        })
+        .count()
     }
 }
 
 struct State {
     loader: Loader,
-    /// The last ticket of the loader, and how many records are with it.
+    /// The last ticket of the loaders, and how many tiles are with them.
     ticket: u64,
     loading: usize,
     /// The bodies' own count of the ticks in which the realm stepped them.
     now: TickId,
     /// The places that a floor was read in lately.
     places: Places,
-    /// The tiles under the parked children.
+    /// The tiles under the parked children that wait for their ground, or that it carries.
     kept: BTreeSet<LKey>,
-    /// Every tile that a body needs; changed by [`State::put`] alone, and the two sets of `held` with it.
+    /// The first tile that was ever kept in this life of the realm.
+    first_kept: Option<LKey>,
+    /// ★ Every tile that a body needs; changed by [`State::put`] alone, and what follows from it by [`State::settles`]: the fields below down to
+    /// `lacks`, and the two sets of `held`.
     wants: BTreeMap<LKey, Want>,
-    /// The tiles to ask the realm for, and the ones that it has and that wait to be read.
-    seek: Queues,
-    read: Queues,
+    /// The tiles that the disk is asked about.
+    asked: BTreeSet<LKey>,
+    /// ★ The tiles that something treads on and that are away, and the coarser ones that stand in for them, each with those (rule (z)).
+    away: BTreeSet<LKey>,
+    stands_in: BTreeMap<LKey, BTreeSet<LKey>>,
     /// The tiles that the store lacks: those under the parked children, and the others.
     lacks: [BTreeSet<LKey>; 2],
+    /// The tiles that wait for their look and for a loader, and how many went on in each of the two steps.
+    queues: [Queues; 2],
+    turns: [u64; 2],
     held: Held,
     /// Each tile that came or was made again since the realm last asked, with its word; and each one that can never be
     /// made, with nought.
@@ -264,10 +357,11 @@ struct State {
 /// ★ THE BODIES' GROUND (see the module's head): the realm's ground reads it, the provider's tick serves it.
 pub struct BodyGround {
     rules: PlaceRules,
+    decoder: Arc<Decoder>,
     state: Mutex<State>,
 }
 
-/// A book's slot in [`State::books`].
+/// A book's slot in [`Held::books`].
 fn slot(level: FineLevel) -> usize {
     match level {
         FineLevel::L1 => 0,
@@ -275,17 +369,28 @@ fn slot(level: FineLevel) -> usize {
     }
 }
 
-/// ★ A RECORD DECODED FOR THE BODIES, the same on any thread: its heights, its rivers with their channels, its word.
+/// ★ A RECORD DECODED FOR THE BODIES, the same on any thread. (Its water, its mean levels and its run-on fold are passed over: no body reads
+/// them. They were three fifths of the work.)
 pub(crate) fn load(levels: &Levels, (level, tile): LKey, record: &[u8]) -> Option<Ground> {
     let (geom, points) = &levels[slot(level)];
-    let (ts, water) = decode_water_levels(record, level)?;
+    let (ts, heights) = decode_ground(record, level)?;
     let links = decode_river_list(record).filter(|_| ts == geom.ts)?;
     let channels = channels_of(points.as_ref(), *geom, tile, &links);
-    Some((water.heights, links, channels, word_of(record)))
+    let cell_m = 1 << level.rung();
+    let bank_m = channels
+        .as_ref()
+        .map(|channels| channels.far_bank_m(cell_m));
+    Some(Ground {
+        heights,
+        links,
+        channels,
+        bank_m: bank_m.unwrap_or(0),
+        word: word_of(record),
+    })
 }
 
 impl BodyGround {
-    /// The ground of `body`'s bodies, held by `rules`; with a thread of its own where `threaded` says so. `None` where
+    /// The ground of `body`'s bodies, held by `rules`; with threads of its own where `threaded` says so. `None` where
     /// the body's fine levels do not nest in its nodes.
     #[must_use]
     pub fn new(
@@ -318,31 +423,39 @@ impl BodyGround {
             Some((geom, books[slot(level)].points_level()))
         };
         let levels = [level(FineLevel::L1)?, level(FineLevel::L2)?];
-        let decoder = Box::new(Decoder { levels, decode });
+        let rows = OnceLock::new();
+        let decoder = Arc::new(Decoder {
+            levels,
+            decode,
+            rows,
+        });
         let loader = if threaded {
             let (jobs, job_rx) = crossbeam_channel::unbounded::<Load>();
             let (tx, done) = crossbeam_channel::unbounded();
-            std::thread::Builder::new()
-                .name("body-ground".to_owned())
-                .spawn(move || {
-                    // (The book dropped, the shard shut down: the channel closes and the thread ends.)
-                    for (key, ticket, record) in job_rx.iter() {
-                        let ground = decoder.ground(key, &record);
-                        if tx.send((key, ticket, ground)).is_err() {
-                            break;
+            for k in 0..LOADERS {
+                let (jobs, tx, decoder) = (job_rx.clone(), tx.clone(), Arc::clone(&decoder));
+                std::thread::Builder::new()
+                    .name(format!("body-ground-{k}"))
+                    .spawn(move || {
+                        // (The book dropped, the shard shut down, or its store closed: the thread ends.)
+                        for (key, ticket, source) in jobs.iter() {
+                            let Some(loaded) = decoder.loads(key, &source) else {
+                                break;
+                            };
+                            if tx.send((key, ticket, loaded)).is_err() {
+                                break;
+                            }
                         }
-                    }
-                })
-                .expect("the bodies' loader spawns");
-            Loader::Thread { jobs, done }
-        } else {
-            Loader::Inline {
-                decoder,
-                done: Vec::new(),
+                    })
+                    .expect("a loader of the bodies' ground spawns");
             }
+            Loader::Threads { jobs, done }
+        } else {
+            Loader::Inline { done: Vec::new() }
         };
         Some(BodyGround {
             rules,
+            decoder,
             state: Mutex::new(State {
                 loader,
                 ticket: 0,
@@ -350,18 +463,23 @@ impl BodyGround {
                 now: TickId(0),
                 places: Places::default(),
                 kept: BTreeSet::new(),
+                first_kept: None,
                 wants: BTreeMap::new(),
-                seek: Default::default(),
-                read: Default::default(),
+                asked: BTreeSet::new(),
+                away: BTreeSet::new(),
+                stands_in: BTreeMap::new(),
                 lacks: Default::default(),
-                held: Held {
-                    books: books.map(Arc::new),
-                    coming: Arc::default(),
-                    never: Arc::default(),
-                },
+                queues: Default::default(),
+                turns: [0; 2],
+                held: Held::of(books),
                 changed: BTreeMap::new(),
             }),
         })
+    }
+
+    /// ★ From now on the loaders read the records of `rows` themselves (rule (s)).
+    pub fn reads_by(&self, rows: &StoreReader) {
+        let _ = self.decoder.rows.set(rows.clone());
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -371,51 +489,46 @@ impl BodyGround {
     }
 
     /// ★ A FLOOR IS READ AT `at` (the realm's own frame, metres) for a body that reaches `own_m` from there: the ground
-    /// round it is held from now on.
+    /// round it is held from now on; ★ and where a river of that ground reads the bank of a wider one, the ground there too (rule (w)).
     pub fn tread(&self, at: [f64; 3], own_m: f64) {
         let radial_m = (at[0] * at[0] + at[1] * at[1] + at[2] * at[2]).sqrt();
-        let names = self.rules.tread(at, radial_m, own_m);
-        if names.is_empty() {
+        let Some(name) = self.rules.tread(at, radial_m, own_m) else {
             return;
-        }
+        };
         let mut state = self.lock();
-        let now = state.now;
-        for name in names {
-            let id = PlaceId(name.id());
-            if state.places.touch(id, now) {
-                continue;
-            }
-            let place = Arc::new(crate::fine_source::place_of(&self.rules, name));
-            for key in place
-                .tiles
-                .iter()
-                .copied()
-                .filter_map(crate::fine_source::key_of)
-            {
-                state.want(key, TRODDEN);
-            }
-            state.places.open(place, now);
+        state.treads(&self.rules, name);
+        let far_m = state.far_bank_m(PlaceId(name.id()));
+        let wider = (far_m > 0.0).then(|| self.rules.tread(at, radial_m, own_m + far_m));
+        if let Some(name) = wider.flatten() {
+            state.treads(&self.rules, name);
         }
     }
 
-    /// ★ THE GROUND UNDER THE PARKED CHILDREN: `tiles` replace the ones that were kept before.
-    pub fn keep(&self, tiles: BTreeSet<LKey>) {
+    /// ★ THE GROUND UNDER THE PARKED CHILDREN THAT WAIT FOR IT, OR THAT IT CARRIES: from now on the tiles of `begins`
+    /// are held, and those of `ends` are not held for them any more.
+    pub fn keep(&self, begins: &[LKey], ends: &[LKey]) {
         let mut state = self.lock();
-        for key in &tiles {
-            state.want(*key, PARKED);
+        state.first_kept = state.first_kept.or(begins.first().copied());
+        for key in begins {
+            state.kept.insert(*key);
+            state.want(*key);
         }
-        let before = std::mem::replace(&mut state.kept, tiles);
-        let changed: Vec<LKey> = before.symmetric_difference(&state.kept).copied().collect();
-        for key in changed {
-            let state = &mut *state;
-            if state.lacks.iter_mut().any(|lacks| lacks.remove(&key)) {
-                state.lack(key);
-            }
-            state.let_go(key);
+        for key in ends {
+            state.kept.remove(key);
+            state.let_go(*key);
         }
     }
 
-    /// The ground as it stands now, and what is on its way (three pointers: no tile is copied).
+    /// ★ The tests' own form of [`Self::keep`]: `tiles` are all the ones that are kept from now on.
+    #[cfg(test)]
+    pub(crate) fn keeps_these(&self, tiles: BTreeSet<LKey>) {
+        let before = self.lock().kept.clone();
+        let begins: Vec<LKey> = tiles.difference(&before).copied().collect();
+        let ends: Vec<LKey> = before.difference(&tiles).copied().collect();
+        self.keep(&begins, &ends);
+    }
+
+    /// The ground as it stands now, and what is on its way (some pointers: no tile is copied).
     #[must_use]
     pub fn now(&self) -> Held {
         self.lock().held.clone()
@@ -443,12 +556,12 @@ impl BodyGround {
             .collect()
     }
 
-    /// ★ ONE TICK, called by the provider's own: what the loader decoded joins the books, the wanted tiles are looked
-    /// for, some records are read for the loader, and now and then the places that nobody trod on are let go. Returns
-    /// the tiles whose record does not decode.
+    /// ★ ONE TICK, called by the provider's own: what the loaders made joins the books; what the disk was asked before is asked again, and then new tiles are
+    /// looked for, as far as there is room ([`LOOKS_AT_ONCE`]); the tiles that the realm has go to the loaders ([`LOADS_AT_ONCE`]); and now and then the
+    /// places that nobody trod on are let go. Returns the tiles whose record does not read, or does not decode.
     ///
     /// ★ EACH TILE GETS ITS ANSWER BEFORE ANY RECORD IS READ: a body waits for no ground that must be made, however
-    /// many records of a crowd wait for the loader. (One look and one read were one step in the first form of rule W:
+    /// many records of a crowd wait for the loaders. (One look and one read were one step in the first form of rule W:
     /// with three hundred bodies on new land in one tick the last one waited for 115 ticks. A review found it; RUN.)
     ///
     /// ★ IN A PAUSED REALM (`work.steps` is false) the count of the ticks stands still, so the ground under each body
@@ -460,28 +573,22 @@ impl BodyGround {
         let state = &mut *state;
         state.now = TickId(state.now.0 + u64::from(work.steps));
         let torn = state.land();
-        for n in 1..=LOOKS_PER_TICK {
-            let first = first_of(n, LOOKS_PER_TICK);
-            let Some(key) = next_of(&mut state.seek, &state.wants, first, Ask::Seek) else {
-                break;
-            };
-            if records.stands(key) {
-                state.waits_for(key, Ask::Read);
-            } else {
-                state.lack(key);
-            }
+        for key in state.asked.clone() {
+            state.looks(key, records);
         }
-        for n in 1..=READS_PER_TICK {
-            if state.loading >= LOADS_AT_ONCE {
-                break;
-            }
-            let first = first_of(n, READS_PER_TICK);
-            let Some(key) = next_of(&mut state.read, &state.wants, first, Ask::Read) else {
+        for _ in state.asked.len()..LOOKS_AT_ONCE {
+            let Some(key) = state.next_of(LOOK) else {
                 break;
             };
-            match records.whole(key) {
-                Some(record) => state.load(key, record),
-                None => state.lack(key),
+            state.looks(key, records);
+        }
+        for _ in state.loading..LOADS_AT_ONCE {
+            let Some(key) = state.next_of(LOAD) else {
+                break;
+            };
+            match records.source(key) {
+                Some(source) => state.load(&self.decoder, key, (source, None)),
+                None => state.asks(key, Ask::Lacks),
             }
         }
         // The places that nobody trod on lately close, and with them the tiles that nobody needs any more. (Such a
@@ -489,7 +596,7 @@ impl BodyGround {
         let mut names = usize::MAX;
         let share = (SWEEP_TURNS, &mut names);
         for tile in state.places.sweep(state.now, PLACE_KEPT_TICKS, share) {
-            if let Some(key) = crate::fine_source::key_of(tile) {
+            if let Some(key) = key_of(tile) {
                 state.let_go(key);
             }
         }
@@ -513,36 +620,37 @@ impl BodyGround {
 
     /// The store has a tile that it lacked before: its record is looked for again.
     pub fn found(&self, key: LKey) {
-        let mut state = self.lock();
-        for lacks in &mut state.lacks {
-            lacks.remove(&key);
-        }
-        state.waits_for(key, Ask::Seek);
+        self.lock().asks(key, Ask::Seek);
     }
 
-    /// The first tile under a parked child, if any: where the realm's idle work begins when nobody looks.
+    /// The first tile that was ever kept under a parked child, if any: where the realm's idle work begins when nobody
+    /// looks. (★ Not the first one that is kept now: once all of them rest, none is.)
     #[must_use]
     pub fn first_kept(&self) -> Option<LKey> {
-        self.lock().kept.first().copied()
+        self.lock().first_kept
     }
 
-    /// ★ A TILE WAS MADE, or made again: a wanted one goes to the loader and takes the older one's place when it lands.
+    /// ★ A TILE WAS MADE, or made again: a wanted one goes to a loader and takes the older one's place when it lands.
     /// One that nobody wants is news all the same: a crate can rest on the coarser ground there, and it wakes.
     pub fn made(&self, key: LKey, word: u64, record: &Arc<[u8]>) {
         let mut state = self.lock();
         if state.wants.contains_key(&key) {
-            state.load(key, Arc::clone(record));
+            let source = Source::Here(Arc::clone(record));
+            state.load(&self.decoder, key, (source, Some(word)));
         } else {
             state.changed.insert(key, word);
         }
     }
 
     /// The realm took a tile's record back: the bodies stand on the ground that they have until another one is made.
+    /// ★ Where no ground of the tile is here it is news (see the module's head): a ship can be at rest there by its word alone.
     pub fn lost(&self, key: LKey) {
         let mut state = self.lock();
-        if state.wants.contains_key(&key) {
-            state.lack(key);
+        let want = state.wants.get(&key).copied();
+        if want.is_none_or(|want| want.here.is_none()) {
+            state.changed.insert(key, Patch::UNKNOWN);
         }
+        state.asks(key, Ask::Lacks);
     }
 
     /// ★ THE WORK CANNOT MAKE A TILE: never (`for_good`), and then the coarser ground is the final one there and the
@@ -550,16 +658,10 @@ impl BodyGround {
     /// and then the hull waits for a run that makes it (ruling PH24).
     pub fn refused(&self, key: LKey, for_good: bool) {
         let mut state = self.lock();
-        for lacks in &mut state.lacks {
-            lacks.remove(&key);
-        }
-        if let Some(want) = state.wants.get(&key).copied() {
-            let ask = if for_good { Ask::Never } else { Ask::NotNow };
-            let want = Want { ask, ..want };
-            state.put(key, Some(want));
-            if want.is_never() {
-                state.changed.insert(key, 0);
-            }
+        let ask = if for_good { Ask::Never } else { Ask::NotNow };
+        state.asks(key, ask);
+        if state.wants.get(&key).copied().is_some_and(Want::is_never) {
+            state.changed.insert(key, 0);
         }
     }
 
@@ -568,13 +670,13 @@ impl BodyGround {
     pub(crate) fn plays_the_loader(&self) -> PlayedLoader {
         let (jobs, played_jobs) = crossbeam_channel::unbounded();
         let (played_done, done) = crossbeam_channel::unbounded();
-        let mut state = self.lock();
-        let before = std::mem::replace(&mut state.loader, Loader::Thread { jobs, done });
-        let Loader::Inline { decoder, .. } = before else {
-            panic!("a book with a thread plays its own loader");
+        let loader = &mut self.lock().loader;
+        let before = std::mem::replace(loader, Loader::Threads { jobs, done });
+        let Loader::Inline { .. } = before else {
+            panic!("a book with threads plays its own loaders");
         };
         PlayedLoader {
-            decoder,
+            decoder: Arc::clone(&self.decoder),
             jobs: played_jobs,
             done: played_done,
         }
@@ -586,138 +688,227 @@ impl BodyGround {
         self.lock().assert_exact();
     }
 
+    /// The coarser tiles that stand in for a tile where it is not there.
+    #[cfg(test)]
+    pub(crate) fn under(&self, key: LKey) -> Vec<LKey> {
+        self.lock().bases(key)
+    }
+
     /// How many tiles the book holds, and their bytes (a reading).
     #[must_use]
     pub fn held(&self) -> (usize, usize) {
-        let held = self.now().books.map(|book| book.held());
-        (held[0].0 + held[1].0, held[0].1 + held[1].1)
+        let now = self.now();
+        let [base, finer] = now.books();
+        let (base, finer) = (base.held(), finer.held());
+        (base.0 + finer.0, base.1 + finer.1)
     }
-}
-
-/// The next tile that waits for the step `ask`, from the queue `first`, else from the other one.
-fn next_of(
-    queues: &mut Queues,
-    wants: &BTreeMap<LKey, Want>,
-    first: usize,
-    ask: Ask,
-) -> Option<LKey> {
-    for queue in [first, 1 - first] {
-        while let Some(key) = queues[queue].pop_front() {
-            if wants.get(&key).is_some_and(|want| want.ask == ask) {
-                return Some(key);
-            }
-        }
-    }
-    None
 }
 
 impl State {
-    /// ★ A TILE'S WANT CHANGES IN THIS ONE PLACE, and with it the tiles on their way and those that never come: a want
-    /// that began, changed or (`None`) ended.
+    /// ★ A TILE'S WANT CHANGES IN THIS ONE PLACE: a want that began, changed or (`None`) ended. One that waits for a step stands in a queue of that step.
     fn put(&mut self, key: LKey, want: Option<Want>) {
-        let (comes, never) = (
-            want.is_some_and(Want::comes),
-            want.is_some_and(Want::is_never),
-        );
-        sets_member(&mut self.held.coming, key, comes);
-        sets_member(&mut self.held.never, key, never);
         match want {
             Some(want) => self.wants.insert(key, want),
             None => self.wants.remove(&key),
         };
+        if let Some(step) = want.and_then(|want| want.ask.step()) {
+            let queue = if self.is_trodden(key) {
+                TRODDEN
+            } else {
+                PARKED
+            };
+            self.queues[step][queue].push_back(key);
+        }
+        self.settles(key);
     }
 
-    /// A body needs a tile: it is looked for in `queue`, unless it is here or on its way there.
-    fn want(&mut self, key: LKey, queue: usize) {
+    /// ★ ALL THAT FOLLOWS FROM A TILE'S WANT AND FROM WHO NEEDS IT, worked out where one of the two changed: whether it is on its way, whether it never
+    /// comes, whether the disk is asked about it, who makes it where the store lacks it, and whether coarser tiles stand in for it.
+    fn settles(&mut self, key: LKey) {
         let want = self.wants.get(&key).copied();
-        if want.is_none() {
-            let (here, ask) = (None, Ask::Seek);
-            self.put(key, Some(Want { here, ask }));
+        let is = |what: fn(Want) -> bool| want.is_some_and(what);
+        self.held.comes(key, is(Want::comes));
+        self.held.never_comes(key, is(Want::is_never));
+        is_in(&mut self.asked, key, is(|want| want.ask == Ask::Asked));
+        let lacks = is(|want| want.ask == Ask::Lacks);
+        let is_kept = self.kept.contains(&key);
+        for (set, of_kept) in self.lacks.iter_mut().zip([true, false]) {
+            is_in(set, key, lacks & (is_kept == of_kept));
         }
-        // (One that waits in the other queue stands in this one too: the first look, or the first read, serves both.)
-        match want.map_or(Ask::Seek, |want| want.ask) {
-            Ask::Seek => self.seek[queue].push_back(key),
-            Ask::Read => self.read[queue].push_back(key),
-            Ask::Rest | Ask::Load(_) | Ask::Lacks | Ask::Never | Ask::NotNow => {}
+        let is_away = is(Want::is_away) & self.is_trodden(key) & (key.0 == FineLevel::L2);
+        if is_in(&mut self.away, key, is_away) {
+            self.stand_ins(key, is_away);
         }
     }
 
-    /// A wanted tile waits for its look, or for its read: with what something treads on where something treads on it,
-    /// else with the ground under the parked children.
-    fn waits_for(&mut self, key: LKey, ask: Ask) {
-        let Some(want) = self.wants.get(&key).copied() else {
-            return;
-        };
-        self.put(key, Some(Want { ask, ..want }));
-        let queues = if ask == Ask::Read {
-            &mut self.read
-        } else {
-            &mut self.seek
-        };
-        let name = crate::fine_source::name_of(key);
-        let is_trodden = self.places.naming(name).next().is_some();
-        let queue = if is_trodden { TRODDEN } else { PARKED };
-        queues[queue].push_back(key);
+    /// ★ THE COARSER TILES STAND IN FOR `finer`, OR NOT ANY MORE (rule (z)).
+    fn stand_ins(&mut self, finer: LKey, stand: bool) {
+        for base in self.bases(finer) {
+            let over = self.stands_in.entry(base).or_default();
+            is_in(over, finer, stand);
+            if over.is_empty() {
+                self.stands_in.remove(&base);
+            }
+            if stand {
+                self.want(base);
+            } else {
+                self.let_go(base);
+            }
+        }
     }
 
-    /// A tile's record goes to the loader.
-    fn load(&mut self, key: LKey, record: Arc<[u8]>) {
+    /// The tiles of the 128 m level that a floor reads where the 16 m tile is not there: the one over that tile, and where the two have an edge in common those
+    /// on the other side of it. (A 16 m tile that has no edge of a 128 m one lies eight kilometres from it, and no ground of the 128 m level is read from there.)
+    fn bases(&self, (level, tile): LKey) -> Vec<LKey> {
+        let side = self.held.book(level).side() as i32;
+        let first = (tile.tx * side, tile.ty * side);
+        let base = self.held.book(FineLevel::L1);
+        let tiles = base.tiles_of_cells(tile.face, level.rung(), first, side);
+        tiles
+            .into_iter()
+            .map(|tile| (FineLevel::L1, tile))
+            .collect()
+    }
+
+    /// Whether something treads on a tile: a place names it, or it stands in for one that a place names.
+    fn is_trodden(&self, key: LKey) -> bool {
+        self.places.naming(name_of(key)).next().is_some() | self.stands_in.contains_key(&key)
+    }
+
+    /// ★ SOMEBODY NEEDS A TILE from now on: a place that opened, a parked child, or a finer tile that is away.
+    fn want(&mut self, key: LKey) {
+        let (here, ask) = (None, Ask::Seek);
+        let want = self.wants.get(&key).copied();
+        self.put(key, Some(want.unwrap_or(Want { here, ask })));
+    }
+
+    /// What the book does for a wanted tile is another thing from now on.
+    fn asks(&mut self, key: LKey, ask: Ask) {
+        if let Some(want) = self.wants.get(&key).copied() {
+            self.put(key, Some(Want { ask, ..want }));
+        }
+    }
+
+    /// ★ WHO NEEDED A TILE DOES NOT ANY MORE: it leaves the memory where nobody else does, and what nobody was told of it is news then ([`Want::unsaid`]).
+    fn let_go(&mut self, key: LKey) {
+        if self.kept.contains(&key) | self.is_trodden(key) {
+            self.settles(key);
+            return;
+        }
         let Some(want) = self.wants.get(&key).copied() else {
             return;
         };
+        self.put(key, None);
+        if want.here.is_some() {
+            self.held.leaves(key);
+        }
+        if let Some(word) = want.unsaid() {
+            self.changed.insert(key, word);
+        }
+    }
+
+    /// A floor is read in the place of `name`: it is used now, and where it opens its tiles are wanted.
+    fn treads(&mut self, rules: &PlaceRules, name: PlaceName) {
+        if self.places.touch(PlaceId(name.id()), self.now) {
+            return;
+        }
+        let place = Arc::new(place_of(rules, name));
+        let keys: Vec<LKey> = place.tiles.iter().copied().filter_map(key_of).collect();
+        self.places.open(place, self.now);
+        for key in keys {
+            self.want(key);
+        }
+    }
+
+    /// ★ How far the rivers of the ground in an open place read a bank, metres: the tiles that it names, and the coarser ones that stand in for them
+    /// (rule (w)); nought where none reads farther than each river may.
+    fn far_bank_m(&self, id: PlaceId) -> f64 {
+        if !self.held.has_far_banks() {
+            return 0.0;
+        }
+        let place = self.places.get(id).into_iter();
+        let named = place.flat_map(|place| place.tiles.iter().copied().filter_map(key_of));
+        let far_m = named.map(|key| {
+            let is_away = self.away.contains(&key);
+            let under = is_away.then(|| self.bases(key));
+            let tiles = under.into_iter().flatten().chain([key]);
+            tiles
+                .map(|key| self.held.far_bank_m(key))
+                .max()
+                .unwrap_or(0)
+        });
+        far_m.max().unwrap_or(0) as f64
+    }
+
+    /// The next tile that waits for a step ([`PARKED_TURN`]).
+    fn next_of(&mut self, step: usize) -> Option<LKey> {
+        let is_parked = self.turns[step] % PARKED_TURN == PARKED_TURN - 1;
+        let first = if is_parked { PARKED } else { TRODDEN };
+        for queue in [first, 1 - first] {
+            while let Some(key) = self.queues[step][queue].pop_front() {
+                let want = self.wants.get(&key);
+                if want.is_some_and(|want| want.ask.step() == Some(step)) {
+                    self.turns[step] += 1;
+                    return Some(key);
+                }
+            }
+        }
+        None
+    }
+
+    /// ★ Whether the realm has a tile: then it waits for a loader, and else the work makes it; or the disk is asked, and the next tick asks again.
+    fn looks(&mut self, key: LKey, records: &mut dyn Records) {
+        let ask = match records.stands(key) {
+            Said::Here(()) => Ask::Load,
+            Said::Gone => Ask::Lacks,
+            Said::Asked => Ask::Asked,
+        };
+        self.asks(key, ask);
+    }
+
+    /// A wanted tile goes to a loader: where its record is, and its word where the work made it now.
+    fn load(&mut self, decoder: &Decoder, key: LKey, (source, made): (Source, Option<u64>)) {
         self.ticket += 1;
         self.loading += 1;
-        let ask = Ask::Load(self.ticket);
-        self.put(key, Some(Want { ask, ..want }));
-        for lacks in &mut self.lacks {
-            lacks.remove(&key);
-        }
+        let ticket = self.ticket;
+        self.asks(key, Ask::With { ticket, made });
         match &mut self.loader {
-            Loader::Thread { jobs, .. } => {
-                let _ = jobs.send((key, self.ticket, record));
+            Loader::Threads { jobs, .. } => {
+                let _ = jobs.send((key, ticket, source));
             }
-            Loader::Inline { decoder, done } => {
-                let ground = decoder.ground(key, &record);
-                done.push((key, self.ticket, ground));
+            Loader::Inline { done } => {
+                let loaded = decoder.loads(key, &source);
+                done.extend(loaded.map(|loaded| (key, ticket, loaded)));
             }
         }
     }
 
-    /// The store lacks a tile that a body needs.
-    fn lack(&mut self, key: LKey) {
-        if let Some(want) = self.wants.get(&key).copied() {
-            let ask = Ask::Lacks;
-            self.put(key, Some(Want { ask, ..want }));
-            self.lacks[usize::from(!self.kept.contains(&key))].insert(key);
-        }
-    }
-
-    /// What the loader decoded joins the books. Returns the tiles whose record does not decode: they lack.
+    /// What the loaders made joins the books. Returns the tiles whose record does not read or does not decode: they lack.
     fn land(&mut self) -> Vec<LKey> {
-        let done: Vec<Loaded> = match &mut self.loader {
-            Loader::Thread { done, .. } => done.try_iter().collect(),
-            Loader::Inline { done, .. } => std::mem::take(done),
+        let done: Vec<(LKey, u64, Loaded)> = match &mut self.loader {
+            Loader::Threads { done, .. } => done.try_iter().collect(),
+            Loader::Inline { done } => std::mem::take(done),
         };
         let mut torn = Vec::new();
         self.loading -= done.len();
-        for (key, ticket, ground) in done {
+        for (key, given, loaded) in done {
+            let ground = loaded.expect("the realm's store reads");
             // (Let go meanwhile, taken back, or made again: this ground is not asked for any more.)
             let want = self.wants.get(&key).copied();
-            let Some(want) = want.filter(|want| want.ask == Ask::Load(ticket)) else {
+            let is_newest =
+                |want: &Want| matches!(want.ask, Ask::With { ticket, .. } if ticket == given);
+            let Some(want) = want.filter(is_newest) else {
                 continue;
             };
-            let Some((heights, links, channels, word)) = ground else {
+            let Some(ground) = ground else {
                 torn.push(key);
-                self.lack(key);
+                self.asks(key, Ask::Lacks);
                 continue;
             };
+            let word = ground.word;
+            self.held.lands(key, ground);
             let (here, ask) = (Some(word), Ask::Rest);
             self.put(key, Some(Want { here, ask }));
-            let (level, tile) = key;
-            let book = Arc::make_mut(&mut self.held.books[slot(level)]);
-            book.remove(tile);
-            book.insert_from(tile, 0, heights);
-            book.insert_rivers_built(tile, links, channels);
             // (The same record again is no other ground.)
             if want.here != here {
                 self.changed.insert(key, word);
@@ -726,45 +917,59 @@ impl State {
         torn
     }
 
-    /// ★ WHAT MUST HOLD BETWEEN TWO CALLS (the tests' own check): the tiles on their way, and those that never come,
-    /// are the ones that the wants say; each tile that waits for its look or for its read stands in a queue, so its
-    /// wait has an end; each record with the loader is counted; what lacks is what the wants say; and a tile is here
-    /// exactly where its book holds it.
+    /// ★ WHAT MUST HOLD BETWEEN TWO CALLS (the tests' own check), each worked out from nothing: a tile is wanted exactly where a place names it, a parked
+    /// child keeps it, or it stands in for one that is away; what follows from the wants is what [`State::settles`] says; each tile that waits for a step
+    /// stands in a queue of it, in the first one where something treads on it, so its wait has an end; each tile with a loader is counted; and a
+    /// tile is here exactly where its book holds it.
     #[cfg(test)]
     fn assert_exact(&self) {
         let all = |is: &dyn Fn(Want) -> bool| -> BTreeSet<LKey> {
             let some = self.wants.iter().filter(|(_, want)| is(**want));
             some.map(|(key, _)| *key).collect()
         };
-        assert_eq!(*self.held.coming, all(&Want::comes));
-        assert_eq!(*self.held.never, all(&Want::is_never));
-        for (queues, ask) in [(&self.seek, Ask::Seek), (&self.read, Ask::Read)] {
-            let queued: BTreeSet<LKey> = queues.iter().flatten().copied().collect();
-            let waits = all(&|want| want.ask == ask);
-            assert_eq!(waits.difference(&queued).count(), 0, "{ask:?} has a turn");
+        let named = self.places.iter().flat_map(|place| &place.tiles);
+        let named: BTreeSet<LKey> = named.copied().filter_map(key_of).collect();
+        let away = all(&Want::is_away);
+        let away = away.intersection(&named).copied();
+        let away: BTreeSet<LKey> = away.filter(|(level, _)| *level == FineLevel::L2).collect();
+        let mut stands_in = BTreeMap::<LKey, BTreeSet<LKey>>::new();
+        for finer in &away {
+            for base in self.bases(*finer) {
+                stands_in.entry(base).or_default().insert(*finer);
+            }
         }
-        assert!(all(&|want| matches!(want.ask, Ask::Load(_))).len() <= self.loading);
-        let lacks: BTreeSet<LKey> = self.lacks.iter().flatten().copied().collect();
-        assert_eq!(lacks, all(&|want| want.ask == Ask::Lacks));
+        assert_eq!((&self.away, &self.stands_in), (&away, &stands_in));
+        let trodden: BTreeSet<LKey> = stands_in.keys().chain(&named).copied().collect();
+        let needed: BTreeSet<LKey> = trodden.union(&self.kept).copied().collect();
+        assert_eq!(all(&|_| true), needed);
+        assert_eq!(*self.held.coming(), all(&Want::comes));
+        assert_eq!(*self.held.never(), all(&Want::is_never));
+        assert_eq!(self.asked, all(&|want| want.ask == Ask::Asked));
+        for (queues, step) in self.queues.iter().zip([LOOK, LOAD]) {
+            for key in all(&|want| want.ask.step() == Some(step)) {
+                let is_in = |queue: usize| queues[queue].contains(&key);
+                let stands = is_in(TRODDEN) | (is_in(PARKED) & !trodden.contains(&key));
+                assert!(stands, "{key:?} has a turn at step {step}");
+            }
+        }
+        assert!(all(&|want| matches!(want.ask, Ask::With { .. })).len() <= self.loading);
+        let lacks = all(&|want| want.ask == Ask::Lacks).into_iter();
+        let (under, others) = lacks.partition(|key| self.kept.contains(key));
+        assert_eq!(self.lacks, [under, others]);
         for (key, want) in &self.wants {
-            let holds = self.held.books[slot(key.0)].holds(key.1);
+            let holds = self.held.book(key.0).holds(key.1);
             assert_eq!(want.here.is_some(), holds, "{key:?}");
         }
+        let held = self.held.books().each_ref().map(|book| book.len());
+        assert_eq!(held[0] + held[1], all(&|want| want.here.is_some()).len());
     }
+}
 
-    /// A tile leaves the memory where neither a parked child nor a place needs it.
-    fn let_go(&mut self, key: LKey) {
-        let name = crate::fine_source::name_of(key);
-        if self.kept.contains(&key) | self.places.naming(name).next().is_some() {
-            return;
-        }
-        self.put(key, None);
-        for lacks in &mut self.lacks {
-            lacks.remove(&key);
-        }
-        let (level, tile) = key;
-        if self.held.books[slot(level)].holds(tile) {
-            Arc::make_mut(&mut self.held.books[slot(level)]).remove(tile);
-        }
+/// A tile joins a set, or leaves it. Whether that is a change.
+fn is_in(set: &mut BTreeSet<LKey>, key: LKey, is_in: bool) -> bool {
+    if is_in {
+        set.insert(key)
+    } else {
+        set.remove(&key)
     }
 }

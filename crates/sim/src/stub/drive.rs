@@ -309,6 +309,9 @@ pub fn advance_driven_at(
 ///   takes the floor step ([`vd_core::law::step_with_contact`], every acceleration read at `t1`, the floor's own normal at
 ///   the start and the floor read again at the end). A split step that ends under the floor at its end place is done
 ///   again as the floor step. Before step 3 the floor is the one contact; from step 3 the engine takes every contact.
+/// - ★ A CHILD THAT IS CLEAR OF ITS FLOOR DOES NOT READ IT (F8-17a, rule (k); the step 1 plan's §3.127): where the floor says so
+///   ([`vd_core::law::ContactFloor::is_clear`]) at the step's start and at its end, the step is the split step. It was so before too, to the bit,
+///   behind two whole floors. A child that comes down out of the clear reads both.
 ///
 /// **Example.** A hull let go 20 m over the home planet's ground falls by the split step; the tick it would pass under
 /// its floor it lands by the floor step, and from then on it rests on the floor step.
@@ -370,30 +373,36 @@ pub fn advance_driven_between(
     };
     let on_floor = |on| floor_step(state, pushed, facts, ambient, on, t1, dt_s);
     let floor = place.floor.as_deref();
-    let (travel, vel) = match (floor, floor.and_then(|f| f.floor_at(at))) {
-        (Some(f), Some(here)) if vd_core::law::touches_floor(at, here.floor_m) => {
-            on_floor(vd_core::law::OnFloor {
-                start: vd_core::law::contact_with(f, at, here),
-                floor: f,
-            })
+    let flies = floor.is_some_and(|f| f.is_clear(at));
+    let here = floor
+        .filter(|_| !flies)
+        .and_then(|f| Some((f, f.floor_at(at)?)));
+    let touched = here.filter(|(_, here)| vd_core::law::touches_floor(at, here.floor_m));
+    let (travel, vel) = if let Some((floor, here)) = touched {
+        let start = vd_core::law::contact_with(floor, at, here);
+        on_floor(vd_core::law::OnFloor { start, floor })
+    } else {
+        let (travel, vel) = lone();
+        let end = at + travel;
+        // (A floor that is not held at the start is not met. The one of a child that was clear there is read now.)
+        let near = floor.filter(|f| (flies | here.is_some()) && !f.is_clear(end));
+        let met = near.and_then(|f| {
+            let here = here.map(|(_, here)| here).or_else(|| f.floor_at(at));
+            let floor_m = f.floor_at(end).or(here).map(|r| r.floor_m);
+            let is_under = floor_m.is_some_and(|floor_m| end.length() < floor_m);
+            here.filter(|_| is_under).map(|here| (f, here))
+        });
+        if let Some((floor, here)) = met {
+            // Not touching at the start: the start's contact is read only for the touch, so its normal is the radial.
+            let start = vd_core::law::Contact {
+                floor_m: here.floor_m,
+                up: at.normalize_or_zero(),
+                mu: here.mu,
+            };
+            on_floor(vd_core::law::OnFloor { start, floor })
+        } else {
+            (travel, vel)
         }
-        (Some(f), Some(here)) => {
-            let (travel, vel) = lone();
-            let end = at + travel;
-            let floor_m = f.floor_at(end).map_or(here.floor_m, |r| r.floor_m);
-            if end.length() < floor_m {
-                // Not touching at the start: the start's contact is read only for the touch, so its normal is the radial.
-                let start = vd_core::law::Contact {
-                    floor_m: here.floor_m,
-                    up: at.normalize_or_zero(),
-                    mu: here.mu,
-                };
-                on_floor(vd_core::law::OnFloor { start, floor: f })
-            } else {
-                (travel, vel)
-            }
-        }
-        _ => lone(),
     };
     // The turn, by the same route: the child states it about its own axes, so the parent rotates it.
     let own_turn = glam::DVec3::new(
@@ -1530,7 +1539,8 @@ fn passes_rest(child: &DrivenChild, ambient: &Ambient, place: &Place, t1: f64) -
 /// thing pass by the same code, the step 1 plan's §3.45 item 4): a support (its floor's contact, within the slop),
 /// Coulomb's hold of the field with its level part at `t1`, the turning terms and the drag, slow on the record (ruling
 /// PH-Q11), its spin under the rest speed at its reach, and not `frozen` (no hand-over holding it). The caller tests the
-/// body's own push and turn.
+/// body's own push and turn. ★ What moves faster rests on nothing, so its floor is not read for that (F8-17a: it was three floors in each step
+/// of each body).
 ///
 /// **Example.** A piece of debris on the home planet's plain at the end of a step: its floor touches it, the pull presses
 /// it into the floor with no sideways part, and its speed on the record is 0.4 mm/s — the step passes. At 1 mm/s it does
@@ -1544,12 +1554,12 @@ pub(crate) fn rests_at_end(
     t1: f64,
 ) -> bool {
     let at = state.metres();
-    let Some(contact) = place
-        .floor
-        .as_deref()
-        .and_then(|f| vd_core::law::contact_at(f, at))
-    else {
-        return false; // nothing supports it: it never rests in open space
+    let is_still = !frozen
+        & vd_core::law::slow_on_record(state.motion_record(0).velocity)
+        & vd_core::law::spin_slow(state.spin_radps(), place.reach_m);
+    let floor = place.floor.as_deref().filter(|_| is_still);
+    let Some(contact) = floor.and_then(|f| vd_core::law::contact_at(f, at)) else {
+        return false; // it moves, or nothing supports it: it never rests in open space
     };
     let vel = state.vel_mps();
     let drag = facts.map_or(glam::DVec3::ZERO, |f| {
@@ -1560,12 +1570,7 @@ pub(crate) fn rests_at_end(
         vd_core::law::turning_terms(w, at, vel)
     });
     let accel = ambient.pull_at_time(at, t1) + frame + drag;
-    let record = state.motion_record(0);
-    !frozen
-        & vd_core::law::touches_floor(at, contact.floor_m)
-        & vd_core::law::held_by(&contact, accel)
-        & vd_core::law::slow_on_record(record.velocity)
-        & vd_core::law::spin_slow(state.spin_radps(), place.reach_m)
+    vd_core::law::touches_floor(at, contact.floor_m) & vd_core::law::held_by(&contact, accel)
 }
 
 /// ★ SILENCE MEANS NO FORCE (owner ruling 2026-08-31): *"when I exited the pilot chair I stop sending

@@ -22,11 +22,13 @@
 //!    some each tick, and keeps the nearest ones that LACK in a short window, the stands in turn. The provider makes
 //!    them ([`FineTiles::tick`]) and writes them to the store. What the store holds is not work, and never stands in
 //!    the provider's memory for a view.
-//! 3. **THE ANSWER** — each gateway's stands in turn, each stand's places in their order: every tile that the
+//! 3. **THE ANSWER** — the stands of all gateways stand in one line ([`line_of`]), and each one has its turn; a stand's places in their order: every tile that the
 //!    gateway's cache for this realm lacks goes there (`BulkAudience::Realm`), its coarsest level first, from the store
 //!    to the wire. A tile that lacks is passed over, and its landing is news to every reader that passed it
-//!    ([`Follow`]). A stand gets [`FINE_BYTES_PER_TICK`] a tick; the realm, the lane and the store have their own
-//!    bounds beside it.
+//!    ([`Follow`]). A stand gets [`FINE_BYTES_PER_S`] a second; the realm, the lane and the store have their own
+//!    bounds beside it. ★ A TICK WAITS FOR NO DISK (F8-17a, §3.127, rules (b), (c) and (v)): at a tile that the store's memory does not hold the stand
+//!    waits for a later tick. Behind the answers the ones whose turn is next ask for what they send at it: two ticks of each one's pace, and all together as much as the
+//!    provider holds for them. So a stand waits once and not at each tile, and nothing that was read has to go before somebody takes it.
 //!
 //! So a tick costs what is new: a view over another cell, a tile that landed, a part that goes. A player who stands
 //! still costs its own statement, once a beat.
@@ -50,51 +52,68 @@
 //! and they read the same eleven places. The planet's shard makes the lists once, finds two tiles of the 16 m level
 //! that its store lacks, has them made, and sends the gateway each other tile once.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Bound::{Excluded, Unbounded};
 use std::sync::Arc;
 
 use bevy_ecs::prelude::*;
+use vd_core::collections::DetHashMap;
 use vd_core::ground_place::{Follow, GroundTile, Look, Place, PlaceId, Places};
 use vd_core::{NodeId, TickId};
 use vd_wire::session_flow::{ArtifactView, BulkAudience, CopyStatement};
 
 use super::artifact_ship::ArtifactWants;
-use super::config::window_ttl_ticks;
+use super::config::{a_tick, window_ttl_ticks};
 use super::exterior::RealmStore;
 use super::{RealmAuthority, StubConfig, StubStats};
 use crate::io::{Bytes, Store};
 use crate::runtime::{ClockSample, OutboundBox, bulk_weight};
 
-/// ★ THE PACE OF A STAND: how many bytes of ground one tick answers to one view's places — 256 KiB a tick, 5 MiB a
-/// second at twenty ticks, beside the artifact's own tiles. In BYTES, not parts (ruling B88): a far tile's coarse level
-/// is one small part, and a pace of eight parts a tick spent a whole tick on eight such parts. A stated pace, never a
-/// cap: every part arrives. ★ A stand's and not a gateway's since F8-15d: the tiles' pace of ruling B86 item 8 is each
-/// session's.
-pub const FINE_BYTES_PER_TICK: usize = 256 * 1024;
+/// ★ THE PACE OF A STAND: how many bytes of ground one view's places are answered in a second, of plants (B386–B391) as
+/// many more, and a gateway of the realm's far record (ruling B116 part 2; B398's far ground) as many: 5 MiB, the pace of
+/// one session (ruling B86 item 8), which is also what the gateway sends one client. In BYTES, not parts (ruling B88): a
+/// far tile's coarse level is one small part, and a pace of eight parts a tick spent a whole tick on eight such parts. A
+/// stated pace, never a cap: every part arrives. ★ A stand's and not a gateway's since F8-15d.
+///
+/// ★ A PACE IS SO MUCH A SECOND (F8-17a, §3.127, rule (e)). It was so much a tick, so a computer that ticks fifty times a
+/// second sent two and a half times as much as one that ticks twenty times.
+///
+/// **Example.** A pilot at 1 km/s takes 0.93 MB of ground a second (RUN), however often the planet's computer ticks.
+pub const FINE_BYTES_PER_S: usize = 5 << 20;
 
-/// ★ The plants' bytes that a stand is sent a tick at most (B386–B391): as much as the ground's own.
-pub const PLANTS_BYTES_PER_TICK: usize = FINE_BYTES_PER_TICK;
+/// ★ THE REALM'S OWN PACE (F8-15d): how many bytes all gateways together are sent in a second: 160 MiB, 1.3 Gbit. RUN
+/// (release, the whole shard on the owner's machine, F8-17a's acceptance reading): at this pace a tick of 50 ms takes 9 ms in the middle
+/// and 13 for one tick in a hundred, a tick of 20 ms takes 4 and 8. So the ground takes a fifth of the ticks where it goes at its whole pace.
+///
+/// **Example.** A hundred and thirty pilots fly at 1 km/s, each over a valley of its own, with its plants (1.25 MB a second each).
+pub const GROUND_BYTES_PER_S: usize = 160 << 20;
 
-/// ★ The far record's bytes a gateway is sent a tick at most (ruling B116 part 2; B398's far ground), at least one
-/// part: the home planet's 5.5 MB in about a second at twenty ticks.
-pub const FAR_BYTES_PER_TICK: usize = FINE_BYTES_PER_TICK;
+/// ★ How many bytes are read from the store for each one that goes: a tile is read whole for each group of its levels (RUN: that pilot takes 1.25 MB a second, and 2.8 MB are read).
+pub const READ_FOR_SENT: usize = 3;
 
-/// ★ THE REALM'S OWN PACE (F8-15d): how many bytes all gateways together are sent a tick — 2 MiB, 40 MiB a second. RUN
-/// (`reading_what_a_stored_record_costs`, release): a MiB costs the tick about 1.7 ms from the store to the wire, so
-/// this is 3.4 ms of a tick of 50.
-pub const GROUND_BYTES_PER_TICK: usize = 2 * 1024 * 1024;
+/// ★ How many bytes a second's answers read from the store.
+pub const GROUND_READ_PER_S: usize = READ_FOR_SENT * GROUND_BYTES_PER_S;
 
-/// ★ How many bytes a tick reads from the store for the answers: a tile that goes at its coarse levels alone is still
-/// read whole, so the reads have their own bound (4 MiB, about 3 ms).
-pub const GROUND_READ_PER_TICK: usize = 4 * 1024 * 1024;
+/// ★ HOW FAR AHEAD OF A STAND ITS GROUND IS READ (F8-17a, rule (c)): what so many ticks of its pace send. The answers of a disk take a tick or two.
+pub const TICKS_AHEAD: usize = 2;
 
-/// ★ How many names the readers look at in a tick, all together: a new place's list is walked once, over several ticks
-/// where it is long. A name costs 0.1 to 0.3 µs.
-pub const STEPS_PER_TICK: usize = 16_384;
+/// How many names the mark ahead of a stand looks at in a tick, for its ground and for its plants: behind its stop a view can name two thousand tiles that
+/// the gateway holds.
+pub const NAMES_AHEAD: usize = 256;
 
-/// ★ How many names the census looks at in a tick (what the store lacks, for the work).
-pub const CENSUS_STEPS_PER_TICK: usize = 4_096;
+/// ★ How many names the readers look at in a second, all together: a new place's list is walked by the letting go, by the reader and by the
+/// mark ahead, over several ticks where it is long. A name costs 0.05 to 0.25 µs (RUN, release), so this is a tenth of the ticks at most.
+///
+/// **Example.** A hundred and sixty pilots at 1 km/s: each one's view names some six hundred tiles anew twice a second, so four hundred
+/// and sixty thousand names a second in all. (With half of this budget, and the marks ahead in it, their ground came late.)
+pub const STEPS_PER_S: usize = 20 * 32_768;
+
+/// ★ How many names the marks ahead look at in a second, all together (rule (v)): as many as the readers, and a number of their own, so a crowd whose new lists take all of the
+/// readers' steps asks for what goes out next all the same.
+pub const MARKS_PER_S: usize = STEPS_PER_S;
+
+/// ★ How many names the census looks at in a second (what the store lacks, for the work).
+pub const CENSUS_STEPS_PER_S: usize = 20 * 4_096;
 
 /// A look into the store counts as so many names: RUN 0.6 µs for a row that is not there, 3 µs for one that is.
 const LOOK_STEPS: usize = 16;
@@ -103,10 +122,10 @@ const LOOK_STEPS: usize = 16;
 /// meanwhile.
 const PLANTS_WINDOW: usize = 2;
 
-/// ★ How many names of places the realm forgets in a tick, all gateways together: when a gateway with a thousand
+/// ★ How many names of places the realm forgets in a second, all gateways together: when a gateway with a thousand
 /// players dies, their places close over some seconds. A stand that waits for it is not served, and a word that names
 /// it again is dated all the same.
-pub const FORGET_NAMES_PER_TICK: usize = 8_192;
+pub const FORGET_NAMES_PER_S: usize = 20 * 8_192;
 
 /// The level a gateway holds nothing of a record from: past the coarsest.
 pub const NONE_HELD: u8 = u8::MAX;
@@ -132,6 +151,9 @@ impl Kind {
         }
     }
 }
+
+/// The two in the order in which a stand takes them.
+const KINDS: [Kind; 2] = [Kind::Ground, Kind::Plants];
 
 /// A record's name: its tile and which of the tile's two.
 pub type RecordName = (GroundTile, Kind);
@@ -209,6 +231,17 @@ pub trait Cargo: std::fmt::Debug + Send + Sync {
     fn next(&mut self, store: Option<&dyn Store>) -> Result<Option<Bytes>, Unread>;
 }
 
+/// ★ WHAT A RECORD GIVES THAT IS OPENED FOR A GATEWAY.
+#[derive(Debug)]
+pub enum Opened {
+    /// The record on its way, and the bytes that the read took from the store.
+    Cargo(Box<dyn Cargo>, usize),
+    /// It is not at hand: a later tick has it (F8-17a).
+    NotYet,
+    /// It does not read: it lacks from now on.
+    Lacks,
+}
+
 /// ★ THE WORK THAT THE VIEWS ASK FOR NOW: the window of what lacks, the first to make first.
 pub struct GroundWork<'a> {
     /// The tiles whose ground lacks, each with the finest level that a served view reads it at: nought is the tile read
@@ -246,17 +279,28 @@ pub trait FineTiles: Send + Sync {
         work: &GroundWork<'_>,
     ) -> Vec<(RecordName, Stored)>;
     /// What the realm has of a record now: a look into its store, or into what it made and the store does not show yet.
-    fn stored(&self, store: Option<&dyn Store>, record: RecordName) -> Stored;
-    /// ★ THE LEVELS `to` UP TO (not including) `held` of a record that the realm has, as a cargo, and the bytes that
-    /// the read took from the store; `held` is [`NONE_HELD`] for the levels to the coarsest. `None` where the record
-    /// cannot be read: it lacks from now on.
-    fn read(
+    /// ★ `None` where the disk is asked: the answer is news of a later [`Self::tick`].
+    fn stored(&self, store: Option<&dyn Store>, record: RecordName) -> Option<Stored>;
+    /// ★ THE LEVELS `to` UP TO (not including) `held` of a record that the realm has, as a cargo; `held` is
+    /// [`NONE_HELD`] for the levels to the coarsest. ★ The disk is not asked for a record that is not at hand (F8-17a, rule (v)): [`Self::ahead`] asks, in the
+    /// order of the turns.
+    fn read(&self, store: Option<&dyn Store>, record: RecordName, held: u8, to: u8) -> Opened;
+    /// ★ How many bytes of records the provider holds for those who are served next, where others than the tick read the realm's store (F8-17a, rule (v)); nought
+    /// where the tick reads it.
+    fn room_ahead(&self) -> usize {
+        0
+    }
+    /// ★ These levels of a record go out soon: they are read ahead. Returns about how many bytes of them go, and how many
+    /// are read for them; nought where the realm has none.
+    fn ahead(
         &self,
-        store: Option<&dyn Store>,
-        record: RecordName,
-        held: u8,
-        to: u8,
-    ) -> Option<(Box<dyn Cargo>, usize)>;
+        _store: Option<&dyn Store>,
+        _record: RecordName,
+        _held: u8,
+        _to: u8,
+    ) -> (usize, usize) {
+        (0, 0)
+    }
     /// No open place names these tiles any more: what only the memory holds of them may go.
     fn forget(&self, tiles: &[GroundTile]);
     /// ★ THE FAR LAKES' PARTS (ruling B116 part 2): the realm's far lake list, each part encoded as the wire's
@@ -291,10 +335,32 @@ struct Stand {
 
 /// One reader of a gateway: the stands that read the place for one kind of record, and how far the reader is; `None`
 /// until it begins the place's list (anew).
+///
+/// ★ And how far the place's names were looked at ahead of it (F8-17a, rule (v)). A name that did not go yet stays due for the mark. So the mark looks at each name once, and at each tick it asks again for
+/// what did not go: what had to leave the provider's memory meanwhile is read once more. The first name that is due for it is the one at which the reader stops ([`Follow::goes_with`]), so nobody waits for a tile
+/// that nobody asks for.
 #[derive(Debug, Default)]
 struct Reader {
     stands: BTreeSet<Names>,
     follow: Option<Follow>,
+    mark: Option<Follow>,
+}
+
+/// ★ A STAND'S PLACE IN THE LINE of all that wait for their ground ([`line_of`]), how much of its turn it had (in bytes read, [`May::reads`]), and for how many ticks it has
+/// had nothing ([`StubStats::fine_longest_wait`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Turn {
+    place: u64,
+    spent: usize,
+    waits: u64,
+}
+
+/// ★ WHAT ONE GATEWAY'S LANE TAKES IN THIS TICK ([`OutboundBox::bulk_room`]), and how much may be read ahead for it: what it takes while a record that was read ahead
+/// waits (F8-17a, rule (v)). So the players at the end of a slow line hold little of what the others wait for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Lane {
+    room: usize,
+    ahead: usize,
 }
 
 /// A record on its way, and the finest level that it brings.
@@ -318,17 +384,26 @@ pub struct FineGateway {
     stands: BTreeMap<Names, Stand>,
     /// The stand that the look for old ones came to; the next tick goes on after it.
     seen: Option<Names>,
-    /// The stands that can have something due, and the one that was served last.
-    due: BTreeSet<Names>,
-    turn: Option<Names>,
+    /// ★ The stands that can have something due, each with its place in the line.
+    due: BTreeMap<Names, Turn>,
+    lane: Lane,
     readers: BTreeMap<(PlaceId, Kind), Reader>,
-    /// The finest level of each record that went out whole.
-    pub sent: BTreeMap<RecordName, u8>,
+    /// The finest level of each record that went out whole. (A hashed map, as [`OpenGround::facts`]: it is asked by the record alone, for
+    /// each name of each view.)
+    pub sent: DetHashMap<RecordName, u8>,
     on_way: BTreeMap<RecordName, OnWay>,
     /// ★ How many of the realm's far record's parts went to this gateway (ruling B116 part 2; B398's far ground), and
     /// which record they are of.
     pub far_next: usize,
     far_sent: Option<Arc<[Bytes]>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often it was asked whether a gateway holds a place (the gate of its cost, G-LET-GO-ONCE).
+    pub(in crate::stub) static ASKED_HOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many names the marks ahead looked at (the gate of their cost, G-MARK-ONCE).
+    pub(in crate::stub) static MARKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl FineGateway {
@@ -371,6 +446,8 @@ impl FineGateway {
     /// ★ WHETHER THE GATEWAY SURELY HOLDS what it was sent of a place for a kind of record: the reader began the
     /// place's list, and the gateway surely kept the ground of a stand that reads it.
     fn holds(&self, read: (PlaceId, Kind)) -> bool {
+        #[cfg(test)]
+        ASKED_HOLDS.with(|asked| asked.set(asked.get() + 1));
         let reader = self.readers.get(&read);
         let begun = reader.filter(|reader| reader.follow.is_some());
         let stands = begun.into_iter().flat_map(|reader| &reader.stands);
@@ -379,20 +456,38 @@ impl FineGateway {
     }
 
     /// ★ WHAT WAS SENT OF A PLACE'S TILES IS FORGOTTEN, but for the tiles that another place names which the gateway
-    /// surely holds. How many names it went over.
+    /// surely holds. How many names it went over. ★ The mark ahead begins the place's list anew with the reader (rule (v)): it passed over what the gateway held then, and some of that is forgotten now.
+    ///
+    /// ★ WHETHER THE GATEWAY HOLDS A PLACE IS ASKED ONCE for each place, and the one that kept the last tile is looked for first (F8-17a): the
+    /// next cell of a flight has nearly the tiles of the one before. RUN (release, 160 pilots at 1 km/s, 20 ticks a second): this pass took
+    /// 44 % of the planet's tick.
     fn let_go(&mut self, places: &Places, (id, kind): (PlaceId, Kind)) -> usize {
         // (A place that never opened sent nothing.)
         let place = places.get(id);
+        let mut held: BTreeMap<PlaceId, bool> = BTreeMap::new();
+        let mut last = None;
         for tile in place.iter().flat_map(|place| &place.tiles) {
             let record = (*tile, kind);
             if !self.sent.contains_key(&record) & !self.on_way.contains_key(&record) {
                 continue;
             }
-            let mut named = places.naming(*tile);
-            if !named.any(|(other, _)| self.holds((other, kind))) {
+            let mut named = places.naming(*tile).map(|(other, _)| other).rev();
+            let keeper = named.clone().find(|other| last == Some(*other));
+            let keeper = keeper.or_else(|| {
+                named.find(|other| {
+                    let holds = || self.holds((*other, kind));
+                    *held.entry(*other).or_insert_with(holds)
+                })
+            });
+            last = keeper.or(last);
+            if keeper.is_none() {
                 self.sent.remove(&record);
                 self.on_way.remove(&record);
             }
+        }
+        // (A stand that leaves takes its reader along.)
+        if let Some(reader) = self.readers.get_mut(&(id, kind)) {
+            reader.mark = None;
         }
         place.map_or(0, |place| place.tiles.len())
     }
@@ -401,6 +496,32 @@ impl FineGateway {
     fn awake_readers(&self, read: (PlaceId, Kind)) -> impl Iterator<Item = &Names> {
         let readers = self.readers.get(&read).into_iter().flat_map(|r| &r.stands);
         readers.filter(|names| self.stands.get(*names).is_some_and(|stand| stand.awake))
+    }
+
+    /// Each of them can have something due from now on.
+    fn is_news_to(&mut self, read: (PlaceId, Kind), last: &mut u64) {
+        let readers: Vec<Names> = self.awake_readers(read).cloned().collect();
+        for names in readers {
+            self.joins(names, last);
+        }
+    }
+
+    /// A stand has something due: it stands behind the `last` one of the line, where it does not stand there already.
+    fn joins(&mut self, names: Names, last: &mut u64) {
+        self.due.entry(names).or_insert_with(|| {
+            *last += 1;
+            Turn {
+                place: *last,
+                ..Turn::default()
+            }
+        });
+    }
+
+    /// One tick more in which a stand of the line waits. For how many it has had nothing.
+    fn waits(&mut self, names: &Names) -> u64 {
+        let turn = self.due.entry(Arc::clone(names)).or_default();
+        turn.waits += 1;
+        turn.waits
     }
 }
 
@@ -481,13 +602,16 @@ impl Round {
 #[derive(Resource, Debug, Default)]
 pub struct OpenGround {
     places: Places,
-    facts: BTreeMap<RecordName, Stored>,
+    /// `None`: the disk is asked, and the answer is news.
+    facts: DetHashMap<RecordName, Option<Stored>>,
     census: BTreeMap<(PlaceId, Kind), Census>,
     rounds: [Round; 3],
     /// Whether a window can hold a tile that no served view lacks any more.
     stale: bool,
     /// How many served stands read a place.
     viewed: usize,
+    /// ★ The last place that was given in the line of the stands that have something due ([`line_of`]).
+    last: u64,
 }
 
 /// What one tick's answers may still do, all gateways together.
@@ -495,6 +619,9 @@ struct Left {
     send: usize,
     read: usize,
     steps: usize,
+    /// ★ What the marks ahead may do: how many names they look at, and how many bytes the records may have that the stands want next.
+    marks: usize,
+    ahead: usize,
 }
 
 impl OpenGround {
@@ -595,9 +722,12 @@ impl OpenGround {
         }
         for read in names.reads() {
             if !g.holds(read) {
-                let again: Vec<Names> = g.awake_readers(read).cloned().collect();
-                g.due.extend(again);
-                g.readers.entry(read).or_default().follow = None;
+                g.is_news_to(read, &mut self.last);
+                let reader = g.readers.entry(read).or_default();
+                *reader = Reader {
+                    stands: std::mem::take(&mut reader.stands),
+                    ..Reader::default()
+                };
             }
             if known.is_none() {
                 let reader = g.readers.entry(read).or_default();
@@ -610,7 +740,7 @@ impl OpenGround {
     /// A stand is served from now on.
     fn wake(&mut self, (node, g): (NodeId, &mut FineGateway), names: &Names) {
         g.stands.entry(Arc::clone(names)).or_default().awake = true;
-        g.due.insert(Arc::clone(names));
+        g.joins(Arc::clone(names), &mut self.last);
         for round in &mut self.rounds {
             round.seeking.insert((node, Arc::clone(names)));
         }
@@ -716,7 +846,7 @@ impl OpenGround {
     /// **Example.** A pilot lands on ground that nobody saw before while a walker stands in a valley whose far hills
     /// lack: the window holds the tiles round the pilot, the nearest first; when they are made, the walker's hills
     /// come.
-    fn seek(&mut self, from: (&dyn FineTiles, Option<&dyn Store>), now: TickId) {
+    fn seek(&mut self, from: (&dyn FineTiles, Option<&dyn Store>), now: TickId, mut steps: usize) {
         if std::mem::take(&mut self.stale) {
             for errand in Errand::ALL {
                 let window = std::mem::take(&mut self.rounds[errand as usize].window);
@@ -725,7 +855,6 @@ impl OpenGround {
                 self.rounds[errand as usize].window = window;
             }
         }
-        let mut steps = CENSUS_STEPS_PER_TICK;
         self.fill(Errand::Whole, from, now, &mut steps);
         // (Out of steps, a whole tile can lack further on.)
         if self.rounds[Errand::Whole as usize].window.is_empty() & (steps > 0) {
@@ -787,7 +916,8 @@ impl OpenGround {
                 *steps = steps.saturating_sub(1 + cost);
                 let rank = census.next as u32;
                 census.next += 1;
-                if stored.lacks(need) {
+                // (What the disk is asked for is counted when it answers.)
+                if stored.is_some_and(|stored| stored.lacks(need)) {
                     census.lacking.insert(rank);
                     if !window.contains(tile) {
                         return Some(*tile);
@@ -807,8 +937,10 @@ impl OpenGround {
         });
         let needs = named.map(|(id, _)| self.need_of(id, kind));
         let need = needs.filter(|need| errand.takes(*need)).min()?;
-        let stored = self.facts.get(&(tile, kind)).copied();
-        let lacks = stored.is_none_or(|stored| stored.lacks(need));
+        let lacks = match self.facts.get(&(tile, kind)) {
+            Some(stored) => stored.is_some_and(|stored| stored.lacks(need)),
+            None => true,
+        };
         lacks.then_some(need)
     }
 
@@ -851,7 +983,7 @@ impl OpenGround {
             // ★ What the realm knew of the record is old now, also where no open place is read for its kind: the next
             // one would believe it (G-SHIP-AWAY).
             if let Some(fact) = self.facts.get_mut(&(tile, kind)) {
-                *fact = stored;
+                *fact = Some(stored);
             }
             if stored == Stored::NOTHING {
                 // ★ THE WORK TOOK IT BACK (a lake drains lower, so the tiles round it are made again): it lacks from
@@ -864,7 +996,7 @@ impl OpenGround {
             if !self.places.land(tile, &hears) {
                 continue;
             }
-            self.facts.insert((tile, kind), stored);
+            self.facts.insert((tile, kind), Some(stored));
             self.stale = true;
             let named = self.places.naming(tile).filter(|(id, _)| hears(*id));
             let named: Vec<(PlaceId, u32)> = named.collect();
@@ -877,8 +1009,7 @@ impl OpenGround {
                 // (A place's news goes to all its readers, whatever they read it for.)
                 for read in [(id, Kind::Ground), (id, Kind::Plants)] {
                     for g in gateways.values_mut() {
-                        let readers: Vec<Names> = g.awake_readers(read).cloned().collect();
-                        g.due.extend(readers);
+                        g.is_news_to(read, &mut self.last);
                     }
                 }
             }
@@ -955,14 +1086,14 @@ fn open(
     (place, names)
 }
 
-/// What the realm has of a record, and how many steps the answer counts for: a look into the store once, while an open
-/// place names its tile.
+/// What the realm has of a record (`None` while the disk is asked), and how many steps the answer counts for: a look into
+/// the store once, while an open place names its tile.
 fn look_up(
-    facts: &mut BTreeMap<RecordName, Stored>,
+    facts: &mut DetHashMap<RecordName, Option<Stored>>,
     record: RecordName,
     source: &dyn FineTiles,
     store: Option<&dyn Store>,
-) -> (Stored, usize) {
+) -> (Option<Stored>, usize) {
     if let Some(stored) = facts.get(&record) {
         return (*stored, 0);
     }
@@ -971,36 +1102,90 @@ fn look_up(
     (stored, LOOK_STEPS)
 }
 
-/// ★ THE DESK OF ONE GATEWAY'S ANSWERS for one tick: what the realm has, what the gateway was sent, and what the paces
-/// leave.
-struct Desk<'a> {
+/// ★ THE LINE (F8-17a, rule (v); ruling PH83; the step 1 plan's §3.127): the stands that have something due, of all gateways together, in the order in which they are served.
+/// Who has something due from now on stands last. Who had a turn goes to the end. Whose turn is not over keeps the place and the rest of the turn: the tick ended, or the disk still reads.
+///
+/// **Example.** The planet's computer reads as much as it may, and forty pilots wait for their valleys. Each of them gets two tiles, one after the other, and then two more. Before,
+/// each tick began with the same pilots: the others stopped where nothing more could be read, and the turn went on over them to where it had begun. So the last pilots got nothing for
+/// as long as the first ones wanted something (RUN; an independent reader found it).
+fn line_of(gateways: &BTreeMap<NodeId, FineGateway>) -> Vec<Who> {
+    let due = gateways.iter().flat_map(|(node, g)| {
+        let due = g.due.iter();
+        due.map(|(names, turn)| (turn.place, (*node, Arc::clone(names))))
+    });
+    let mut line: Vec<(u64, Who)> = due.collect();
+    line.sort_unstable_by_key(|(place, _)| *place);
+    line.into_iter().map(|(_, who)| who).collect()
+}
+
+/// ★ WHAT THE ANSWERS OF ONE TICK SHARE, all gateways together: what the realm has, where the parts go, and what the paces leave.
+struct Answers<'a> {
     source: &'a dyn FineTiles,
     store: Option<&'a dyn Store>,
-    facts: &'a mut BTreeMap<RecordName, Stored>,
-    g: &'a mut FineGateway,
-    left: &'a mut Left,
-    /// What the lane toward the gateway still takes (★ F8-15a, [`OutboundBox::bulk_room`]).
-    room: usize,
-    send: &'a mut dyn FnMut(Bytes),
+    facts: &'a mut DetHashMap<RecordName, Option<Stored>>,
+    /// The last place of the line ([`OpenGround::last`]).
+    last: &'a mut u64,
+    send: &'a mut dyn FnMut(NodeId, Bytes),
+    now: TickId,
+    /// One tick's share of the pace of a stand ([`FINE_BYTES_PER_S`]).
+    pace: usize,
+    left: Left,
     /// The records that could not be read.
-    broken: &'a mut Vec<RecordName>,
+    broken: Vec<RecordName>,
     /// How many records went whole.
     finished: u64,
 }
 
-impl Desk<'_> {
+impl<'a> Answers<'a> {
+    /// The desk of the gateway `node`.
+    fn desk<'d>(&'d mut self, node: NodeId, g: &'d mut FineGateway) -> Desk<'d, 'a> {
+        Desk { all: self, node, g }
+    }
+
+    /// How many bytes one turn of a stand reads at most.
+    fn turn(&self) -> usize {
+        READ_FOR_SENT * self.pace
+    }
+
+    /// Whether the tick has nothing left for anybody.
+    fn is_out(&self) -> bool {
+        (self.left.send == 0) | (self.left.steps == 0)
+    }
+}
+
+/// ★ WHAT ONE STAND MAY STILL TAKE: how many bytes may go to it, and how many may be read for it; a byte that goes counts there for as many as the realm reads for it
+/// ([`READ_FOR_SENT`]).
+struct May<'m> {
+    goes: &'m mut usize,
+    reads: &'m mut usize,
+}
+
+/// ★ THE DESK OF ONE GATEWAY'S ANSWERS: what the gateway was sent, and what its lane takes.
+struct Desk<'d, 'a> {
+    all: &'d mut Answers<'a>,
+    node: NodeId,
+    g: &'d mut FineGateway,
+}
+
+impl Desk<'_, '_> {
     /// Whether the tick has nothing left for this gateway: the lane's room, the realm's own pace or the steps ended.
     fn is_shut(&self) -> bool {
-        (self.room == 0) | (self.left.send == 0) | (self.left.steps == 0)
+        (self.g.lane.room == 0) | self.all.is_out()
+    }
+
+    /// So many names were looked at.
+    fn steps(&mut self, names: usize) {
+        self.all.left.steps = self.all.left.steps.saturating_sub(names);
     }
 
     /// One message goes to the gateway.
-    fn pay(&mut self, part: Bytes, pace: &mut usize) {
+    fn pay(&mut self, part: Bytes, may: &mut May<'_>) {
         let len = part.len();
-        *pace = pace.saturating_sub(len);
-        self.room = self.room.saturating_sub(bulk_weight(len));
-        self.left.send = self.left.send.saturating_sub(len);
-        (self.send)(part);
+        *may.goes = may.goes.saturating_sub(len);
+        *may.reads = may.reads.saturating_sub(READ_FOR_SENT * len);
+        self.g.lane.room = self.g.lane.room.saturating_sub(bulk_weight(len));
+        self.all.left.send = self.all.left.send.saturating_sub(len);
+        (self.all.send)(self.node, part);
     }
 
     /// ★ THE FAR RECORD (ruling B116 part 2; B398's far ground): the realm's record once to each gateway from the
@@ -1018,60 +1203,175 @@ impl Desk<'_> {
         if !sent.is_some_and(|sent| Arc::ptr_eq(sent, parts)) {
             (self.g.far_next, self.g.far_sent) = (0, Some(Arc::clone(parts)));
         }
-        let mut pace = FAR_BYTES_PER_TICK;
+        let (mut goes, mut reads) = (self.all.pace, usize::MAX);
+        let mut may = May {
+            goes: &mut goes,
+            reads: &mut reads,
+        };
         while let Some(part) = parts.get(self.g.far_next).filter(|_| !self.is_shut()) {
-            if (part.len() > pace) & (pace < FAR_BYTES_PER_TICK) {
+            if (part.len() > *may.goes) & (*may.goes < self.all.pace) {
                 return;
             }
-            self.pay(part.clone(), &mut pace);
+            self.pay(part.clone(), &mut may);
             self.g.far_next += 1;
         }
     }
 
-    /// ★ ONE STAND IS SERVED: its ground's places in their order while its pace lasts, then its plants' the same way.
-    /// Whether something stays due there. THE NEAREST TILE WHOLE FIRST, never every tile's coarsest level first:
+    /// ★ ONE TURN OF A STAND: its ground's places in their order while its pace of this tick lasts, then its plants' the same way (`paces`, one for each of [`KINDS`]). Whether it comes
+    /// again in this tick: its turn ended, and there is something left. THE NEAREST TILE WHOLE FIRST, never every tile's coarsest level first:
     /// MEASURED (the walker on the home belt, ruling B88's runs) the level-by-level order built 2 157 pieces of ground
     /// on the rough view and rebuilt them as the finer levels came, the frame at 93 ms and 3 305 pieces drawn at 90 s;
     /// the near pieces the client builds first need the near tiles' finest levels first.
-    fn serve(&mut self, places: &mut Places, names: &ViewPlaces, now: TickId) -> bool {
-        let mut stopped = false;
-        let paces = [
-            (Kind::Ground, FINE_BYTES_PER_TICK),
-            (Kind::Plants, PLANTS_BYTES_PER_TICK),
-        ];
-        for (kind, mut pace) in paces {
+    ///
+    /// ★ A TURN HAS A BOUND (rule (v)): what the realm reads for one tick of a stand's pace. From high up a view takes the coarse levels of whole tiles: 18 KB of a tile go, and 354 KB are
+    /// read. One such view would take all that the realm reads in a tick, and forty of them would wait two seconds for each other. Where nobody else waits the same stand has turn
+    /// after turn. A turn that is not over goes on at the next tick, at the same place of the line. So the players behind a slow line have their turns too, and what the disk read for a
+    /// stand is taken in the turn that it was read for.
+    fn serve(&mut self, places: &mut Places, names: &Names, paces: &mut [usize; 2]) -> bool {
+        if self.is_shut() {
+            return false;
+        }
+        let turn = self.g.due.get(names).copied().unwrap_or_default();
+        let mut reads = self.all.turn().saturating_sub(turn.spent);
+        let (mut is_due, before) = (false, *paces);
+        for kind in KINDS {
+            let mut may = May {
+                goes: &mut paces[kind as usize],
+                reads: &mut reads,
+            };
             for id in names.of(kind) {
                 let read = (id, kind);
-                let (_, cost) = open(places, id, self.source, now);
-                self.left.steps = self.left.steps.saturating_sub(cost);
+                let (_, cost) = open(places, id, self.all.source, self.all.now);
+                self.steps(cost);
                 let begun = self.g.readers.entry(read).or_default().follow.take();
                 let mut follow = begun.unwrap_or_else(|| {
                     // ★ THE READER BEGINS: what the gateway was sent of these tiles counts where it surely holds it.
                     let cost = self.g.let_go(places, read);
-                    self.left.steps = self.left.steps.saturating_sub(cost);
+                    self.steps(cost);
                     Follow::new(id)
                 });
                 follow.read(places, usize::MAX, &mut |tile, need| {
-                    self.look((tile, kind), kind.need(need), &mut pace)
+                    self.look((tile, kind), kind.need(need), &mut may)
                 });
-                let is_due = follow.due(places);
+                let stops = follow.due(places);
                 self.g.readers.entry(read).or_default().follow = Some(follow);
-                if is_due {
-                    stopped = true;
+                if stops {
+                    is_due = true;
                     break;
                 }
             }
         }
-        stopped
+        self.g.due.remove(names);
+        if !is_due {
+            return false;
+        }
+        if reads > 0 {
+            let turn = Turn {
+                spent: self.all.turn() - reads,
+                waits: if *paces == before { turn.waits } else { 0 },
+                ..turn
+            };
+            self.g.due.insert(Arc::clone(names), turn);
+            return false;
+        }
+        self.g.joins(Arc::clone(names), self.all.last);
+        !self.is_shut()
+    }
+
+    /// ★ WHAT GOES OUT NEXT IS READ AHEAD (F8-17a, §3.127, rules (c) and (v)): from where the stand stopped a second mark goes on
+    /// over what is due there, and the provider has it read: as much as [`TICKS_AHEAD`] ticks of the stand's pace send, and no more than its `part`, which is counted as a turn is
+    /// ([`Desk::serve`]). That is one turn where many wait, because the second one comes a whole round later; and where few wait, an equal part of what the provider holds
+    /// ([`FineTiles::room_ahead`]). What it had of its turn counts there. The first of the line ask first. So what was read for a stand is taken before it has to go.
+    ///
+    /// ★ ALL THAT IS DUE IS LOOKED AT IN THE READER'S OWN ORDER, what waits and what landed. (The first form asked again for what waits before it looked at what had landed in front of it. Where the tiles are large,
+    /// those that wait are all that a stand may ask for. So a tile that landed in front of them was never asked for, and the pilot who had come to it got nothing more: RUN; an outside reader found it.)
+    ///
+    /// **Example.** A pilot at 1 km/s over cold ground waits one tick for the first tile of a valley. The next tiles were
+    /// asked for in that same tick, so from then on the ground flows at the stand's whole pace.
+    fn ahead(&mut self, places: &mut Places, names: &Names, part: usize) {
+        let turn = self.g.due.get(names).copied().unwrap_or_default();
+        let mut reads = part.saturating_sub(turn.spent);
+        for kind in KINDS {
+            let mut goes = TICKS_AHEAD * self.all.pace;
+            let mut may = May {
+                goes: &mut goes,
+                reads: &mut reads,
+            };
+            let mut left = NAMES_AHEAD;
+            for id in names.of(kind) {
+                if self.is_far_enough(&may) | (left == 0) {
+                    break;
+                }
+                let (place, cost) = open(places, id, self.all.source, self.all.now);
+                self.marks(cost);
+                let need = kind.need(place.need);
+                let reader = self.g.readers.entry((id, kind)).or_default();
+                let mut mark = reader.mark.take().unwrap_or_else(|| Follow::new(id));
+                reader
+                    .follow
+                    .iter_mut()
+                    .for_each(|follow| mark.goes_with(follow, places));
+                left -= mark.read(places, left, &mut |tile, _| {
+                    if self.is_far_enough(&may) {
+                        return Look::Stop;
+                    }
+                    self.asks((tile, kind), need, &mut may)
+                });
+                self.g.readers.entry((id, kind)).or_default().mark = Some(mark);
+            }
+        }
+    }
+
+    /// The marks looked at so many names.
+    fn marks(&mut self, names: usize) {
+        self.all.left.marks = self.all.left.marks.saturating_sub(names);
+    }
+
+    /// Whether the mark ahead of a stand stops: it asked for its part, or the tick has nothing left for it, or the lane takes no more.
+    fn is_far_enough(&self, may: &May<'_>) -> bool {
+        let left = &self.all.left;
+        let is_out = (self.g.lane.ahead == 0) | (left.ahead == 0) | (left.marks == 0);
+        is_out | (*may.goes == 0) | (*may.reads == 0)
+    }
+
+    /// ★ One name ahead of a stand: what the gateway lacks of the record is asked for, and it counts for what the stand may ask for at one time. A name that DID NOT GO YET stays due: the mark
+    /// looks at it at each tick. It is done with where it went, or where the realm has none of it (then its landing is news). ★ A record that is on its way did not go: it can bring
+    /// its coarse levels alone, for another view, and what lacks behind those is asked for now. (The first form took it for one that went. So a stand that came to such a tile waited for
+    /// fine levels that nobody asked for, as long as it stood there: RUN, in a login of eighty pilots.)
+    fn asks(&mut self, record: RecordName, need: u8, may: &mut May<'_>) -> Look {
+        #[cfg(test)]
+        MARKED.with(|marked| marked.set(marked.get() + 1));
+        self.marks(1);
+        let sent = self.g.sent.get(&record).copied().unwrap_or(NONE_HELD);
+        let way = self.g.on_way.get(&record).map(|way| way.to);
+        let held = way.unwrap_or(sent);
+        let stays = |is_owed: bool| if is_owed { Look::Stays } else { Look::Pass };
+        if held <= need {
+            return stays(way.is_some());
+        }
+        let (source, store) = (self.all.source, self.all.store);
+        // (Whether it stands is asked with it, where the realm does not know that yet.)
+        let known = self.all.facts.get(&record).copied().flatten();
+        let to = known.map_or(need, |stored| stored.finest.max(need));
+        let asks = (to < held).then(|| source.ahead(store, record, held, to));
+        let (goes, reads) = asks.unwrap_or_default();
+        *may.goes = may.goes.saturating_sub(goes);
+        *may.reads = may.reads.saturating_sub(reads + READ_FOR_SENT * goes);
+        self.g.lane.ahead = self.g.lane.ahead.saturating_sub(goes);
+        self.all.left.ahead = self.all.left.ahead.saturating_sub(reads);
+        let (_, cost) = look_up(self.all.facts, record, source, store);
+        self.marks(cost);
+        stays(way.is_some() | (goes > 0))
     }
 
     /// ★ ONE NAME THAT IS DUE: what the gateway lacks of the record, as far as the realm has it and the view reads it,
     /// goes out while the paces last. A record that the realm lacks is passed over: its landing is news.
-    fn look(&mut self, record: RecordName, need: u8, pace: &mut usize) -> Look {
-        if self.left.steps == 0 {
+    fn look(&mut self, record: RecordName, need: u8, may: &mut May<'_>) -> Look {
+        if self.all.left.steps == 0 {
             return Look::Stop;
         }
-        self.left.steps -= 1;
+        self.steps(1);
+        let (source, store) = (self.all.source, self.all.store);
         loop {
             let held = self.g.sent.get(&record).copied().unwrap_or(NONE_HELD);
             if held <= need {
@@ -1080,39 +1380,53 @@ impl Desk<'_> {
             let way = match self.g.on_way.remove(&record) {
                 Some(way) => way,
                 None => {
-                    let (stored, cost) = look_up(self.facts, record, self.source, self.store);
-                    self.left.steps = self.left.steps.saturating_sub(cost);
+                    let (stored, cost) = look_up(self.all.facts, record, source, store);
+                    self.steps(cost);
+                    // ★ The disk is asked whether it stands: the stand waits for it, so its tiles keep their order.
+                    let Some(stored) = stored else {
+                        return Look::Stop;
+                    };
                     let to = stored.finest.max(need);
                     if to >= held {
                         return Look::Pass;
                     }
-                    if self.is_shut() | (*pace == 0) | (self.left.read == 0) {
+                    if self.is_over(may) | (self.all.left.read == 0) {
                         return Look::Stop;
                     }
-                    let Some((cargo, bytes)) = self.source.read(self.store, record, held, to)
-                    else {
-                        self.unread(record);
-                        return Look::Pass;
-                    };
-                    self.left.read = self.left.read.saturating_sub(bytes);
-                    OnWay { cargo, to }
+                    match source.read(store, record, held, to) {
+                        Opened::Cargo(cargo, bytes) => {
+                            self.all.left.read = self.all.left.read.saturating_sub(bytes);
+                            *may.reads = may.reads.saturating_sub(bytes);
+                            OnWay { cargo, to }
+                        }
+                        Opened::NotYet => return Look::Stop,
+                        Opened::Lacks => {
+                            self.unread(record);
+                            return Look::Pass;
+                        }
+                    }
                 }
             };
-            if !self.load(record, way, pace) {
+            if !self.load(record, way, may) {
                 return Look::Stop;
             }
         }
     }
 
+    /// Whether a stand takes nothing more now: its turn ended, or its pace of this tick, or the tick itself.
+    fn is_over(&self, may: &May<'_>) -> bool {
+        self.is_shut() | (*may.goes == 0) | (*may.reads == 0)
+    }
+
     /// A record goes on, its messages in order while the paces last. Whether its way ended: it went whole, or the rest
     /// of it does not read.
-    fn load(&mut self, record: RecordName, mut way: OnWay, pace: &mut usize) -> bool {
-        while !self.is_shut() & (*pace > 0) {
-            match way.cargo.next(self.store) {
-                Ok(Some(part)) => self.pay(part, pace),
+    fn load(&mut self, record: RecordName, mut way: OnWay, may: &mut May<'_>) -> bool {
+        while !self.is_over(may) {
+            match way.cargo.next(self.all.store) {
+                Ok(Some(part)) => self.pay(part, may),
                 Ok(None) => {
                     self.g.sent.insert(record, way.to);
-                    self.finished += 1;
+                    self.all.finished += 1;
                     return true;
                 }
                 Err(Unread) => {
@@ -1127,8 +1441,8 @@ impl Desk<'_> {
 
     /// A record does not read: it lacks from now on, for the next reader of this tick too.
     fn unread(&mut self, record: RecordName) {
-        self.facts.insert(record, Stored::NOTHING);
-        self.broken.push(record);
+        self.all.facts.insert(record, Some(Stored::NOTHING));
+        self.all.broken.push(record);
     }
 }
 
@@ -1154,7 +1468,8 @@ pub(crate) fn emit_fine(
         return;
     };
     let (now, hold) = (clock.local_tick, window_ttl_ticks(&config));
-    let mut names_left = FORGET_NAMES_PER_TICK;
+    let share = |per_second: usize| a_tick(per_second, &config);
+    let mut names_left = share(FORGET_NAMES_PER_S);
     for (node, g) in &mut *gateways {
         ground.stand((*node, g), source, (now, hold));
         ground.age((*node, g), source, (now, hold), &mut names_left);
@@ -1163,7 +1478,7 @@ pub(crate) fn emit_fine(
     let spoke = |g: &FineGateway| now.0.saturating_sub(g.heard.0) <= g.stated.kept;
     gateways.retain(|_, g| !g.stands.is_empty() | spoke(g));
     let mut store = store.0.as_deref_mut().map(|s| s as &mut dyn Store);
-    ground.seek((source, store.as_deref()), now);
+    ground.seek((source, store.as_deref()), now, share(CENSUS_STEPS_PER_S));
     let (tiles, plants) = (ground.ground_window(), ground.plants_window());
     let landed = source.tick(
         store.as_deref_mut().map(|s| s as &mut dyn Store),
@@ -1180,58 +1495,71 @@ pub(crate) fn emit_fine(
     let Some(realm_fence) = authority.0 else {
         return;
     };
-    // ★ THE ANSWERS, the gateways in turn: what finds no room stays due, and the next ticks go on.
-    let mut left = Left {
-        send: GROUND_BYTES_PER_TICK,
-        read: GROUND_READ_PER_TICK,
-        steps: STEPS_PER_TICK,
+    // ★ THE ANSWERS: what finds no room stays due, and the next ticks go on.
+    let (read, ahead) = (share(GROUND_READ_PER_S), source.room_ahead());
+    for (node, g) in &mut *gateways {
+        // (What was read ahead waits for as many ticks as the realm takes to read it.)
+        let room = outbox.bulk_room(*node);
+        g.lane = Lane {
+            room,
+            ahead: room * ahead.div_ceil(read),
+        };
+    }
+    let mut send = |to: NodeId, part: Bytes| {
+        let audience = BulkAudience::Realm(config.realm);
+        super::artifact_ship::push_bulk(&mut outbox, to, realm_fence, audience, part);
+        stats.fine_parts_sent += 1;
+    };
+    let mut all = Answers {
+        source,
+        store: store.as_deref(),
+        facts: &mut ground.facts,
+        last: &mut ground.last,
+        send: &mut send,
+        now,
+        pace: share(FINE_BYTES_PER_S),
+        left: Left {
+            send: share(GROUND_BYTES_PER_S),
+            read,
+            steps: share(STEPS_PER_S),
+            marks: share(MARKS_PER_S),
+            ahead,
+        },
+        broken: Vec::new(),
+        finished: 0,
     };
     let far = source.far_lakes();
-    let mut broken = Vec::new();
     let mut order: Vec<(&NodeId, &mut FineGateway)> = gateways.iter_mut().collect();
     let first = now.0 % (order.len() as u64).max(1);
     order.rotate_left(first as usize);
-    for (gateway, g) in order {
-        let room = outbox.bulk_room(*gateway);
-        let mut send = |part: Bytes| {
-            super::artifact_ship::push_bulk(
-                &mut outbox,
-                *gateway,
-                realm_fence,
-                BulkAudience::Realm(config.realm),
-                part,
-            );
-            stats.fine_parts_sent += 1;
-        };
-        let mut desk = Desk {
-            source,
-            store: store.as_deref(),
-            facts: &mut ground.facts,
-            g,
-            left: &mut left,
-            room,
-            send: &mut send,
-            broken: &mut broken,
-            finished: 0,
-        };
-        desk.far(far.as_ref());
-        // The stands that have something due, from the one after the last.
-        let last = desk.g.turn.clone();
-        let after = |names: &&Names| last.as_ref().is_some_and(|last| *names > last);
-        let (later, first): (Vec<&Names>, Vec<&Names>) = desk.g.due.iter().partition(after);
-        let turn: Vec<Names> = later.into_iter().chain(first).cloned().collect();
-        for names in turn {
-            if desk.is_shut() {
-                break;
-            }
-            if !desk.serve(&mut ground.places, &names, now) {
-                desk.g.due.remove(&names);
-            }
-            desk.g.turn = Some(names);
-        }
-        let finished = desk.finished;
-        stats.fine_tiles_sent += finished;
+    for (node, g) in order {
+        all.desk(*node, g).far(far.as_ref());
     }
+    let line = line_of(gateways).into_iter();
+    let mut line: VecDeque<(Who, [usize; 2])> = line.map(|who| (who, [all.pace; 2])).collect();
+    while let Some(((node, names), mut paces)) = line.pop_front().filter(|_| !all.is_out()) {
+        let g = gateways.entry(node).or_default();
+        if all
+            .desk(node, g)
+            .serve(&mut ground.places, &names, &mut paces)
+        {
+            line.push_back(((node, names), paces));
+        }
+    }
+    // ★ …and then the first of the line ask for what they take at their next turns, each one for its part of what the provider holds.
+    let line = line_of(gateways);
+    let part = (ahead / line.len().max(1)).max(all.turn());
+    let mut longest_wait = 0;
+    for (node, names) in line {
+        let g = gateways.entry(node).or_default();
+        longest_wait = g.waits(&names).max(longest_wait);
+        all.desk(node, g).ahead(&mut ground.places, &names, part);
+    }
+    let Answers {
+        broken, finished, ..
+    } = all;
+    stats.fine_tiles_sent += finished;
+    stats.fine_longest_wait = longest_wait;
     for record in broken {
         ground.broke(record, gateways);
     }
@@ -1244,7 +1572,7 @@ impl FineGateway {
     pub(in crate::stub) fn is_done(&self, names: &ViewPlaces) -> bool {
         let stand = self.stands.get(names);
         let has_all = stand.is_some_and(|stand| stand.awake & self.kept(stand));
-        has_all & !self.due.contains(names)
+        has_all & !self.due.contains_key(names)
     }
 }
 
@@ -1253,7 +1581,8 @@ impl OpenGround {
     /// ★ NOTHING IS FORGOTTEN (F8-15d; each tick of each test rig asserts it). The readers and the counts of each place
     /// are those of the stands. A served stand that is not due has no reader with something due. A served stand that
     /// left a round lacks no tile there that the window does not hold. What a gateway was sent is named by a reader of
-    /// it. An open place has a stand, and what the realm knows of a record is of a tile that an open place names.
+    /// it. An open place has a stand, and what the realm knows of a record is of a tile that an open place names. ★ And where the gateway surely kept a stand's ground, no mark ahead passed over a
+    /// name that the reader comes to and that is owed (F8-17a, rule (v)): the realm has more of it than the gateway.
     pub(in crate::stub) fn assert_exact(&self, gateways: &BTreeMap<NodeId, FineGateway>) {
         let mut census: BTreeMap<(PlaceId, Kind), (usize, usize)> = BTreeMap::new();
         let mut viewed = 0;
@@ -1273,7 +1602,7 @@ impl OpenGround {
                     follow.is_some_and(|mut follow| !follow.due(&self.places))
                 });
                 assert!(
-                    !stand.awake | quiet | g.due.contains(names),
+                    !stand.awake | quiet | g.due.contains_key(names),
                     "{node}: a served stand with something due is not due: {names:?}"
                 );
                 for errand in Errand::ALL {
@@ -1302,11 +1631,23 @@ impl OpenGround {
                     "{node}: {record:?} is not read"
                 );
             }
+            for (read, reader) in &g.readers {
+                let passed = self.passed_over(g, *read, reader);
+                assert!(
+                    passed.is_empty(),
+                    "{node}: the mark ahead passed over names that are owed: {passed:?}"
+                );
+            }
         }
         let mine = self.census.iter();
         let mine = mine.map(|(read, census)| (*read, (census.stands, census.awake)));
         assert_eq!(mine.collect::<BTreeMap<_, _>>(), census, "the census");
         assert_eq!(self.viewed, viewed, "the stands that read a place");
+        let line = gateways.values().flat_map(|g| g.due.values());
+        let mut line: Vec<u64> = line.map(|turn| turn.place).collect();
+        line.sort_unstable();
+        let is_a_line = line.windows(2).all(|two| two[0] < two[1]);
+        assert!(is_a_line, "two stands have one place in the line: {line:?}");
         for place in self.places.iter() {
             let kinds = [Kind::Ground, Kind::Plants];
             let read = kinds.map(|kind| self.census.contains_key(&(place.id, kind)));
@@ -1320,6 +1661,39 @@ impl OpenGround {
             let named = self.places.naming(*tile).next().is_some();
             assert!(named, "{tile:?} {kind:?}: no open place names it");
         }
+    }
+
+    /// The names that a reader comes to and that its mark ahead comes to no more, where the realm has more of the record than the gateway. (A reader of which the gateway can have let the ground go begins anew with the next word of
+    /// its stand, and nobody else looks from there.)
+    fn passed_over(
+        &self,
+        g: &FineGateway,
+        (id, kind): (PlaceId, Kind),
+        reader: &Reader,
+    ) -> Vec<(RecordName, u8, Option<Stored>)> {
+        let due = |mut reader: Follow| {
+            let mut names = BTreeSet::new();
+            reader.read(&self.places, usize::MAX, &mut |tile, _| {
+                names.insert(tile);
+                Look::Pass
+            });
+            names
+        };
+        let need = self.need_of(id, kind);
+        let owed = |tile: GroundTile| {
+            let record = (tile, kind);
+            let held = g.sent.get(&record).copied().unwrap_or(NONE_HELD);
+            let stored = self.facts.get(&record).copied().flatten();
+            let is_owed = stored.is_some_and(|stored| stored.finest.max(need) < held);
+            is_owed.then_some((record, held, stored))
+        };
+        let stands = reader.stands.iter().filter_map(|names| g.stands.get(names));
+        let is_kept = stands.into_iter().any(|stand| g.kept(stand));
+        let both = reader.follow.clone().zip(reader.mark.clone());
+        let passed = both
+            .filter(|_| is_kept)
+            .map(|(follow, mark)| &due(follow) - &due(mark));
+        passed.into_iter().flatten().filter_map(owed).collect()
     }
 
     /// Whether the census went over the whole place, and the window holds each tile that lacks there.

@@ -860,6 +860,9 @@ pub struct StubStats {
     pub fine_parts_sent: u64,
     /// THE FINE SHIP — finished fine tiles whose every part went out, each once per session.
     pub fine_tiles_sent: u64,
+    /// ★ THE FINE SHIP — of the views that something is due for: for how many ticks the one that waits longest has had nothing (F8-17a, rule (v); the step 1 plan's §3.127). A gauge: in a crowd
+    /// it is a round of the line, some ticks. Where it grows and grows, somebody's ground stands still.
+    pub fine_longest_wait: u64,
     /// ★ THE TOLD CHARTER (ruling B140) — charters this parent told its children, one per head read of a bodied child.
     pub told_sent: u64,
     /// THE TOLD CHARTER — charters this child held from its parent.

@@ -112,7 +112,7 @@ impl Ground for Cells {
     fn changed(&self) -> Vec<Patch> {
         Vec::new()
     }
-    fn keep(&self, _: &[u64]) {}
+    fn keep(&self, _: &[u64], _: &[u64]) {}
 }
 
 /// The walker's forward at its start (the frame's `+X`), the direction every fixture's profile runs along.

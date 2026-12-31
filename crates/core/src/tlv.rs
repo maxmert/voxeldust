@@ -95,6 +95,14 @@ impl TlvWriter {
         self.push_serialized(tag, true, serialized)
     }
 
+    /// Add a REQUIRED field that is one block of bytes ([`crate::as_bytes`]): the same payload as [`TlvWriter::required`] of a `Vec<u8>`.
+    ///
+    /// # Errors
+    /// As [`TlvWriter::required`].
+    pub fn required_block(self, tag: u16, bytes: &[u8]) -> Result<TlvWriter, TlvError> {
+        self.required(tag, &crate::as_bytes::Block(bytes))
+    }
+
     /// Add an OPTIONAL (additive, skip-tolerant) field.
     pub fn optional<T: Serialize>(self, tag: u16, value: &T) -> Result<TlvWriter, TlvError> {
         let serialized = postcard::to_allocvec(value);
@@ -269,6 +277,15 @@ impl<'a> TlvReader<'a> {
             .and_then(|bytes| postcard::from_bytes(bytes).map_err(field_decode_err(tag)))
     }
 
+    /// Read a REQUIRED field that is one block of bytes, where it stands in the blob: no copy is made.
+    ///
+    /// # Errors
+    /// As [`TlvReader::required`].
+    pub fn required_block(&self, tag: u16) -> Result<&'a [u8], TlvError> {
+        self.bytes_required(tag)
+            .and_then(|bytes| postcard::from_bytes(bytes).map_err(field_decode_err(tag)))
+    }
+
     /// Read an OPTIONAL field; `None` when the writer (an older binary) omitted it.
     pub fn optional<T: DeserializeOwned>(&self, tag: u16) -> Result<Option<T>, TlvError> {
         self.fields
@@ -370,6 +387,38 @@ mod tests {
             .required(TAG_HEALTH, &100.0f32)
             .expect("health")
             .finish()
+    }
+
+    /// ★ G-BLOCK 3 (F8-17a, ruling PH83; the step 1 plan's §3.127): A FIELD THAT IS A BLOCK OF BYTES IS THE FIELD THAT A LIST OF NUMBERS
+    /// WRITES, byte for byte, so an older build reads the row and this build reads an older row. The reader gives the block where it
+    /// stands in the row. A field that is not there, one that is cut off and one that is too long are refused by their tag.
+    #[test]
+    fn g_block_is_the_field_that_a_list_writes() {
+        let bytes: Vec<u8> = (0..300).map(|k| (k % 251) as u8).collect();
+        let new = || TlvWriter::new(SCHEMA);
+        let list = new().required(TAG_POS, &bytes).expect("a list").finish();
+        let block = new().required_block(TAG_POS, &bytes).expect("a block");
+        assert_eq!(block.finish(), list);
+        let row = TlvReader::parse(SCHEMA, &list).expect("parse");
+        let read = row.required_block(TAG_POS).expect("the block");
+        assert_eq!(read, bytes);
+        assert!(list.as_ptr_range().contains(&read.as_ptr()));
+        assert_eq!(row.required::<Vec<u8>>(TAG_POS), Ok(bytes));
+        assert_eq!(
+            row.required_block(TAG_HEALTH),
+            Err(TlvError::MissingRequiredTag(TAG_HEALTH))
+        );
+        let cut = row.with_raw_field(TAG_POS, &[3, 1, 2], true);
+        let cut = TlvReader::parse(SCHEMA, &cut).expect("parse");
+        assert_eq!(
+            cut.required_block(TAG_POS),
+            Err(TlvError::FieldDecode { tag: TAG_POS })
+        );
+        let too_long = new().required_block(TAG_POS, &vec![0; MAX_FIELD_BYTES]);
+        assert_eq!(
+            too_long.expect_err("its length does not fit beside it"),
+            TlvError::FieldTooLarge { tag: TAG_POS }
+        );
     }
 
     #[test]

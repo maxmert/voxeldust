@@ -488,7 +488,9 @@ pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>
             friction: false,
             comes: Cell::default(),
         });
-    let read = floor.as_ref().map(|f| f.floor_at(at));
+    // ★ One that is clear of its floor does not read it (F8-17a, rule (k)).
+    let near = floor.as_ref().filter(|f| !f.is_clear(at));
+    let read = near.map(|f| f.floor_at(at));
     // ★ ITS GROUND IS ON ITS WAY (rule W): no step is taken, whatever answers there now. ★ So an arrival waits too in a realm that
     // did not hear its charter (F8-16c, rule C-3), where nothing answers.
     if floor.as_ref().is_some_and(|f| f.comes()) {

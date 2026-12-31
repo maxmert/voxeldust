@@ -11,27 +11,40 @@ use crate::io::Bytes;
 use crate::stub::artifact_ship::ArtifactWants;
 use crate::stub::config::window_ttl_ticks;
 use crate::stub::fine_ship::{
-    CENSUS_STEPS_PER_TICK, Cargo, FAR_BYTES_PER_TICK, FINE_BYTES_PER_TICK, FineGateway, FineSource,
-    FineTiles, GROUND_BYTES_PER_TICK, GROUND_READ_PER_TICK, GroundWork, Kind, NONE_HELD,
-    OpenGround, RecordName, STEPS_PER_TICK, Stored, Unread, ViewPlaces,
+    ASKED_HOLDS, CENSUS_STEPS_PER_S, Cargo, FINE_BYTES_PER_S, FineGateway, FineSource, FineTiles,
+    GROUND_BYTES_PER_S, GROUND_READ_PER_S, GroundWork, Kind, MARKED, NAMES_AHEAD, NONE_HELD,
+    OpenGround, Opened, RecordName, STEPS_PER_S, Stored, TICKS_AHEAD, Unread, ViewPlaces,
 };
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use vd_core::ground_place::{GroundTile, Place, PlaceId};
 use vd_wire::session_flow::{ArtifactView, BulkAudience, CopyStatement, ShardToGateway};
 
+mod disk;
+mod marks;
+mod pace;
 mod pilots;
 mod story;
+mod turns;
 
+/// What one tick of these tests' computers may do of each pace: they tick twenty times a second.
+const FINE_BYTES_PER_TICK: usize = FINE_BYTES_PER_S / 20;
+const GROUND_BYTES_PER_TICK: usize = GROUND_BYTES_PER_S / 20;
+const GROUND_READ_PER_TICK: usize = GROUND_READ_PER_S / 20;
+const STEPS_PER_TICK: usize = STEPS_PER_S / 20;
+const CENSUS_STEPS_PER_TICK: usize = CENSUS_STEPS_PER_S / 20;
 /// A large part: a quarter of a stand's pace, so four fill a tick.
 const LARGE: usize = FINE_BYTES_PER_TICK / 4;
 /// The mean levels of a stated tile, the finest nought.
 const LEVELS: u8 = 6;
 /// How many large parts a heavy tile's finest level has.
 const HEAVY_PARTS: u8 = 10;
-/// The place kinds of the stated world, in a place's number: the near ground, the far ground.
+/// The place kinds of the stated world, in a place's number: the near ground, the far ground, and one long list.
 const NEAR: u128 = 1 << 64;
 const FAR: u128 = 2 << 64;
+const LONG: u128 = 3 << 64;
+/// A view over the tile `LONG_FROM + x` reads one place alone: the [`World::long`] tiles from `x` on, each one at [`World::long_need`].
+const LONG_FROM: u32 = 500_000;
 
 /// The tile over the line's place `x`.
 fn tile(x: u32) -> GroundTile {
@@ -45,8 +58,9 @@ fn tile(x: u32) -> GroundTile {
 struct World {
     /// The finest level that the realm holds of a record.
     has: BTreeMap<RecordName, u8>,
-    /// The tiles whose finest level is heavy.
+    /// The tiles whose finest level is heavy; and how many bytes the finest level of the others has (0: a few).
     heavy: BTreeSet<u32>,
+    light: usize,
     /// The records whose solve is refused, those whose stored bytes cannot be read, and those that read as far as their
     /// first part alone.
     refused: BTreeSet<RecordName>,
@@ -58,6 +72,15 @@ struct World {
     /// What lands at the next tick beside the workers' own.
     lands: Vec<(RecordName, Stored)>,
     far: Option<Arc<[Bytes]>>,
+    /// Who reads the realm's store beside the tick; `None`: nobody, so each question has its answer at once. And how many bytes of records may be read ahead then (0: two ticks'
+    /// reads, [`TICKS_AHEAD`]).
+    disk: Option<disk::Disk>,
+    room: usize,
+    /// Whether the realm has the coarse levels of each tile apart from the whole tile (its far copies): then a view that reads those alone has nothing else read from the disk.
+    copies: bool,
+    /// How many tiles a long list has, and the level that it is read at.
+    long: u32,
+    long_need: u8,
     log: Log,
 }
 
@@ -80,6 +103,11 @@ struct Log {
     finest: Option<u8>,
     /// Whether the realm steps its bodies, as each tick's work said it.
     steps: Vec<bool>,
+    /// How many records the mark ahead named, how many bytes the disk was asked for there, and how often a record waited
+    /// for the disk.
+    named_ahead: usize,
+    ahead: usize,
+    waited: usize,
 }
 
 /// The world as the ship's provider, shared with its test.
@@ -107,7 +135,16 @@ impl Shared {
 
     /// The world in a rig that holds its realm.
     fn rig(&self, kind: NodeKind) -> Rig {
-        let mut rig = Rig::with_config_and_kind(solved(), kind);
+        self.rig_at(kind, 20)
+    }
+
+    /// The same on a computer that ticks `hz` times a second.
+    fn rig_at(&self, kind: NodeKind, hz: u64) -> Rig {
+        let config = StubConfig {
+            tick_dt_s: 1.0 / hz as f64,
+            ..solved()
+        };
+        let mut rig = Rig::with_config_and_kind(config, kind);
         rig.grant_realm();
         *rig.world.resource_mut::<FineSource>() = FineSource(Some(Box::new(self.clone())));
         rig
@@ -128,7 +165,12 @@ impl World {
         let levels = (to..held.min(LEVELS)).rev();
         let parts = levels.flat_map(|level| {
             let heavy = (level == 0) & self.heavy.contains(&x);
-            let (count, size) = if heavy { (HEAVY_PARTS, LARGE) } else { (1, 5) };
+            let light = if level == 0 { self.light.max(5) } else { 5 };
+            let (count, size) = if heavy {
+                (HEAVY_PARTS, LARGE)
+            } else {
+                (1, light)
+            };
             (0..count).map(move |k| (k, level, size))
         });
         parts.collect()
@@ -153,8 +195,35 @@ impl World {
         self.has.insert(record, finest);
         self.unreadable.remove(&record);
         self.torn.remove(&record);
-        let never = self.refused.contains(&record);
-        (record, Stored { finest, never })
+        if let Some(disk) = &mut self.disk {
+            disk.makes(record);
+        }
+        (record, self.stands(record))
+    }
+
+    /// What the realm has of a record.
+    fn stands(&self, record: RecordName) -> Stored {
+        Stored {
+            finest: self.has.get(&record).copied().unwrap_or(NONE_HELD),
+            never: self.refused.contains(&record),
+        }
+    }
+
+    /// What is read of a record where its levels down to `to` go: all of it, or its coarse copies alone, where the realm has them.
+    fn copy_of(&self, record: RecordName, to: u8) -> disk::Copy {
+        let is_coarse = self.copies & (record.1 == Kind::Ground) & (to >= 2);
+        (record, is_coarse)
+    }
+
+    /// How many bytes that has.
+    fn bytes_read(&self, (record, is_coarse): disk::Copy) -> usize {
+        self.bytes_of(record, NONE_HELD, if is_coarse { 2 } else { 0 })
+    }
+
+    /// How many bytes these levels of a record have.
+    fn bytes_of(&self, record: RecordName, held: u8, to: u8) -> usize {
+        let parts = self.parts(record, held, to).into_iter();
+        parts.map(|(.., size)| size).sum()
     }
 }
 
@@ -177,6 +246,12 @@ impl FineTiles for Shared {
         let Some(x) = (view.radial_m < 1.0e6).then(|| view.radial_m as u128 - 1_000) else {
             return ViewPlaces::default();
         };
+        if let Some(at) = x.checked_sub(u128::from(LONG_FROM)) {
+            return ViewPlaces {
+                ground: vec![(PlaceId(LONG | at), self.world().long_need)],
+                plants: Vec::new(),
+            };
+        }
         ViewPlaces {
             ground: vec![(PlaceId(NEAR | x), 0), (PlaceId(FAR | (x / 4)), 2)],
             plants: vec![PlaceId(NEAR | x)],
@@ -186,10 +261,13 @@ impl FineTiles for Shared {
         self.world().log.lists.push(id);
         // A place's own tiles first, then those after them, then those before them.
         let at = id.0 as u32;
-        let (need, own, before) = if id.0 < FAR {
-            (0, at..at + 2, 1)
-        } else {
-            (2, 4 * at..4 * at + 8, 4)
+        let (need, own, before) = match id.0 & !u128::from(u32::MAX) {
+            NEAR => (0, at..at + 2, 1),
+            FAR => (2, 4 * at..4 * at + 8, 4),
+            _ => {
+                let world = self.world();
+                (world.long_need, at..at + world.long, 0)
+            }
         };
         let before = (1..=before).filter_map(|k| own.start.checked_sub(k));
         let tiles = own.clone().chain(before).map(tile).collect();
@@ -213,6 +291,11 @@ impl FineTiles for Shared {
         world.log.anchor = work.anchor;
         world.log.finest = (work.finest)(tile(5));
         world.log.steps.push(work.steps);
+        let told = world.disk.as_mut().map_or_else(Vec::new, disk::Disk::tells);
+        let told: Vec<_> = told
+            .into_iter()
+            .map(|record| (record, world.stands(record)))
+            .collect();
         let mut landed = std::mem::take(&mut world.lands);
         let hands = world.hands;
         for (tile, need) in work.ground.iter().take(hands) {
@@ -223,15 +306,14 @@ impl FineTiles for Shared {
         for tile in work.plants.iter().take(hands) {
             landed.push(world.makes((*tile, Kind::Plants), 0));
         }
-        landed
+        [told, landed].concat()
     }
-    fn stored(&self, _store: Option<&dyn crate::io::Store>, record: RecordName) -> Stored {
+    fn stored(&self, _store: Option<&dyn crate::io::Store>, record: RecordName) -> Option<Stored> {
         let mut world = self.world();
         world.log.looks += 1;
-        Stored {
-            finest: world.has.get(&record).copied().unwrap_or(NONE_HELD),
-            never: world.refused.contains(&record),
-        }
+        let is_asked = world.disk.as_mut().is_some_and(|disk| !disk.knows(record));
+        world.log.waited += usize::from(is_asked);
+        (!is_asked).then(|| world.stands(record))
     }
     fn read(
         &self,
@@ -239,15 +321,19 @@ impl FineTiles for Shared {
         record: RecordName,
         held: u8,
         to: u8,
-    ) -> Option<(Box<dyn Cargo>, usize)> {
+    ) -> Opened {
         let mut world = self.world();
+        let copy = world.copy_of(record, to);
+        // (It takes what is at hand, and nobody is asked for it.)
+        if world.disk.as_ref().is_some_and(|disk| !disk.is_near(copy)) {
+            world.log.waited += 1;
+            return Opened::NotYet;
+        }
         if world.unreadable.contains(&record) {
             world.has.remove(&record);
-            return None;
+            return Opened::Lacks;
         }
-        // The whole record is read, whatever levels go.
-        let whole = world.parts(record, NONE_HELD, 0);
-        let bytes = whole.iter().map(|(.., size)| size).sum();
+        let bytes = world.bytes_read(copy);
         world.log.reads.push((record, held, to, bytes));
         let mut parts = world.messages(record, held, to);
         let torn = world.torn.contains(&record);
@@ -256,7 +342,34 @@ impl FineTiles for Shared {
             world.has.remove(&record);
         }
         let end = if torn { Err(Unread) } else { Ok(()) };
-        Some((Box::new(Crate(parts, end)), bytes))
+        Opened::Cargo(Box::new(Crate(parts, end)), bytes)
+    }
+    fn room_ahead(&self) -> usize {
+        let world = self.world();
+        match (&world.disk, world.room) {
+            (None, _) => 0,
+            (Some(_), 0) => TICKS_AHEAD * GROUND_READ_PER_TICK,
+            (Some(_), room) => room,
+        }
+    }
+    fn ahead(
+        &self,
+        _store: Option<&dyn crate::io::Store>,
+        record: RecordName,
+        held: u8,
+        to: u8,
+    ) -> (usize, usize) {
+        let world = &mut *self.world();
+        world.log.named_ahead += 1;
+        let copy = world.copy_of(record, to);
+        let disk = world.disk.as_mut().expect("a disk is asked");
+        if disk.is_known(record) & !world.has.contains_key(&record) {
+            return (0, 0);
+        }
+        let is_near = disk.nears(copy);
+        let reads = world.bytes_read(copy);
+        world.log.ahead += if is_near { 0 } else { reads };
+        (world.bytes_of(record, held, to), reads)
     }
     fn forget(&self, tiles: &[GroundTile]) {
         self.world().log.forgotten.extend(tiles);
@@ -387,14 +500,51 @@ type Sent = Vec<(NodeId, MsgClass, Vec<u8>)>;
 /// Runs the rig from its local tick `at` on for `ticks` ticks and hands each tick's messages on; the gateway's clock
 /// goes with the rig's. At each beat's first tick the gateway's sessions look from over the tiles `over`; where there
 /// is no tile, the gateway says nothing at all.
-fn run(rig: &mut Rig, (at, ticks): (u64, u64), over: &[u32], each: &mut dyn FnMut(u64, Sent)) {
+fn run(rig: &mut Rig, clock: (u64, u64), over: &[u32], each: &mut dyn FnMut(u64, Sent)) {
+    run_by(rig, clock, &[(GATEWAY, over.to_vec())], each);
+}
+
+/// The same with some gateways, each with the tiles that its own sessions look from.
+fn run_by(
+    rig: &mut Rig,
+    (at, ticks): (u64, u64),
+    over: &[(NodeId, Vec<u32>)],
+    each: &mut dyn FnMut(u64, Sent),
+) {
     let beat = (window_ttl_ticks(&config()) - 1) / 2;
     for t in at..at + ticks {
         rig.set_local_tick(t);
-        let speaks = (t - at).is_multiple_of(beat) & !over.is_empty();
-        let words = speaks.then(|| says(GATEWAY, (t, 1), over));
-        each(t, rig.tick(words.unwrap_or_default()));
+        let speaks =
+            |(_, over): &&(NodeId, Vec<u32>)| (t - at).is_multiple_of(beat) & !over.is_empty();
+        let words = over.iter().filter(speaks);
+        let words = words.flat_map(|(gateway, over)| says(*gateway, (t, 1), over));
+        each(t, rig.tick(words.collect()));
     }
+}
+
+/// `players` views behind four gateways, each view over a heavy tile of its own.
+fn a_crowd(players: u32) -> (Shared, Vec<(NodeId, Vec<u32>)>) {
+    let shared = Shared::holding(0..players * 40);
+    let every = |k: u32| 40 * k + 8;
+    shared.world().heavy.extend((0..players).map(every));
+    let behind = |(g, gateway): (usize, &NodeId)| {
+        let mine = (0..players).filter(|k| *k as usize % pace::GATEWAYS.len() == g);
+        (*gateway, mine.map(every).collect())
+    };
+    (
+        shared,
+        pace::GATEWAYS.iter().enumerate().map(behind).collect(),
+    )
+}
+
+/// What each gateway of a crowd got in a tick.
+fn told_to_each(out: &Sent) -> Vec<(NodeId, Told)> {
+    let to = |gateway: &NodeId| {
+        let gateway = *gateway;
+        let parts = told(out, gateway).into_iter();
+        parts.map(move |part| (gateway, part))
+    };
+    pace::GATEWAYS.iter().flat_map(to).collect()
 }
 
 /// ★ ONE PATH (ruling B88): an occupant that stands over the tiles is shipped nothing of its own; its gateway's view of
@@ -1074,22 +1224,19 @@ fn g_ship_hung_a_computer_that_stood_still_sends_nothing_twice() {
 }
 
 /// ★ G-SHIP-BOUND (F8-15d; written before its run): A CROWD THAT LANDS ALL OVER THE PLANET IN ONE TICK STAYS INSIDE THE
-/// TICK'S BOUNDS, and everything arrives. Three hundred players at one gateway, each over its own ground, a heavy tile
-/// each: no tick sends more than the realm's pace and one part, reads more from the store than the reads' pace and one
-/// record, or looks into the store more often than the steps of the readers and of the census allow.
+/// TICK'S BOUNDS, and everything arrives. Three hundred players behind four gateways, each over its own ground, a heavy
+/// tile each: no tick sends more than the realm's pace and one part, reads more from the store than the reads' pace and
+/// one record, or looks into the store more often than the steps of the readers and of the census allow. (★ Behind four
+/// gateways since the realm sends 160 MiB a second, F8-17a: one lane takes less than that.)
 #[test]
 fn g_ship_bound_a_crowd_stays_inside_the_ticks_bounds() {
     const PLAYERS: u32 = 300;
-    let shared = Shared::holding(0..PLAYERS * 40);
-    let every = |k: u32| 40 * k + 8;
-    shared.world().heavy.extend((0..PLAYERS).map(every));
+    let (shared, over) = a_crowd(PLAYERS);
     let mut rig = shared.rig(system_kind());
-    let over: Vec<u32> = (0..PLAYERS).map(every).collect();
     let heavy = usize::from(HEAVY_PARTS) * LARGE;
-    let realm = BulkAudience::Realm(config().realm);
     let (mut last, mut got) = (0, BTreeSet::new());
-    run(&mut rig, (1, 200), &over, &mut |t, out| {
-        let bytes: usize = bulks_to(&out, GATEWAY, &realm).iter().map(Vec::len).sum();
+    run_by(&mut rig, (1, 90), &over, &mut |t, out| {
+        let bytes = pace::bytes_to(&out, &pace::GATEWAYS);
         let log = shared.take_log();
         let read: usize = log.reads.iter().map(|(.., bytes)| *bytes).sum();
         // (A look counts as sixteen names, the name itself as one more at the census.)
@@ -1100,7 +1247,7 @@ fn g_ship_bound_a_crowd_stays_inside_the_ticks_bounds() {
             "tick {t}: {read}"
         );
         assert!(log.looks <= looks, "tick {t}: {} looks", log.looks);
-        let out = told(&out, GATEWAY);
+        let out = told_to_each(&out);
         last = if out.is_empty() { last } else { t };
         got.extend(out);
     });
@@ -1111,7 +1258,7 @@ fn g_ship_bound_a_crowd_stays_inside_the_ticks_bounds() {
         PLAYERS as usize * parts,
         "[G-SHIP-BOUND] everything arrives"
     );
-    // 197 MB at two megabytes a tick.
+    // 197 MB at eight megabytes a tick.
     let pace = PLAYERS as usize * heavy / GROUND_BYTES_PER_TICK;
     assert!(
         (pace..pace + 60).contains(&(last as usize)),
@@ -1130,8 +1277,8 @@ fn the_far_record_goes_to_a_gateway_paced_in_order() {
         p.resize(size, 0);
         crate::io::bytes(p)
     };
-    let mut parts: Vec<Bytes> = (0..10).map(|k| part(k, FAR_BYTES_PER_TICK / 3)).collect();
-    parts.push(part(10, 2 * FAR_BYTES_PER_TICK));
+    let mut parts: Vec<Bytes> = (0..10).map(|k| part(k, FINE_BYTES_PER_TICK / 3)).collect();
+    parts.push(part(10, 2 * FINE_BYTES_PER_TICK));
     let shared = Shared::holding(0..0);
     shared.world().far = Some(parts.into());
     let mut rig = shared.rig(system_kind());
@@ -1178,7 +1325,7 @@ fn g_far_again_another_far_record_goes_from_its_first_part() {
     let record = |from: u8, parts: u8| -> Option<Arc<[Bytes]>> {
         let part = |k: u8| {
             let mut bytes = vec![0xFA, k, 0, 0, 0];
-            bytes.resize(FAR_BYTES_PER_TICK / 3, 0);
+            bytes.resize(FINE_BYTES_PER_TICK / 3, 0);
             crate::io::bytes(bytes)
         };
         Some((from..from + parts).map(part).collect())

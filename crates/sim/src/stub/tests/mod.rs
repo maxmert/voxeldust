@@ -53,6 +53,8 @@ mod carrier;
 mod charter;
 /// ★ F8-16c (ruling PH83; the step 1 plan's §3.125, rule B-4): a child says what it is until its parent took it.
 mod child_says;
+/// ★ F8-17a (ruling PH83; the step 1 plan's §3.127, rule (k)): a body that is over every ground round it reads no floor.
+mod clear;
 /// The CONTAINMENT re-home trigger section (banner 6655, running to 11217): the shell/box region forest fixtures, the ancestor chain a shard folds over its own roster, the child index proving it decides what a full scan decides without touching every child (SL9); then the deepest-container scan (rootless forest, dense crowd, first-class Station/Area and co-hosted realms, banner 9143), the shape- and motion-agnostic G-IDENTICAL fixtures, and the crossing lifecycle (banner 9817: D-38 discharge, ledger eviction, cell-carry shape, grant/abort demuxes, ttl re-drive, exhaustion backoff, demote terminal, dock/undock, boot validation).
 mod containment;
 /// ★ S1.9 PART 3: the copy at the seam follows the thing's own motion (the step 1 plan's §3.48 gates 4–7 and 9).
@@ -110,6 +112,8 @@ mod movement;
 /// ★ F8-16c's gates of the children that move (rule B-13).
 mod movers;
 mod one_time;
+/// ★ F8-17a's gates of rule (i): a parked ship at rest holds no ground.
+mod parked_rest;
 /// ★ F8-3, THE PAUSE AT ONE SHARD (ruling PH62; the step 1 plan's §3.92 item 4): G-PAUSE-KEEPS to G-PAUSE-LATE and
 /// the reading G-PAUSE-COST.
 mod pause;

@@ -364,7 +364,7 @@ pub fn encode_fine_part(part: &FinePart) -> Vec<u8> {
     TlvWriter::new(FINE_PART_SCHEMA)
         .required(fine::PART, &part.part)
         .and_then(|w| w.required(fine::PARTS, &part.parts))
-        .and_then(|w| w.required(fine::BYTES, &part.bytes))
+        .and_then(|w| w.required_block(fine::BYTES, &part.bytes))
         .expect("a fine part is cut under the field cap and encodes infallibly")
         .finish()
 }
@@ -374,13 +374,25 @@ pub fn encode_fine_part(part: &FinePart) -> Vec<u8> {
 /// # Errors
 /// The bytes are not a fine part this build can read.
 pub fn decode_fine_part(bytes: &[u8]) -> Result<FinePart, String> {
+    let ([part, parts], bytes) = fine_part_in(bytes)?;
+    Ok(FinePart {
+        part,
+        parts,
+        bytes: bytes.to_vec(),
+    })
+}
+
+/// A fine part as it stands in its row: which part it is and of how many, and its bytes, not copied (F8-17a: a tile of the ground is read
+/// back for each gateway and each of its mean levels).
+fn fine_part_in(bytes: &[u8]) -> Result<([u32; 2], &[u8]), String> {
     let r = TlvReader::parse(FINE_PART_SCHEMA, bytes)
         .map_err(|e| format!("a stored fine part does not decode: {e}"))?;
-    Ok(FinePart {
-        part: field(&r, fine::PART, "part")?,
-        parts: field(&r, fine::PARTS, "parts")?,
-        bytes: field(&r, fine::BYTES, "bytes")?,
-    })
+    let counts = [
+        field(&r, fine::PART, "part")?,
+        field(&r, fine::PARTS, "parts")?,
+    ];
+    let block = r.required_block(fine::BYTES);
+    Ok((counts, block.map_err(|e| malformed("bytes", &e))?))
 }
 
 /// ★ ONE FINE TILE's record read back whole from its part rows: `Ok(None)` with no row (never stored), the record's
@@ -393,23 +405,58 @@ pub fn read_fine_record(
     at: &FineAt,
 ) -> Result<Option<Vec<u8>>, String> {
     let rows = store.scan(&fine_tile_prefix(at));
-    if rows.is_empty() {
-        return Ok(None);
+    let mut record = FineRecord {
+        bytes: Vec::with_capacity(rows.len() * FINE_PART_BYTES),
+        ..FineRecord::default()
+    };
+    for (_, row) in &rows {
+        record.takes(row)?;
     }
-    let mut out = Vec::new();
-    for (k, (_, bytes)) in rows.iter().enumerate() {
-        let part = decode_fine_part(bytes)?;
-        if (part.part != k as u32) | (part.parts != rows.len() as u32) {
+    record.whole()
+}
+
+/// ★ ONE FINE TILE's record put together from its part rows, one after the other in the order of their keys (F8-17a, ruling PH83; the step 1 plan's §3.127):
+/// the same for whoever reads them, the store itself or a thread beside the tick.
+#[derive(Debug, Default)]
+pub struct FineRecord {
+    bytes: Vec<u8>,
+    taken: u32,
+    parts: u32,
+}
+
+impl FineRecord {
+    /// The next row.
+    ///
+    /// # Errors
+    /// The row does not decode, or another part stands in its place.
+    pub fn takes(&mut self, row: &[u8]) -> Result<(), String> {
+        let ([part, parts], bytes) = fine_part_in(row)?;
+        let of = if self.taken == 0 { parts } else { self.parts };
+        if (part != self.taken) | (parts != of) {
             return Err(format!(
-                "a stored fine tile's part {} of {} stands at {k} of {}",
-                part.part,
-                part.parts,
-                rows.len()
+                "a stored fine tile's part {part} of {parts} stands at {} of {of}",
+                self.taken
             ));
         }
-        out.extend_from_slice(&part.bytes);
+        self.parts = parts;
+        self.taken += 1;
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
     }
-    Ok(Some(out))
+
+    /// The record behind its last row; `None` where it has no row.
+    ///
+    /// # Errors
+    /// It has more rows than parts, or fewer.
+    pub fn whole(self) -> Result<Option<Vec<u8>>, String> {
+        if self.taken != self.parts {
+            return Err(format!(
+                "a stored fine tile has {} rows for its {} parts",
+                self.taken, self.parts
+            ));
+        }
+        Ok((self.taken > 0).then_some(self.bytes))
+    }
 }
 
 /// ★ THE BYTES `from` UP TO `to` OF ONE FINE TILE's record, read from the part rows that hold them and no other
@@ -430,7 +477,7 @@ pub fn read_fine_span(
         let Some(row) = store.get(&fine_part_key(at, part as u32)) else {
             return Ok(None);
         };
-        let bytes = decode_fine_part(&row)?.bytes;
+        let (_, bytes) = fine_part_in(&row)?;
         let first = part * FINE_PART_BYTES;
         let Some(here) = bytes.get(next - first..(to - first).min(FINE_PART_BYTES)) else {
             return Err(format!(
@@ -443,10 +490,30 @@ pub fn read_fine_span(
     Ok(Some(out))
 }
 
+/// How many part rows a record of `bytes` has.
+#[must_use]
+pub fn fine_parts(bytes: usize) -> u32 {
+    bytes.div_ceil(FINE_PART_BYTES).max(1) as u32
+}
+
 /// ★ ONE FINE TILE's record written as its part rows (staged; the caller commits), every part row an earlier record left
 /// beyond the new count deleted in the same batch. Returns the parts' count.
 pub fn write_fine_record(store: &mut dyn crate::io::Store, at: &FineAt, record: &[u8]) -> u32 {
-    let parts = record.len().div_ceil(FINE_PART_BYTES).max(1) as u32;
+    let last = store.scan(&fine_tile_prefix(at)).into_iter().next_back();
+    let last = last.and_then(|(key, _)| key.last_chunk::<4>().copied());
+    let older = last.map_or(0, |last| u32::from_be_bytes(last).saturating_add(1));
+    write_fine_parts(store, at, record, older)
+}
+
+/// ★ [`write_fine_record`] over an earlier record of `older` part rows, nought where there is none (F8-17a): whoever knows
+/// that number reads nothing of the store.
+pub fn write_fine_parts(
+    store: &mut dyn crate::io::Store,
+    at: &FineAt,
+    record: &[u8],
+    older: u32,
+) -> u32 {
+    let parts = fine_parts(record.len());
     for part in 0..parts {
         let start = (part as usize * FINE_PART_BYTES).min(record.len());
         let end = (start + FINE_PART_BYTES).min(record.len());
@@ -457,17 +524,17 @@ pub fn write_fine_record(store: &mut dyn crate::io::Store, at: &FineAt, record: 
         };
         store.put(&fine_part_key(at, part), &encode_fine_part(&row).into());
     }
-    for (key, _) in store.scan(&fine_tile_prefix(at)) {
-        let index = key
-            .len()
-            .checked_sub(4)
-            .and_then(|i| key.get(i..))
-            .map_or(0, |b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
-        if index >= parts {
-            store.delete(&key);
-        }
+    for part in parts..older {
+        store.delete(&fine_part_key(at, part));
     }
     parts
+}
+
+/// The first `parts` part rows of a record deleted (staged; the caller commits): all of a record that has so many.
+pub fn delete_fine_parts(store: &mut dyn crate::io::Store, at: &FineAt, parts: u32) {
+    for part in 0..parts {
+        store.delete(&fine_part_key(at, part));
+    }
 }
 
 /// ★ ONE FINE TILE's record deleted (staged; the caller commits): every part row under its prefix. Returns the rows
@@ -744,7 +811,7 @@ pub fn encode_artifact_record_part(part: &ArtifactRecordPart) -> Vec<u8> {
         .required(art::FACE, &part.face)
         .and_then(|w| w.required(art::TX, &part.tx))
         .and_then(|w| w.required(art::TY, &part.ty))
-        .and_then(|w| w.required(art::BYTES, &part.bytes))
+        .and_then(|w| w.required_block(art::BYTES, &part.bytes))
         .and_then(|w| w.required(art::RECORD_PART, &part.part))
         .and_then(|w| w.required(art::RECORD_PARTS, &part.parts))
         .expect("a record part is cut under the field cap and encodes infallibly")
@@ -762,7 +829,7 @@ pub fn decode_artifact_record_part(bytes: &[u8]) -> Result<ArtifactRecordPart, S
         face: field(&r, art::FACE, "face")?,
         tx: field(&r, art::TX, "tx")?,
         ty: field(&r, art::TY, "ty")?,
-        bytes: field(&r, art::BYTES, "bytes")?,
+        bytes: block(&r, art::BYTES, "bytes")?,
         part: field(&r, art::RECORD_PART, "part")?,
         parts: field(&r, art::RECORD_PARTS, "parts")?,
     })
@@ -796,7 +863,7 @@ pub fn encode_artifact_tile(tile: &ArtifactTile) -> Vec<u8> {
         .required(art::FACE, &tile.face)
         .and_then(|w| w.required(art::TX, &tile.tx))
         .and_then(|w| w.required(art::TY, &tile.ty))
-        .and_then(|w| w.required(art::BYTES, &tile.bytes))
+        .and_then(|w| w.required_block(art::BYTES, &tile.bytes))
         .expect("a tile's bytes encode infallibly")
         .finish()
 }
@@ -818,8 +885,8 @@ pub fn encode_artifact_pyramid_part(part: &ArtifactPyramidPart) -> Vec<u8> {
     TlvWriter::new(ARTIFACT_PYRAMID_PART_SCHEMA)
         .required(art::LEVEL, &part.level)
         .and_then(|w| w.required(art::PART, &part.part))
-        .and_then(|w| w.required(art::PART_BYTES, &part.bytes))
-        .and_then(|w| w.required(art::PART_WATER, &part.water_bytes))
+        .and_then(|w| w.required_block(art::PART_BYTES, &part.bytes))
+        .and_then(|w| w.required_block(art::PART_WATER, &part.water_bytes))
         .expect("a part is cut under the field cap and encodes infallibly")
         .finish()
 }
@@ -831,7 +898,7 @@ pub fn encode_artifact_coast_part(part: &ArtifactCoastPart) -> Vec<u8> {
     TlvWriter::new(ARTIFACT_COAST_PART_SCHEMA)
         .required(art::COAST_INDEX, &part.part)
         .and_then(|w| w.required(art::COAST_COUNT, &part.parts))
-        .and_then(|w| w.required(art::COAST_BITS, &part.bits))
+        .and_then(|w| w.required_block(art::COAST_BITS, &part.bits))
         .expect("a coast part is cut under the field cap and encodes infallibly")
         .finish()
 }
@@ -865,7 +932,7 @@ pub fn decode_artifact_tile(bytes: &[u8]) -> Result<ArtifactTile, String> {
         face: field(&r, art::FACE, "face")?,
         tx: field(&r, art::TX, "tx")?,
         ty: field(&r, art::TY, "ty")?,
-        bytes: field(&r, art::BYTES, "bytes")?,
+        bytes: block(&r, art::BYTES, "bytes")?,
     })
 }
 
@@ -892,8 +959,8 @@ pub fn decode_artifact_pyramid_part(bytes: &[u8]) -> Result<ArtifactPyramidPart,
     Ok(ArtifactPyramidPart {
         level: field(&r, art::LEVEL, "level")?,
         part: field(&r, art::PART, "part")?,
-        bytes: field(&r, art::PART_BYTES, "part bytes")?,
-        water_bytes: field(&r, art::PART_WATER, "part water")?,
+        bytes: block(&r, art::PART_BYTES, "part bytes")?,
+        water_bytes: block(&r, art::PART_WATER, "part water")?,
     })
 }
 
@@ -907,7 +974,7 @@ pub fn decode_artifact_coast_part(bytes: &[u8]) -> Result<ArtifactCoastPart, Str
     Ok(ArtifactCoastPart {
         part: field(&r, art::COAST_INDEX, "part")?,
         parts: field(&r, art::COAST_COUNT, "coast parts")?,
-        bits: field(&r, art::COAST_BITS, "coast bits")?,
+        bits: block(&r, art::COAST_BITS, "coast bits")?,
     })
 }
 
@@ -994,8 +1061,19 @@ fn field<T: serde::de::DeserializeOwned>(
     tag: u16,
     name: &str,
 ) -> Result<T, String> {
-    r.required(tag)
-        .map_err(|e| format!("a stored row is missing or malformed at {name}: {e}"))
+    r.required(tag).map_err(|e| malformed(name, &e))
+}
+
+/// The refusal of a row whose field `name` is not there or does not read.
+fn malformed(name: &str, e: &vd_core::tlv::TlvError) -> String {
+    format!("a stored row is missing or malformed at {name}: {e}")
+}
+
+/// One REQUIRED field that is a block of bytes (F8-17a), or a refusal naming it.
+fn block(r: &TlvReader<'_>, tag: u16, name: &str) -> Result<Vec<u8>, String> {
+    r.required_block(tag)
+        .map(<[u8]>::to_vec)
+        .map_err(|e| malformed(name, &e))
 }
 
 /// One OPTIONAL field: `None` when the writer (an older binary) did not state it, or a refusal naming
@@ -1592,6 +1670,119 @@ mod tests {
         assert_eq!(tuning, tuning.clone(), "six named numbers, none shipped");
     }
 
+    /// ★ G-BLOCK 4 (F8-17a, ruling PH83; the step 1 plan's §3.127): EACH STORED ROW THAT HOLDS A BLOCK OF BYTES IS THE ROW OF AN OLDER
+    /// BUILD, byte for byte, and an older row reads. A row without its block is refused by name.
+    ///
+    /// **Example.** The home planet's store holds more than a hundred gigabytes of tiles. Nobody writes it again for this change.
+    #[test]
+    fn g_block_leaves_each_stored_row_as_it_was() {
+        use super::{
+            ARTIFACT_COAST_PART_SCHEMA, ARTIFACT_PYRAMID_PART_SCHEMA, ARTIFACT_RECORD_PART_SCHEMA,
+            ARTIFACT_TILE_SCHEMA, ArtifactRecordPart, FINE_PART_SCHEMA, FinePart, art,
+            decode_artifact_record_part, decode_fine_part, encode_artifact_record_part,
+            encode_fine_part, fine,
+        };
+        use vd_core::tlv::{TlvReader, TlvWriter};
+        let bytes: Vec<u8> = (0..20_000).map(|k| (k % 251) as u8).collect();
+        let water = bytes[1..].to_vec();
+        // An older build's row: each number, then each block as a list of numbers. (A number under 128 is one byte at each width.)
+        let older = |schema: SchemaId, numbers: &[(u16, u32)], lists: &[(u16, &Vec<u8>)]| {
+            let row = TlvWriter::new(schema);
+            let row = numbers.iter().fold(row, |row, (tag, number)| {
+                row.required(*tag, number).expect("a number")
+            });
+            let row = lists.iter().fold(row, |row, (tag, list)| {
+                row.required(*tag, *list).expect("a list")
+            });
+            row.finish()
+        };
+        let lacks = |schema: SchemaId, row: &[u8], tag: u16| {
+            let row = TlvReader::parse(schema, row).expect("parse");
+            row.without_field(tag)
+        };
+
+        let part = FinePart {
+            part: 2,
+            parts: 9,
+            bytes: bytes.clone(),
+        };
+        let row = older(
+            FINE_PART_SCHEMA,
+            &[(fine::PART, 2), (fine::PARTS, 9)],
+            &[(fine::BYTES, &bytes)],
+        );
+        assert_eq!(encode_fine_part(&part), row);
+        assert_eq!(decode_fine_part(&row), Ok(part));
+        let refused = decode_fine_part(&lacks(FINE_PART_SCHEMA, &row, fine::BYTES));
+        let why = "a stored row is missing or malformed at bytes: required tag 3 missing";
+        let refused = refused.expect_err("a row without its block");
+        assert!(refused.starts_with(why), "{refused}");
+
+        let tile = ArtifactTile {
+            face: 3,
+            tx: 2,
+            ty: 18,
+            bytes: bytes.clone(),
+        };
+        let row = older(
+            ARTIFACT_TILE_SCHEMA,
+            &[(art::FACE, 3), (art::TX, 2), (art::TY, 18)],
+            &[(art::BYTES, &bytes)],
+        );
+        assert_eq!(encode_artifact_tile(&tile), row);
+        assert_eq!(decode_artifact_tile(&row), Ok(tile));
+
+        let record = ArtifactRecordPart {
+            face: 4,
+            tx: 5,
+            ty: 6,
+            part: 1,
+            parts: 2,
+            bytes: bytes.clone(),
+        };
+        let numbers = [
+            (art::FACE, 4),
+            (art::TX, 5),
+            (art::TY, 6),
+            (art::RECORD_PART, 1),
+            (art::RECORD_PARTS, 2),
+        ];
+        let row = older(
+            ARTIFACT_RECORD_PART_SCHEMA,
+            &numbers,
+            &[(art::BYTES, &bytes)],
+        );
+        assert_eq!(encode_artifact_record_part(&record), row);
+        assert_eq!(decode_artifact_record_part(&row), Ok(record));
+
+        let level = ArtifactPyramidPart {
+            level: 1,
+            part: 36,
+            bytes: bytes.clone(),
+            water_bytes: water.clone(),
+        };
+        let row = older(
+            ARTIFACT_PYRAMID_PART_SCHEMA,
+            &[(art::LEVEL, 1), (art::PART, 36)],
+            &[(art::PART_BYTES, &bytes), (art::PART_WATER, &water)],
+        );
+        assert_eq!(encode_artifact_pyramid_part(&level), row);
+        assert_eq!(decode_artifact_pyramid_part(&row), Ok(level));
+
+        let coast = ArtifactCoastPart {
+            part: 33,
+            parts: 34,
+            bits: bytes.clone(),
+        };
+        let row = older(
+            ARTIFACT_COAST_PART_SCHEMA,
+            &[(art::COAST_INDEX, 33), (art::COAST_COUNT, 34)],
+            &[(art::COAST_BITS, &bytes)],
+        );
+        assert_eq!(encode_artifact_coast_part(&coast), row);
+        assert_eq!(decode_artifact_coast_part(&row), Ok(coast));
+    }
+
     /// ★ A FINE TILE'S RECORD IN ITS PART ROWS (B2): written in 32 KiB parts under the tile's own prefix, read back whole;
     /// a shorter record rewritten drops the parts past its count in the same batch; a raw and a finished record of one
     /// tile, and two input words, never share a row; a part out of place or one that does not decode is refused by name.
@@ -1602,8 +1793,8 @@ mod tests {
             encode_fine_part,
         };
         use super::{
-            delete_fine_record, fine_part_key, fine_tile_prefix, read_fine_record, read_fine_span,
-            write_fine_record,
+            delete_fine_parts, delete_fine_record, fine_part_key, fine_tile_prefix,
+            read_fine_record, read_fine_span, write_fine_parts, write_fine_record,
         };
         use crate::io::Store;
         let mut store = crate::io::mem::MemStore::default();
@@ -1654,6 +1845,18 @@ mod tests {
         store.commit();
         assert_eq!(read_fine_record(&store, &at), Ok(Some(vec![7, 8, 9])));
         assert_eq!(store.scan(&fine_tile_prefix(&at)).len(), 1);
+        // ★ By the count of the older one's rows (F8-17a): the same rows stand, and all of them go.
+        assert_eq!(write_fine_parts(&mut store, &at, &record, 1), 3);
+        store.commit();
+        assert_eq!(read_fine_record(&store, &at), Ok(Some(record.clone())));
+        assert_eq!(write_fine_parts(&mut store, &at, &[7, 8, 9], 3), 1);
+        store.commit();
+        assert_eq!(read_fine_record(&store, &at), Ok(Some(vec![7, 8, 9])));
+        delete_fine_parts(&mut store, &at, 1);
+        store.commit();
+        assert!(store.scan(&fine_tile_prefix(&at)).is_empty());
+        assert_eq!(write_fine_record(&mut store, &at, &[7, 8, 9]), 1);
+        store.commit();
         // An empty record is one empty part.
         assert_eq!(write_fine_record(&mut store, &raw, &[]), 1);
         store.commit();

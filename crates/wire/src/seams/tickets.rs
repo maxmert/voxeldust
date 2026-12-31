@@ -20,6 +20,7 @@ pub struct LoginTicket {
     pub nonce: u64,
     /// Ed25519 signature over (account, epoch, nonce) — validated by the gateway
     /// against the auth-service public key (P0.8).
+    #[serde(with = "vd_core::as_bytes")]
     pub signature: Vec<u8>,
 }
 

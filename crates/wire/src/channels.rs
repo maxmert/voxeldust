@@ -368,6 +368,7 @@ pub enum ServerControlMsg {
     /// keep no order between them: a part can come before the row of its realm, and after the row left. APPENDED
     /// (discriminant 19, minor 32).
     ArtifactPart {
+        #[serde(with = "vd_core::as_bytes")]
         bytes: Vec<u8>,
     },
 }
@@ -417,7 +418,11 @@ impl InputDatagram {
 pub enum BulkMsg {
     /// Opaque, content-addressed bulk blob; concrete chunk schemas arrive with
     /// terrain (P4) as additive variants.
-    Blob { kind: BulkKind, bytes: Vec<u8> },
+    Blob {
+        kind: BulkKind,
+        #[serde(with = "vd_core::as_bytes")]
+        bytes: Vec<u8>,
+    },
     /// ★ THE DIFF LANE's rows (the voxel foundation, slice 4; SL6 row R-3, owner YES, ruling V6): one
     /// or more chunk rows of ONE realm, for the sessions the shard named in
     /// `ShardToGateway::BulkFor`. Rides `MsgClass::Bulk` (reliable, paced). APPENDED (discriminant 1,
@@ -493,6 +498,7 @@ pub enum BulkMsg {
         face: u8,
         tx: u32,
         ty: u32,
+        #[serde(with = "vd_core::as_bytes")]
         rows: Vec<u8>,
     },
     /// ★ ONE PART OF THE COAST MASK (2026-09-22, ruling W10; the owner, from 1 400 km: "during
@@ -509,6 +515,7 @@ pub enum BulkMsg {
         realm: RealmId,
         part: u32,
         parts: u32,
+        #[serde(with = "vd_core::as_bytes")]
         bits: Vec<u8>,
     },
     /// ★ ONE PART OF ONE FINISHED FINE TILE (the fine ground's way in, B2; SL6 owner-approved 2026-10-11, ruling B81
@@ -528,6 +535,7 @@ pub enum BulkMsg {
         ty: u32,
         part: u32,
         parts: u32,
+        #[serde(with = "vd_core::as_bytes")]
         bytes: Vec<u8>,
     },
     /// ★ ONE PART OF THE SEA'S WIND (2026-10-18, ruling B109; SL6 owner-approved by B107 Q1: "the climate's wind ships"):
@@ -543,6 +551,7 @@ pub enum BulkMsg {
         realm: RealmId,
         part: u32,
         parts: u32,
+        #[serde(with = "vd_core::as_bytes")]
         bytes: Vec<u8>,
     },
     /// ★ ONE PART OF THE FAR LAKES (2026-10-19, ruling B116 part 2; SL6 owner-approved: "Please build both parts right
@@ -559,6 +568,7 @@ pub enum BulkMsg {
         realm: RealmId,
         part: u32,
         parts: u32,
+        #[serde(with = "vd_core::as_bytes")]
         bytes: Vec<u8>,
     },
     /// ★ THE WEATHER'S STATEMENT (2026-10-27, ruling B147 WA1; SL6 owner-approved: "Yes, approve WA1"): the storm systems
@@ -588,6 +598,7 @@ pub enum BulkMsg {
         ty: u32,
         part: u32,
         parts: u32,
+        #[serde(with = "vd_core::as_bytes")]
         bytes: Vec<u8>,
     },
     /// ★ ONE PART OF ONE PIECE OF A 16 m TILE'S PLANTS RECORD (rulings B386–B391; the data owner-approved under SL6 in principle by
@@ -608,6 +619,7 @@ pub enum BulkMsg {
         piece: u8,
         part: u32,
         parts: u32,
+        #[serde(with = "vd_core::as_bytes")]
         bytes: Vec<u8>,
     },
 }
@@ -790,6 +802,7 @@ impl WeatherSystem {
 pub struct ChunkRow {
     pub key: ChunkCoord,
     pub at: UniverseTick,
+    #[serde(with = "vd_core::as_bytes")]
     pub bag: Vec<u8>,
 }
 
@@ -914,6 +927,7 @@ pub struct SceneRow {
     /// The tagged skip-unknown TLV bag (`vd_core::look`): the row's appearance. Empty ⇒ the
     /// realm is tracked but NOT drawn (a missing statement means the thing is not drawn — every
     /// pixel has exactly one lawful author, by construction).
+    #[serde(with = "vd_core::as_bytes")]
     pub bag: Vec<u8>,
 }
 
